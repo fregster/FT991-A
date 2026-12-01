@@ -1,0 +1,7 @@
+# CodeQL scope. Excluded paths are not production code:
+# - tools/semgrep/: deliberately bad fixture files that prove our Semgrep rules fire;
+# - analysis/: the reverse-engineering lab notebook, outside the quality gates (ADR 0002).
+name: ft991a CodeQL config
+paths-ignore:
+  - tools/semgrep/**
+  - analysis/**
