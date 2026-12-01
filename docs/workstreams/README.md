@@ -29,7 +29,7 @@ when the deliverable you are asking for is marked "can start now".
 | [WS5](WS5-dsp-algorithm-lab.md) | DSP algorithm lab (Wiener NR, DNF, AGC, contour, APF) | 3 | **yes** | — |
 | [WS6](WS6-dsp-integration.md) | DSP integration (C on the C674x) | 3 | partly (toolchain spike) | WS1, WS2, WS5 |
 | [WS7](WS7-cat-and-menu.md) | CAT and menu, including extended TX | 4 | partly (design) | WS3; CAT catalogue |
-| [WS8](WS8-scope-and-display.md) | Scope, TFT and audio spectrum | 3–4 | after TFT notes merge | TFT/CAT analysis; WS2; WS3 |
+| [WS8](WS8-scope-and-display.md) | Scope, TFT and audio spectrum | 3–4 | partly (D8.1 selection) | WS1; WS3; WS2 for audio spectrum |
 | [WS9](WS9-validation-and-release.md) | Validation, bench tests and release | 5 | **yes** (harness) | — |
 
 ```mermaid
