@@ -23,8 +23,8 @@ done when its exit gate is met.
 
 | | MAIN | DSP | TFT |
 |---|---|---|---|
-| CPU | Renesas H8SX R5F61653, big-endian (verified) | TI C674x, C6746/C6748 class, little-endian | to be mapped (TFT/CAT analysis) |
-| File | `.SFL`: shifted S-records, 43-byte rolling key | `.dat`: size, sum32, entry point, then sections | `.bin` (to be mapped) |
+| CPU | Renesas H8SX R5F61653, big-endian (verified) | TI C674x, C6746/C6748 class, little-endian | Renesas SH-2A, big-endian (SH7262/7264 class inferred) |
+| File | `.SFL`: shifted S-records, 43-byte rolling key | `.dat`: size, sum32, entry point, then sections | `.bin`: raw image at 0x0C000000; no whole-image checksum (8-bit sum per flasher frame) |
 | Codec | verified both ways; byte-exact golden round trip | verified both ways; byte-exact golden round trip | — |
 | Space | ~138 KB of flash apparently free above 0x3D808 (WS3 D3.6 confirms) | ~45 KB of L2 apparently free (WS2 D2.2 confirms) | — |
 | Audio rate | — | **12 kHz** (inferred from FTDX10 constants; WS2 D2.1 confirms) | — |
@@ -42,6 +42,13 @@ done when its exit gate is met.
   size is scaled by input level, AGC, contour and APF.
 - **3D spectrum and waterfall** on both newer radios comes from an FPGA working on the
   directly sampled signal, drawn on an 800-pixel display. It is **not portable**.
+- **FT-991A scope:** a swept analyser. MAIN steps a synthesiser 201 times per sweep, and
+  the TFT samples the detector with its own ADC. Cheap wins: 5/10/20 kHz spans (already in
+  MAIN's tables, clamped out by the menu), full ADC resolution, new palettes.
+- **CAT:** 113 codes in firmware (91 documented, 7 undocumented with real handlers, 15
+  stubs). Several undocumented ones are service commands (identity, EEPROM, calibration,
+  region); they are deny-listed, and their details are deliberately not published. Free
+  space for vendor commands: the Y\*, W\* and H\* prefixes are entirely unused.
 
 ## Phases
 

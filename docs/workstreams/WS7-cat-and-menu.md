@@ -52,4 +52,4 @@ radio automatically.
 
 ## Status
 
-- Not started. Next: D7.1 (once `analysis/cat/` is merged).
+- Not started. Next: D7.1. `analysis/cat/` recommends Y* first, W* as overflow; check against newer Yaesu CAT manuals before fixing the allocation.

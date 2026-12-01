@@ -1,0 +1,913 @@
+# FT-991A CAT command catalogue — factual protocol summary for interoperability.
+#
+# Source: Yaesu "FT-991A CAT Operation Reference Manual" 1711-D (local, untrusted input).
+# Summarised in our own words; the manual's prose is not reproduced. Every entry is
+# [verified] against the manual text unless a note says otherwise. Firmware cross-check:
+# all 91 codes are present in the MAIN V0207 dispatch table (see NOTES.md).
+#
+# Conventions
+#   frame:      2 ASCII letters (case-insensitive) + fixed-width parameters + ';'
+#   set:        PC -> radio, changes state
+#   read:       PC -> radio, asks for state
+#   answer:     radio -> PC, reply to a read (and Auto-Information output when ai: true)
+#   formats:    P1, P2, ... are fixed-width fields; the digit count is the number of repeats
+#               ("P2P2P2" = 3 digits). "+/-" is a literal sign character.
+#   null:       no such form for this command
+#   ai:         the command is emitted unsolicited when AI1; is active
+#   Unused/fixed fields must still be sent; the manual says any non-control, non-';'
+#   character may fill a field that is not applicable.
+#
+# Shared value tables (referenced below)
+tables:
+  mode:  # used by MD, IF, OI, MR, MT, MW
+    "1": LSB
+    "2": USB
+    "3": CW (CW-U)
+    "4": FM
+    "5": AM
+    "6": RTTY-LSB
+    "7": CW-R (CW-L)
+    "8": DATA-LSB
+    "9": RTTY-USB
+    "A": DATA-FM
+    "B": FM-N
+    "C": DATA-USB
+    "D": AM-N
+    "E": C4FM
+  vfo_mem_state:  # IF P7 (MR/OI/MT only use 0/1)
+    "0": VFO
+    "1": Memory
+    "2": Memory tune
+    "3": QMB
+    "4": QMB memory tune
+    "5": PMS
+    "6": HOME
+  tone_state: {"0": "off", "1": "CTCSS enc/dec", "2": "CTCSS enc", "3": "DCS enc/dec", "4": "DCS enc"}
+  shift: {"0": simplex, "1": plus, "2": minus}
+  ctcss_hz: [67.0, 69.3, 71.9, 74.4, 77.0, 79.7, 82.5, 85.4, 88.5, 91.5, 94.8, 97.4, 100.0, 103.5,
+             107.2, 110.9, 114.8, 118.8, 123.0, 127.3, 131.8, 136.5, 141.3, 146.2, 151.4, 156.7,
+             159.8, 162.2, 165.5, 167.9, 171.3, 173.8, 177.3, 179.9, 183.5, 186.2, 189.9, 192.8,
+             196.6, 199.5, 203.5, 206.5, 210.7, 218.1, 225.7, 229.1, 233.6, 241.8, 250.3, 254.1]  # index 000-049
+  dcs_codes: ["023", "025", "026", "031", "032", "036", "043", "047", "051", "053", "054", "065", "071",
+              "072", "073", "074", "114", "115", "116", "122", "125", "131", "132", "134", "143", "145",
+              "152", "155", "156", "162", "165", "172", "174", "205", "212", "223", "225", "226", "243",
+              "244", "245", "246", "251", "252", "255", "261", "263", "265", "266", "271", "274", "306",
+              "311", "315", "325", "331", "332", "343", "346", "351", "356", "364", "365", "371", "411",
+              "412", "413", "423", "431", "432", "445", "446", "452", "454", "455", "462", "464", "465",
+              "466", "503", "506", "516", "523", "526", "532", "546", "565", "606", "612", "624", "627",
+              "631", "632", "654", "662", "664", "703", "712", "723", "731", "732", "734", "743", "754"]  # index 000-103
+  memory_channel: "001-099 regular; 100-117 PMS pairs P-1L, P-1U ... P-9L, P-9U"
+  # 38-char status layout shared by IF / OI / MR (answer) — field widths in characters
+  info_record: &info_record
+    - {field: P1, width: 3, meaning: "memory channel 001-117"}
+    - {field: P2, width: 9, meaning: "frequency in Hz (VFO-A for IF/MR, VFO-B for OI)"}
+    - {field: P3, width: 5, meaning: "clarifier offset: sign '+'/'-' then 0000-9999 Hz"}
+    - {field: P4, width: 1, meaning: "RX clarifier 0 off / 1 on"}
+    - {field: P5, width: 1, meaning: "TX clarifier 0 off / 1 on"}
+    - {field: P6, width: 1, meaning: "mode (tables.mode)"}
+    - {field: P7, width: 1, meaning: "VFO/memory state (tables.vfo_mem_state)"}
+    - {field: P8, width: 1, meaning: "tone state (tables.tone_state)"}
+    - {field: P9, width: 2, meaning: "fixed 00"}
+    - {field: P10, width: 1, meaning: "repeater shift (tables.shift)"}
+
+commands:
+  - code: AB
+    name: Copy VFO-A to VFO-B
+    set: "AB;"
+    read: null
+    answer: null
+    ai: false
+  - code: AC
+    name: Antenna tuner control
+    set: "AC P1 P2 P3;"
+    read: "AC;"
+    answer: "AC P1 P2 P3;"
+    params: {P1: "0 fixed", P2: "0 fixed", P3: "0 tuner off, 1 tuner on, 2 start/stop tuning"}
+    ai: true
+  - code: AG
+    name: AF gain
+    set: "AG P1 P2P2P2;"
+    read: "AG P1;"
+    answer: "AG P1 P2P2P2;"
+    params: {P1: "0 fixed", P2: "000-255"}
+    ai: true
+  - code: AI
+    name: Auto information
+    set: "AI P1;"
+    read: "AI;"
+    answer: "AI P1;"
+    params: {P1: "0 off, 1 on"}
+    notes: "Reverts to off when the radio is switched off."
+    ai: false
+  - code: AM
+    name: Store VFO-A to current memory channel
+    set: "AM;"
+    read: null
+    answer: null
+    ai: false
+  - code: BA
+    name: Copy VFO-B to VFO-A
+    set: "BA;"
+    read: null
+    answer: null
+    ai: false
+  - code: BC
+    name: Auto notch (DNF)
+    set: "BC P1 P2;"
+    read: "BC P1;"
+    answer: "BC P1 P2;"
+    params: {P1: "0 fixed", P2: "0 off, 1 on"}
+    ai: true
+  - code: BD
+    name: Band down
+    set: "BD P1;"
+    read: null
+    answer: null
+    params: {P1: "0 fixed"}
+    ai: false
+  - code: BI
+    name: CW break-in
+    set: "BI P1;"
+    read: "BI;"
+    answer: "BI P1;"
+    params: {P1: "0 off, 1 on"}
+    ai: true
+  - code: BP
+    name: Manual notch
+    set: "BP P1 P2 P3P3P3;"
+    read: "BP P1 P2;"
+    answer: "BP P1 P2 P3P3P3;"
+    params:
+      P1: "0 fixed"
+      P2: "0 notch on/off, 1 notch frequency"
+      P3: "P2=0: 000 off / 001 on; P2=1: 001-320 in 10 Hz units (10-3200 Hz)"
+    ai: true
+  - code: BS
+    name: Band select
+    set: "BS P1P1;"
+    read: null
+    answer: null
+    params:
+      P1: "00 1.8, 01 3.5, 02 5, 03 7, 04 10, 05 14, 06 18, 07 21, 08 24.5, 09 28, 10 50 MHz, 11 GEN, 12 MW, 13 unused, 14 AIR, 15 144, 16 430 MHz"
+    ai: false
+  - code: BU
+    name: Band up
+    set: "BU P1;"
+    read: null
+    answer: null
+    params: {P1: "0 fixed"}
+    ai: false
+  - code: BY
+    name: Busy (squelch open) status
+    set: null
+    read: "BY;"
+    answer: "BY P1 P2;"
+    params: {P1: "0 not busy, 1 busy", P2: "0 fixed"}
+    ai: true
+  - code: CH
+    name: Memory channel up/down
+    set: "CH P1;"
+    read: null
+    answer: null
+    params: {P1: "0 up, 1 down"}
+    ai: false
+  - code: CN
+    name: CTCSS tone / DCS code number
+    set: "CN P1 P2 P3P3P3;"
+    read: "CN P1 P2;"
+    answer: "CN P1 P2 P3P3P3;"
+    params: {P1: "0 fixed", P2: "0 CTCSS, 1 DCS", P3: "P2=0: 000-049 (tables.ctcss_hz); P2=1: 000-103 (tables.dcs_codes)"}
+    notes: "Manual's command list calls this 'CTCSS/DCS NUMBER'; the detail page title says 'CTCSS TONE FREQUENCY'."
+    ai: true
+  - code: CO
+    name: Contour / APF
+    set: "CO P1 P2 P3P3P3P3;"
+    read: "CO P1 P2;"
+    answer: "CO P1 P2 P3P3P3P3;"
+    params:
+      P1: "0 fixed"
+      P2: "0 contour on/off, 1 contour freq, 2 APF on/off, 3 APF freq"
+      P3: "P2=0/2: 0000 off, 0001 on; P2=1: 0010-3200 Hz; P2=3: 0000-0050 (APF offset -250..+250 Hz, 10 Hz steps, 0025 = centre)"
+    ai: true
+  - code: CS
+    name: CW spot
+    set: "CS P1;"
+    read: "CS;"
+    answer: "CS P1;"
+    params: {P1: "0 off, 1 on"}
+    ai: true
+  - code: CT
+    name: CTCSS/DCS mode
+    set: "CT P1 P2;"
+    read: "CT P1;"
+    answer: "CT P1 P2;"
+    params: {P1: "0 fixed", P2: "tables.tone_state (0-4)"}
+    ai: true
+  - code: DA
+    name: Dimmer
+    set: "DA P1P1 P2P2 P3P3;"
+    read: "DA;"
+    answer: "DA P1P1 P2P2 P3P3;"
+    params: {P1: "00 fixed", P2: "01-02 LED brightness", P3: "00-15 TFT brightness"}
+    ai: false
+  - code: DN
+    name: Down (microphone DWN key)
+    set: "DN;"
+    read: null
+    answer: null
+    ai: false
+  - code: DT
+    name: Date and time
+    set: "DT P1 P2...;"
+    read: "DT P1;"
+    answer: "DT P1 P2...;"
+    params:
+      P1: "0 date, 1 UTC time, 2 time-zone offset"
+      P2: "P1=0 yyyymmdd; P1=1 hhmmss (24 h); P1=2 sign+hhmm, -12:00..+14:00 in 30-minute steps"
+    ai: false
+  - code: ED
+    name: Encoder down
+    set: "ED P1 P2P2;"
+    read: null
+    answer: null
+    params: {P1: "0 main dial, 1 sub dial, 8 multi knob", P2: "01-99 steps (fixed at 01 when the encoder is not tuning frequency)"}
+    ai: false
+  - code: EK
+    name: ENT key
+    set: "EK;"
+    read: null
+    answer: null
+    ai: false
+  - code: EU
+    name: Encoder up
+    set: "EU P1 P2P2;"
+    read: null
+    answer: null
+    params: {P1: "0 main dial, 1 sub dial, 8 multi knob", P2: "01-99 steps (fixed at 01 when the encoder is not tuning frequency)"}
+    ai: false
+  - code: EX
+    name: Menu item
+    set: "EX P1P1P1 P2...;"
+    read: "EX P1P1P1;"
+    answer: "EX P1P1P1 P2...;"
+    params: {P1: "001-153 menu number", P2: "value; width depends on the item (see menu_items)"}
+    notes: >-
+      Gives CAT access to every setup-menu item, including scope items 115-118.
+      The digit counts the manual gives for items 068/069 appear to be swapped (068 HCUT FREQ
+      should be 2 digits, 069 slope 1 digit) [inferred from the parallel SSB/CW/AM items].
+      Item 100 lists '1: 170 Hz' where '0' is presumably meant [inferred].
+    ai: true
+    menu_items:
+      # number: [name, digits, values]
+      "001": [AGC FAST DELAY, 4, "0020-4000 ms, 20 ms steps"]
+      "002": [AGC MID DELAY, 4, "0020-4000 ms, 20 ms steps"]
+      "003": [AGC SLOW DELAY, 4, "0020-4000 ms, 20 ms steps"]
+      "004": [HOME FUNCTION, 1, "0 scope, 1 function"]
+      "005": [MY CALL INDICATION, 1, "0-5 s"]
+      "006": [DISPLAY COLOR, 1, "0 blue, 1 gray, 2 green, 3 orange, 4 purple, 5 red, 6 sky blue"]
+      "007": [DIMMER LED, 1, "0 = level 1, 1 = level 2"]
+      "008": [DIMMER TFT, 2, "00-15"]
+      "009": [BAR MTR PEAK HOLD, 1, "0 off, 1 0.5 s, 2 1.0 s, 3 2.0 s"]
+      "010": [DVS RX OUT LEVEL, 3, "000-100"]
+      "011": [DVS TX OUT LEVEL, 3, "000-100"]
+      "012": [KEYER TYPE, 1, "0 off, 1 bug, 2 elekey-A, 3 elekey-B, 4 elekey-Y, 5 ACS"]
+      "013": [KEYER DOT/DASH, 1, "0 normal, 1 reverse"]
+      "014": [CW WEIGHT, 2, "25-45 (= 2.5-4.5)"]
+      "015": [BEACON INTERVAL, 3, "000 off, 001-690 s"]
+      "016": [NUMBER STYLE, 1, "0 1290, 1 AUNO, 2 AUNT, 3 A2NO, 4 A2NT, 5 12NO, 6 12NT"]
+      "017": [CONTEST NUMBER, 4, "0000-9999"]
+      "018": [CW MEMORY 1, 1, "0 text, 1 message"]
+      "019": [CW MEMORY 2, 1, "0 text, 1 message"]
+      "020": [CW MEMORY 3, 1, "0 text, 1 message"]
+      "021": [CW MEMORY 4, 1, "0 text, 1 message"]
+      "022": [CW MEMORY 5, 1, "0 text, 1 message"]
+      "023": [NB WIDTH, 1, "0 1 ms, 1 3 ms, 2 10 ms"]
+      "024": [NB REJECTION, 1, "0 10 dB, 1 30 dB, 2 50 dB"]
+      "025": [NB LEVEL, 2, "00-10"]
+      "026": [BEEP LEVEL, 3, "000-100"]
+      "027": [TIME ZONE, 5, "sign+hhmm, UTC-12:00..+14:00"]
+      "028": [GPS/232C SELECT, 1, "0 GPS1, 1 GPS2, 3 RS232C (as printed)"]
+      "029": [232C RATE, 1, "0 4800, 1 9600, 2 19200, 3 38400 bps"]
+      "030": [232C TOT, 1, "0 10, 1 100, 2 1000, 3 3000 ms"]
+      "031": [CAT RATE, 1, "0 4800, 1 9600, 2 19200, 3 38400 bps"]
+      "032": [CAT TOT, 1, "0 10, 1 100, 2 1000, 3 3000 ms"]
+      "033": [CAT RTS, 1, "0 disable, 1 enable"]
+      "034": [MEM GROUP, 1, "0 disable, 1 enable"]
+      "035": [QUICK SPLIT FREQ, 3, "-20..+20 kHz as sign+2 digits"]
+      "036": [TX TOT, 2, "00 off, 01-30 min"]
+      "037": [MIC SCAN, 1, "0 disable, 1 enable"]
+      "038": [MIC SCAN RESUME, 1, "0 pause, 1 time"]
+      "039": [REF FREQ ADJ, 3, "-25..+25 as sign+2 digits"]
+      "040": [CLAR MODE SELECT, 1, "0 RX, 1 TX, 2 TRX"]
+      "041": [AM LCUT FREQ, 2, "00 off, 01-19 = 100-1000 Hz, 50 Hz steps"]
+      "042": [AM LCUT SLOPE, 1, "0 6 dB/oct, 1 18 dB/oct"]
+      "043": [AM HCUT FREQ, 2, "00 off, 01-67 = 700-4000 Hz, 50 Hz steps"]
+      "044": [AM HCUT SLOPE, 1, "0 6 dB/oct, 1 18 dB/oct"]
+      "045": [AM MIC SELECT, 1, "0 mic, 1 rear"]
+      "046": [AM OUT LEVEL, 3, "000-100"]
+      "047": [AM PTT SELECT, 1, "0 DAKY, 1 RTS, 2 DTR"]
+      "048": [AM PORT SELECT, 1, "0 DATA, 1 USB"]
+      "049": [AM DATA GAIN, 3, "000-100"]
+      "050": [CW LCUT FREQ, 2, "00 off, 01-19 = 100-1000 Hz"]
+      "051": [CW LCUT SLOPE, 1, "0 6 dB/oct, 1 18 dB/oct"]
+      "052": [CW HCUT FREQ, 2, "00 off, 01-67 = 700-4000 Hz"]
+      "053": [CW HCUT SLOPE, 1, "0 6 dB/oct, 1 18 dB/oct"]
+      "054": [CW OUT LEVEL, 3, "000-100"]
+      "055": [CW AUTO MODE, 1, "0 off, 1 50 MHz only, 2 on"]
+      "056": [CW BK-IN TYPE, 1, "0 semi, 1 full"]
+      "057": [CW BK-IN DELAY, 4, "0030-3000 ms, 10 ms steps"]
+      "058": [CW WAVE SHAPE, 1, "0 1 ms, 1 2 ms, 2 4 ms, 3 6 ms"]
+      "059": [CW FREQ DISPLAY, 1, "0 direct, 1 pitch offset"]
+      "060": [PC KEYING, 1, "0 off, 1 DAKY, 2 RTS, 3 DTR"]
+      "061": [QSK DELAY TIME, 1, "0 15, 1 20, 2 25, 3 30 ms"]
+      "062": [DATA MODE, 1, "0 PSK, 1 other"]
+      "063": [PSK TONE, 1, "0 1000, 1 1500, 2 2000 Hz"]
+      "064": [OTHER DISP (SSB), 5, "sign+4 digits, -3000..+3000 Hz, 10 Hz steps"]
+      "065": [OTHER SHIFT (SSB), 5, "sign+4 digits, -3000..+3000 Hz, 10 Hz steps"]
+      "066": [DATA LCUT FREQ, 2, "00 off, 01-19 = 100-1000 Hz"]
+      "067": [DATA LCUT SLOPE, 1, "0 6 dB/oct, 1 18 dB/oct"]
+      "068": [DATA HCUT FREQ, 2, "00 off, 01-67 = 700-4000 Hz (manual prints 1 digit; see notes)"]
+      "069": [DATA HCUT SLOPE, 1, "0 6 dB/oct, 1 18 dB/oct (manual prints 2 digits; see notes)"]
+      "070": [DATA IN SELECT, 1, "0 mic, 1 rear"]
+      "071": [DATA PTT SELECT, 1, "0 DAKY, 1 RTS, 2 DTR"]
+      "072": [DATA PORT SELECT, 1, "1 DATA, 2 USB (as printed)"]
+      "073": [DATA OUT LEVEL, 3, "000-100"]
+      "074": [FM MIC SELECT, 1, "0 mic, 1 rear"]
+      "075": [FM OUT LEVEL, 3, "000-100"]
+      "076": [FM PKT PTT SELECT, 1, "0 DAKY, 1 RTS, 2 DTR"]
+      "077": [FM PKT PORT SELECT, 1, "1 DATA, 2 USB (as printed)"]
+      "078": [FM PKT TX GAIN, 3, "000-100"]
+      "079": [FM PKT MODE, 1, "0 1200, 1 9600"]
+      "080": [RPT SHIFT 28MHz, 4, "0000-1000 kHz, 10 kHz steps"]
+      "081": [RPT SHIFT 50MHz, 4, "0000-4000 kHz, 10 kHz steps"]
+      "082": [RPT SHIFT 144MHz, 4, "0000-4000 kHz, 10 kHz steps"]
+      "083": [RPT SHIFT 430MHz, 5, "00000-10000 kHz, 10 kHz steps"]
+      "084": [ARS 144MHz, 1, "0 off, 1 on"]
+      "085": [ARS 430MHz, 1, "0 off, 1 on"]
+      "086": [DCS POLARITY, 1, "0 Tn-Rn, 1 Tn-Riv, 2 Tiv-Rn, 3 Tiv-Riv"]
+      "087": [RADIO ID, null, "read-only identifier; format not given"]
+      "088": [GM DISPLAY, 1, "0 distance, 1 strength"]
+      "089": [DISTANCE, 1, "0 km, 1 mile"]
+      "090": [AMS TX MODE, 1, "0 auto, 1 manual, 2 DN, 3 VW, 4 analog"]
+      "091": [STANDBY BEEP, 1, "0 off, 1 on"]
+      "092": [RTTY LCUT FREQ, 2, "00 off, 01-19 = 100-1000 Hz"]
+      "093": [RTTY LCUT SLOPE, 1, "0 6 dB/oct, 1 18 dB/oct"]
+      "094": [RTTY HCUT FREQ, 2, "00 off, 01-67 = 700-4000 Hz"]
+      "095": [RTTY HCUT SLOPE, 1, "0 6 dB/oct, 1 18 dB/oct"]
+      "096": [RTTY SHIFT PORT, 1, "0 shift, 1 DTR, 2 RTS"]
+      "097": [RTTY POLARITY-RX, 1, "0 normal, 1 reverse"]
+      "098": [RTTY POLARITY-TX, 1, "0 normal, 1 reverse"]
+      "099": [RTTY OUT LEVEL, 3, "000-100"]
+      "100": [RTTY SHIFT FREQ, 1, "0 170, 1 200, 2 425, 3 850 Hz"]
+      "101": [RTTY MARK FREQ, 1, "1275 / 2125 Hz (manual prints codes 1/2)"]
+      "102": [SSB LCUT FREQ, 2, "00 off, 01-19 = 100-1000 Hz"]
+      "103": [SSB LCUT SLOPE, 1, "0 6 dB/oct, 1 18 dB/oct"]
+      "104": [SSB HCUT FREQ, 2, "00 off, 01-67 = 700-4000 Hz"]
+      "105": [SSB HCUT SLOPE, 1, "0 6 dB/oct, 1 18 dB/oct"]
+      "106": [SSB MIC SELECT, 1, "0 mic, 1 rear"]
+      "107": [SSB OUT LEVEL, 3, "000-100"]
+      "108": [SSB PTT SELECT, 1, "0 DAKY, 1 RTS, 2 DTR"]
+      "109": [SSB PORT SELECT, 1, "0 DATA, 1 USB"]
+      "110": [SSB TX BPF, 1, "0 50-3000, 1 100-2900, 2 200-2800, 3 300-2700, 4 400-2600 Hz"]
+      "111": [APF WIDTH, 1, "0 narrow, 1 medium, 2 wide"]
+      "112": [CONTOUR LEVEL, 3, "-40..+20 as sign+2 digits"]
+      "113": [CONTOUR WIDTH, 2, "01-11"]
+      "114": [IF NOTCH WIDTH, 1, "0 narrow, 1 wide"]
+      "115": [SCP DISPLAY MODE, 1, "0 spectrum, 1 waterfall"]
+      "116": [SCP SPAN FREQ, 2, "03 50 kHz, 04 100 kHz, 05 200 kHz, 06 500 kHz, 07 1000 kHz (00-02 are not listed; firmware holds 5/10/20 kHz strings for them, see tft/NOTES.md)"]
+      "117": [SPECTRUM COLOR, 1, "0 blue, 1 gray, 2 green, 3 orange, 4 purple, 5 red, 6 sky blue"]
+      "118": [WATER FALL COLOR, 1, "0-6 as 117, 7 multi"]
+      "119": [PRMTRC EQ1 FREQ, 2, "00 off, 01-07 = 100-700 Hz"]
+      "120": [PRMTRC EQ1 LEVEL, 3, "-20..+10 as sign+2 digits"]
+      "121": [PRMTRC EQ1 BWTH, 2, "01-10"]
+      "122": [PRMTRC EQ2 FREQ, 2, "00 off, 01-09 = 700-1500 Hz"]
+      "123": [PRMTRC EQ2 LEVEL, 3, "-20..+10"]
+      "124": [PRMTRC EQ2 BWTH, 2, "01-10"]
+      "125": [PRMTRC EQ3 FREQ, 2, "00 off, 01-18 = 1500-3200 Hz"]
+      "126": [PRMTRC EQ3 LEVEL, 3, "-20..+10"]
+      "127": [PRMTRC EQ3 BWTH, 2, "01-10"]
+      "128": [P-PRMTRC EQ1 FREQ, 2, "as 119 (processor-on EQ)"]
+      "129": [P-PRMTRC EQ1 LEVEL, 3, "-20..+10"]
+      "130": [P-PRMTRC EQ1 BWTH, 2, "01-10"]
+      "131": [P-PRMTRC EQ2 FREQ, 2, "as 122"]
+      "132": [P-PRMTRC EQ2 LEVEL, 3, "-20..+10"]
+      "133": [P-PRMTRC EQ2 BWTH, 2, "01-10"]
+      "134": [P-PRMTRC EQ3 FREQ, 2, "as 125"]
+      "135": [P-PRMTRC EQ3 LEVEL, 3, "-20..+10"]
+      "136": [P-PRMTRC EQ3 BWTH, 2, "01-10"]
+      "137": [HF TX MAX POWER, 3, "005-100 W"]
+      "138": [50M TX MAX POWER, 3, "005-100 W"]
+      "139": [144M TX MAX POWER, 3, "005-050 W"]
+      "140": [430M TX MAX POWER, 3, "005-050 W"]
+      "141": [TUNER SELECT, 1, "0 off, 1 internal, 2 external, 3 ATAS, 4 lamp"]
+      "142": [VOX SELECT, 1, "0 mic, 1 data"]
+      "143": [VOX GAIN, 3, "000-100"]
+      "144": [VOX DELAY, 4, "0030-3000 ms, 10 ms steps"]
+      "145": [ANTI VOX GAIN, 3, "000-100"]
+      "146": [DATA VOX GAIN, 3, "000-100"]
+      "147": [DATA VOX DELAY, 4, "0030-3000 ms"]
+      "148": [ANTI DVOX GAIN, 3, "000-100"]
+      "149": [EMERGENCY FREQ TX, 1, "0 disable, 1 enable"]
+      "150": [PRT/WIRES FREQ, 1, "0 manual, 1 preset"]
+      "151": [PRESET FREQUENCY, 8, "00030000-47000000 (units as printed; presumably x10 Hz)"]
+      "152": [SEARCH SETUP, 1, "0 history, 1 activity"]
+      "153": [WIRES DG-ID, 2, "00 auto, 01-99"]
+  - code: FA
+    name: VFO-A frequency
+    set: "FA P1x9;"
+    read: "FA;"
+    answer: "FA P1x9;"
+    params: {P1: "9 digits, Hz, 000030000-470000000"}
+    ai: true
+  - code: FB
+    name: VFO-B frequency
+    set: "FB P1x9;"
+    read: "FB;"
+    answer: "FB P1x9;"
+    params: {P1: "9 digits, Hz, 000030000-470000000"}
+    ai: true
+  - code: FS
+    name: Fast step (VFO-A FAST key)
+    set: "FS P1;"
+    read: "FS;"
+    answer: "FS P1;"
+    params: {P1: "0 off, 1 on"}
+    ai: true
+  - code: FT
+    name: Transmit VFO select (split)
+    set: "FT P1;"
+    read: "FT;"
+    answer: "FT P2;"
+    params: {P1: "set: 2 TX on VFO-A, 3 TX on VFO-B", P2: "answer: 0 VFO-A, 1 VFO-B"}
+    notes: "Set and answer use different code values."
+    ai: true
+  - code: GT
+    name: AGC
+    set: "GT P1 P2;"
+    read: "GT P1;"
+    answer: "GT P1 P3;"
+    params:
+      P1: "0 fixed"
+      P2: "set: 0 off, 1 fast, 2 mid, 3 slow, 4 auto"
+      P3: "answer: 0 off, 1 fast, 2 mid, 3 slow, 4 auto-fast, 5 auto-mid, 6 auto-slow"
+    ai: true
+  - code: ID
+    name: Identification
+    set: null
+    read: "ID;"
+    answer: "ID P1P1P1P1;"
+    params: {P1: "0670 = FT-991A"}
+    ai: false
+  - code: IF
+    name: Information (VFO-A / current channel status)
+    set: null
+    read: "IF;"
+    answer: "IF <info_record>;"
+    params: *info_record
+    notes: "27 parameter characters after 'IF'. P7 uses the full tables.vfo_mem_state list."
+    ai: true
+  - code: IS
+    name: IF shift
+    set: "IS P1 +/- P2P2P2P2;"
+    read: "IS P1;"
+    answer: "IS P1 +/- P2P2P2P2;"
+    params: {P1: "0 fixed", P2: "0000-1200 Hz, 20 Hz steps, with sign"}
+    ai: true
+  - code: KM
+    name: Keyer memory text
+    set: "KM P1 P2...;"
+    read: "KM P1;"
+    answer: "KM P1 P2...;"
+    params: {P1: "1-5 memory number", P2: "up to 50 characters"}
+    ai: false
+  - code: KP
+    name: CW key pitch
+    set: "KP P1P1;"
+    read: "KP;"
+    answer: "KP P1P1;"
+    params: {P1: "00-75 = 300-1050 Hz, 10 Hz steps"}
+    ai: true
+  - code: KR
+    name: Keyer on/off
+    set: "KR P1;"
+    read: "KR;"
+    answer: "KR P1;"
+    params: {P1: "0 off, 1 on"}
+    ai: true
+  - code: KS
+    name: Keyer speed
+    set: "KS P1P1P1;"
+    read: "KS;"
+    answer: "KS P1P1P1;"
+    params: {P1: "004-060 WPM"}
+    ai: true
+  - code: KY
+    name: CW memory playback
+    set: "KY P1;"
+    read: null
+    answer: null
+    params: {P1: "1-5 keyer memory 1-5; 6-9, A message keyer 1-5"}
+    ai: false
+  - code: LK
+    name: Dial lock
+    set: "LK P1;"
+    read: "LK;"
+    answer: "LK P1;"
+    params: {P1: "0 off, 1 on"}
+    ai: true
+  - code: LM
+    name: Voice message (DVS) record
+    set: "LM P1 P2;"
+    read: "LM P1;"
+    answer: "LM P1 P2;"
+    params: {P1: "0 DVS", P2: "0 stop recording, 1-5 start/stop recording channel 1-5"}
+    notes: "Manual spells it 'LOAD MESSEGE'."
+    ai: false
+  - code: MA
+    name: Memory channel to VFO-A
+    set: "MA;"
+    read: null
+    answer: null
+    ai: false
+  - code: MC
+    name: Memory channel select
+    set: "MC P1P1P1;"
+    read: "MC;"
+    answer: "MC P1P1P1;"
+    params: {P1: "tables.memory_channel"}
+    ai: false
+  - code: MD
+    name: Operating mode
+    set: "MD P1 P2;"
+    read: "MD P1;"
+    answer: "MD P1 P2;"
+    params: {P1: "0 main RX", P2: "tables.mode"}
+    ai: true
+  - code: MG
+    name: Mic gain
+    set: "MG P1P1P1;"
+    read: "MG;"
+    answer: "MG P1P1P1;"
+    params: {P1: "000-100"}
+    ai: true
+  - code: ML
+    name: Monitor
+    set: "ML P1 P2P2P2;"
+    read: "ML P1;"
+    answer: "ML P1 P2P2P2;"
+    params: {P1: "0 monitor on/off, 1 monitor level", P2: "P1=0: 000 off / 001 on; P1=1: 000-100"}
+    ai: true
+  - code: MR
+    name: Memory channel read
+    set: null
+    read: "MR P0P0P0;"
+    answer: "MR <info_record>;"
+    params: *info_record
+    notes: "P0 is the channel to read (001-117). P7 is 0 VFO / 1 memory."
+    ai: false
+  - code: MS
+    name: Meter select
+    set: "MS P1;"
+    read: "MS;"
+    answer: "MS P1;"
+    params: {P1: "0 COMP, 1 ALC, 2 PO, 3 SWR, 4 ID, 5 VDD"}
+    ai: true
+  - code: MT
+    name: Memory channel write with tag
+    set: "MT <info_record> P11 P12x12;"
+    read: "MT P0P0P0;"
+    answer: "MT <info_record> P11 P12x12;"
+    params:
+      record: "as tables.info_record (P7 fixed 0 on set)"
+      P11: "0 fixed"
+      P12: "12-character ASCII tag"
+    ai: false
+  - code: MW
+    name: Memory channel write
+    set: "MW <info_record>;"
+    read: null
+    answer: null
+    params: *info_record
+    notes: "P7 fixed. Writes the given frequency/mode/tone to the channel (operator memory, not calibration)."
+    ai: false
+  - code: MX
+    name: MOX (transmit)
+    set: "MX P1;"
+    read: "MX;"
+    answer: "MX P1;"
+    params: {P1: "0 off, 1 on"}
+    notes: "Keys the transmitter."
+    ai: true
+  - code: NA
+    name: Narrow filter
+    set: "NA P1 P2;"
+    read: "NA P1;"
+    answer: "NA P1 P2;"
+    params: {P1: "0 fixed", P2: "0 off, 1 on"}
+    notes: "Manual's format boxes print 'MA' here; the heading and command list say NA (typo)."
+    ai: true
+  - code: NB
+    name: Noise blanker
+    set: "NB P1 P2;"
+    read: "NB P1;"
+    answer: "NB P1 P2;"
+    params: {P1: "0 fixed", P2: "0 off, 1 on"}
+    ai: true
+  - code: NL
+    name: Noise blanker level
+    set: "NL P1 P2P2P2;"
+    read: "NL P1;"
+    answer: "NL P1 P2P2P2;"
+    params: {P1: "0 fixed", P2: "000-010"}
+    ai: true
+  - code: NR
+    name: Noise reduction (DNR)
+    set: "NR P1 P2;"
+    read: "NR P1;"
+    answer: "NR P1 P2;"
+    params: {P1: "0 fixed", P2: "0 off, 1 on"}
+    ai: true
+  - code: OI
+    name: Opposite-band (VFO-B) information
+    set: null
+    read: "OI;"
+    answer: "OI <info_record>;"
+    params: *info_record
+    notes: "Same layout as IF, frequency is VFO-B. P7 is 0 VFO / 1 memory."
+    ai: true
+  - code: OS
+    name: Repeater offset direction
+    set: "OS P1 P2;"
+    read: "OS P1;"
+    answer: "OS P1 P2;"
+    params: {P1: "0 fixed", P2: "tables.shift"}
+    notes: "FM modes only."
+    ai: true
+  - code: PA
+    name: Preamp / IPO
+    set: "PA P1 P2;"
+    read: "PA P1;"
+    answer: "PA P1 P2;"
+    params: {P1: "0 fixed", P2: "0 IPO, 1 AMP1, 2 AMP2"}
+    ai: true
+  - code: PB
+    name: Voice message (DVS) playback
+    set: "PB P1 P2;"
+    read: "PB P1;"
+    answer: "PB P1 P2;"
+    params: {P1: "0 DVS", P2: "0 stop, 1-5 play channel 1-5"}
+    ai: false
+  - code: PC
+    name: RF power
+    set: "PC P1P1P1;"
+    read: "PC;"
+    answer: "PC P1P1P1;"
+    params: {P1: "005-100 W (band limits apply)"}
+    ai: true
+  - code: PL
+    name: Speech processor level
+    set: "PL P1P1P1;"
+    read: "PL;"
+    answer: "PL P1P1P1;"
+    params: {P1: "000-100"}
+    ai: true
+  - code: PR
+    name: Speech processor / parametric EQ on-off
+    set: "PR P1 P2;"
+    read: "PR P1;"
+    answer: "PR P1 P2;"
+    params: {P1: "0 speech processor, 1 parametric mic EQ", P2: "1 off, 2 on (as printed)"}
+    notes: "Detail-page title repeats 'SPEECH PROCESSOR LEVEL'; the command list calls it SPEECH PROCESSOR."
+    ai: true
+  - code: PS
+    name: Power switch
+    set: "PS P1;"
+    read: "PS;"
+    answer: "PS P1;"
+    params: {P1: "0 off, 1 on"}
+    notes: "To power on, send a dummy byte first, then the command 1-2 s later."
+    ai: false
+  - code: QI
+    name: QMB store
+    set: "QI;"
+    read: null
+    answer: null
+    ai: false
+  - code: QR
+    name: QMB recall
+    set: "QR;"
+    read: null
+    answer: null
+    ai: false
+  - code: QS
+    name: Quick split
+    set: "QS;"
+    read: null
+    answer: null
+    ai: false
+  - code: RA
+    name: RF attenuator
+    set: "RA P1 P2;"
+    read: "RA P1;"
+    answer: "RA P1 P2;"
+    params: {P1: "0 fixed", P2: "0 off, 1 on"}
+    ai: true
+  - code: RC
+    name: Clarifier clear
+    set: "RC;"
+    read: null
+    answer: null
+    ai: false
+  - code: RD
+    name: Clarifier down
+    set: "RD P1P1P1P1;"
+    read: null
+    answer: null
+    params: {P1: "0000-9999 Hz"}
+    ai: false
+  - code: RG
+    name: RF gain
+    set: "RG P1 P2P2P2;"
+    read: "RG P1;"
+    answer: "RG P1 P2P2P2;"
+    params: {P1: "0 fixed", P2: "000-255"}
+    ai: true
+  - code: RI
+    name: Radio information flags
+    set: null
+    read: "RI P1;"
+    answer: "RI P1 P2;"
+    params: {P1: "0 hi-SWR, 3 REC, 4 PLAY, 5 VFO-A TX, 6 VFO-B TX, 7 VFO-A RX, A TX LED", P2: "0 off, 1 on"}
+    ai: true
+  - code: RL
+    name: Noise reduction level
+    set: "RL P1 P2P2;"
+    read: "RL P1;"
+    answer: "RL P1 P2P2;"
+    params: {P1: "0 fixed", P2: "01-15"}
+    ai: true
+  - code: RM
+    name: Read meter
+    set: null
+    read: "RM P1;"
+    answer: "RM P1 P2P2P2;"
+    params: {P1: "0 front-panel meter, 1 S, 2 front-panel TX meter, 3 COMP, 4 ALC, 5 PO, 6 SWR, 7 ID, 8 VDD", P2: "000-255"}
+    ai: true
+  - code: RS
+    name: Radio status
+    set: null
+    read: "RS;"
+    answer: "RS P1;"
+    params: {P1: "0 normal, 1 menu mode"}
+    ai: false
+  - code: RT
+    name: RX clarifier on/off
+    set: "RT P1;"
+    read: "RT;"
+    answer: "RT P1;"
+    params: {P1: "0 off, 1 on"}
+    ai: true
+  - code: RU
+    name: Clarifier up
+    set: "RU P1P1P1P1;"
+    read: null
+    answer: null
+    params: {P1: "0000-9999 Hz"}
+    ai: false
+  - code: SC
+    name: Scan
+    set: "SC P1;"
+    read: "SC;"
+    answer: "SC P1;"
+    params: {P1: "0 off, 1 up, 2 down"}
+    ai: true
+  - code: SD
+    name: CW break-in delay
+    set: "SD P1P1P1P1;"
+    read: "SD;"
+    answer: "SD P1P1P1P1;"
+    params: {P1: "0030-3000 ms"}
+    ai: true
+  - code: SH
+    name: IF width
+    set: "SH P1 P2P2;"
+    read: "SH P1;"
+    answer: "SH P1 P2P2;"
+    params:
+      P1: "0 fixed"
+      P2: "00 default; 01-21 index into a mode- and narrow/wide-dependent bandwidth table"
+    width_table_hz:
+      # index: [SSB narrow, SSB wide, CW narrow, CW wide, RTTY/PSK narrow, RTTY/PSK wide]; null = not valid
+      "00": [1500, 2400, 500, 2400, 300, 500]
+      "01": [200, null, 50, null, 50, null]
+      "02": [400, null, 100, null, 100, null]
+      "03": [600, null, 150, null, 150, null]
+      "04": [850, null, 200, null, 200, null]
+      "05": [1100, null, 250, null, 250, null]
+      "06": [1350, null, 300, null, 300, null]
+      "07": [1500, null, 350, null, 350, null]
+      "08": [1650, null, 400, null, 400, null]
+      "09": [1800, 1800, 450, null, 450, null]
+      "10": [null, 1950, 500, 500, 500, 500]
+      "11": [null, 2100, null, 800, null, 800]
+      "12": [null, 2200, null, 1200, null, 1200]
+      "13": [null, 2300, null, 1400, null, 1400]
+      "14": [null, 2400, null, 1700, null, 1700]
+      "15": [null, 2500, null, 2000, null, 2000]
+      "16": [null, 2600, null, 2400, null, 2400]
+      "17": [null, 2700, null, 3000, null, 3000]
+      "18": [null, 2800, null, null, null, null]
+      "19": [null, 2900, null, null, null, null]
+      "20": [null, 3000, null, null, null, null]
+      "21": [null, 3200, null, null, null, null]
+    ai: true
+  - code: SM
+    name: S-meter reading
+    set: null
+    read: "SM P1;"
+    answer: "SM P1 P2P2P2;"
+    params: {P1: "0 fixed", P2: "000-255"}
+    ai: false
+  - code: SQ
+    name: Squelch level
+    set: "SQ P1 P2P2P2;"
+    read: "SQ P1;"
+    answer: "SQ P1 P2P2P2;"
+    params: {P1: "0 fixed", P2: "000-100"}
+    ai: true
+  - code: SV
+    name: Swap VFO-A/B
+    set: "SV;"
+    read: null
+    answer: null
+    ai: false
+  - code: TS
+    name: TXW (monitor TX frequency while in split)
+    set: "TS P1;"
+    read: "TS;"
+    answer: "TS P1;"
+    params: {P1: "0 off, 1 on"}
+    ai: true
+  - code: TX
+    name: Transmit set
+    set: "TX P1;"
+    read: "TX;"
+    answer: "TX P1;"
+    params: {P1: "0 radio RX / CAT TX off, 1 CAT TX on, 2 radio TX on by other source (answer only)"}
+    notes: "Keys the transmitter."
+    ai: true
+  - code: UL
+    name: PLL unlock status
+    set: null
+    read: "UL;"
+    answer: "UL P1;"
+    params: {P1: "0 locked, 1 unlocked"}
+    ai: true
+  - code: UP
+    name: Up (microphone UP key)
+    set: "UP;"
+    read: null
+    answer: null
+    ai: false
+  - code: VD
+    name: VOX / data-VOX delay
+    set: "VD P1P1P1P1;"
+    read: "VD;"
+    answer: "VD P1P1P1P1;"
+    params: {P1: "0030-3000 ms, 10 ms steps"}
+    notes: "Acts on VOX DELAY or DATA VOX DELAY depending on menu 142 VOX SELECT."
+    ai: true
+  - code: VG
+    name: VOX gain
+    set: "VG P1P1P1;"
+    read: "VG;"
+    answer: "VG P1P1P1;"
+    params: {P1: "000-100"}
+    ai: true
+  - code: VM
+    name: V/M key
+    set: "VM;"
+    read: null
+    answer: null
+    notes: "Command list says '[V/M] KEY FUNCTION'; detail page heading says 'VFO-A TO MEMORY CHANNEL'."
+    ai: false
+  - code: VX
+    name: VOX on/off
+    set: "VX P1;"
+    read: "VX;"
+    answer: "VX P1;"
+    params: {P1: "0 off, 1 on"}
+    ai: true
+  - code: XT
+    name: TX clarifier on/off
+    set: "XT P1;"
+    read: "XT;"
+    answer: "XT P1;"
+    params: {P1: "0 off, 1 on"}
+    ai: true
+  - code: ZI
+    name: CW auto zero-in
+    set: "ZI;"
+    read: null
+    answer: null
+    ai: false
