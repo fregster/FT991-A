@@ -16,6 +16,8 @@ Later WS3 findings live in their own files next to this one:
   answer formatter and port routing, reconciled with `analysis/cat/commands.yaml` (D3.3).
 - [`code_placement.md`](code_placement.md): free flash above 0x3D815, calling convention,
   interrupt context, watchdog and a main-loop hook for new code (D3.6).
+- [`menu.md`](menu.md): menu tables, storage, defaults, item 116 (scope span) traced, and
+  how to extend or add an item (D3.2).
 
 ## TL;DR
 

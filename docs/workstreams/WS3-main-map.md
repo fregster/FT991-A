@@ -63,4 +63,8 @@ Nothing for D3.1–D3.6. Symbols need WS1 D1.4.
   0x3D815–0x5FFFF is unreferenced and not self-tested (new code at 0x3E000); HEW calling
   convention; WDT in interval mode, kicked once per main-loop pass; hook at 0x2793C.
   Open: exact WDT period, stack depth.
-- Next: D3.2 (menu).
+- **D3.2 done** (PR stacked on D3.6): `analysis/main/menu.md`. No descriptor table: name
+  records + seven 153-way switches + ROM default image; menu block 0xFFB3A6–0xFFB46D ↔
+  EEPROM 0x1BB. Item 116 (scope span) traced: 5/10/20 kHz blocked only by three clamps.
+  Steps to add item 154 written down.
+- Next: D3.5 (TX-limit selection, to WS7 depth only) and D3.4 (EEPROM layout).
