@@ -72,7 +72,10 @@ Nothing for D2.1–D2.4. D2.5 needs WS1 D1.4.
   the DSP. Noise blanker, AGC and squelch are not located yet.
 - **D2.5:** chain call sites for every stage added (NOTES §8.5); DNR run context is the
   main loop with interrupts enabled.
-- In progress: D2.3 cycle budget (CPU clock now known: 1,474,560 cycles per block).
+- **D2.3 delivered** (same PR): NOTES §11. A static count gives ≈575k of 1,474,560
+  cycles per block in SSB (39 %, ≈180–225 MIPS spare with a +0–30 % error bar). The worst
+  mode (2/7) peaks at ≈60 %. DNR `lms()` (174k, not pipelined) and DNF (135k) dominate.
+  A bench check of the GPIO timing pin is needed to verify.
 - Next: locate the NB and AGC (trace the INT5 body 0x11803B98); D2.5 for DNF/AGC; move
   symbols to `re/symbols/dsp.toml` when WS1 D1.4 lands.
 - Open for WS6/WS9: whether the DSP boot loader accepts a longer or new `.dat` record is

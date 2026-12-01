@@ -562,6 +562,77 @@ sinf; 0x118136C0 cosf; 0x11814A20 sqrtf; 0x118148B0 ring-buffer FIR; 0x11816660 
 - **Mode numbering of +0x06E:** only 2/7 = CW pair and 6 = FM are supported (inferred);
   5 = AM is a guess.
 
+## 11. Cycle budget (WS2 D2.3)
+
+**Budget per block:** 368.64 MHz × 4 ms = **1,474,560 cycles** for 48 samples at 12 kHz.
+This rests on the inferred clock and rate (§9).
+
+### 11.1 Method
+
+The listing was timed statically with a scratch estimator (not committed):
+
+- **Execute packets.** Each costs 1 cycle; `nop n` costs n, `bnop x,n` costs 1+n and
+  `callp` costs 6. In packets whose header sets the "loads protected" bit, each load costs
+  4 more cycles. objdump prints these packets with a `|| nop 5` suffix.
+- **Branch loops.** The body runs from the branch target through the 5 delay slots. The
+  trip count is traced from the counter's constant.
+- **SPLOOP loops.** Cost is ii·(trip−1) + L, where L is the length of one iteration. For
+  SPLOOPD, trip = ILC + ceil(4/ii). This rule was checked on two loops with known trip
+  counts: the biquad (n outputs) and the 384-float clear at 0x11804B30.
+- **Function cost.** Every packet is counted once, so skipped forward branches are
+  over-counted. Callees are added recursively, and mode-dependent paths were chosen by
+  hand.
+
+**Error bar: +0 to +30 % on the load.** Not modelled:
+
+- L1D misses to L2 (the working set is about 20–40 KB against a 32 KB L1D);
+- L1P misses;
+- entry and exit of about 40 interrupts per block;
+- `sploopw` loops, counted once.
+
+### 11.2 Per-block estimate, SSB-class modes (+0x06E = 0/1)
+
+| item | cycles/block | tag |
+|---|---|---|
+| INT5 × 12 (about 17k each: 0x11803A80 3.8k, copy 0.8k, 0x1180B8B0 path 12k) | ~204k (170–215k) | counted; which INT5 branch carries RX is [unverified] |
+| front end 0x11815664 (fs/4 mix, 4 biquads n=384) | 17k | verified |
+| receive task 0x11804A84, own code | 1k (max 5.5k) | counted |
+| chain filtering (8 biquads n=384, 2 n=48, ÷8, ×8) | 26.5k | verified |
+| **DNF 0x118072C0** (6 biquads n=96, 2 × adaptive filter 0x11806F20 at 96 samples × 64 iterations × 2 taps) | **135k** | verified |
+| **DNR 0x1180DA0C**: `lms()` 48 × (35 + 28 × 128) = 173,712, plus about 3.8k | **177.5k** | verified (28 cycles/tap counted twice independently) |
+| contour, band-pass, high-cut, low-cut, 12 × 0x1180AE6C, chain glue | ~15k | counted, loose |
+| INT4/6/7/8 | < 1k | inferred |
+| **total** | **≈575k = 39 %** | |
+
+### 11.3 Other modes and spare capacity
+
+| mode (+0x06E) | load | spare (incl. error bar) |
+|---|---|---|
+| 0/1 (SSB-class) | 575k, 39 % (39–51 %) | **≈180–225 MIPS** |
+| 5 (AM?) | about the same as SSB | — |
+| 6 (FM): front end 0x11810270 (atan2 discriminator) ≈143k, plus CTCSS and notch | ≈716k, 49 % | ≈140–190 MIPS |
+| 2/7 (CW?), worst case: the ISR path 0x11815A74 costs ≈34k per interrupt, plus CW zero-in | ≈768k average, **≈883k (60 %)** in the block that runs the FFT | **≈80–150 MIPS** (lower bound on load: `sploopw` counted once) |
+
+The CW zero-in FFT (N=512, 0x118160E0, about 31 cycles per butterfly) costs about 115k
+cycles once every 32 blocks (128 ms) [counted]. Each butterfly group runs under `dint`,
+which affects interrupt latency.
+
+### 11.4 Consequences for WS4/WS5/WS6
+
+- **Stage A** (tables, immediates, a 48-sample ×2 wrapper of about 120 cycles) costs
+  under 0.01 % of the budget.
+- **Stage B** (the FTX-1 Wiener NR estimate is about 1 Mcycle/s, i.e. about 4k cycles
+  per block) fits easily, even in the worst mode.
+- **Cheap headroom.** `lms()` is not software-pipelined, at 28 cycles per tap.
+  - A pipelined rewrite needs 3 MPYSP per tap on two .M units, so about 1.5 cycles per
+    tap. That is ≈10.6k cycles per block instead of 173.7k, freeing about 41 MIPS.
+    [inferred]
+  - The DNF filter 0x11806F20 (4 cycles per tap) could free about 60k cycles per block
+    more.
+
+These numbers are static. WS9 should confirm them on the bench, for example by timing
+the GPIO 0x01E26018 bit 17 pulse that 0x11804A84 toggles each block (§10.1).
+
 ## Files
 
 - `scripts/dnr_hook_check.py`: checks the DNR symbols, stage A patch sites and chain call
