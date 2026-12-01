@@ -59,4 +59,8 @@ Nothing for D3.1–D3.6. Symbols need WS1 D1.4.
 - **D3.3 done** (PR stacked on D3.1): `analysis/main/cat_dispatch.md`. All 91 documented
   commands map to handlers; 15 stubs and 7 undocumented handlers, with SP/JP/ZZ/E0/E8
   deny-listed; handler contract, answer routing per port; Y\*/W\*/H\* also unused on FTDX10.
-- Next: D3.6 (code placement), D3.2 (menu).
+- **D3.6 done** (PR stacked on D3.3): `analysis/main/code_placement.md`. Flash
+  0x3D815–0x5FFFF is unreferenced and not self-tested (new code at 0x3E000); HEW calling
+  convention; WDT in interval mode, kicked once per main-loop pass; hook at 0x2793C.
+  Open: exact WDT period, stack depth.
+- Next: D3.2 (menu).

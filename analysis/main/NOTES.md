@@ -14,6 +14,8 @@ Later WS3 findings live in their own files next to this one:
   DNR level traced end to end (D3.1).
 - [`cat_dispatch.md`](cat_dispatch.md): the CAT receive queue, dispatcher, handler contract,
   answer formatter and port routing, reconciled with `analysis/cat/commands.yaml` (D3.3).
+- [`code_placement.md`](code_placement.md): free flash above 0x3D815, calling convention,
+  interrupt context, watchdog and a main-loop hook for new code (D3.6).
 
 ## TL;DR
 
