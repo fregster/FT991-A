@@ -29,9 +29,10 @@ WS6 then only has to prove that integration is faithful.
 
 ## Owns
 
-`src/ft991a/models/` (Python reference models), `dsp/kernels/` (C99 sources, headers and
-host tests), `lab/` (signal generation, metrics, reports). It also owns a `lab`
-dependency group in `pyproject.toml` (numpy/scipy; dev-only, via a shared-file PR).
+`lab/` (Python reference models in `lab/ft991a_lab/`, signal generation, metrics, reports
+and their tests), `dsp/kernels/` (C99 sources, headers and host tests). It also owns the
+`lab` dependency group in `pyproject.toml` (numpy; dev-only, via a shared-file PR). The
+models moved from `src/ft991a/models/` to `lab/` by ADR 0004.
 
 ## Depends on
 
@@ -61,4 +62,6 @@ Nothing.
 
 ## Status
 
-- Not started. Next: D5.1 and D5.2 (D5.2 unblocks WS4).
+- Lab infrastructure (ADR 0004: models in `lab/`, numpy `lab` group, `pytest-lab` hook):
+  PR "chore(lab)", ws5-lab-infra. Must merge before D5.1.
+- Next: D5.1 (metrics and signals), then D5.2 (DNR models and evaluation; unblocks WS4).
