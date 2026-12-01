@@ -1,7 +1,9 @@
 """Fail unless the mutation score (non-surviving mutants / all mutants) meets the threshold.
 
 Run after ``mutmut run``. Killed, timed-out and suspicious (slow) mutants count as
-detected; survivors and mutants with no covering test count against the score. The
+detected; survivors and mutants with no covering test count against the score. Any
+mutant left "not checked" (for example because test collection failed in ``mutants/``)
+fails the gate outright: an unrun mutation suite must never pass as 100 %. The
 threshold lives in ``pyproject.toml`` (``[tool.ft991a.mutation] min_score``): raise it as
 tests improve, and never lower it without a reviewed reason.
 """
@@ -16,6 +18,7 @@ import tomllib
 from pathlib import Path
 
 UNDETECTED = frozenset({"survived", "no tests"})
+NOT_CHECKED = "not checked"
 PYPROJECT = Path(__file__).resolve().parent.parent / "pyproject.toml"
 
 
@@ -46,6 +49,13 @@ def main() -> int:
     total = sum(statuses.values())
     if total == 0:
         print("no mutants found: did `mutmut run` succeed?", file=sys.stderr)
+        return 1
+    if statuses[NOT_CHECKED]:
+        print(
+            f"{statuses[NOT_CHECKED]} of {total} mutants were not checked: did the test suite "
+            "fail to collect in mutants/? Run `mutmut run` without redirecting its output.",
+            file=sys.stderr,
+        )
         return 1
     undetected = sum(statuses[s] for s in UNDETECTED)
     score = 100 * (total - undetected) / total
