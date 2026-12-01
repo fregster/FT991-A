@@ -1,0 +1,97 @@
+# Patch sets
+
+Every firmware change this project makes is a **patch set**: a TOML file under
+`patches/<feature>/` that lists byte changes to one pinned stock file. `ft991a build`
+applies patch sets and writes the image plus a `manifest.json`. Nothing else produces
+firmware.
+
+The format is checked by `src/ft991a/patchset.py` (authoritative) and described for
+editors by [`schema/patch-set.schema.json`](schema/patch-set.schema.json).
+
+## Format (version 1)
+
+```toml
+format = 1
+name = "dnr-v2a"                       # lower-case letters, digits, hyphens
+description = "What the patch set does, in one or two sentences."
+target = "dsp"                         # "main" (H8SX .SFL) or "dsp" (C674x .dat)
+base = "56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5"  # SHA-256 of the stock file
+
+[[region]]                             # where this patch set may write; at least one
+name = "dnr-tables"
+start = 0x1181E8A8                     # CPU address (DSP: L2 address; MAIN: flash address)
+size = 0x90
+evidence = "analysis/dsp/NOTES.md#3-dnr-code"
+
+[[patch]]                              # one guarded change; at least one
+address = 0x1181E8AC
+expected = "f2417f3f"                  # bytes the stock file must hold here (file order)
+replacement = "9eef7f3f"               # bytes to write; same length as expected
+reason = "Leak A, DNR level 1: 0.9971 -> 0.99975"
+evidence = "analysis/dsp/NOTES.md#4-patch-assessment"
+```
+
+- **Bytes** are hex in file order, so `f2417f3f` is the little-endian float 0.9971 on the
+  DSP. Spaces between bytes are allowed (`"f2 41 7f 3f"`). Typed values (`f32_le` and so
+  on) and assembled instructions arrive with WS1 D1.2.
+- **Addresses** are CPU addresses, not file offsets. TOML hex integers (`0x…`) are fine.
+- **Regions** may not overlap each other. Every entry must lie wholly inside one region.
+- **Evidence** is `<repo-relative path>.md#<heading anchor>` (GitHub's anchor for the
+  heading). The section it names (that heading up to the next heading) must be tagged
+  verified, as the evidence rule in `CLAUDE.md` requires. Symbol references arrive with
+  the symbol database (WS1 D1.4).
+- Unknown keys are errors, so a typo cannot silently drop a field.
+
+## Building
+
+```sh
+uv run ft991a build path/to/AH067_V0112.dat patches/<feature>/<set>.toml [more sets…] -o build
+```
+
+`build/` then holds the image, under the stock file name the official updater expects,
+and `manifest.json`. Both are local only: never commit built images (`build/` is
+git-ignored).
+
+The build **refuses**, with exit status 2 and a message, when:
+
+| Refusal | Checked by |
+|---|---|
+| The base is not pinned in `known_files.py`, is not Yaesu firmware, or its provenance is not verified | build |
+| The base file's SHA-256 differs from the patch set's `base`, patch sets name different bases, or the `target` does not match the base | build |
+| An entry's `expected` bytes are not what the base holds | build |
+| Two entries overlap (in one patch set or across several) | build |
+| An entry lies outside every declared region, or regions overlap | patch-set parser |
+| Any key is missing, unknown or of the wrong type; `expected` and `replacement` differ in length or are identical | patch-set parser |
+| An evidence link points to a missing file or heading, outside the repository, or to a section not tagged verified | `ft991a build` (resolved against `--root`, default `.`) |
+
+Builds are reproducible: the same base and patch sets always give byte-identical images
+and manifests. Entries are applied in address order, so the order of patch sets on the
+command line does not matter.
+
+## Manifest
+
+```json
+{
+  "base": {"name": "AH067_V0112.dat", "sha256": "56e944…", "version": "V01.12"},
+  "format": 1,
+  "output": {"name": "AH067_V0112.dat", "sha256": "…", "size": 123972},
+  "patch_sets": [{"entries": 9, "name": "…", "sha256": "<SHA-256 of the TOML file>"}],
+  "target": "dsp",
+  "tool": {"name": "ft991a", "version": "0.1.0"}
+}
+```
+
+Keys are sorted and there are no timestamps or paths, so the manifest is reproducible too.
+
+## Where patch sets live
+
+| Directory | Owner |
+|---|---|
+| `patches/dnr-v2a/` | WS4 |
+| `patches/dnr-v2b/`, `patches/dsp-*/` | WS6 |
+| `patches/cat-*/`, `patches/menu-*/`, `patches/ext-tx/` | WS7 |
+| `patches/scope-*/`, `patches/tft-*/` | WS8 |
+| `patches/README.md`, `patches/schema/` | WS1 |
+
+`tests/golden/patchsets/` holds reference patch sets that rebuild known third-party files
+for the golden tests. They prove the build path; they are not features.

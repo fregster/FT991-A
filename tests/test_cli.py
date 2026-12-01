@@ -1,9 +1,10 @@
 import hashlib
+import json
 from pathlib import Path
 
 import pytest
 
-from builders import make_dat, make_sfl
+from builders import make_dat, make_sfl, patch_set_toml
 from ft991a import __version__, cli, known_files
 from ft991a.dsp_fw import L2_END, L2_START
 from ft991a.main_fw import IMAGE_SIZE, MainFirmware
@@ -76,3 +77,128 @@ def test_errors_exit_with_status_2(tmp_path: Path, capsys: pytest.CaptureFixture
     assert cli.main(["verify", str(corrupt)]) == 2
     assert cli.main(["verify", str(tmp_path / "missing.sfl")]) == 2
     assert capsys.readouterr().err.count("error:") == 2
+
+
+VERIFIED_NOTE = "# Notes\n\n## Verified section\n\n[verified]\n\n## Guess [inferred]\n"
+
+
+@pytest.fixture
+def build_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    """A pinned synthetic DSP base and a patch set whose evidence resolves under tmp_path."""
+    base = tmp_path / "AH067.dat"
+    base.write_bytes(make_dat(L2_START, [(L2_START, bytes(range(16)))]))
+    digest = known_files.sha256(base.read_bytes())
+    known = known_files.KnownFile(
+        digest,
+        known_files.Kind.DSP,
+        known_files.Origin.YAESU,
+        "OUT.dat",
+        "V1",
+        "test",
+        provenance_verified=True,
+    )
+    monkeypatch.setattr(known_files, "_BY_HASH", {digest: known})
+    (tmp_path / "notes").mkdir()
+    (tmp_path / "notes" / "N.md").write_text(VERIFIED_NOTE, encoding="utf-8")
+    patch_set = tmp_path / "set.toml"
+    patch_set.write_bytes(
+        patch_set_toml(base=digest, regions=[(L2_START, 16)], entries=[(L2_START + 1, "01", "ff")])
+    )
+    return base, patch_set
+
+
+def test_build_writes_image_and_manifest(
+    build_inputs: tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base, patch_set = build_inputs
+    out = tmp_path / "out" / "nested"
+    args = ["build", str(base), str(patch_set), "-o", str(out), "--root", str(tmp_path)]
+    assert cli.main(args) == 0
+    image = (out / "OUT.dat").read_bytes()
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["output"]["sha256"] == known_files.sha256(image)
+    assert image[0x0C + 8 + 1] == 0xFF
+    printed = capsys.readouterr().out
+    assert f"wrote {out / 'OUT.dat'} sha256 {known_files.sha256(image)}" in printed
+    assert "never commit built images" in printed
+    assert cli.main(args) == 0
+    assert (out / "OUT.dat").read_bytes() == image
+
+
+def test_build_defaults_to_build_dir_and_cwd_root(
+    build_inputs: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    base, patch_set = build_inputs
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["build", str(base), str(patch_set)]) == 0
+    assert (tmp_path / "build" / "manifest.json").is_file()
+    assert f"wrote {Path('build') / 'manifest.json'} (local" in capsys.readouterr().out
+
+
+def test_build_errors_name_the_patch_set_file(
+    build_inputs: tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base, patch_set = build_inputs
+    patch_set.write_bytes(patch_set.read_bytes().replace(b"format = 1", b"format = 9"))
+    assert cli.main(["build", str(base), str(patch_set), "--root", str(tmp_path)]) == 2
+    assert f"error: {patch_set}: format must be 1" in capsys.readouterr().err
+
+
+def test_a_command_is_required(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        cli.main([])
+    assert exc.value.code == 2
+    assert "required: command" in capsys.readouterr().err
+
+
+def test_help_texts(capsys: pytest.CaptureFixture[str]) -> None:
+    parser = cli.build_parser()
+    assert parser.prog == "ft991a"
+    assert parser.description == cli.__doc__
+    top = " ".join(parser.format_help().split())
+    assert top.startswith("usage: ft991a ")
+    assert (
+        " identify identify files by pinned SHA-256"
+        " verify validate structure and checksums, and check byte-exact re-encoding"
+        " extract write the flat memory image (MAIN: 512 KiB flash; DSP: 256 KiB L2)"
+        " build apply patch sets to a pinned stock file; write the image and manifest.json"
+        " options:"
+    ) in top
+    with pytest.raises(SystemExit):
+        cli.main(["build", "--help"])
+    sub = " ".join(capsys.readouterr().out.split())
+    assert sub.startswith(
+        "usage: ft991a build [-h] [-o OUT] [--root ROOT] base patch_set [patch_set ...]"
+    )
+    assert " base the stock file the patch sets name " in sub
+    assert " --out OUT output directory (default: build) " in sub  # 3.12 also prints "-o OUT"
+    assert sub.endswith(" repository root that evidence links resolve against (default: .)")
+
+
+def test_build_refuses_unresolved_evidence(
+    build_inputs: tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base, patch_set = build_inputs
+    patch_set.write_bytes(patch_set.read_bytes().replace(b"#verified-section", b"#guess-inferred"))
+    out = tmp_path / "out"
+    assert (
+        cli.main(["build", str(base), str(patch_set), "-o", str(out), "--root", str(tmp_path)]) == 2
+    )
+    assert "not tagged verified" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_build_refusal_exits_2(
+    build_inputs: tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base, patch_set = build_inputs
+    patch_set.write_bytes(patch_set.read_bytes().replace(b'expected = "01"', b'expected = "02"'))
+    out = tmp_path / "out"
+    assert (
+        cli.main(["build", str(base), str(patch_set), "-o", str(out), "--root", str(tmp_path)]) == 2
+    )
+    assert "not the expected 02" in capsys.readouterr().err
+    assert not out.exists()

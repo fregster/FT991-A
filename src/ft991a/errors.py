@@ -15,3 +15,11 @@ class ChecksumError(FormatError):
 
 class PatchError(Ft991aError):
     """A patch cannot be applied safely to the given image."""
+
+
+class PatchSetError(Ft991aError):
+    """A patch-set file is malformed or internally inconsistent."""
+
+
+class EvidenceError(PatchSetError):
+    """An ``evidence`` link does not resolve to a note section tagged verified."""
