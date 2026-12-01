@@ -53,4 +53,7 @@ Nothing for D3.1–D3.6. Symbols need WS1 D1.4.
 
 ## Status
 
-- Not started. Next: D3.1 (unblocks WS4 controls) and D3.3 (unblocks WS7).
+- **D3.1 done** (this PR): `analysis/main/dsp_link.md`. MAIN↔DSP is a 38400-baud UART
+  (MAIN SCI2 ↔ DSP UART0) carrying 3-byte `id, lo, hi` writes into a halfword array at
+  0x1183200C; DNR level = ID 0x45 → 0x11832096, traced from the front panel and CAT `RL`.
+- Next: D3.3 (CAT dispatcher reconciliation), D3.6 (code placement), D3.2 (menu).

@@ -6,6 +6,13 @@ conclusions below are reproducible with the scripts in `scripts/`.
 Target CPU: Renesas **H8SX/1653** (`R5F61653RN50FPV`), big-endian.
 Firmware: FT-991A MAIN **V0207**, R-code **YR**.
 
+## WS3 map documents
+
+Later WS3 findings live in their own files next to this one:
+
+- [`dsp_link.md`](dsp_link.md): the MAIN→DSP UART link, message format, parameter IDs and the
+  DNR level traced end to end (D3.1).
+
 ## TL;DR
 
 * The `.SFL` is a **character-shifted Motorola S-record file** with a `;` text
