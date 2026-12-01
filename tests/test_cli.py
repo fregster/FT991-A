@@ -174,7 +174,7 @@ def test_help_texts(capsys: pytest.CaptureFixture[str]) -> None:
         "usage: ft991a build [-h] [-o OUT] [--root ROOT] base patch_set [patch_set ...]"
     )
     assert " base the stock file the patch sets name " in sub
-    assert " -o, --out OUT output directory (default: build) " in sub
+    assert " --out OUT output directory (default: build) " in sub  # 3.12 also prints "-o OUT"
     assert sub.endswith(" repository root that evidence links resolve against (default: .)")
 
 
