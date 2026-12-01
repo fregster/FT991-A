@@ -129,4 +129,3 @@ and WS7 D7.1 can start now as specs and spikes.
 | No emulator for the C674x or H8SX | Host models and C kernels (WS5), a no-op hook bench test (WS6), byte-level golden tests. |
 | Parallel workstreams conflict | Path ownership, shared-file PRs, cross-workstream issues (`docs/workstreams/README.md`). |
 | Yaesu releases new stock firmware | Patches pin their base hash. Drift tests show what moved. Re-port. |
-| macOS CI capacity stalls merges | Make macOS non-required and run it nightly (maintainer decision pending). |
