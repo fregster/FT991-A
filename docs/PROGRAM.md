@@ -26,7 +26,7 @@ done when its exit gate is met.
 | CPU | Renesas H8SX R5F61653, big-endian (verified) | TI C674x, C6746/C6748 class, little-endian | Renesas SH-2A, big-endian (SH7262/7264 class inferred) |
 | File | `.SFL`: shifted S-records, 43-byte rolling key | `.dat`: size, sum32, entry point, then sections | `.bin`: raw image at 0x0C000000; no whole-image checksum (8-bit sum per flasher frame) |
 | Codec | verified both ways; byte-exact golden round trip | verified both ways; byte-exact golden round trip | — |
-| Space | ~138 KB of flash apparently free above 0x3D808 (WS3 D3.6 confirms) | ~45 KB of L2 apparently free (WS2 D2.2 confirms) | — |
+| Space | flash from 0x3E000 to 0x5FFFF unused (~136 KB; WS3 D3.6, start-up reads end at 0x3D814) | ~21 KB of L2 unreferenced (WS2 D2.2, inferred); the top 32 KB only if the boot loader leaves L2 cache off (unverified) | — |
 | Audio rate | — | **12 kHz** (inferred from FTDX10 constants; WS2 D2.1 confirms) | — |
 | Provenance | verified (official download) | verified (official download, 2026-12-01) | verified |
 
