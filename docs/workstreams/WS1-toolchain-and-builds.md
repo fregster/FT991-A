@@ -58,10 +58,15 @@ Nothing.
 
 ## Status
 
-- **D1.1 in review** (branch `ws1-patch-format`): patch-set format (`patches/README.md`,
-  `patches/schema/`), `src/ft991a/{patchset,evidence,build}.py`, `ft991a build` with
-  `manifest.json`. Every refusal has a test; builds are reproducible; the golden test
-  rebuilds the third-party DNR file from `tests/golden/patchsets/third-party-dnr-retune.toml`.
-  Evidence links are resolved (file, heading, section tagged verified) by the build and by
-  a test over every committed patch set.
-- Next: D1.2 (typed values and assembled instructions), then D1.3, D1.4.
+- **D1.1 in review:** PR #11 (patch-set format, `ft991a build`, manifest, evidence
+  resolver, golden rebuild of the third-party DNR file). Gate follow-ups: #13 (mutation
+  gate fix) and #15 (import layers, schema hook, mutation ratchet to 96).
+- **D1.2 in review** (branch `ws1-typed-values`, built on #11):
+  - Typed values: `f32_le`/`f32_be`/`u16_*`/`u32_*` (`src/ft991a/values.py`).
+  - Locked `asm` values for `tic6x` and `h8300-sx`, produced and re-checked by
+    `tools/toolchain/assemble.py`.
+  - Assembler versions are recorded in the manifest.
+  - Assembler output is checked against objdump. Those checks skip when the toolchain is
+    absent; they ran locally against binutils 2.43.1.
+- Issue #17 (WS3): golden test pinning the stock TX-limit selection is PR #20.
+- Next: D1.3 (`DspFirmware.add_section()`), then D1.4 (symbol database).

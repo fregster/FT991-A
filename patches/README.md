@@ -31,9 +31,8 @@ reason = "Leak A, DNR level 1: 0.9971 -> 0.99975"
 evidence = "analysis/dsp/NOTES.md#4-patch-assessment"
 ```
 
-- **Bytes** are hex in file order, so `f2417f3f` is the little-endian float 0.9971 on the
-  DSP. Spaces between bytes are allowed (`"f2 41 7f 3f"`). Typed values (`f32_le` and so
-  on) and assembled instructions arrive with WS1 D1.2.
+- **Bytes** (`expected`, `replacement`) take one of three forms; see
+  [Values](#values).
 - **Addresses** are CPU addresses, not file offsets. TOML hex integers (`0x…`) are fine.
 - **Regions** may not overlap each other. Every entry must lie wholly inside one region.
 - **Evidence** is `<repo-relative path>.md#<heading anchor>` (GitHub's anchor for the
@@ -41,6 +40,42 @@ evidence = "analysis/dsp/NOTES.md#4-patch-assessment"
   verified, as the evidence rule in `CLAUDE.md` requires. Symbol references arrive with
   the symbol database (WS1 D1.4).
 - Unknown keys are errors, so a typo cannot silently drop a field.
+
+## Values
+
+`expected` and `replacement` must come out the same length. Each one is written in one of
+these forms:
+
+| Form | Example | Bytes |
+|---|---|---|
+| Hex, in file order (spaces between bytes allowed) | `"f2 41 7f 3f"` | `f2 41 7f 3f` |
+| Typed: exactly one key, either one number or a list | `{ f32_le = 0.9971 }` | `f2 41 7f 3f` |
+| | `{ u16_be = [0x1234, 0x5678] }` | `12 34 56 78` |
+| Assembled instructions (locked) | `{ arch = "h8300-sx", asm = "\tjsr @hook:24\n", symbols = { hook = 0x284E8 }, bytes = "5e0284e8", assembler = "GNU assembler (GNU Binutils) 2.43.1" }` | `5e 02 84 e8` |
+
+- **Types:** `f32_le`, `f32_be`, `u16_le`, `u16_be`, `u32_le`, `u32_be`. The DSP (C674x) is
+  little-endian and MAIN (H8SX) is big-endian, so there is no default byte order.
+  - Integers must fit the unsigned width.
+  - Floats must be finite, and are rounded to the nearest float32.
+  - Use hex where you need exact float bits.
+- **Assembled instructions** are produced by `tools/toolchain/assemble.py`, using the
+  pinned GNU binutils (`tools/toolchain/README.md`):
+  - `arch` is `tic6x` for the DSP or `h8300-sx` for MAIN.
+  - The source is linked at the entry's address, so PC-relative branches are correct.
+  - Absolute targets are named in `symbols`.
+  - `bytes` and `assembler` are the locked output. The build uses `bytes` as they are and
+    never runs an assembler (the package may not start processes). The manifest records
+    every `assembler` version.
+  - The tests re-assemble each locked value and compare it, whenever the toolchain is
+    installed.
+  - On the C674x, `.text` is padded to whole 32-byte fetch packets, and that padding is
+    part of `bytes`.
+
+  ```sh
+  uv run python tools/toolchain/assemble.py snippet --arch h8300-sx --address 0x3D808 \
+      --symbol hook=0x284E8 'jsr @hook:24' 'rts'      # prints the TOML value to paste
+  uv run python tools/toolchain/assemble.py check patches/<feature>/*.toml
+  ```
 
 ## Building
 
@@ -72,6 +107,7 @@ command line does not matter.
 
 ```json
 {
+  "assemblers": ["GNU assembler (GNU Binutils) 2.43.1"],
   "base": {"name": "AH067_V0112.dat", "sha256": "56e944…", "version": "V01.12"},
   "format": 1,
   "output": {"name": "AH067_V0112.dat", "sha256": "…", "size": 123972},
