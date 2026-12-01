@@ -53,4 +53,15 @@ Nothing for D2.1–D2.4. D2.5 needs WS1 D1.4.
 
 ## Status
 
-- Not started. Next: D2.1 and D2.4 in parallel (sub-agents).
+- **D2.5 (DNR part): spec delivered** (this PR, branch `ws2-dnr-hook`):
+  `analysis/dsp/NOTES.md` §8. DNR symbols table, call-site ABI, stage A patch sites
+  (tables, 24000→15000 at two sites, fade MVKH) and the −10/+10 dB wrapper hook at the
+  single `callp` 0x11809294. Machine-checked by `analysis/dsp/scripts/dnr_hook_check.py`.
+  Symbols move to `re/symbols/dsp.toml` with drift tests once WS1 D1.4 exists.
+- **D2.2: first pass delivered** (same PR): NOTES §7. 21.3 KB free with no references
+  (0x1181EB24–0x11821FFF, 0x11835FC0–0x11837FFF), plus 32 KB at the top of L2 if the boot
+  loader leaves L2 cache off. 0x11800000–0x11801FFF is not free (reset vector target).
+- In progress: D2.1 (sample rate, clocks, interrupts) and D2.4 (function map).
+- Next: D2.3 cycle budget (needs the core clock from D2.1).
+- Open for WS6/WS9: whether the DSP boot loader accepts a longer or new `.dat` record is
+  unverified; it belongs in the no-op hook bench test.

@@ -192,8 +192,165 @@ these, but **they were not identified** in this pass.
 - Nothing malicious was found in this static pass. Provenance still cannot be proven, because the binary is unsigned.
   Prefer the copy from Yaesu's website and compare hashes.
 
+## 7. Memory map and free space (WS2 D2.2)
+
+Method: every MVKL/MVKH address pair in `.text` (1,196 pairs), every B14 (DP) offset, every
+`.cinit` destination, and every aligned 32-bit word of the loaded image (`.cinit` payloads,
+`.const`, EDMA templates, switch tables) were scanned for addresses in L2 (global
+0x118xxxxx and local alias 0x008xxxxx). "No references" below means none of these
+found an address in the range. Scratch scanners are not committed; the method is
+reproducible from `out/text_stock.dis` and `out/stock/l2_flat_11800000.bin`.
+
+### 7.1 Layout of L2 (0x11800000–0x1183FFFF, 256 KB)
+
+| range | size | content | tag |
+|---|---|---|---|
+| 0x11800000–0x11801FFF | 8 KB | **not in the .dat.** The image's reset vector (0x11802000) branches to 0x11800020, so something resident (a boot loader or its vector table) lives here. **Not free.** | verified (branch target); inferred (role) |
+| 0x11802000–0x118021FF | 512 B | interrupt vector table (ISTP is written at 0x11815C70) | verified |
+| 0x11802200–0x118172DF | 86 KB | `.text` | verified |
+| 0x118172E0–0x1181A8EB | 13.8 KB | `.cinit` (consumed by `_auto_init` at boot, but rewriting it changes boot) | verified |
+| 0x1181A8F0–0x1181CF6F | 9,856 B | high-entropy blob 1 (shared with the FTDX10). **No code or data references in either image.** | verified (no refs); purpose unknown |
+| 0x1181CF70–0x1181EB23 | 7.1 KB | `.const`, RTS constants, switch tables | verified |
+| **0x1181EB24–0x11821FFF** | **13,532 B** | **gap: not loaded, no references** | inferred free |
+| 0x11822000–0x11833527 | 70 KB | run-time data: `.far`/`.bss` arrays (lowest referenced address 0x11822000), EDMA buffers (0x11825CA0, 0x118260A0), `.cinit` destinations 0x1182B110–0x11833xxx, DNR state 0x1182F578–0x118301D8, parameter window from 0x11832000 | verified (references) |
+| 0x11833528–0x11834E03 | 6,364 B | high-entropy blob 2. No references, and it lies inside the stack's growth range (§7.2), so its contents are overwritten at run time | verified (no refs); inferred (overwritten) |
+| 0x11834E04–0x11835DFF | 4 KB | stack (SP = 0x11835E00 after `and -8`, grows down) | verified (c_int00) |
+| 0x11835E08–0x11835FBF | 440 B | near `.bss` via DP: B14 = 0x11835E08, highest DP offset 436 (halfword), last `.cinit` destination 0x11835FBC (2 bytes) | verified |
+| **0x11835FC0–0x11837FFF** | **8,256 B** | **not loaded, no references; RAM in every possible L2 cache mode** | inferred free |
+| 0x11838000–0x1183FFFF | 32 KB | not loaded, no references. RAM only if L2 cache is off. The application never writes L2CFG (no 0x0184xxxx references), but the boot loader is not in the image, so its L2 mode is unknown | unverified |
+
+Why the cache caveat stops at 32 KB: C674x L2 cache is taken from the top of L2 in
+steps of 32/64/128/256 KB. Any mode above 32 KB would overlay the application's own data
+at 0x11830000–0x11835FBF, so the only possible cache modes are 0 and 32 KB. [inferred]
+
+### 7.2 Stack and heap
+
+- Stack: SP starts at 0x11835E00 (c_int00 0x11816DE0: `mvk/mvkh 0x11835E04,b15; and -8`).
+  The DNR path alone needs at least 64 (0x11804A84 register save) + 3,872 + 64 (audio chain
+  0x11808C20: `addk -3872,b15` plus the save helper) + 392 + 64 (DNR) = **4,456 bytes**, more
+  than the 4,092 bytes between SP and the end of blob 2. The stack therefore reaches at
+  least 364 bytes into blob 2's load range. [verified: frame sizes; inferred: the path is
+  taken] Whether interrupts nest on the same stack was not checked. [unverified]
+  **Do not place anything in 0x11833528–0x11835E07.**
+- Heap: no `malloc`/`.sysmem` base was found (no reference to any address that is not
+  accounted for above). [inferred: no heap]
+- Other RAM: no references to L1P/L1D SRAM (0x11E00000/0x11F00000), shared RAM
+  (0x80000000 appears only as a float sign mask) or DDR (0xC0000000; no DDR controller
+  setup). The 128 KB shared RAM of a C6746/C6748 would be a large free region if the part
+  has it and it is powered; [unverified], needs the part number and a bench test.
+
+### 7.3 Free-space totals
+
+| confidence | regions | total |
+|---|---|---|
+| inferred free (no references, RAM in all cache modes) | 0x1181EB24–0x11821FFF, 0x11835FC0–0x11837FFF | **21,788 B (21.3 KB)** |
+| plus, if the boot loader leaves L2 cache off | 0x11838000–0x1183FFFF | 54,556 B (53.3 KB) |
+| not counted (purpose unknown) | blob 1 | +9,856 B |
+
+The earlier "about 45 KB free" estimate (PROGRAM.md) counted the whole top of L2; the
+stack and `.bss` occupy part of it, and the top 32 KB depends on the cache mode.
+
+**Placement advice for patch code (WS4/WS6):** prefer 0x1181EB24 upward. It starts exactly
+where the last `.const`-area record (switch tables, 0x1181EAC4, length 0x60) ends, so a
+patch can **grow that record's length** instead of adding a new record to the `.dat`. Whether
+the boot loader accepts new or longer records is [unverified] and is part of the WS6 no-op
+hook bench test. Use 0x11835FC0–0x11837FFF for larger state buffers.
+
+## 8. DNR symbols and hook specification (WS2 D2.5, DNR part)
+
+This is the symbol table WS4 needs before WS1's `re/symbols/dsp.toml` (D1.4) exists. Every
+"verified" row is also machine-checked by `scripts/dnr_hook_check.py` against
+`AH067_V0112.dat` (17 instruction words, both tables; result: ALL OK). Corrections to §3/§5:
+the DNR entry point is **0x1180DA0C** (0x1180DA06 is inside the `lms()` epilogue), and the
+per-sample fade step is at 0x1180DD94/0x1180DDB0, not 0x1180DD18.
+
+### 8.1 Symbols
+
+| symbol | address | kind | notes | tag |
+|---|---|---|---|---|
+| `audio_chain` | 0x11808C20 | function | receive audio block chain; frame 3,872 B; called from 0x11804B68 | verified |
+| `dnr_callsite` | 0x11809294 | `callp .S2 0x1180DA0C,b3` (0x1008F193) | the only call to `dnr_process`; standard (non-compact) fetch packet 0x11809280 | verified |
+| `dnr_process` | 0x1180DA0C–0x1180DE77 | function | `void dnr_process(float *buf)`; buf = 48 float32 samples, processed in place | verified |
+| `lms` | 0x1180D900 | function | 128-tap leaky LMS, called once per block from 0x1180DC90 | verified |
+| `save_regs` / `restore_regs_ret` | 0x11817260 / 0x11817240 | RTS helpers | push/pop A10–A15, B10–B14, B3 (64 B); `callp …,a3` to save, `callp` to restore and return | verified |
+| `biquad_block` | 0x11811AA8 | function | one biquad section over n samples (A4 in, B4 coeffs, B8 = n); DNR calls it 6× on its input | inferred (role) |
+| `param_dnr_level` | 0x11832096 | s16 | DNR level from MAIN, 0 = off; clamped to 0..15 | verified |
+| `dnr_level_latched` | 0x1182F5C4 | u16 | last level seen | verified |
+| `dnr_kick_counter` | 0x1182F5C8 | u32 | fast-start sample counter (read at 0x1180DBEC, compared with 24000, stored at 0x1180DC54) | verified |
+| `dnr_leak_cur` | DP+400 = 0x11835F98 | float | current A (leak) for `lms()` | verified |
+| `lms_mu` | DP+404 = 0x11835F9C | float | 4.0, from `.cinit` | verified |
+| `dnr_weights` | 0x1182F7D8 | float[128] | LMS weights | verified |
+| `dnr_tab_leak` (A) | 0x1181E8A8 | float[17] | index = level | verified |
+| `dnr_tab_step` (B) | 0x1181E8F0 | float[17] | index = level | verified |
+
+### 8.2 Calling convention at the call site [verified unless noted]
+
+```
+11809294: 1008f193   callp .S2 0x1180da0c,b3        ; B3 <- return address
+11809298: 120302fc   || addaw .D1X b15,770,a4       ; A4 = SP+0xC08 = &buf[0]
+1180929c: 10118193   callp .S2 0x11811e8c,b3        ; next stage, same buffer
+```
+
+- TI C6000 COFF ABI: argument 1 in **A4**, return address in **B3**, SP = **B15** (8-byte
+  aligned), DP = **B14**. Callee-saved: **A10–A15, B10–B14**. Scratch: A0–A9, B0–B9,
+  A16–A31, B16–B31, ILC/RILC.
+- `dnr_process` returns nothing; the caller recomputes A4 for the next stage in the same
+  packet, so it relies on no register surviving the call.
+- `dnr_process` reads the level itself from 0x11832096; no other argument is passed. The
+  parameter window 0x11832000+ is written by the MAIN-CPU link handler (the transport is
+  [unverified] here; see D2.1 and WS3).
+- Output: `buf[n] = g·y[n] + (1−g)·buf[n]` written back through A4 (`stw b0,*b4++` with
+  B4 = A13 = A4). With level 0 the output stage is skipped and `buf` is unchanged.
+- Run context (ISR or main loop) is [unverified] until the D2.1 interrupt map is done; the
+  callers are 0x11808C20 ← 0x11804A84 ← 0x11815044.
+
+### 8.3 Stage A patch sites (FTDX10 parameter set)
+
+| what | site | stock | FTDX10 value | patch | tag |
+|---|---|---|---|---|---|
+| leak table A, levels 1–8 | 0x1181E8AC–0x1181E8C8 | 0.9971…0.9975 | 0.99975…0.99940 (−5e-5/level) | data | verified |
+| step table B, levels 1–4 | 0x1181E8F4–0x1181E900 | 0.82/0.74/0.66/0.62 | 0.92/0.87/0.82/0.77 | data | verified |
+| fast-start limit | 0x1180DBE4 `mvk 24000,b4` (0x022EE02A) **and** 0x1180DC34 `mvk 24000,b0` (0x002EE02A) | 24000 | 15000 (FTDX10 also has two sites, 0x1180AA24/0x1180AA68) | 16-bit immediate, both sites | verified |
+| fade-in step per sample | 0x1180DDB0 `mvkh 0x38D1,b4` (0x021C68EB) | 1e-4 (0x38D1B717) | 5e-5 (0x3851B717) | change MVKH to 0x3851 only; MVKL 0xB717 (0x1180DD94) stays | verified |
+| OFF→ON reset value | 0x1180DD18/0x1180DD54 (a5) | 1e-4 | 1e-4 (FTDX10 0x1180A574/0x1180A580 kept it) | **do not change** | verified (value); inferred (role) |
+| steady-state step scale | 0x1180DC2C/0x1180DC30 | 0.2 | 0.2 | none | verified |
+| −10 dB in / +10 dB out | none in stock | — | ×0.31622776 (0x3EA1E89B) into a scaled copy; ×3.1622777 (0x404A62C2) on the cross-faded output (FTDX10 0x1180A800, 0x1180ACA4) | **code hook**, §8.4 | verified (FTDX10 behaviour) |
+
+The fade step is shared by both cross-fade loops: the second loop (0x1180DE0C) is reached
+by a branch at 0x1180DD8C whose delay slots execute the MVKL/MVKH at 0x1180DD94/0x1180DDB0,
+so one MVKH patch covers both. [verified by reading the delay slots]
+
+### 8.4 Hook for the −10 dB / +10 dB scaling
+
+**Retarget the single `callp` at 0x11809294 to a wrapper** placed in free L2 (§7.3). Only
+the 21-bit displacement changes: `word = 0x10000013 | (((W − 0x11809280) >> 2) & 0x1FFFFF) << 7`
+(check: W = 0x1180DA0C gives the stock 0x1008F193). The parallel `addaw` at 0x11809298 is
+untouched. CALLP reaches ±4 MB, so any L2 address works.
+
+Wrapper behaviour (our own code, written by WS4/WS6):
+
+1. Save B3 and one callee-saved register (e.g. A10) on the stack; keep SP 8-byte aligned.
+2. `A10 = A4`; multiply the 48 floats at A4 by 0.31622776f in place.
+3. `callp 0x1180DA0C` with A4 = A10.
+4. Multiply the 48 floats at A10 by 3.1622777f in place.
+5. Restore A10 and B3, `b b3`.
+
+Equivalence with the FTDX10 [inferred]: the FTDX10 scales a copy and processes the copy
+(pre-filter, delay line, LMS, cross-fade dry term), then writes `(g·y + (1−g)·x_s)·3.162`
+to the original buffer. Scaling the buffer in place before the stock function gives the
+same signal at every internal point, because the FT-991A uses the buffer as both the
+pre-filter input and the dry cross-fade term. Differences: with level 0 the FT-991A buffer
+comes back multiplied by 0.31622776·3.1622777 ≈ 1 (float error about 1e-7, negligible);
+the wrapper may instead skip both multiplies when `*(s16*)0x11832096 == 0`.
+
+Cost: two 48-sample multiply loops, about 120 cycles per block with SPLOOP (the budget is D2.3).
+Stack: 8 extra bytes on a path that already overruns the nominal 4 KB stack
+(§7.2), so the wrapper must not add a large frame.
+
 ## Files
 
+- `scripts/dnr_hook_check.py`: checks the DNR symbols and stage A patch sites (§8) in
+  `AH067_V0112.dat`; seed for WS1's drift tests.
 - `scripts/parse_dat.py`: parses the container, verifies the checksum, and dumps sections plus a flat L2 image.
 - `scripts/parse_cinit.py`, `scripts/classify_cinit.py`: decode the .cinit records.
 - `scripts/dump_words.py`: word/float dump of the flat image.
