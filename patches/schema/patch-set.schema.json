@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/fregster/FT991-A/patches/schema/patch-set.schema.json",
+  "title": "FT-991A firmware patch set (format 1)",
+  "description": "A TOML file under patches/<feature>/. The authoritative validator is ft991a.patchset; this schema mirrors it for editors and documentation. Cross-field rules it cannot express (entries inside a declared region, no overlapping regions, expected and replacement of equal length and different) are enforced by the tool.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "name", "description", "target", "base", "region", "patch"],
+  "properties": {
+    "format": { "const": 1 },
+    "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "description": { "$ref": "#/$defs/text" },
+    "target": { "enum": ["main", "dsp"] },
+    "base": {
+      "description": "SHA-256 of the stock file; it must be pinned in src/ft991a/known_files.py as Yaesu firmware with verified provenance.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "region": {
+      "description": "Address ranges this patch set may write. Every patch entry must lie wholly inside one.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "start", "size", "evidence"],
+        "properties": {
+          "name": { "$ref": "#/$defs/text" },
+          "start": { "$ref": "#/$defs/address" },
+          "size": { "type": "integer", "minimum": 1 },
+          "evidence": { "$ref": "#/$defs/evidence" }
+        }
+      }
+    },
+    "patch": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["address", "expected", "replacement", "reason", "evidence"],
+        "properties": {
+          "address": { "$ref": "#/$defs/address" },
+          "expected": { "$ref": "#/$defs/hex" },
+          "replacement": { "$ref": "#/$defs/hex" },
+          "reason": { "$ref": "#/$defs/text" },
+          "evidence": { "$ref": "#/$defs/evidence" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S" },
+    "address": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "hex": {
+      "description": "Bytes in file order as hex digits; whitespace between bytes is allowed.",
+      "type": "string",
+      "pattern": "^\\s*[0-9A-Fa-f]{2}(\\s*[0-9A-Fa-f]{2})*\\s*$"
+    },
+    "evidence": {
+      "description": "Repository-relative link to a Markdown heading whose section is tagged verified, e.g. analysis/dsp/NOTES.md#3-dnr-code.",
+      "type": "string",
+      "pattern": "^[\\w.-]+(/[\\w.-]+)*\\.md#[\\w-]+$"
+    }
+  }
+}
