@@ -21,5 +21,5 @@ jobs:
           fail-on-severity: low
           # Licences we accept in dependencies (all permissive; MIT-compatible).
           allow-licenses: >-
-            MIT, MIT-0, BSD-2-Clause, BSD-3-Clause, Apache-2.0, ISC, PSF-2.0, Python-2.0,
+            MIT, MIT-0, BSD-2-Clause, BSD-2-Clause-Views, BSD-3-Clause, Apache-2.0, ISC, PSF-2.0, Python-2.0,
             MPL-2.0, Unlicense, 0BSD, LGPL-2.1-or-later, LGPL-3.0-or-later
