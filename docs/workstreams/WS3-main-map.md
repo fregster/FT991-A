@@ -71,4 +71,9 @@ Nothing for D3.1–D3.6. Symbols need WS1 D1.4.
   bit 3 of 0xFF2005 select wide tables A/B, else the region table; patch points 0x284E8 and
   0x284FA for the opt-in flag. Pins in `scripts/tx_limits.py`; the production golden test
   for D7.5 is requested from WS1/WS7 (WS3 does not own `tests/`).
-- Next: D3.4 (EEPROM layout).
+- **D3.4 partial** (PR stacked on D3.5): `analysis/main/eeprom.md`. 32 KiB SPI memory,
+  very probably FRAM (no write polling); driver and fixed-address block map; power-fail
+  save. New settings go in menu-block spare bits. Open: computed-address arrays (channels),
+  so raw gaps are not yet proven free.
+- Blocked/open across WS3: symbols file (`re/symbols/main.toml`) waits for WS1 D1.4; the
+  D3.5 golden test is requested from WS1 (issue #17); DSP-side link facts with WS2 (issue #8).

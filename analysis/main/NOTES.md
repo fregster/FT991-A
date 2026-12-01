@@ -20,6 +20,8 @@ Later WS3 findings live in their own files next to this one:
   how to extend or add an item (D3.2).
 - [`tx_limits.md`](tx_limits.md): the transmit-limit selection and tables, to the depth needed
   for the opt-in extended-TX menu flag (D3.5).
+- [`eeprom.md`](eeprom.md): the SPI settings memory (very probably FRAM), driver, partial block
+  map, write triggers and where new settings should live (D3.4, partial).
 
 ## TL;DR
 
