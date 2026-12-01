@@ -129,3 +129,36 @@ def test_property_build_parse_roundtrip(sections: list[tuple[int, bytes]]) -> No
     assert firmware.to_bytes() == raw
     for address, data in sections:
         assert firmware.read(address, len(data)) == data
+
+
+def test_boundaries_that_must_be_accepted() -> None:
+    top = (dsp_fw.L2_END - 4, b"\x01\x02\x03\x04")  # ends exactly at the top of L2
+    adjacent = (CODE[0] + len(CODE[1]), b"\x05")  # starts exactly where CODE ends
+    firmware = DspFirmware.from_bytes(make_dat(ENTRY, [CODE, adjacent, top]))
+    assert firmware.read(*top[:1], 4) == top[1]
+    whole = firmware.patch(CODE[0], b"\xff" * 32)  # exactly the full section
+    assert whole.read(CODE[0], 32) == b"\xff" * 32
+    assert len(whole.sections[0].data) == 32  # overwrite, never insert
+
+
+def test_entry_point_one_past_section_end_is_rejected() -> None:
+    with pytest.raises(FormatError, match="entry point"):
+        DspFirmware.from_bytes(make_dat(CODE[0] + len(CODE[1]), [CODE]))
+
+
+def test_patch_preserves_section_length() -> None:
+    firmware = DspFirmware.from_bytes(make_dat(ENTRY, [CODE, TABLE]))
+    patched = firmware.patch(TABLE[0] + 4, b"\x00\x00\x00\x00")
+    assert [len(s.data) for s in patched.sections] == [len(s.data) for s in firmware.sections]
+
+
+def test_section_header_with_exactly_eight_bytes_left_is_read_not_truncated() -> None:
+    raw = seal_dat(struct.pack("<IIII", ENTRY, 4, CODE[0], 0x11) + struct.pack("<II", 1, CODE[0]))
+    with pytest.raises(FormatError, match="past end of file"):
+        DspFirmware.from_bytes(raw)
+
+
+def test_trailing_byte_count_is_reported_exactly() -> None:
+    raw = seal_dat(struct.pack("<III", ENTRY, 4, CODE[0]) + b"\x01" * 4 + b"\x00" * 6)
+    with pytest.raises(FormatError, match=r"^2 trailing bytes"):
+        DspFirmware.from_bytes(raw)

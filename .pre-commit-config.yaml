@@ -1,7 +1,11 @@
-# Run `uv run pre-commit install` once after cloning. CI runs the same hooks.
+# Run `uv run pre-commit install --install-hooks -t pre-commit -t pre-push` once after cloning.
+# CI runs every hook on every file (see .github/workflows/ci.yml).
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
+
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v5.0.0
+    rev: v6.0.0
     hooks:
       - id: check-added-large-files
         args: ["--maxkb=256"]
@@ -14,11 +18,49 @@ repos:
       - id: mixed-line-ending
         args: ["--fix=lf"]
       - id: detect-private-key
+      - id: no-commit-to-branch # all changes reach main through a pull request
+        args: ["--branch", "main"]
 
+  # ------------------------------------------------------------------ secrets
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.30.1
     hooks:
       - id: gitleaks
+
+  # ------------------------------------------------------------------ GitHub Actions
+  - repo: https://github.com/Mateusz-Grzelinski/actionlint-py
+    rev: v1.7.12.25
+    hooks:
+      - id: actionlint
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.33.1
+    hooks:
+      - id: zizmor
+        args: ["--persona=pedantic"]
+  - repo: https://github.com/python-jsonschema/check-jsonschema
+    rev: 0.40.0
+    hooks:
+      - id: check-github-workflows
+      - id: check-dependabot
+
+  # ------------------------------------------------------------------ project rules
+  - repo: https://github.com/semgrep/pre-commit
+    rev: v1.187.0
+    hooks:
+      - id: semgrep
+        name: semgrep rule self-tests
+        args: ["--test", "tools/semgrep/"]
+        pass_filenames: false
+        always_run: true
+      - id: semgrep
+        name: semgrep byte order (struct / int.to_bytes)
+        args: ["--config", "tools/semgrep/byte-order.yaml", "--error", "--metrics=off", "--quiet"]
+        files: ^(src|tests|tools)/.*\.py$
+        exclude: ^tools/semgrep/
+      - id: semgrep
+        name: semgrep library has no file writes
+        args: ["--config", "tools/semgrep/side-effects.yaml", "--error", "--metrics=off", "--quiet"]
+        files: ^src/.*\.py$
 
   - repo: local
     hooks:
@@ -43,9 +85,22 @@ repos:
         language: system
         types: [python]
         pass_filenames: false
+      - id: import-linter
+        name: import-linter (layers, no network)
+        entry: uv run lint-imports
+        language: system
+        types: [python]
+        pass_filenames: false
       - id: pytest
         name: pytest (100% branch coverage)
         entry: uv run pytest -q
         language: system
         types: [python]
         pass_filenames: false
+      - id: mutation
+        name: mutation testing (score gate)
+        entry: bash -c 'uv run mutmut run --max-children 4 >/dev/null && uv run python tools/mutation_gate.py'
+        language: system
+        types: [python]
+        pass_filenames: false
+        stages: [pre-push]

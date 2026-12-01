@@ -1,0 +1,15 @@
+rules:
+  - id: library-must-not-write-files
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Only the CLI writes files. Library code returns bytes, so nothing can write a
+      firmware image to an unexpected place.
+    # Run only over src/ (see .pre-commit-config.yaml); the CLI is the one permitted writer.
+    paths:
+      exclude: ["cli.py"]
+    pattern-either:
+      - pattern: $P.write_bytes(...)
+      - pattern: $P.write_text(...)
+      - pattern: open($F, "=~/[wax+]/", ...)
+      - pattern: open($F, mode="=~/[wax+]/", ...)

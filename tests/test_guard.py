@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from builders import make_dat, make_sfl
+from builders import make_dat, make_sfl, seal_dat
 from ft991a import guard, known_files
 from ft991a.dsp_fw import L2_START
 
@@ -24,7 +24,7 @@ def test_ordinary_source_file_passes(tmp_path: Path) -> None:
     [
         ("image.BIN", b"x", "forbidden file type"),
         ("big.txt", b"x" * (guard.MAX_BYTES + 1), "larger than"),
-        ("tool.txt", b"MZ\x90\x00", "Windows executable"),
+        ("tool.txt", b"MZ\x90\x00", "looks like a Windows executable"),
         ("fw.txt", make_sfl([(0, b"\x00")]), ".SFL firmware"),
         ("dsp.txt", make_dat(L2_START, [(L2_START, b"\x00" * 8)]), "DSP .dat"),
     ],
@@ -56,6 +56,34 @@ def test_main_exit_status_and_message(tmp_path: Path, capsys: pytest.CaptureFixt
 
 
 def test_main_reads_sys_argv_by_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    good = _write(tmp_path, "ok.md", b"# fine\n")
-    monkeypatch.setattr("sys.argv", ["ft991a-guard", str(good)])
-    assert guard.main() == 0
+    bad = _write(tmp_path, "x.exe", b"MZ")
+    monkeypatch.setattr("sys.argv", ["ft991a-guard", str(bad)])
+    assert guard.main() == 1
+
+
+def test_missing_paths_are_skipped_not_fatal(tmp_path: Path) -> None:
+    bad = _write(tmp_path, "x.exe", b"MZ")
+    assert guard.main([str(tmp_path / "deleted.txt"), str(bad)]) == 1
+
+
+def test_size_limit_is_inclusive(tmp_path: Path) -> None:
+    assert guard.reasons(_write(tmp_path, "ok.txt", b"x" * guard.MAX_BYTES)) == []
+
+
+def test_smallest_dsp_container_is_detected(tmp_path: Path) -> None:
+    raw = seal_dat(b"\x01" * 8)  # 16 bytes, non-zero right after the header
+    assert "looks like a DSP .dat container" in guard.reasons(_write(tmp_path, "a.txt", raw))
+
+
+def test_size_match_without_checksum_match_is_not_a_container(tmp_path: Path) -> None:
+    raw = bytearray(seal_dat(b"\x01" * 8))
+    raw[4] ^= 0xFF
+    assert guard.reasons(_write(tmp_path, "a.txt", bytes(raw))) == []
+
+
+def test_lockfile_is_exempt_from_size_but_not_content_checks(tmp_path: Path) -> None:
+    lock = tmp_path / "uv.lock"
+    lock.write_bytes(b"version = 1\n" * (guard.MAX_BYTES // 8))
+    assert guard.reasons(lock) == []
+    lock.write_bytes(b"MZ" + b"\x00" * guard.MAX_BYTES)
+    assert guard.reasons(lock) == ["looks like a Windows executable"]

@@ -20,12 +20,13 @@ Yaesu yourself. The tools recognise the supported stock files by SHA-256
 |---|---|---|
 | `AH067_V0207.SFL` (MAIN) | V02.07 | `17e24a1a…4622cd` |
 | `AH067_V0112.dat` (DSP) | V01.12 | `56e94400…03dc2c5` |
+| `TFT_AH067M_V02-00.bin` (display) | V02.00 | `7df2119c…ae432c7a` |
 
 ## Quick start
 
 ```sh
 uv sync                        # Python >= 3.12
-uv run pre-commit install      # lint, types, tests and the firmware guard on every commit
+uv run pre-commit install --install-hooks   # all gates on commit; mutation testing on push
 uv run ft991a identify path/to/AH067_V0207.SFL
 uv run ft991a verify   path/to/AH067_V0207.SFL path/to/AH067_V0112.dat
 uv run ft991a extract  path/to/AH067_V0112.dat /tmp/dsp_l2.bin   # local analysis only
@@ -49,9 +50,17 @@ FT991A_FIRMWARE_DIR=~/Downloads/ft991a uv run pytest
 
 ## Quality bar
 
-Every change must pass `ruff` (all rules), `ruff format`, `mypy --strict`, `pytest` with
-**100 % branch coverage**, Hypothesis property tests, `gitleaks` and the firmware guard.
-CI runs the same checks on Linux, macOS and Windows. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Every change reaches `main` through a pull request and must pass:
+
+- `ruff` (all rules), `ruff format`, `mypy --strict`;
+- `pytest` with **100 % branch coverage**, Hypothesis property tests and a
+  **mutation-score gate**;
+- import-linter layering, project Semgrep rules, `gitleaks` and the firmware guard;
+- zizmor and actionlint on the workflows;
+- CodeQL, dependency review and `pip-audit`.
+
+Tests run in CI on Linux and Windows, and locally on every commit (macOS for the maintainer). See [CONTRIBUTING.md](CONTRIBUTING.md),
+[SECURITY.md](SECURITY.md) and [ADR 0003](docs/adr/0003-security-and-quality-gates.md).
 
 ## Licence
 

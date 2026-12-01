@@ -5,8 +5,7 @@ on:
     branches: [main]
   pull_request:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -14,38 +13,119 @@ concurrency:
 
 jobs:
   checks:
-    name: lint, format, types, guard
+    name: static checks (pre-commit, all hooks)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # gitleaks scans history
-      - uses: astral-sh/setup-uv@v5
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
       - run: uv sync --locked
-      - run: uv run ruff check --output-format=github
-      - run: uv run ruff format --check
-      - run: uv run mypy
-      - name: pre-commit (all hooks, all files)
+      - name: pre-commit run --all-files
         run: uv run pre-commit run --all-files --show-diff-on-failure
+        env:
+          SKIP: no-commit-to-branch # meaningful locally; CI also runs on main itself
 
   test:
     name: test (py${{ matrix.python }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
         python: ["3.12", "3.13", "3.14"]
+        # macOS is not in CI: it is the maintainer's development platform, where the full
+        # pre-commit suite runs on every commit, and hosted macOS runners repeatedly
+        # stalled in GitHub's queue. Linux covers POSIX; Windows covers the flasher platform.
         include:
-          - os: macos-latest
-            python: "3.14"
           - os: windows-latest # the official flashers are Windows tools
             python: "3.14"
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: ${{ matrix.python }}
+          enable-cache: false
       - run: uv sync --locked
-      # Golden (real-firmware) tests skip here: no Yaesu files exist in CI by design.
-      - run: uv run pytest --cov-report=xml
+      # Golden tests skip here (no firmware in this repository); the golden job runs them.
+      - run: uv run pytest
+        env:
+          HYPOTHESIS_PROFILE: ci
+
+  mutation:
+    name: mutation testing (score gate)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - run: uv sync --locked
+      - run: uv run mutmut run --max-children 4
+      - run: uv run python tools/mutation_gate.py
+
+  audit:
+    name: dependency audit (pip-audit)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - run: uv sync --locked
+      - run: uv export --locked --all-groups --no-emit-project --format requirements-txt > "$RUNNER_TEMP/requirements.txt"
+      - run: uv run pip-audit --strict --disable-pip --requirement "$RUNNER_TEMP/requirements.txt"
+
+  golden:
+    # Real-firmware tests. The stock files live in a PRIVATE companion repository (never
+    # redistributed). Runs only where the read-only token exists: never on fork PRs.
+    name: golden tests (real stock firmware)
+    runs-on: ubuntu-latest
+    environment: firmware
+    permissions:
+      contents: read
+    env:
+      HAS_FIRMWARE_TOKEN: ${{ secrets.FIRMWARE_REPO_TOKEN != '' }}
+    steps:
+      - name: Explain skip
+        if: env.HAS_FIRMWARE_TOKEN != 'true'
+        run: echo "::notice::FIRMWARE_REPO_TOKEN not available; golden tests skipped (expected on fork PRs)."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.HAS_FIRMWARE_TOKEN == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.HAS_FIRMWARE_TOKEN == 'true'
+        with:
+          repository: fregster/FT991-A-firmware
+          token: ${{ secrets.FIRMWARE_REPO_TOKEN }}
+          path: firmware
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        if: env.HAS_FIRMWARE_TOKEN == 'true'
+        with:
+          enable-cache: false
+      - if: env.HAS_FIRMWARE_TOKEN == 'true'
+        run: uv sync --locked
+      - if: env.HAS_FIRMWARE_TOKEN == 'true'
+        run: uv run pytest -m firmware --no-cov -p no:randomly
+        env:
+          FT991A_FIRMWARE_DIR: firmware
+          FT991A_REQUIRE_FIRMWARE: "1"

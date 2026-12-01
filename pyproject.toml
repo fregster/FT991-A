@@ -20,11 +20,16 @@ ft991a-guard = "ft991a.guard:main"
 [dependency-groups]
 dev = [
     "hypothesis>=6.100",
+    "import-linter>=2.17",
+    "mutmut>=3.9.0",
     "mypy>=1.13",
     "pre-commit>=4.0",
+    "pytest-randomly>=5.1.0",
     "pytest>=8.3",
     "pytest-cov>=6.0",
     "ruff>=0.8",
+    "pytest-timeout>=2.4.0",
+    "pip-audit>=2.10.1",
 ]
 
 [build-system]
@@ -38,9 +43,9 @@ packages = ["src/ft991a"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["src", "tests"]
+src = ["src", "tests", "tools"]
 # analysis/ is the exploratory reverse-engineering notebook; production code lives in src/.
-extend-exclude = ["analysis"]
+extend-exclude = ["analysis", "tools/semgrep"] # semgrep fixtures are deliberately bad code
 force-exclude = true # honour excludes even when pre-commit passes explicit paths
 
 [tool.ruff.lint]
@@ -61,6 +66,7 @@ ignore = [
 ]
 "src/ft991a/cli.py" = ["T201"] # the CLI prints by design
 "src/ft991a/guard.py" = ["T201"]
+"tools/**" = ["T201", "INP001"] # standalone scripts that report to the console
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
@@ -69,9 +75,10 @@ convention = "google"
 [tool.mypy]
 strict = true
 python_version = "3.12"
-files = ["src", "tests"]
+files = ["src", "tests", "tools"]
 warn_unreachable = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
+exclude = ["^tools/semgrep/"]
 
 # --------------------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
@@ -88,9 +95,43 @@ addopts = [
 ]
 xfail_strict = true
 filterwarnings = ["error"]
+timeout = 60
 markers = [
     "firmware: needs the real stock firmware files locally (set FT991A_FIRMWARE_DIR); skipped otherwise",
 ]
 
 [tool.coverage.report]
 exclude_also = ["if TYPE_CHECKING:", "raise AssertionError", "@overload"]
+
+# --------------------------------------------------------------------------- import-linter
+# Layering: each layer may import only from layers below it. Network access is forbidden.
+[tool.importlinter]
+root_package = "ft991a"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Layered architecture"
+type = "layers"
+layers = [
+    "ft991a.cli | ft991a.guard",
+    "ft991a.main_fw | ft991a.dsp_fw",
+    "ft991a.sfl | ft991a.srec | ft991a.known_files",
+    "ft991a.errors",
+]
+
+[[tool.importlinter.contracts]]
+name = "No network or subprocess access in the package"
+type = "forbidden"
+source_modules = ["ft991a"]
+forbidden_modules = ["socket", "ssl", "http", "urllib", "ftplib", "smtplib", "subprocess"]
+
+# --------------------------------------------------------------------------- mutmut
+[tool.mutmut]
+source_paths = ["src/ft991a/"]
+# Coverage gates and random ordering would make partial test runs "fail" for the wrong reason.
+pytest_add_cli_args = ["--no-cov", "-p", "no:randomly", "-x", "-q"]
+
+[tool.ft991a.mutation]
+# Ratchet only upwards. Survivors at this level are error-message wording and equivalent
+# mutants (e.g. "ascii" vs "ASCII"); see docs/adr/0003-security-and-quality-gates.md.
+min_score = 93.0

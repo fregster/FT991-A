@@ -1,0 +1,25 @@
+rules:
+  - id: struct-explicit-byte-order
+    languages: [python]
+    severity: ERROR
+    message: >-
+      struct format "$FMT" must start with '<' (DSP, little-endian) or '>' (H8SX,
+      big-endian). Native or implicit byte order silently changes meaning across hosts.
+    patterns:
+      - pattern-either:
+          - pattern: struct.$FUNC("$FMT", ...)
+          - pattern: struct.Struct("$FMT")
+      - metavariable-regex:
+          metavariable: $FMT
+          regex: ^[^<>]
+
+  - id: int-bytes-explicit-byte-order
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Pass the byte order explicitly ("little" for DSP data, "big" for H8SX data);
+      the default ("big") hides which processor the bytes belong to.
+    pattern-either:
+      - pattern: int.from_bytes($B)
+      - pattern: $V.to_bytes($N)
+      - pattern: $V.to_bytes(length=$N)

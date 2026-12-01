@@ -19,6 +19,8 @@ FORBIDDEN_SUFFIXES: Final = frozenset(
     {".sfl", ".dat", ".exe", ".dll", ".mot", ".srec", ".s19", ".s28", ".s37", ".bin", ".hex"}
 )
 MAX_BYTES: Final = 256 * 1024
+#: Generated text files that may legitimately exceed MAX_BYTES (content checks still apply).
+SIZE_EXEMPT_NAMES: Final = frozenset({"uv.lock"})
 _SNIFF_BYTES: Final = 4096
 
 
@@ -28,7 +30,7 @@ def reasons(path: Path) -> list[str]:
     if path.suffix.lower() in FORBIDDEN_SUFFIXES:
         found.append(f"forbidden file type {path.suffix!r}")
     raw = path.read_bytes()
-    if len(raw) > MAX_BYTES:
+    if len(raw) > MAX_BYTES and path.name not in SIZE_EXEMPT_NAMES:
         found.append(f"larger than {MAX_BYTES} bytes")
     if known_files.identify(raw) is not None:
         found.append("matches a pinned firmware/tool SHA-256")
