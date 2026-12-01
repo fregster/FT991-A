@@ -53,4 +53,30 @@ Nothing for D2.1–D2.4. D2.5 needs WS1 D1.4.
 
 ## Status
 
-- Not started. Next: D2.1 and D2.4 in parallel (sub-agents).
+- **D2.5 (DNR part): spec delivered** (PR #9, branch `ws2-dnr-hook`):
+  `analysis/dsp/NOTES.md` §8. DNR symbols table, call-site ABI, stage A patch sites
+  (tables, 24000→15000 at two sites, fade MVKH) and the −10/+10 dB wrapper hook at the
+  single `callp` 0x11809294. Machine-checked by `analysis/dsp/scripts/dnr_hook_check.py`.
+  Symbols move to `re/symbols/dsp.toml` with drift tests once WS1 D1.4 exists.
+- **D2.2: first pass delivered** (PR #9): NOTES §7. 21.3 KB free with no references
+  (0x1181EB24–0x11821FFF, 0x11835FC0–0x11837FFF), plus 32 KB at the top of L2 if the boot
+  loader leaves L2 cache off. 0x11800000–0x11801FFF is not free (reset vector target).
+- **D2.1 delivered** (PR from branch `ws2-dsp-map`, stacked on `ws2-dnr-hook`): NOTES §9.
+  ÷8 decimation, PLL (CPU 368.64 MHz), McASP/EDMA/interrupt setup verified. 96 kHz
+  converter and 12 kHz processing rate are inferred (strong): the external codec is the
+  clock master, so no DSP register holds the rate. Closing it needs a bench check
+  (sidetone/CTCSS frequency, WS9) or decoding the SPI1 codec setup.
+- **D2.4 delivered** (same PR): NOTES §10. Roles of all nine chain stages (CW zero-in,
+  CTCSS, manual notch, DNF, DNR, contour, band-pass, AF high/low-cut), the phasing SSB
+  demodulator, the TX path, IF filter designers and every table set. No scope FFT runs on
+  the DSP. Noise blanker, AGC and squelch are not located yet.
+- **D2.5:** chain call sites for every stage added (NOTES §8.5); DNR run context is the
+  main loop with interrupts enabled.
+- **D2.3 delivered** (same PR): NOTES §11. A static count gives ≈575k of 1,474,560
+  cycles per block in SSB (39 %, ≈180–225 MIPS spare with a +0–30 % error bar). The worst
+  mode (2/7) peaks at ≈60 %. DNR `lms()` (174k, not pipelined) and DNF (135k) dominate.
+  A bench check of the GPIO timing pin is needed to verify.
+- Next: locate the NB and AGC (trace the INT5 body 0x11803B98); D2.5 for DNF/AGC; move
+  symbols to `re/symbols/dsp.toml` when WS1 D1.4 lands.
+- Open for WS6/WS9: whether the DSP boot loader accepts a longer or new `.dat` record is
+  unverified; it belongs in the no-op hook bench test.
