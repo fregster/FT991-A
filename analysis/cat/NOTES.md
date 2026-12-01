@@ -16,8 +16,9 @@ summaries only. Each claim is tagged **verified**, **inferred** or **unverified*
     max index 0x70). An out-of-range index returns silently.
 - **Port 2:**
   - dispatcher 0x25466, handler table at 0x2551E;
-  - same code string, but the scan count is 0xE2 (226), apparently a doubled count [inferred: a
-    harmless bug];
+  - same code string, but the scan count is 0xE2 (226), apparently a doubled count. It is a
+    harmless bug [verified]: none of the extra byte pairs read past the string forms a valid code,
+    and an index above 0x70 returns without an answer;
   - port 2 maps AI, SP, JP, ZZ, E0 and E8 to the `?;` reply.
 - **Handler convention:**
   - r3l = parameter length; parameters start at 0xFF8FF6;
@@ -26,8 +27,13 @@ summaries only. Each claim is tagged **verified**, **inferred** or **unverified*
   - Port 1 transmits on SCI4; port 2 on SCI0.
   - Both use the BRR table 0x8E/0x47/0x23/0x11 for 4800/9600/19200/38400 at Pφ = 22.1184 MHz
     [verified].
-  - Which port is the USB (CP210x) and which is the rear RS-232 jack is **unverified**. The menu
-    bytes 0xFFB3DB/0xFFB3DD select the rates.
+  - Port 1 (SCI4) is the USB Enhanced COM port [inferred, strong: MAIN's DSP-update bridge
+    pipes SCI4 to the DSP UART, and the official DSP update uses the USB Enhanced COM port; see
+    `analysis/main/dsp_link.md`]. Port 2 (SCI0) is presumably the rear jack [unverified]. The
+    menu bytes 0xFFB3DB/0xFFB3DD select the rates.
+  - Answers return on the port the command came from (bit 1 of 0xFF202D selects the path in
+    the shared answer routine 0x2040C) [verified]. Dispatcher mechanics and the handler
+    contract are in `analysis/main/cat_dispatch.md`.
 - Script: `scripts/cat_table.py`. Output: `out/cat_table_v0207.json`, which lists code, index and
   handler.
 
@@ -82,8 +88,9 @@ commands marked DANGEROUS or potentially dangerous.
 - **Recommendation:** put new vendor-extension commands under **Y\*** (for example YS = scope,
   YT = trace…), with **W\*** as overflow.
   - Avoid the stub codes above.
-  - Avoid codes that newer Yaesu radios (FTDX10/FTDX101/FT-710/FTX-1) are known to use. That
-    cross-check against newer manuals was **not done** [unverified]; do it before freezing the
+  - Avoid codes that newer Yaesu radios use. The FTDX10 MAIN V01-15 code string (126 codes)
+    uses no Y\*, W\* or H\* code [verified; it adds AO AV BM CF EO FD FN KT MB SS ST SY VT].
+    FTDX101, FT-710 and FTX-1 were **not checked** [unverified]; do that before freezing the
     allocation.
 - Adding a command means editing three places:
   - the code string;
@@ -95,7 +102,7 @@ commands marked DANGEROUS or potentially dangerous.
 
 ## 5. Open questions
 
-- The mapping between USB and RS-232 ports.
+- Confirm that port 2 (SCI0) is the rear RS-232 jack.
 - The exact semantics of PE, VE, ZZ, E0 and E8.
 - What `SPN` does.
 - Whether newer Yaesu models use any Y\*/W\* codes.

@@ -56,4 +56,7 @@ Nothing for D3.1–D3.6. Symbols need WS1 D1.4.
 - **D3.1 done** (this PR): `analysis/main/dsp_link.md`. MAIN↔DSP is a 38400-baud UART
   (MAIN SCI2 ↔ DSP UART0) carrying 3-byte `id, lo, hi` writes into a halfword array at
   0x1183200C; DNR level = ID 0x45 → 0x11832096, traced from the front panel and CAT `RL`.
-- Next: D3.3 (CAT dispatcher reconciliation), D3.6 (code placement), D3.2 (menu).
+- **D3.3 done** (PR stacked on D3.1): `analysis/main/cat_dispatch.md`. All 91 documented
+  commands map to handlers; 15 stubs and 7 undocumented handlers, with SP/JP/ZZ/E0/E8
+  deny-listed; handler contract, answer routing per port; Y\*/W\*/H\* also unused on FTDX10.
+- Next: D3.6 (code placement), D3.2 (menu).

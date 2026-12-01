@@ -12,6 +12,8 @@ Later WS3 findings live in their own files next to this one:
 
 - [`dsp_link.md`](dsp_link.md): the MAIN→DSP UART link, message format, parameter IDs and the
   DNR level traced end to end (D3.1).
+- [`cat_dispatch.md`](cat_dispatch.md): the CAT receive queue, dispatcher, handler contract,
+  answer formatter and port routing, reconciled with `analysis/cat/commands.yaml` (D3.3).
 
 ## TL;DR
 
