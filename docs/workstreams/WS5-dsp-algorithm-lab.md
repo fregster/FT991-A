@@ -1,0 +1,64 @@
+# WS5: DSP algorithm lab
+
+## Goal
+
+Build, measure and harden the signal-processing algorithms **on the host** before
+anything touches the radio:
+- reference models in Python;
+- a metrics harness;
+- portable C99 kernels, unit-tested against the models.
+
+The first target is the FTX-1-style FFT Wiener noise reduction (DNR v2 stage B). After
+that come the auto-notch, AGC, contour and APF upgrades.
+
+## Why
+
+There is no C674x emulator in the loop, so correctness has to be established on the host.
+WS6 then only has to prove that integration is faithful.
+
+## Inputs
+
+- `analysis/ftx1/NOTES.md`: FFT Wiener / MMSE-type NR (512-point frames, 50 % overlap,
+  noise PSD smoothing 0.99, a-priori SNR smoothing 0.98, level = wet/dry blend); DNF
+  (128-tap predictor with its step size scaled by input level, band-limiting pre-filter,
+  1 s fade-in); AGC (32-sample RMS, instant attack, linear-in-dB decay); contour (peaking
+  biquad); APF (three cascaded bandpass sections).
+- `analysis/dsp/NOTES.md` and `analysis/ftdx10/NOTES.md`: the stock and FTDX10 leaky
+  LMS DNR.
+- The audio rate is very likely 12 kHz (WS2 D2.1 confirms it).
+
+## Owns
+
+`src/ft991a/models/` (Python reference models), `dsp/kernels/` (C99 sources, headers and
+host tests), `lab/` (signal generation, metrics, reports). It also owns a `lab`
+dependency group in `pyproject.toml` (numpy/scipy; dev-only, via a shared-file PR).
+
+## Depends on
+
+Nothing.
+
+## Deliverables
+
+| ID | Deliverable | Gate |
+|---|---|---|
+| D5.1 | **Metrics harness and test signals.** Synthetic, licence-clean test signals: voice-like SSB, CW, AM carrier, white, pink and impulsive noise, fading. Metrics: SNR gain, segmental SNR, log-spectral distance, convergence time, residual-tone ("watery") indicator, and a stability check at full-scale input. | Tests on the metrics themselves, with known answers. |
+| D5.2 | **Stock and FTDX10 LMS DNR models** (float32, matched to the disassembly), plus an evaluation of stock vs third-party vs FTDX10 parameters. | Reproduces documented behaviour. Report in `lab/reports/`. **Feeds the WS4 gate.** |
+| D5.3 | **Wiener NR reference model**, tuned for 12 kHz, with a monotonic mapping from DNR 1–15 to strength and a CPU and memory estimate. | Beats the FTDX10 LMS on the metrics without artefact regressions. No divergence by construction. |
+| D5.4 | **C99 NR kernel**: fixed sizes, no heap, float32; FFT from a small portable implementation (or one shaped for TI DSPLIB later). | Host tests match the model within stated tolerances. `-Wall -Wextra -Werror`, clang-tidy, cppcheck, ASan/UBSan, 100 % line coverage. Cycle estimate for the C674x. |
+| D5.5 | **DNF, AGC, contour and APF models and kernels**, in value order. | Same gates as D5.3/D5.4, each. |
+
+## Approach notes
+
+- Models are the specification. Keep them small and readable, with the papers they
+  follow cited in docstrings.
+- Add the C gates to pre-commit and CI through a shared-file PR (clang-format,
+  clang-tidy, cppcheck, ctest).
+
+## Risks and open questions
+
+- The FTX-1 gain-function details (window, floor) are not fully recovered. Treat them as
+  design choices we own, not something we must match.
+
+## Status
+
+- Not started. Next: D5.1 and D5.2 (D5.2 unblocks WS4).

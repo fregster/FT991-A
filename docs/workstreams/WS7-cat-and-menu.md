@@ -1,0 +1,55 @@
+# WS7: CAT and menu, including opt-in extended TX
+
+## Goal
+
+Give users control of the new features:
+- vendor CAT commands (live tuning from a PC, build identification);
+- menu items;
+- the **opt-in, default-off extended TX** item defined in `SAFETY.md`.
+
+## Why
+
+DSP improvements need a way for users to select them. CAT is also how WS9 tests the
+radio automatically.
+
+## Inputs
+
+- WS3: MAIN map (D3.1–D3.6).
+- `analysis/cat/commands.yaml` and its notes: documented commands, undocumented and
+  dangerous commands, free code space.
+- The official CAT manual (local docs).
+- `SAFETY.md` (extended TX rules) and `docs/PROGRAM.md` Phase 4.
+
+## Owns
+
+`docs/cat/vendor-commands.md`, `main/` (H8SX C or assembly sources and host tests),
+`patches/cat-*/`, `patches/menu-*/`, `patches/ext-tx/`.
+
+## Depends on
+
+- D7.1: the CAT catalogue only (can start now).
+- Everything else: WS3 and WS1.
+
+## Deliverables
+
+| ID | Deliverable | Gate |
+|---|---|---|
+| D7.1 | **ADR: vendor CAT namespace and grammar.** Codes clear of every documented and undocumented command. Yaesu-style grammar (`XX P1…;`). First commands: build/patch-set ID query; DNR mode, level and (for tuning) raw-parameter get/set; extended-TX state read. | ADR accepted by the maintainer. A collision test runs against the catalogue. |
+| D7.2 | **H8SX toolchain spike** (binutils h8300 `-msx`, or GCC h8300-elf) plus a minimal "build ID" CAT command patch placed in free flash (WS3 D3.6). | The patch builds reproducibly. The handler is host-tested (parser and formatter in portable C). Bench test by the human. |
+| D7.3 | **DNR v2 CAT controls**, wired to the WS4/WS6 parameters. | WS9 conformance suite (new commands plus the stock regression set). |
+| D7.4 | **Menu items** for DNR v2 mode and any tuning exposed to users. | Values persist across a power cycle (bench). The default equals stock behaviour. |
+| D7.5 | **Extended TX (opt-in)**: patches the stock selection to "region allows wide limits **or** menu flag set". Off by default and stored in EEPROM, with a confirmation step, an on-screen indicator and CAT read-back. | Golden test: flag off gives limits identical to stock. Bench: off is identical to stock; on gives the documented ranges. |
+
+## Approach notes
+
+- Parsers and formatters in portable C with host tests. Keep the H8SX glue minimal.
+- Never expose commands WS3 flags as dangerous (calibration or alignment).
+
+## Risks and open questions
+
+- Interaction with existing PC software (logging programs, WSJT-X): vendor commands must
+  never change the answers to existing commands.
+
+## Status
+
+- Not started. Next: D7.1 (once `analysis/cat/` is merged).
