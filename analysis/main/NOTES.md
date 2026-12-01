@@ -18,6 +18,8 @@ Later WS3 findings live in their own files next to this one:
   interrupt context, watchdog and a main-loop hook for new code (D3.6).
 - [`menu.md`](menu.md): menu tables, storage, defaults, item 116 (scope span) traced, and
   how to extend or add an item (D3.2).
+- [`tx_limits.md`](tx_limits.md): the transmit-limit selection and tables, to the depth needed
+  for the opt-in extended-TX menu flag (D3.5).
 
 ## TL;DR
 

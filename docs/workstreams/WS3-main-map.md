@@ -67,4 +67,8 @@ Nothing for D3.1–D3.6. Symbols need WS1 D1.4.
   records + seven 153-way switches + ROM default image; menu block 0xFFB3A6–0xFFB46D ↔
   EEPROM 0x1BB. Item 116 (scope span) traced: 5/10/20 kHz blocked only by three clamps.
   Steps to add item 154 written down.
-- Next: D3.5 (TX-limit selection, to WS7 depth only) and D3.4 (EEPROM layout).
+- **D3.5 done** (PR stacked on D3.2): `analysis/main/tx_limits.md`. Selector 0x284C2: bit 7 /
+  bit 3 of 0xFF2005 select wide tables A/B, else the region table; patch points 0x284E8 and
+  0x284FA for the opt-in flag. Pins in `scripts/tx_limits.py`; the production golden test
+  for D7.5 is requested from WS1/WS7 (WS3 does not own `tests/`).
+- Next: D3.4 (EEPROM layout).
