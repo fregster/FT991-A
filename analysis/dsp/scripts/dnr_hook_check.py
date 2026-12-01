@@ -72,6 +72,15 @@ CHECKS = [
     (0x1180DDB0, 0x021C68EB, 'mvkh 0x38D1,b4: fade-in step 1e-4/sample (high)', 'mvk'),
     (0x1180DE70, 0x10127C11, 'dnr_process exit: callp restore_regs_and_return', 'callp'),
     (0x1180DE74, 0x0780C452, '|| addk 392,b15 (frame size 392)', None),
+    # The other 48-sample chain call sites in 0x11808C20 (NOTES section 8.5).
+    (0x11809258, 0x100A6413, 'chain: callp CW zero-in', 'callp'),
+    (0x1180926C, 0x100E5613, 'chain: callp CTCSS decode', 'callp'),
+    (0x11809284, 0x10070193, 'chain: callp manual notch', 'callp'),
+    (0x1180928C, 0x1FFC0813, 'chain: callp DNF', 'callp'),
+    (0x1180929C, 0x10118193, 'chain: callp contour', 'callp'),
+    (0x118092A4, 0x1FFAD193, 'chain: callp band-pass (+0x0DE)', 'callp'),
+    (0x118092AC, 0x10106513, 'chain: callp AF high-cut (in SP+0xC08, out SP+0xE48)', 'callp'),
+    (0x118092B8, 0x100F5313, 'chain: callp AF low-cut (in SP+0xE48, out SP+0xC08)', 'callp'),
 ]
 
 
