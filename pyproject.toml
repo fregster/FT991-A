@@ -1,0 +1,96 @@
+[project]
+name = "ft991a"
+version = "0.1.0"
+description = "Tooling to inspect, verify and patch Yaesu FT-991A firmware images (bring your own stock firmware)."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+authors = [{ name = "Paul Fryer" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Communications :: Ham Radio",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.scripts]
+ft991a = "ft991a.cli:main"
+ft991a-guard = "ft991a.guard:main"
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.100",
+    "mypy>=1.13",
+    "pre-commit>=4.0",
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "ruff>=0.8",
+]
+
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ft991a"]
+
+# --------------------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+# analysis/ is the exploratory reverse-engineering notebook; production code lives in src/.
+extend-exclude = ["analysis"]
+force-exclude = true # honour excludes even when pre-commit passes explicit paths
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "COM812", # conflicts with the formatter
+    "D203",   # incompatible with D211
+    "D213",   # incompatible with D212
+    "CPY001", # one LICENSE at the repo root instead of per-file headers
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "S101",    # assert is the point of a test
+    "PLR2004", # literal expected values are clearer than named constants in tests
+    "D",       # test names are the documentation
+    "INP001",  # tests are collected by pytest, not imported as a package
+]
+"src/ft991a/cli.py" = ["T201"] # the CLI prints by design
+"src/ft991a/guard.py" = ["T201"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+# --------------------------------------------------------------------------- mypy
+[tool.mypy]
+strict = true
+python_version = "3.12"
+files = ["src", "tests"]
+warn_unreachable = true
+enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
+
+# --------------------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = [
+    "-ra",
+    "--strict-markers",
+    "--strict-config",
+    "--cov=ft991a",
+    "--cov-branch",
+    "--cov-report=term-missing",
+    "--cov-fail-under=100",
+]
+xfail_strict = true
+filterwarnings = ["error"]
+markers = [
+    "firmware: needs the real stock firmware files locally (set FT991A_FIRMWARE_DIR); skipped otherwise",
+]
+
+[tool.coverage.report]
+exclude_also = ["if TYPE_CHECKING:", "raise AssertionError", "@overload"]

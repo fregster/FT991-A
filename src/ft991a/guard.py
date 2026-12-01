@@ -1,0 +1,71 @@
+"""Pre-commit guard: refuse to commit firmware images, flashers or decoded dumps.
+
+A ``.gitignore`` alone does not stop ``git add -f`` or a renamed file, so this hook
+checks content as well as names. See ``docs/adr/0001-no-vendor-binaries.md``.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING, Final
+
+from ft991a import known_files
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+FORBIDDEN_SUFFIXES: Final = frozenset(
+    {".sfl", ".dat", ".exe", ".dll", ".mot", ".srec", ".s19", ".s28", ".s37", ".bin", ".hex"}
+)
+MAX_BYTES: Final = 256 * 1024
+_SNIFF_BYTES: Final = 4096
+
+
+def reasons(path: Path) -> list[str]:
+    """Return why ``path`` must not be committed (an empty list means it is fine)."""
+    found: list[str] = []
+    if path.suffix.lower() in FORBIDDEN_SUFFIXES:
+        found.append(f"forbidden file type {path.suffix!r}")
+    raw = path.read_bytes()
+    if len(raw) > MAX_BYTES:
+        found.append(f"larger than {MAX_BYTES} bytes")
+    if known_files.identify(raw) is not None:
+        found.append("matches a pinned firmware/tool SHA-256")
+    head = raw[:_SNIFF_BYTES]
+    if head.startswith(b"MZ"):
+        found.append("looks like a Windows executable")
+    if head.startswith(b"; **") and b"[CHECK SUM]" in head:
+        found.append("looks like a Yaesu .SFL firmware file")
+    if _looks_like_dsp_container(raw):
+        found.append("looks like a DSP .dat container")
+    return found
+
+
+def _looks_like_dsp_container(raw: bytes) -> bool:
+    min_container = 16
+    if len(raw) < min_container:
+        return False
+    size = int.from_bytes(raw[0:4], "little")
+    stored = int.from_bytes(raw[4:8], "little")
+    return size == len(raw) and stored == sum(raw[8:]) & 0xFFFFFFFF
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Check each path given on the command line; return 1 if any must not be committed."""
+    paths = sys.argv[1:] if argv is None else list(argv)
+    status = 0
+    for name in paths:
+        path = Path(name)
+        if not path.is_file():
+            continue
+        for reason in reasons(path):
+            print(f"{name}: {reason}", file=sys.stderr)
+            status = 1
+    if status:
+        print(
+            "Refusing to commit: firmware and flashers never enter this repository "
+            "(docs/adr/0001-no-vendor-binaries.md).",
+            file=sys.stderr,
+        )
+    return status

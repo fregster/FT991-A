@@ -1,0 +1,72 @@
+"""Golden tests against the real stock (and known third-party) firmware.
+
+These need the files locally (they are never committed). Point ``FT991A_FIRMWARE_DIR`` at
+the directory holding the official downloads; otherwise every test here is skipped.
+The expected values are the ones verified during the initial reverse engineering.
+"""
+
+import struct
+from collections.abc import Callable
+
+import pytest
+
+from ft991a.dsp_fw import DspFirmware
+from ft991a.main_fw import MainFirmware
+
+pytestmark = pytest.mark.firmware
+Loader = Callable[[str, str], bytes]
+
+
+def test_stock_main_checksum_and_byte_exact_roundtrip(firmware_file: Loader) -> None:
+    raw = firmware_file("AH067_V0207.SFL", "V02.07")
+    firmware = MainFirmware.from_bytes(raw)
+    assert firmware.computed_checksum() == 0x036D3CAE
+    assert firmware.to_bytes() == raw
+    assert firmware.read(0, 4) == b"\x00\x00\x06\xcc"  # reset vector
+
+
+def test_stock_dsp_layout_and_byte_exact_roundtrip(firmware_file: Loader) -> None:
+    raw = firmware_file("AH067_V0112.dat", "V01.12")
+    firmware = DspFirmware.from_bytes(raw)
+    assert firmware.entry_point == 0x11816DE0
+    assert len(firmware.sections) == 8
+    assert firmware.to_bytes() == raw
+
+
+def test_stock_dnr_tables_match_documented_values(firmware_file: Loader) -> None:
+    firmware = DspFirmware.from_bytes(firmware_file("AH067_V0112.dat", "V01.12"))
+    leak = struct.unpack("<16f", firmware.read(0x1181E8A8, 64))
+    step = struct.unpack("<16f", firmware.read(0x1181E8F0, 64))
+    assert leak[1] == pytest.approx(0.9971)  # DNR level 1
+    assert leak[15] == pytest.approx(0.9991)
+    assert step[1] == pytest.approx(0.82)
+    assert step[15] == pytest.approx(0.04)
+
+
+def test_rebuilding_third_party_tx_unlock_from_stock_is_exact(firmware_file: Loader) -> None:
+    """Proves the patch engine and encoder by recreating a known modified file from stock.
+
+    This only re-derives an existing third-party file for verification; the project does
+    not ship or build band-limit changes (docs/PROGRAM.md, scope).
+    """
+    stock = MainFirmware.from_bytes(firmware_file("AH067_V0207.SFL", "V02.07"))
+    modded_raw = firmware_file("AH067_V0207.SFL", "V02.07+txunlock")
+    modded = MainFirmware.from_bytes(modded_raw)
+    diff = [a for a, (x, y) in enumerate(zip(stock.image(), modded.image(), strict=True)) if x != y]
+    rebuilt = stock
+    for address in diff:
+        rebuilt = rebuilt.patch(address, modded.read(address, 1))
+    assert rebuilt.to_bytes() == modded_raw
+
+
+def test_rebuilding_third_party_dnr_retune_from_stock_is_exact(firmware_file: Loader) -> None:
+    stock = DspFirmware.from_bytes(firmware_file("AH067_V0112.dat", "V01.12"))
+    modded_raw = firmware_file("AH067_V0112.dat", "V01.12+dnr-retune")
+    modded = DspFirmware.from_bytes(modded_raw)
+    rebuilt = stock
+    for old, new in zip(stock.sections, modded.sections, strict=True):
+        assert old.load_address == new.load_address
+        for offset, (x, y) in enumerate(zip(old.data, new.data, strict=True)):
+            if x != y:
+                rebuilt = rebuilt.patch(old.load_address + offset, bytes([y]))
+    assert rebuilt.to_bytes() == modded_raw

@@ -1,0 +1,59 @@
+# ft991a — open tooling for Yaesu FT-991A firmware
+
+Tools and documented reverse engineering for the Yaesu FT-991A main-CPU firmware (Renesas
+H8SX, `.SFL`) and DSP firmware (TI C674x, `.dat`). The goal is to add capabilities
+(a better DNR, new menu items, new CAT commands) as small, reviewable, reversible patches
+on top of the official Yaesu firmware.
+
+> **Unofficial and experimental.** Not affiliated with or endorsed by Yaesu Musen.
+> Flashing modified firmware can damage your radio and voids its warranty. Read
+> [SAFETY.md](SAFETY.md) before flashing anything.
+
+## No firmware in this repository
+
+This repository contains **no Yaesu firmware, flashers or decoded images**, and never will
+([ADR 0001](docs/adr/0001-no-vendor-binaries.md)). You download the official release from
+Yaesu yourself. The tools recognise the supported stock files by SHA-256
+([`known_files.py`](src/ft991a/known_files.py)) and refuse to build from anything else.
+
+| File | Version | SHA-256 |
+|---|---|---|
+| `AH067_V0207.SFL` (MAIN) | V02.07 | `17e24a1a…4622cd` |
+| `AH067_V0112.dat` (DSP) | V01.12 | `56e94400…03dc2c5` |
+
+## Quick start
+
+```sh
+uv sync                        # Python >= 3.12
+uv run pre-commit install      # lint, types, tests and the firmware guard on every commit
+uv run ft991a identify path/to/AH067_V0207.SFL
+uv run ft991a verify   path/to/AH067_V0207.SFL path/to/AH067_V0112.dat
+uv run ft991a extract  path/to/AH067_V0112.dat /tmp/dsp_l2.bin   # local analysis only
+```
+
+Run the golden tests against your own copies of the stock files:
+
+```sh
+FT991A_FIRMWARE_DIR=~/Downloads/ft991a uv run pytest
+```
+
+## Repository map
+
+| Path | What |
+|---|---|
+| `src/ft991a/` | The library and CLI: `.SFL` codec, S-records, MAIN and DSP image models, firmware guard |
+| `tests/` | Unit and property tests on synthetic data (run in CI), golden tests on real files (local) |
+| `docs/PROGRAM.md` | **Program of work**: phases, quality gates, scope |
+| `docs/adr/` | Architecture decision records |
+| `analysis/` | Reverse-engineering lab notebook: findings (`NOTES.md`) and exploratory scripts |
+
+## Quality bar
+
+Every change must pass `ruff` (all rules), `ruff format`, `mypy --strict`, `pytest` with
+**100 % branch coverage**, Hypothesis property tests, `gitleaks` and the firmware guard.
+CI runs the same checks on Linux, macOS and Windows. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Licence
+
+The code is MIT-licensed ([LICENSE](LICENSE)). It covers this project's own code and
+documentation only, not Yaesu's firmware.

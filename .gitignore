@@ -1,0 +1,39 @@
+# ---------------------------------------------------------------------------
+# Vendor and third-party firmware is NEVER committed (copyright; see
+# docs/adr/0001-no-vendor-binaries.md). Stock files are pinned by SHA-256 in
+# src/ft991a/known_files.py and supplied locally by each developer.
+# ---------------------------------------------------------------------------
+/FT-991A_MAIN_V0207_2406/
+/YaesuFT991ACUSTOM/
+/firmware/
+*.SFL
+*.sfl
+*.dat
+*.exe
+*.mot
+*.srec
+*.bin
+*.pdf
+
+# Derived artefacts (decoded images, full disassembly) are copyrighted derivatives
+/analysis/*/out/
+/build/
+/dist/
+
+# Python / tooling
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
