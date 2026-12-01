@@ -44,7 +44,9 @@ FT991A_FIRMWARE_DIR=~/Downloads/ft991a uv run pytest
 |---|---|
 | `src/ft991a/` | The library and CLI: `.SFL` codec, S-records, MAIN and DSP image models, firmware guard |
 | `tests/` | Unit and property tests on synthetic data (run in CI), golden tests on real files (local) |
-| `docs/PROGRAM.md` | **Program of work**: phases, quality gates, scope |
+| `docs/PROGRAM.md` | **Program of work**: phases, exit gates, scope |
+| `docs/workstreams/` | Workstream briefs (WS1–WS9) for director agents, with ownership and gates |
+| `CLAUDE.md` | Rules every agent working in this repo follows |
 | `docs/adr/` | Architecture decision records |
 | `analysis/` | Reverse-engineering lab notebook: findings (`NOTES.md`) and exploratory scripts |
 

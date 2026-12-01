@@ -106,6 +106,9 @@ Indexing: index = level, 0 = OFF. Level n uses 0x1181E8A8+4n and 0x1181E8F0+4n. 
 [unverified] It was not confirmed in the MAIN CPU firmware that the radio sends 1..15 for front-panel DNR 1..15.
 The OFF=0 bypass makes it very likely.
 The sample rate is **[unverified]**, so the 24000-sample "kick" (0.5 s at 48 kHz, 2 s at 12 kHz) and the τ values in ms are unknown.
+Update (2026-12-01): the FTDX10 IFDSP shares this code base, and both images contain 1/12000 and 12000/2π
+constants and 48-sample blocks. That makes **12 kHz** the likely audio processing rate **[inferred]**. Confirming it
+from the clock and McASP setup is workstream WS1's first task.
 
 ## 4. Patch assessment
 
@@ -130,14 +133,19 @@ See `out/dnr_tables.txt`. The patch changes levels 1, 3, 4, 5, 7 and 8 in bank A
   - Risk is **moderate rather than catastrophic**. It is [unverified] without bench testing.
 - **Inconsistent result:** levels 2 and 6 were left at stock (A=0.9971/0.9965). The patched curve is therefore
   non-monotonic, with τ = 4000, 345, 2857, 2500, 2222, 286, 1818 for levels 1..7. Levels 2 and 6 will sound noticeably different from their neighbours.
-- **"Newgen backport" is not supported by the data:**
-  - The patched A values are exactly a linear ramp of −0.00005 per level (0.99975, [0.9997], 0.99965, …, 0.9994).
-    That is a backward extrapolation of stock levels 9–10 (0.99935, 0.99930), with levels 2 and 6 skipped.
-  - In B, the new level-3 value equals stock level 1 (0.82), and new level 1 is an extra +0.10.
-  - The CSV's "target" equals stock for every other entry.
-  - This looks like a hand retune, not a table copied from another radio.
-  - No newer Yaesu DSP image was available here to compare, so a match to any specific model is **[unverified]**,
-    but nothing suggests one. The code is unchanged, so no "newgen algorithm" was backported in any case.
+- **CORRECTION (2026-12-01): it *is* a backport, but an incomplete one.** **[verified]**
+  - This replaces the earlier conclusion that it was "a hand retune, not a backport". That conclusion was reached
+    before any newer Yaesu DSP image was available.
+  - The patched values are the FTDX10 IFDSP V01.20 DNR tables (see `analysis/ftdx10/NOTES.md`), copied with three
+    entries missed: level 2 in both banks and level 6 in bank A.
+  - It also leaves out the FTDX10 code changes that go with those tables:
+    - a fixed −10 dB scaling of the DNR input, restored by +10 dB on output. This makes adaptation about 10×
+      gentler, which is what keeps the larger step sizes stable;
+    - a 15000-sample fast-start instead of 24000;
+    - half the fade-in rate.
+  - The FTDX10 A values do form a linear ramp of −0.00005 per level, which is why they looked like an extrapolation.
+  - The code is unchanged, so no new algorithm was backported. The FTX-1 uses a different, FFT-based NR
+    (`analysis/ftx1/NOTES.md`).
 - The checksum was updated correctly, and the container is otherwise valid.
 
 ## 5. Other tunable candidates (not modified; purposes [inferred] unless noted)

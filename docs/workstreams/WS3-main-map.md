@@ -1,0 +1,56 @@
+# WS3: FT-991A MAIN map
+
+## Goal
+
+Produce a verified map of the FT-991A MAIN CPU firmware (Renesas H8SX, V02.07): the
+MAIN↔DSP parameter path, the menu system, the CAT dispatcher, settings storage, the
+transmit-limit selection and usable free flash. These are the prerequisites for every
+menu or CAT feature.
+
+## Why
+
+WS7 (CAT, menu, extended TX) and WS8 (scope) patch MAIN. Users will control DNR v2 from
+the radio, so WS4 and WS6 also need the DNR control path.
+
+## Inputs
+
+- `analysis/main/NOTES.md`; `ft991a extract` of the official `AH067_V0207.SFL`.
+- **Rosetta stone:** the FTDX10 MAIN is also H8SX (`analysis/ftdx10/NOTES.md`), with
+  menu and CAT code for a related parameter set.
+- The CAT catalogue and dispatch-table findings in `analysis/cat/` (once merged), and the
+  official CAT manual (local docs).
+- The third-party TX-unlock diff: the branches at 0x284F0 and 0x28502, the limit table
+  at 0x28552, and the region byte read from 0xFF2005.
+
+## Owns
+
+`analysis/main/`, `re/symbols/main.toml` (once D1.4 exists).
+
+## Depends on
+
+Nothing for D3.1–D3.6. Symbols need WS1 D1.4.
+
+## Deliverables
+
+| ID | Deliverable | Gate |
+|---|---|---|
+| D3.1 | **MAIN→DSP link and parameter block.** Find the transport (serial, HPI or other), the message format and the parameter-block layout. Trace the DNR level end to end: front panel → settings → DSP `0x11832096`. | Verified at three points. |
+| D3.2 | **Menu system.** EX menu table structure (numbering, ranges, defaults, display strings, storage), and how to add or extend an item. | One existing item fully traced; the steps to add an item are written down. |
+| D3.3 | **CAT dispatcher.** Table, handler calling conventions and the answer formatter, reconciled with `analysis/cat/commands.yaml`. Confirm the free code space. | Every documented command is mapped to a handler; undocumented ones are listed, with dangerous ones flagged. |
+| D3.4 | **Settings storage.** EEPROM layout, write paths, free space and wear considerations. | Layout table; free bytes identified with evidence. |
+| D3.5 | **Transmit-limit logic.** Where the region byte (0xFF2005) comes from, every limit table, and how the selection works. Enough for WS7 to implement "wide limits allowed **or** menu flag set". | Verified. The golden test pins today's stock selection behaviour. |
+| D3.6 | **Code placement.** Confirm that 0x3D808–0x5FFFF is unused and safe for new code: not read, and not scanned by any boot or self-test outside the header checksum. Document the compiler's calling convention, the interrupt context and any watchdog constraints. | Evidence written down; WS7 can place a test routine with confidence. |
+
+## Approach notes
+
+- Use the FTDX10 MAIN to name structures quickly: the same vendor and compiler, with
+  similar menu and CAT designs.
+- Keep the third-party TX-unlock analysis to understanding the selection logic only.
+
+## Risks and open questions
+
+- MAIN may answer some CAT commands by asking the DSP or the TFT. Note the round trips.
+
+## Status
+
+- Not started. Next: D3.1 (unblocks WS4 controls) and D3.3 (unblocks WS7).
