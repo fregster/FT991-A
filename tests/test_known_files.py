@@ -13,14 +13,15 @@ def test_pins_are_unique_lowercase_sha256() -> None:
 
 
 def test_exactly_one_stock_baseline_per_firmware_kind() -> None:
-    for kind in (Kind.MAIN, Kind.DSP):
+    for kind in (Kind.MAIN, Kind.DSP, Kind.DISPLAY):
         stock = [k for k in KNOWN_FILES if k.kind is kind and k.origin is Origin.YAESU]
         assert len(stock) == 1
 
 
-def test_unverified_provenance_is_recorded_honestly() -> None:
-    dsp = next(k for k in KNOWN_FILES if k.kind is Kind.DSP and k.origin is Origin.YAESU)
-    assert not dsp.provenance_verified  # until matched against a Yaesu download
+def test_every_firmware_baseline_has_verified_provenance() -> None:
+    for kind in (Kind.MAIN, Kind.DSP, Kind.DISPLAY):
+        stock = [k for k in KNOWN_FILES if k.kind is kind and k.origin is Origin.YAESU]
+        assert [k.provenance_verified for k in stock] == [True]
 
 
 def test_unknown_content_is_not_identified() -> None:

@@ -22,7 +22,7 @@ written.
 | Checksum | 32-bit byte sum, 0x00000–0x5FFFF | 32-bit byte sum, offset 8 to EOF |
 | Space | ~138 KB of flash free after 0x3D808 (verified to be 0xFF) | ~45 KB of L2 apparently free (headroom unverified) |
 | Status | codec verified both ways, golden byte-exact | codec verified both ways, golden byte-exact |
-| Stock provenance | verified (official Yaesu download) | **unverified**: so far only seen inside a third-party package; match against a Yaesu download (blocks Phase 3 builds) |
+| Stock provenance | verified (official Yaesu download) | verified (official Yaesu download, 2026-12-01) |
 
 ## Phase 0: Foundations ✅
 
