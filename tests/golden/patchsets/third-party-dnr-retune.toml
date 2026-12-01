@@ -1,0 +1,81 @@
+# Reference patch set: reproduces the third-party "DNR NEWGEN BACKPORT" DSP file from stock.
+#
+# This exists only so the golden test can prove `ft991a build` end to end against a known
+# modified file. It is NOT a project feature and lives under tests/, not patches/: the
+# backport is incomplete (analysis/dsp/NOTES.md section 4). DNR v2 is WS4's patch set.
+# The values are DNR parameters (little-endian float32), not code.
+
+format = 1
+name = "third-party-dnr-retune"
+description = "Reference only: the FTDX10 DNR tables as copied by the third-party backport (three entries missed, no input scaling)."
+target = "dsp"
+base = "56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5"  # AH067_V0112.dat V01.12
+
+[[region]]
+name = "dnr-tables"
+start = 0x1181E8A8  # bank A (leak), levels 0..17, then bank B (step) at 0x1181E8F0
+size = 0x90
+evidence = "analysis/dsp/NOTES.md#3-dnr-code"
+
+[[patch]]
+address = 0x1181E8AC
+expected = "f2417f3f"
+replacement = "9eef7f3f"
+reason = "Leak A, DNR level 1: 0.9971 -> 0.99975"
+evidence = "analysis/dsp/NOTES.md#4-patch-assessment"
+
+[[patch]]
+address = 0x1181E8B4
+expected = "f2417f3f"
+replacement = "10e97f3f"
+reason = "Leak A, DNR level 3: 0.9971 -> 0.99965"
+evidence = "analysis/dsp/NOTES.md#4-patch-assessment"
+
+[[patch]]
+address = 0x1181E8B8
+expected = "52b87e3f"
+replacement = "c9e57f3f"
+reason = "Leak A, DNR level 4: 0.9950 -> 0.9996"
+evidence = "analysis/dsp/NOTES.md#4-patch-assessment"
+
+[[patch]]
+address = 0x1181E8BC
+expected = "dbf97e3f"
+replacement = "82e27f3f"
+reason = "Leak A, DNR level 5: 0.9960 -> 0.99955"
+evidence = "analysis/dsp/NOTES.md#4-patch-assessment"
+
+[[patch]]
+address = 0x1181E8C4
+expected = "643b7f3f"
+replacement = "f5db7f3f"
+reason = "Leak A, DNR level 7: 0.9970 -> 0.99945"
+evidence = "analysis/dsp/NOTES.md#4-patch-assessment"
+
+[[patch]]
+address = 0x1181E8C8
+expected = "295c7f3f"
+replacement = "aed87f3f"
+reason = "Leak A, DNR level 8: 0.9975 -> 0.9994"
+evidence = "analysis/dsp/NOTES.md#4-patch-assessment"
+
+[[patch]]
+address = 0x1181E8F4
+expected = "85eb513f"
+replacement = "1f856b3f"
+reason = "Step B, DNR level 1: 0.82 -> 0.92"
+evidence = "analysis/dsp/NOTES.md#4-patch-assessment"
+
+[[patch]]
+address = 0x1181E8FC
+expected = "c2f5283f"
+replacement = "85eb513f"
+reason = "Step B, DNR level 3: 0.66 -> 0.82"
+evidence = "analysis/dsp/NOTES.md#4-patch-assessment"
+
+[[patch]]
+address = 0x1181E900
+expected = "51b81e3f"
+replacement = "b81e453f"
+reason = "Step B, DNR level 4: 0.62 -> 0.77"
+evidence = "analysis/dsp/NOTES.md#4-patch-assessment"
