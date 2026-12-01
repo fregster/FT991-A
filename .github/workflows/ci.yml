@@ -41,9 +41,10 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         python: ["3.12", "3.13", "3.14"]
+        # macOS is not in CI: it is the maintainer's development platform, where the full
+        # pre-commit suite runs on every commit, and hosted macOS runners repeatedly
+        # stalled in GitHub's queue. Linux covers POSIX; Windows covers the flasher platform.
         include:
-          - os: macos-latest
-            python: "3.14"
           - os: windows-latest # the official flashers are Windows tools
             python: "3.14"
     steps:

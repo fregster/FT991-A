@@ -59,7 +59,7 @@ Every change reaches `main` through a pull request and must pass:
 - zizmor and actionlint on the workflows;
 - CodeQL, dependency review and `pip-audit`.
 
-Tests run on Linux, macOS and Windows. See [CONTRIBUTING.md](CONTRIBUTING.md),
+Tests run in CI on Linux and Windows, and locally on every commit (macOS for the maintainer). See [CONTRIBUTING.md](CONTRIBUTING.md),
 [SECURITY.md](SECURITY.md) and [ADR 0003](docs/adr/0003-security-and-quality-gates.md).
 
 ## Licence

@@ -27,8 +27,9 @@ flashed onto real hardware. The reverse-engineering scripts that bootstrapped th
   third-party images from stock.
 - **pre-commit** runs the same gates locally as in CI: pre-commit-hooks, gitleaks, ruff,
   mypy, pytest and the firmware guard.
-- **CI** on Linux (Python 3.12–3.14), macOS and Windows. Dependabot keeps actions and
-  dependencies up to date.
+- **CI** on Linux (Python 3.12–3.14) and Windows. macOS was dropped (2026-12-01): it is the
+  maintainer's development platform, where pre-commit runs everything, and hosted macOS runners
+  stalled repeatedly. Dependabot keeps actions and dependencies up to date.
 - Production code lives in `src/ft991a`. `analysis/` stays a lab notebook, outside the
   gates. Code moves out of `analysis/` only by being rewritten to this standard.
 
