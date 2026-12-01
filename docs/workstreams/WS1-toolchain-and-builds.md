@@ -1,0 +1,61 @@
+# WS1: Toolchain, patch format and builds
+
+## Goal
+
+Make firmware changes **declarative, verified and reproducible**: a patch-set format, a
+`ft991a build` command with a build manifest, a symbol database with drift tests, codecs
+for every Yaesu file format we meet, and reproducible disassembler toolchains for
+everyone else.
+
+## Why
+
+Every feature workstream (WS4, WS6, WS7, WS8) ships patch sets. Without one trusted
+build path, each would invent its own, and none could be audited.
+
+## Inputs
+
+- `src/ft991a/` (codecs, models, guard, CLI) and `tests/` (synthetic, property and
+  golden tests).
+- ADR 0001 (no vendor binaries), 0002 (toolchain), 0003 (gates).
+- The newer `.SFL` format: `analysis/ftdx10/NOTES.md` and `analysis/ftx1/NOTES.md`. The
+  header is 0x240 bytes, the body is shifted by the same key from 0x240, and the
+  checksum is CRC-32 over the encoded body plus a 4-byte salt that differs per model.
+  The exploratory decoders are in `analysis/{ftx1,ftdx10}/scripts/sfl2_*.py`.
+- Disassembler build notes: `analysis/ftx1/scripts/README_tools.txt` and
+  `analysis/dsp/scripts/README_build_disassembler.txt`.
+
+## Owns
+
+`src/ft991a/` (except `known_files.py`, which is shared), `tests/`, `patches/README.md`,
+`patches/schema/`, `tools/toolchain/`, `re/schema/`.
+
+## Depends on
+
+Nothing.
+
+## Deliverables
+
+| ID | Deliverable | Gate |
+|---|---|---|
+| D1.1 | **Patch-set format and `ft991a build`.** TOML patch sets under `patches/<feature>/`. Each names its base by SHA-256; each entry has address, `expected` bytes, `replacement` bytes, `reason` and `evidence` (a link to a verified note). The build writes the image plus `manifest.json` (base hash, patch-set hashes, output hash, tool version). | Refuses: unpinned or unverified bases; any `expected` mismatch; overlapping patches; writes outside declared regions. Each refusal has a test. Building twice gives identical hashes (tested). The golden test rebuilds the third-party DNR image from a patch set. |
+| D1.2 | **Typed values in patches:** `f32_le`, `u16_le`, `u32_le`, `u32_be`, and instruction bytes produced by the GNU assembler for `tic6x` or `h8300 -msx`, with the assembler version recorded in the manifest. | Round-trip tests. Assembler output is checked against a disassembler in tests when the toolchain is present (skipped otherwise). |
+| D1.3 | **DSP container: new sections.** Add `DspFirmware.add_section()` (needed by WS6), keeping the L2 and size checks. | Tests: validation edge cases; a stock image plus one empty-region section re-parses. |
+| D1.4 | **Symbol database and drift tests.** Format `re/symbols/{main,dsp}.toml`: name, address, size, kind, a SHA-256 of the stock bytes, evidence tag and note. Golden tests assert every symbol's bytes still match stock. | Schema-validated. A deliberately wrong entry fails the test. |
+| D1.5 | **Newer `.SFL` codec** (FTDX10 and FTX-1 family) in `src/ft991a/sfl2.py`, with decode, encode and CRC-32 checks, and per-model salts as data. Pin the FTX-1 and FTDX10 files in `known_files.py` (shared-file PR) under new `model` metadata. Builds must still accept only FT-991A bases. | Synthetic and property tests. The golden test validates every FTX-1 and FTDX10 file. |
+| D1.6 | **`tools/toolchain/`:** scripts that build pinned GNU binutils (tic6x, h8300, rx, arm, xtensa with the HiFi4 config) into `~/.cache/ft991a-toolchains`, with source tarball SHA-256 checks. Optionally, a Ghidra headless import wrapper. | Fresh-machine run documented. Scripts pass shellcheck (add the hook). Nothing is vendored into the repo. |
+
+## Approach notes
+
+- Keep `MainFirmware` and `DspFirmware` immutable. A build is a fold over patch entries.
+- `evidence` must point to a heading in a NOTES file or a symbol. A CI check that every
+  link resolves is cheap and worth adding.
+- Raise the mutation threshold if new tests allow it.
+
+## Risks and open questions
+
+- The TI AIS container (FTDX10) and the NXP boot image (FTX-1) are analysis-only. Do not
+  build them.
+
+## Status
+
+- Not started. Next: D1.1.
