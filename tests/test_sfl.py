@@ -92,3 +92,5 @@ def test_header_checksum_is_parsed_and_rewritten() -> None:
 def test_header_checksum_requires_exactly_one_line(preamble: tuple[bytes, ...]) -> None:
     with pytest.raises(FormatError, match="exactly one"):
         _ = sfl.SflFile(preamble, (HEADER,)).header_checksum
+    with pytest.raises(FormatError, match="exactly one"):
+        sfl.SflFile(preamble, (HEADER,)).with_header_checksum(1)

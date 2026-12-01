@@ -38,7 +38,7 @@ def test_parse_rejects_malformed_lines(line: str, match: str) -> None:
 
 
 def test_parse_rejects_bad_checksum() -> None:
-    with pytest.raises(ChecksumError):
+    with pytest.raises(ChecksumError, match="checksum mismatch in 'S1030000FD'"):
         srec.parse("S1030000FD")
 
 
@@ -68,3 +68,8 @@ def test_format_then_parse_roundtrips(kind: str, address: int, data: bytes) -> N
     line = srec.format_record(record)
     assert line == line.upper()
     assert srec.parse(line) == record
+
+
+def test_largest_payload_fits_exactly() -> None:
+    record = srec.Record("3", 0, bytes(250))  # count byte = 4 + 250 + 1 = 255
+    assert srec.parse(srec.format_record(record)) == record

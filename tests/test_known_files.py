@@ -18,6 +18,11 @@ def test_exactly_one_stock_baseline_per_firmware_kind() -> None:
         assert len(stock) == 1
 
 
+def test_unverified_provenance_is_recorded_honestly() -> None:
+    dsp = next(k for k in KNOWN_FILES if k.kind is Kind.DSP and k.origin is Origin.YAESU)
+    assert not dsp.provenance_verified  # until matched against a Yaesu download
+
+
 def test_unknown_content_is_not_identified() -> None:
     assert known_files.identify(b"not firmware") is None
     assert not known_files.is_stock(b"not firmware", Kind.MAIN)
@@ -26,8 +31,15 @@ def test_unknown_content_is_not_identified() -> None:
 @pytest.fixture
 def fake_pins(monkeypatch: pytest.MonkeyPatch) -> dict[bytes, KnownFile]:
     pins = {
-        b"stock-main": KnownFile("", Kind.MAIN, Origin.YAESU, "m", "1", ""),
-        b"modded-main": KnownFile("", Kind.MAIN, Origin.THIRD_PARTY, "m", "1+x", ""),
+        b"stock-main": KnownFile(
+            "", Kind.MAIN, Origin.YAESU, "m", "1", "", provenance_verified=True
+        ),
+        b"unverified-dsp": KnownFile(
+            "", Kind.DSP, Origin.YAESU, "d", "1", "", provenance_verified=False
+        ),
+        b"modded-main": KnownFile(
+            "", Kind.MAIN, Origin.THIRD_PARTY, "m", "1+x", "", provenance_verified=True
+        ),
     }
     by_hash = {hashlib.sha256(raw).hexdigest(): known for raw, known in pins.items()}
     monkeypatch.setattr(known_files, "_BY_HASH", by_hash)
@@ -41,3 +53,12 @@ def test_is_stock_requires_yaesu_origin_and_matching_kind(
     assert known_files.is_stock(b"stock-main", Kind.MAIN)
     assert not known_files.is_stock(b"stock-main", Kind.DSP)
     assert not known_files.is_stock(b"modded-main", Kind.MAIN)
+
+
+@pytest.mark.usefixtures("fake_pins")
+def test_verified_stock_also_requires_verified_provenance() -> None:
+    assert known_files.is_verified_stock(b"stock-main", Kind.MAIN)
+    assert known_files.is_stock(b"unverified-dsp", Kind.DSP)
+    assert not known_files.is_verified_stock(b"unverified-dsp", Kind.DSP)
+    assert not known_files.is_verified_stock(b"modded-main", Kind.MAIN)
+    assert not known_files.is_verified_stock(b"unknown", Kind.MAIN)

@@ -118,3 +118,14 @@ def test_property_patch_then_reencode_preserves_everything_else(
     assert after[target : target + 1] == byte
     assert before[:target] == after[:target]
     assert before[target + 1 :] == after[target + 1 :]
+
+
+def test_read_boundaries_that_must_be_accepted() -> None:
+    firmware = MainFirmware.from_bytes(make_sfl([(0x0, b"\x00")]))
+    assert firmware.read(0, 0) == b""
+    assert firmware.read(IMAGE_SIZE - 1, 1) == b"\xff"
+
+
+def test_record_ending_exactly_at_image_end_is_accepted() -> None:
+    firmware = MainFirmware.from_bytes(make_sfl([(IMAGE_SIZE - 2, b"\x12\x34")]))
+    assert firmware.read(IMAGE_SIZE - 2, 2) == b"\x12\x34"

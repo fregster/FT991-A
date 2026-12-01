@@ -1,12 +1,14 @@
 # Program of work
 
-Goal: add three capabilities to the Yaesu FT-991A as small, auditable patches on the
+Goal: add these capabilities to the Yaesu FT-991A as small, auditable patches on the
 official firmware (MAIN V02.07, DSP V01.12):
 
 1. **DNR v2:** a stable, level-normalised noise reduction with a deliberate 1–15 curve.
 2. **Menu:** user-facing settings for the new DSP features.
 3. **CAT:** computer-control commands to read and set those parameters, including live
    tuning without reflashing.
+4. **Extended TX (opt-in):** a menu item, off by default, that selects the firmware's
+   wider transmit-limit tables (see `SAFETY.md`).
 
 Each phase has an exit gate. A phase is done when its gate is met, not when the code is
 written.
@@ -20,8 +22,9 @@ written.
 | Checksum | 32-bit byte sum, 0x00000–0x5FFFF | 32-bit byte sum, offset 8 to EOF |
 | Space | ~138 KB of flash free after 0x3D808 (verified to be 0xFF) | ~45 KB of L2 apparently free (headroom unverified) |
 | Status | codec verified both ways, golden byte-exact | codec verified both ways, golden byte-exact |
+| Stock provenance | verified (official Yaesu download) | **unverified**: so far only seen inside a third-party package; match against a Yaesu download (blocks Phase 3 builds) |
 
-## Phase 0: Foundations ✅ (this commit)
+## Phase 0: Foundations ✅
 
 - Repository, licence, safety and scope documents, ADRs 0001 and 0002.
 - `ft991a` package: `.SFL` codec, S-records, `MainFirmware` and `DspFirmware` models
@@ -29,6 +32,13 @@ written.
   (`identify`, `verify`, `extract`).
 - Gates: ruff ALL, mypy strict, 100 % branch coverage, Hypothesis, pre-commit, gitleaks,
   firmware guard, CI on three operating systems.
+- Hardening (ADR 0003):
+  - mutation-score gate, pytest-randomly and pytest-timeout, Hypothesis CI profile;
+  - Semgrep byte-order and side-effect rules, import-linter layers;
+  - SHA-pinned least-privilege workflows checked by zizmor and actionlint;
+  - CodeQL, Scorecard, dependency review, pip-audit;
+  - golden tests in CI via a private firmware repository;
+  - protected `main` ruleset.
 - **Exit gate:** all checks green. The golden tests reproduce both stock files
   byte-for-byte, and rebuild both third-party images from stock exactly through the
   patch API.
@@ -42,7 +52,7 @@ written.
 - `ft991a build --base <stock> --patch <set>...` writes the image and a **build manifest**
   (JSON: base hash, patch hashes, output hash, tool version).
 - Guard rails:
-  - refuse any base that is not pinned stock;
+  - refuse any base that is not pinned stock with **verified provenance**;
   - refuse if any `expected` bytes differ;
   - refuse overlapping patches;
   - refuse writes outside known-free regions unless the patch is marked
@@ -66,7 +76,8 @@ written.
     sample rate**, and the **CPU budget per audio block** (cycle estimate of the chain).
   - MAIN: the menu table structure (`EX` numbering, ranges, storage), the CAT parser and
     dispatch table, the **MAIN↔DSP command channel** (how the DNR level reaches DSP
-    0x11832096), the EEPROM settings layout, and the region/config byte at 0xFF2005.
+    0x11832096), the EEPROM settings layout, the region/config byte at 0xFF2005 and the
+    transmit-limit table selection logic (needed for the extended-TX menu item).
 - **Exit gate:** documented sample rate and spare CPU budget. The channel from a menu
   value to the DSP parameter is traced end to end and verified at three points.
 
@@ -115,11 +126,21 @@ written.
   - H8SX code in C (GCC `h8300-elf -msx`) or assembly, in the ~138 KB free flash, called
     from patched dispatch-table entries;
   - parsers and range-checking logic written as portable C and unit-tested on the host.
+- **Extended TX menu item:**
+  - off by default and stored in EEPROM;
+  - patches the stock table-selection check at 0x284F0/0x28502 to read "region allows
+    wide limits **or** menu flag set", rather than removing the check as the third-party
+    mod does;
+  - a confirmation step to enable it, a display indicator while it is on, and CAT read
+    access;
+  - tests: with the flag off, the limits are byte-for-byte stock behaviour (golden); with
+    it on, the selected limits match the documented table.
 - **Host-side CAT test suite:** a Python driver plus a scripted conformance test that
   runs against the radio over USB. It checks every new command, every boundary value and
   every documented stock command still behaves the same (regression).
 - **Exit gate:** the CAT conformance suite passes on the radio, including the stock
-  regression set. Menu values persist across a power cycle.
+  regression set. Menu values persist across a power cycle. With extended TX off, the
+  transmit limits are verified identical to stock on the bench.
 
 ## Phase 5: Hardware validation and release
 
@@ -138,8 +159,8 @@ written.
 
 ## Cross-cutting
 
-- **Scope:** no transmit band-limit changes; no redistribution of Yaesu or third-party
-  firmware (see `SAFETY.md`, ADR 0001).
+- **Scope:** extended TX only as an opt-in menu item, off by default; no always-on
+  unlock; no redistribution of Yaesu or third-party firmware (see `SAFETY.md`, ADR 0001).
 - **Evidence rule:** patches may depend only on facts tagged **verified** in the notes.
 - **Risks:**
 

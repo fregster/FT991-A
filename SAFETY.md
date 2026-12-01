@@ -16,11 +16,27 @@
 - the display, menus or CAT behave strangely;
 - the radio does not boot normally.
 
+## Extended TX ranges (planned opt-in menu item)
+
+The firmware already contains wider transmit-limit tables for some regions. The project
+plans a menu item that **optionally** selects them. It differs from the third-party
+always-on "TX unlock" in these ways:
+
+- **Off by default.** With the item off, transmit limits are exactly stock.
+- **Deliberate to enable.** It needs a confirmation step, and the radio shows an
+  indicator while extended TX is on. CAT can read the setting, so logging software can
+  record it.
+- **It changes what the radio permits, not what the law permits.** Transmitting outside
+  your licence privileges is illegal in most jurisdictions. Legitimate uses include MARS
+  and CAP, and holders of other appropriate licences. Whether a given use is lawful is
+  the operator's responsibility.
+- The radio's filters and power amplifier are optimised for the amateur bands. Check
+  spurious emissions on any frequency outside them before transmitting there.
+
 ## Scope: what this project will not do
 
-- **No transmit band-limit changes.** Transmitting outside your licence privileges is
-  illegal in most jurisdictions. The project's tooling can recognise a third-party
-  "TX unlock" image, but it never builds or distributes one.
+- **No always-on transmit unlock.** Extended ranges only ever come from the opt-in menu
+  item above.
 - **No redistribution** of Yaesu firmware, Yaesu flashers or images that contain Yaesu
   code. Releases contain patch definitions and tools only. Users build images locally
   from their own stock files.

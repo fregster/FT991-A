@@ -1,7 +1,9 @@
 """SHA-256 pins for the firmware files this project knows about.
 
-Builds only ever start from a file listed here with ``origin == "yaesu"``. The repository
-contains none of these files; developers download the official release themselves.
+Builds only ever start from a file listed here with ``origin == "yaesu"`` **and**
+``provenance_verified``: its hash has been matched against a file downloaded directly
+from Yaesu. The repository contains none of these files; developers download the
+official release themselves.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ class KnownFile:
     name: str
     version: str
     note: str
+    provenance_verified: bool
 
 
 KNOWN_FILES: Final[tuple[KnownFile, ...]] = (
@@ -44,26 +47,33 @@ KNOWN_FILES: Final[tuple[KnownFile, ...]] = (
         "17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd",
         Kind.MAIN, Origin.YAESU, "AH067_V0207.SFL", "V02.07",
         "Official MAIN firmware, 2024-06-14 (FT-991A_MAIN_V0207_2406).",
+        provenance_verified=True,
     ),
     KnownFile(
         "56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5",
         Kind.DSP, Origin.YAESU, "AH067_V0112.dat", "V01.12",
-        "Official DSP firmware.",
+        "Believed to be official DSP V01.12. Only seen so far as the STOCK_ROLLBACK copy "
+        "inside a third-party package; match against a Yaesu download before relying on it.",
+        provenance_verified=False,
     ),
     KnownFile(
         "039f6b51e2ea71465a0e6be5346b867fa057450fed440a85110bc4b1075bbb24",
         Kind.UPDATER, Origin.YAESU, "YFSW024.exe", "024",
         "Official MAIN firmware updater shipped with V02.07.",
+        provenance_verified=True,
     ),
     KnownFile(
         "8bcd3940fcaa838097c02ee2d06f38c0684a3ce84492025aaa32216336e93095",
         Kind.MAIN, Origin.THIRD_PARTY, "AH067_V0207.SFL", "V02.07+txunlock",
-        "Third-party 'FULL TX UNLOCK' (30-50 MHz and 54-56 MHz TX). Not used by this project.",
+        "Third-party 'FULL TX UNLOCK': always-on 30-50 MHz and 54-56 MHz TX. Reference only;"
+        " the project's extended TX is an opt-in menu item instead (docs/PROGRAM.md).",
+        provenance_verified=True,
     ),
     KnownFile(
         "4d600ac2170b7104d1b1ff29d57c11fcd09fc8923377ef9405c3df28b1a58136",
         Kind.DSP, Origin.THIRD_PARTY, "AH067_V0112.dat", "V01.12+dnr-retune",
         "Third-party 'DNR NEWGEN BACKPORT': 9 DNR coefficients retuned, no code change.",
+        provenance_verified=True,
     ),
 )  # fmt: skip
 
@@ -81,6 +91,12 @@ def identify(raw: bytes) -> KnownFile | None:
 
 
 def is_stock(raw: bytes, kind: Kind) -> bool:
-    """True if ``raw`` is an official Yaesu file of the given kind."""
+    """True if ``raw`` is pinned as a Yaesu file of this kind (provenance may be unverified)."""
     known = identify(raw)
     return known is not None and known.kind is kind and known.origin is Origin.YAESU
+
+
+def is_verified_stock(raw: bytes, kind: Kind) -> bool:
+    """True if ``raw`` is a Yaesu file of the given kind whose provenance has been verified."""
+    known = identify(raw)
+    return is_stock(raw, kind) and known is not None and known.provenance_verified

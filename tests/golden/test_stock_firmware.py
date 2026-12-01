@@ -46,8 +46,8 @@ def test_stock_dnr_tables_match_documented_values(firmware_file: Loader) -> None
 def test_rebuilding_third_party_tx_unlock_from_stock_is_exact(firmware_file: Loader) -> None:
     """Proves the patch engine and encoder by recreating a known modified file from stock.
 
-    This only re-derives an existing third-party file for verification; the project does
-    not ship or build band-limit changes (docs/PROGRAM.md, scope).
+    This re-derives an existing third-party file purely as an end-to-end check. The project's
+    own extended TX is a separate, opt-in menu item (docs/PROGRAM.md, Phase 4).
     """
     stock = MainFirmware.from_bytes(firmware_file("AH067_V0207.SFL", "V02.07"))
     modded_raw = firmware_file("AH067_V0207.SFL", "V02.07+txunlock")
