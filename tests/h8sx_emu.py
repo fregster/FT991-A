@@ -259,6 +259,14 @@ class Cpu:
             self._sub(self.r8(op & 0x0F), b1, 8)
         elif (op >> 4) == 0xB:  # subx #imm,rd
             self.set_r8(op & 0x0F, self._sub(self.r8(op & 0x0F), b1, 8, int(self.c)))
+        elif (op >> 4) == 0xC:  # or.b #imm,rd
+            value = self.r8(op & 0x0F) | b1
+            self.set_r8(op & 0x0F, value)
+            self._flags(zero=value == 0, neg=bool(value & 0x80))
+        elif op == 0x70 and not hi & 8:  # bset #n,rd
+            self.set_r8(lo, self.r8(lo) | 1 << hi)
+        elif op == 0x73 and not hi & 8:  # btst #n,rd (Z only)
+            self.ccr = (self.ccr & ~Z) if self.r8(lo) >> hi & 1 else (self.ccr | Z)
         elif (op >> 4) == 0xE:  # and.b #imm,rd
             value = self.r8(op & 0x0F) & b1
             self.set_r8(op & 0x0F, value)
