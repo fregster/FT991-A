@@ -245,8 +245,11 @@ def test_rewrite_matches_plain_float_arithmetic() -> None:
 
 @needs_tic6x
 def test_model_refuses_a_cross_path_read_in_the_loop_buffer() -> None:
-    text = rewrite().replace("mpysp .M1 a20,a19,a21", "mpysp .M1X a20,b19,a21")
-    with pytest.raises(ModelError):
+    # x lands in b30 and is read over the cross path in its landing cycle (c5)
+    text = rewrite().replace("ldw .D1T1 *a16++(4),a17", "ldw .D1T2 *a16++(4),b30")
+    text = text.replace("mpysp .M1 a18,a17,a19", "mpysp .M1X a18,b30,a19")
+    assert "b30" in text
+    with pytest.raises(ModelError, match="fresh b30 cross-path"):
         run(text, Pool(), 4, 1, None)
 
 

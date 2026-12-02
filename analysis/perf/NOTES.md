@@ -713,3 +713,47 @@ Changes whose output is not bit-identical to the host build that `test_wnr.c` ch
 Listen on the bench as part of `docs/bench/dnr-v2b.md` (voice in band noise, NORMAL and
 FAST, levels 1, 8, 15, and a burst of impulsive noise in FAST); nothing new is needed
 beyond that procedure. D10.9 (a2) is the first D10.9 change to alter the DSP image.
+
+### 9.7 Cycles measured in the interpreter; D10.9 (c): the FFT restructured in C
+
+**Method [verified].** `tests/golden/test_wnr_cycles.py` disassembles the code section of the
+committed `dnr-v2b-noborrow` set and runs it in `tests/c674x_emu.py` with concrete data:
+`wnr_init`, then 64 blocks (NORMAL) or 40 blocks (FAST) of a tone in noise at level 15, and
+single `wnr_rfft`/`wnr_irfft` calls. It pins the worst block, the blocks that complete no
+frame, the transforms and a digest of the output. The interpreter models delay slots,
+SPLOOP, PROT stalls and cross-path stalls, not cache or memory stalls; RCPSP is modelled as the
+correctly rounded reciprocal (one table SPRUFE8B allows). For D10.9 it gained the integer,
+doubleword, byte/halfword and conversion instructions GCC's kernel uses, register address
+offsets, a CALLP that shares its execute packet, a branch that ends a multicycle NOP, and a
+check that doubleword accesses are aligned. One fix changes earlier counts: the cross-path
+stall check looked at the wrong register file for side-1 units (`.M1X`, `.L1X`, ...). That
+added 1,005 phantom stall cycles to the baseline's worst block and made a D10.1 test pass for the
+wrong reason. The test now mutates the loop so a value really crosses in its landing cycle.
+
+**Cross-check [verified, scratch run].** Over 80 blocks of each mode, the a2 image run in the
+interpreter gives exactly the output of the host target-semantics build
+(`lab/ft991a_lab/wnr_c.py`, `TargetKernel`, exact seed). The interpreter and the host model of
+the DSP's arithmetic therefore agree on the whole kernel, and the static study's total holds:
+249.7k measured against its estimate of about 250k (§9.1).
+
+| image | worst block, 512 | worst block, 256 | `wnr_rfft` 512 | `wnr_irfft` 512 | other blocks | code |
+|---|---:|---:|---:|---:|---:|---:|
+| (a2), baseline | 249,725 | 119,705 | 68,362 | 73,239 | 1,636 | 11,140 B |
+| (c) | 213,028 | 103,646 | 49,949 | 54,955 | 1,636 | 11,268 B |
+
+**(c) [verified: host bit identity, interpreter digest].** `cfft` is restructured with the same
+float operations in the same order:
+
+- bit reversal by shifts and masks (`reverse8(i) >> shift`), with no inner loop;
+- each butterfly loads its four operands before it stores;
+- the twiddle branch is split into a loop with direct twiddles and a loop past the quarter turn;
+- table steps and the stride are computed without divisions, so `__c6xabi_divu` is gone.
+
+`test_wnr.c` checks 20,000 transforms against a frozen copy of the old FFT
+(`tests/wnr_fft_ref.c`). They are bit-identical, and the interpreter's output digest is
+unchanged.
+
+Saved: 36.7k cycles (−14.7 %) in the NORMAL worst block and 16.1k in FAST, for +128 B of code.
+Option C estimated about 50k with a 26-cycle butterfly. GCC's loop is 31 cycles: the
+MPYSP→SUBSP→ADDSP chain of one butterfly sets it, because GCC does not overlap butterflies.
+Bit reversal fell from about 35 to 9 cycles per index. (d) removes the latency bound.

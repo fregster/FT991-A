@@ -186,7 +186,10 @@ class Insn:
 
     @property
     def side(self) -> str:
-        return self.unit[1].lower() if self.unit else ""
+        """The register file of the unit's side: ``a`` for .L1/.S1/.M1/.D1, ``b`` for side 2."""
+        if not self.unit:
+            return ""
+        return "a" if self.unit[1] == "1" else "b"
 
     @property
     def cross(self) -> bool:
@@ -273,7 +276,7 @@ def _decode(address: int, body: str, prot: bool) -> Insn:  # noqa: FBT001
 # --------------------------------------------------------------------------- machine
 _MEM = re.compile(
     r"^\*(?P<pre>\+\+|--|\+|-)?(?P<base>[ab]\d+)(?P<post>\+\+|--)?"
-    r"(?:\((?P<bytes>\d+)\)|\[(?P<words>\d+)\])?$"
+    r"(?:\((?P<bytes>\d+|[ab]\d+)\)|\[(?P<words>\d+|[ab]\d+)\])?$"
 )
 
 
@@ -530,12 +533,12 @@ class Machine:
             value = (self.integer(ops[0]) * self.integer(ops[1])) & MASK32
             self.schedule(insn, ops[2], value, FLOAT_DELAY)
         elif op == "lddw":  # LDDW *addr,hi:lo: lo from addr, hi from addr + 4
-            address = self._address(insn, ops[0], scale=8)
+            address = self._doubleword(insn, ops[0])
             high, pair_low = ops[1].split(":")
             self.schedule(insn, pair_low, self.load(address), LOAD_DELAY)
             self.schedule(insn, high, self.load(address + 4), LOAD_DELAY)
         elif op == "stdw":  # STDW hi:lo,*addr
-            address = self._address(insn, ops[1], scale=8)
+            address = self._doubleword(insn, ops[1])
             high, pair_low = ops[0].split(":")
             self.store(address, self.operand(pair_low))
             self.store(address + 4, self.operand(high))
@@ -599,13 +602,27 @@ class Machine:
         value = (word & ~(mask << shift)) | ((self.integer(source) & mask) << shift)
         self.store(address & ~3, value & MASK32)
 
+    def _doubleword(self, insn: Insn, text: str) -> int:
+        """A doubleword address: the hardware ignores its low 3 bits, so it must be aligned."""
+        address = self._address(insn, text, scale=8)
+        if address % 8:
+            msg = f"0x{insn.address:08X}: doubleword access at 0x{address:08X} is not aligned"
+            raise ModelError(msg)
+        return address
+
+    def _offset(self, text: str | None) -> int:
+        """An address offset: absent (0), a constant, or a register (unsigned, SPRUFE8B)."""
+        if text is None:
+            return 0
+        return self.integer(text) if text[0] in "ab" else int(text)
+
     def _address(self, insn: Insn, text: str, scale: int = 4) -> int:
         match = _MEM.match(text)
         if match is None:
             msg = f"0x{insn.address:08X}: addressing mode {text!r} is outside the model"
             raise ModelError(msg)
         base = match.group("base")
-        offset = int(match.group("bytes") or 0) + scale * int(match.group("words") or 0)
+        offset = self._offset(match.group("bytes")) + scale * self._offset(match.group("words"))
         pre, post = match.group("pre"), match.group("post")
         start = self.integer(base)
         if pre in {"+", "++"}:

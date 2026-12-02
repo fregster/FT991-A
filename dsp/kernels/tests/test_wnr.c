@@ -17,6 +17,7 @@
 #include "c674x_div.h"
 #include "wnr.h"
 #include "wnr_fft.h"
+#include "wnr_fft_ref.h"
 #include "wnr_ref.h"
 
 static int failures;
@@ -541,11 +542,43 @@ static void test_c674x_div_ulps(void)
     (void)c674x_div_config(C674X_SEED_EXACT, 0);
 }
 
+/* WS10 D10.9 (c): the restructured FFT is bit-identical to the one before it
+ * (tests/wnr_fft_ref.c) on 20,000 random transforms of both sizes and directions, with
+ * magnitudes over 16 octaves and signed zeros. */
+static void test_fft_bit_identical_to_the_reference(void)
+{
+    static float x[WNR_FRAME_MAX + 2];
+    static float y[WNR_FRAME_MAX + 2];
+    long differ = 0;
+    unsigned t;
+    for (t = 0U; t < 20000U; t++) {
+        const size_t frame = (t & 1U) != 0U ? 512U : 256U;
+        size_t n;
+        for (n = 0U; n < WNR_FRAME_MAX + 2U; n++) {
+            x[n] = ldexpf(uniform(), (int)(rng_state % 16U) - 8);
+        }
+        if (t % 97U == 0U) {
+            x[(size_t)t % frame] = -0.0f;
+        }
+        (void)memcpy(y, x, sizeof x);
+        if ((t & 2U) != 0U) {
+            wnr_irfft(x, frame);
+            wnr_fft_ref_irfft(y, frame);
+        } else {
+            wnr_rfft(x, frame);
+            wnr_fft_ref_rfft(y, frame);
+        }
+        differ += same_bits(x, y, WNR_FRAME_MAX + 2U) == 0 ? 1 : 0;
+    }
+    CHECK(differ == 0);
+}
+
 int main(void)
 {
     test_layout();
     test_bad_modes();
     test_fft();
+    test_fft_bit_identical_to_the_reference();
     test_bypass_and_bad_levels();
     test_streaming();
     test_switching();
