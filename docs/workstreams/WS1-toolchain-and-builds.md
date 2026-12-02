@@ -94,4 +94,24 @@ Nothing.
   checks in `docs/bench/flash-{main,dsp,tft}.md` section 4, and those procedures now call it.
   Per the maintainer's decision of 2026-12-02, a new TFT literal in 0x00000000–0x03FFFFFF
   is a warning listed for review, not a failure (`analysis/tft/display_options.md` §12).
+- **Derived TFT images in review** (for WS8's layouts): `src/ft991a/tft_images.py`.
+  - Codec for image types 1, 3 and 10. It re-encodes every stock type-1/3/10 image byte for
+    byte.
+  - `[[repack]]` and `[[image]]` patch records: recipes plus hashes, never image bytes.
+  - A first-fit allocator (`ft991a layout`), and preflight T7.
+  - Guard refusals for hex-encoded bytes and binary patch files.
+  - Evidence: `analysis/tft/images.md`.
+- **Generated TFT images in review** (ADR 0009, for WS8's New layout, issue #82):
+  `[[generated]]` records draw images at build time from committed parameters.
+  - `glyph-strip` uses vendored Saira (OFL 1.1, pinned by hash in `src/ft991a/fonts.py`).
+  - `arc-scale` draws an arc-meter scale. The build enforces WS8's layout rules: labels and
+    ticks 1 px inside the art, needle ends inside, no overlapping labels.
+  - The TrueType reader and rasteriser are our own stdlib code (`src/ft991a/glyphs.py`),
+    deterministic on every platform.
+- **Rebuild check in review:** the `Rebuild` workflow builds and caches the pinned
+  binutils and GCC for tic6x, rebuilds every `dsp/target` image against its pin,
+  re-assembles every `asm` value, and refuses any other `[[section]]` that is not a rebuilt
+  image or zero fill (`tools/toolchain/rebuild-check.sh`). The three MAIN menu-ext slot
+  tables became `.long` `asm` values for this. Not yet a
+  required check; the coordinator makes it one once it is green on integration.
 - Issue #17 (WS3): golden test pinning the stock TX-limit selection, merged in #20.

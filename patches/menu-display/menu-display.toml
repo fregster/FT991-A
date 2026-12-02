@@ -40,7 +40,7 @@ evidence = "patches/menu-display/README.md#how-it-works-verified"
 
 [[section]]
 address = 0x3F810
-data = { u32_be = [0x3FA00, 0x3FA46] }
+data = { arch = "h8300-sx", asm = "\t.long d158, d159\n", symbols = { d158 = 0x3FA00, d159 = 0x3FA46 }, bytes = "0003fa000003fa46", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
 reason = "menu-ext slots 4 and 5 (items 158 and 159) -> the descriptors below"
 evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
 

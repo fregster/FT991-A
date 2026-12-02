@@ -1,0 +1,461 @@
+"""A small SH-2A interpreter for differential tests of TFT display code (test support only).
+
+It steps big-endian SH-2A code from a TFT image (loaded at 0x0C000000) with a dictionary
+as RAM outside the image, so a test can run a stock routine and our replacement on the same
+inputs and compare every byte they write. This is the "differential emulation" gate of
+``docs/PROGRAM.md`` phase 3d, like ``tests/h8sx_emu.py`` and ``tests/c674x_emu.py``: our
+own interpreter, stepping a few routines; the stock bytes come only from the user's local
+image. It has no host side effects: memory is the only I/O.
+
+Only the instruction forms the modelled routines use are implemented. Any other halfword
+raises :class:`ModelError`, so a gap cannot pass silently. Calls to addresses in
+:attr:`Cpu.stubs` run a Python function instead (it sees the CPU and sets r0), which keeps
+a test to the routine under study. Not modelled: exceptions, interrupts, the S bit,
+caches, FPU instructions other than ``sts``/``lds`` of FPSCR.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+LOAD = 0x0C000000
+MASK = 0xFFFFFFFF
+#: PR value a test starts with; returning to it ends :meth:`Cpu.call`.
+RETURN = 0xDEAD0000
+
+
+class ModelError(RuntimeError):
+    """The interpreter met an instruction outside its model."""
+
+
+def _s8(value: int) -> int:
+    return value - 0x100 if value & 0x80 else value
+
+
+def _s16(value: int) -> int:
+    return value - 0x10000 if value & 0x8000 else value
+
+
+def _s32(value: int) -> int:
+    return value - 0x100000000 if value & 0x80000000 else value
+
+
+@dataclass
+class Cpu:
+    """One run: the image (read-only), RAM, registers and the T bit."""
+
+    image: bytes
+    ram: dict[int, int] = field(default_factory=dict)
+    r: list[int] = field(default_factory=lambda: [0] * 15 + [0x0C3F0000])
+    pc: int = 0
+    pr: int = RETURN
+    t: int = 0
+    mach: int = 0
+    macl: int = 0
+    fpscr: int = 0x00040001
+    stubs: dict[int, Callable[[Cpu], None]] = field(default_factory=dict)
+    steps: int = 0
+
+    # ----------------------------------------------------------------- memory
+    def read8(self, address: int) -> int:
+        if address in self.ram:
+            return self.ram[address]
+        offset = address - LOAD
+        if 0 <= offset < len(self.image):
+            return self.image[offset]
+        return 0
+
+    def read(self, address: int, size: int) -> int:
+        if address % size:
+            msg = f"misaligned {size}-byte read at 0x{address:08X}"
+            raise ModelError(msg)
+        return int.from_bytes(bytes(self.read8(address + i) for i in range(size)), "big")
+
+    def write(self, address: int, value: int, size: int) -> None:
+        if address % size:
+            msg = f"misaligned {size}-byte write at 0x{address:08X}"
+            raise ModelError(msg)
+        for i, byte in enumerate((value & ((1 << 8 * size) - 1)).to_bytes(size, "big")):
+            self.ram[address + i] = byte
+
+    def push(self, value: int) -> None:
+        self.r[15] = (self.r[15] - 4) & MASK
+        self.write(self.r[15], value, 4)
+
+    def pop(self) -> int:
+        value = self.read(self.r[15], 4)
+        self.r[15] = (self.r[15] + 4) & MASK
+        return value
+
+    # ------------------------------------------------------------------- runs
+    def call(self, entry: int, limit: int = 1_000_000) -> None:
+        """Run from ``entry`` until the routine returns to :data:`RETURN`."""
+        self.pc, self.pr = entry, RETURN
+        while self.pc != RETURN:
+            self.step()
+            if self.steps > limit:
+                msg = f"more than {limit} steps"
+                raise ModelError(msg)
+
+    def step(self) -> None:
+        """Execute one instruction (with its delay slot, for delayed branches)."""
+        self.steps += 1
+        pc = self.pc
+        if pc in self.stubs:
+            self.stubs[pc](self)
+            self.pc = self.pr
+            return
+        op = self.read(pc, 2)
+        target = self._execute(op, pc)
+        if target is None:
+            return
+        destination, delayed = target
+        if delayed:
+            slot = self.read(pc + 2, 2)
+            if self._execute(slot, pc + 2, in_slot=True) is not None:
+                msg = f"branch in a delay slot at 0x{pc + 2:08X}"
+                raise ModelError(msg)
+        self.pc = destination
+
+    # ------------------------------------------------------------- execution
+    def _execute(  # noqa: C901, PLR0911, PLR0912, PLR0915 - one decoder table
+        self, op: int, pc: int, *, in_slot: bool = False
+    ) -> tuple[int, bool] | None:
+        """Run ``op`` at ``pc``. Return ``(target, delayed)`` for a branch taken."""
+        r = self.r
+        top, n, m, low = op >> 12, (op >> 8) & 15, (op >> 4) & 15, op & 15
+        nxt = pc + 2
+        if not in_slot:
+            self.pc = nxt
+        if op == 0x0009:  # nop
+            return None
+        if op == 0x000B:  # rts
+            return self.pr, True
+        if op == 0x006B:  # rts/n
+            return self.pr, False
+        if top == 0:
+            if low == 0:  # movi20 #imm20,Rn (4 bytes)
+                low16 = self.read(pc + 2, 2)
+                value = (m << 16) | low16
+                r[n] = (value - 0x100000 if value & 0x80000 else value) & MASK
+                self.pc = pc + 4
+                return None
+            sub = op & 0xFF
+            if op == 0x0008:  # clrt
+                self.t = 0
+                return None
+            if op == 0x0018:  # sett
+                self.t = 1
+                return None
+            if sub == 0x29:  # movt Rn
+                r[n] = self.t
+                return None
+            if sub == 0x7B:  # rtv/n Rm: r0 = Rm, return
+                r[0] = r[n]
+                return self.pr, False
+            if low == 7:  # mul.l Rm,Rn
+                self.macl = (r[n] * r[m]) & MASK
+                return None
+            if sub == 0x6A:  # sts fpscr,Rn
+                r[n] = self.fpscr
+                return None
+            if sub == 0x2A:  # sts pr,Rn
+                r[n] = self.pr
+                return None
+            if sub == 0x0A:  # sts mach,Rn
+                r[n] = self.mach
+                return None
+            if sub == 0x1A:  # sts macl,Rn
+                r[n] = self.macl
+                return None
+            if low in (4, 5, 6):  # mov.x Rm,@(r0,Rn)
+                size = 1 << (low - 4)
+                self.write((r[0] + r[n]) & MASK, r[m], size)
+                return None
+            if low in (0xC, 0xD, 0xE):  # mov.x @(r0,Rm),Rn
+                size = 1 << (low - 0xC)
+                r[n] = self._extend(self.read((r[0] + r[m]) & MASK, size), size)
+                return None
+        if top == 1:  # mov.l Rm,@(disp,Rn)
+            self.write((r[n] + 4 * low) & MASK, r[m], 4)
+            return None
+        if top == 2:
+            if low in (0, 1, 2):  # mov.x Rm,@Rn
+                self.write(r[n], r[m], 1 << low)
+                return None
+            if low in (4, 5, 6):  # mov.x Rm,@-Rn
+                size = 1 << (low - 4)
+                r[n] = (r[n] - size) & MASK
+                self.write(r[n], r[m], size)
+                return None
+            if low == 8:  # tst Rm,Rn
+                self.t = int(r[n] & r[m] == 0)
+                return None
+            if low == 9:  # and Rm,Rn
+                r[n] &= r[m]
+                return None
+            if low == 0xA:  # xor Rm,Rn
+                r[n] ^= r[m]
+                return None
+            if low == 0xB:  # or Rm,Rn
+                r[n] |= r[m]
+                return None
+            if low == 0xD:  # xtrct Rm,Rn
+                r[n] = ((r[m] << 16) | (r[n] >> 16)) & MASK
+                return None
+            if low == 0xE:  # mulu.w Rm,Rn
+                self.macl = ((r[n] & 0xFFFF) * (r[m] & 0xFFFF)) & MASK
+                return None
+            if low == 0xF:  # muls.w Rm,Rn
+                self.macl = (_s16(r[n] & 0xFFFF) * _s16(r[m] & 0xFFFF)) & MASK
+                return None
+        if top == 3:
+            a, b = _s32(r[n]), _s32(r[m])
+            if low == 0:  # cmp/eq
+                self.t = int(r[n] == r[m])
+                return None
+            if low == 2:  # cmp/hs
+                self.t = int(r[n] >= r[m])
+                return None
+            if low == 3:  # cmp/ge
+                self.t = int(a >= b)
+                return None
+            if low == 6:  # cmp/hi
+                self.t = int(r[n] > r[m])
+                return None
+            if low == 7:  # cmp/gt
+                self.t = int(a > b)
+                return None
+            if low == 8:  # sub
+                r[n] = (r[n] - r[m]) & MASK
+                return None
+            if low == 0xC:  # add
+                r[n] = (r[n] + r[m]) & MASK
+                return None
+            if low == 0xD:  # dmuls.l
+                product = (a * b) & 0xFFFFFFFFFFFFFFFF
+                self.mach, self.macl = product >> 32, product & MASK
+                return None
+        if top == 4:
+            sub = op & 0xFF
+            if sub == 0xF0:  # movmu.l Rn,@-r15: PR, then r14 down to Rn
+                self.push(self.pr)
+                for k in range(14, n - 1, -1):
+                    self.push(r[k])
+                return None
+            if sub == 0xF4:  # movmu.l @r15+,Rn: Rn up to r14, then PR
+                for k in range(n, 15):
+                    r[k] = self.pop()
+                self.pr = self.pop()
+                return None
+            if sub == 0x12 and n == 15:  # sts.l macl,@-r15
+                self.push(self.macl)
+                return None
+            if sub == 0x02 and n == 15:  # sts.l mach,@-r15
+                self.push(self.mach)
+                return None
+            if sub == 0x22 and n == 15:  # sts.l pr,@-r15
+                self.push(self.pr)
+                return None
+            if sub == 0x16 and n == 15:  # lds.l @r15+,macl
+                self.macl = self.pop()
+                return None
+            if sub == 0x06 and n == 15:  # lds.l @r15+,mach
+                self.mach = self.pop()
+                return None
+            if sub == 0x26 and n == 15:  # lds.l @r15+,pr
+                self.pr = self.pop()
+                return None
+            if sub == 0x6A:  # lds Rm,fpscr
+                self.fpscr = r[n] & 0x003FFFFF
+                return None
+            if sub == 0x4B:  # jsr/n @Rm
+                self.pr = nxt
+                return r[n], False
+            if sub == 0x0B:  # jsr @Rm
+                self.pr = pc + 4
+                return r[n], True
+            if sub == 0x2B:  # jmp @Rm
+                return r[n], True
+            if sub == 0x11:  # cmp/pz
+                self.t = int(_s32(r[n]) >= 0)
+                return None
+            if sub == 0x15:  # cmp/pl
+                self.t = int(_s32(r[n]) > 0)
+                return None
+            if sub == 0x10:  # dt
+                r[n] = (r[n] - 1) & MASK
+                self.t = int(r[n] == 0)
+                return None
+            if sub == 0x00:  # shll
+                self.t, r[n] = r[n] >> 31, (r[n] << 1) & MASK
+                return None
+            if sub == 0x01:  # shlr
+                self.t, r[n] = r[n] & 1, r[n] >> 1
+                return None
+            if sub == 0x08:  # shll2
+                r[n] = (r[n] << 2) & MASK
+                return None
+            if sub == 0x09:  # shlr2
+                r[n] >>= 2
+                return None
+            if sub == 0x04:  # rotl
+                self.t = r[n] >> 31
+                r[n] = ((r[n] << 1) | self.t) & MASK
+                return None
+            shifts = {0x18: 8, 0x28: 16, 0x19: -8, 0x29: -16}
+            if sub in shifts:  # shll8/16, shlr8/16
+                k = shifts[sub]
+                r[n] = (r[n] << k) & MASK if k > 0 else r[n] >> -k
+                return None
+            if sub == 0x20:  # shal
+                self.t, r[n] = r[n] >> 31, (r[n] << 1) & MASK
+                return None
+            if sub == 0x21:  # shar
+                self.t, r[n] = r[n] & 1, (_s32(r[n]) >> 1) & MASK
+                return None
+            if sub == 0x05:  # rotr
+                self.t = r[n] & 1
+                r[n] = (r[n] >> 1) | (self.t << 31)
+                return None
+            if sub == 0x24:  # rotcl
+                carry = r[n] >> 31
+                r[n] = ((r[n] << 1) | self.t) & MASK
+                self.t = carry
+                return None
+            if sub == 0x25:  # rotcr
+                carry = r[n] & 1
+                r[n] = (r[n] >> 1) | (self.t << 31)
+                self.t = carry
+                return None
+            if sub in (0x8B, 0x9B, 0xAB):  # mov.x r0,@Rn+
+                size = {0x8B: 1, 0x9B: 2, 0xAB: 4}[sub]
+                self.write(r[n], r[0], size)
+                r[n] = (r[n] + size) & MASK
+                return None
+            if sub in (0xCB, 0xDB, 0xEB):  # mov.x @-Rm,r0
+                size = {0xCB: 1, 0xDB: 2, 0xEB: 4}[sub]
+                r[n] = (r[n] - size) & MASK
+                r[0] = self._extend(self.read(r[n], size), size)
+                return None
+            if sub == 0x80:  # mulr r0,Rn
+                r[n] = (r[0] * r[n]) & MASK
+                return None
+            if low in (0xC, 0xD):  # shad / shld Rm,Rn
+                shift = _s32(r[m])
+                if shift >= 0:
+                    r[n] = (r[n] << (shift & 31)) & MASK
+                elif low == 0xC:
+                    r[n] = (_s32(r[n]) >> ((-shift) & 31 or 32)) & MASK
+                else:
+                    r[n] = r[n] >> ((-shift) & 31 or 32)
+                return None
+        if top == 5:  # mov.l @(disp,Rm),Rn
+            r[n] = self.read((r[m] + 4 * low) & MASK, 4)
+            return None
+        if top == 6:
+            if low in (0, 1, 2):  # mov.x @Rm,Rn
+                r[n] = self._extend(self.read(r[m], 1 << low), 1 << low)
+                return None
+            if low == 3:  # mov
+                r[n] = r[m]
+                return None
+            if low == 7:  # not
+                r[n] = ~r[m] & MASK
+                return None
+            if low == 8:  # swap.b
+                r[n] = (r[m] & 0xFFFF0000) | ((r[m] & 0xFF) << 8) | ((r[m] >> 8) & 0xFF)
+                return None
+            if low == 9:  # swap.w
+                r[n] = ((r[m] << 16) | (r[m] >> 16)) & MASK
+                return None
+            if low == 0xB:  # neg
+                r[n] = (-r[m]) & MASK
+                return None
+            if low in (4, 5, 6):  # mov.x @Rm+,Rn
+                size = 1 << (low - 4)
+                value = self._extend(self.read(r[m], size), size)
+                if n != m:
+                    r[m] = (r[m] + size) & MASK
+                r[n] = value
+                return None
+            if low == 0xC:  # extu.b
+                r[n] = r[m] & 0xFF
+                return None
+            if low == 0xD:  # extu.w
+                r[n] = r[m] & 0xFFFF
+                return None
+            if low == 0xE:  # exts.b
+                r[n] = _s8(r[m] & 0xFF) & MASK
+                return None
+            if low == 0xF:  # exts.w
+                r[n] = _s16(r[m] & 0xFFFF) & MASK
+                return None
+        if top == 7:  # add #imm,Rn
+            r[n] = (r[n] + _s8(op & 0xFF)) & MASK
+            return None
+        if top == 8:
+            if n == 0:  # mov.b r0,@(disp,Rm)
+                self.write((r[m] + low) & MASK, r[0], 1)
+                return None
+            if n == 1:  # mov.w r0,@(disp,Rm)
+                self.write((r[m] + 2 * low) & MASK, r[0], 2)
+                return None
+            if n == 4:  # mov.b @(disp,Rm),r0
+                r[0] = self._extend(self.read((r[m] + low) & MASK, 1), 1)
+                return None
+            if n == 5:  # mov.w @(disp,Rm),r0
+                r[0] = self._extend(self.read((r[m] + 2 * low) & MASK, 2), 2)
+                return None
+            if n == 7 and low & 8:  # bld #imm3,Rm
+                self.t = (r[m] >> (low & 7)) & 1
+                return None
+            if n == 8:  # cmp/eq #imm,r0
+                self.t = int(r[0] == _s8(op & 0xFF) & MASK)
+                return None
+            if n in (9, 0xB, 0xD, 0xF):  # bt, bf, bt/s, bf/s
+                taken = self.t == (1 if n in (9, 0xD) else 0)
+                delayed = n in (0xD, 0xF)
+                if taken:
+                    return pc + 4 + 2 * _s8(op & 0xFF), delayed
+                if delayed:  # not taken: the slot still runs
+                    return pc + 4, True
+                return None
+        if top == 9:  # mov.w @(disp,PC),Rn
+            r[n] = _s16(self.read(pc + 4 + 2 * (op & 0xFF), 2)) & MASK
+            return None
+        if top in (0xA, 0xB):  # bra, bsr
+            displacement = (op & 0xFFF) - ((op & 0x800) << 1)
+            if top == 0xB:
+                self.pr = pc + 4
+            return pc + 4 + 2 * displacement, True
+        if top == 0xC:
+            if n == 8:  # tst #imm,r0
+                self.t = int(r[0] & (op & 0xFF) == 0)
+                return None
+            if n == 9:  # and #imm,r0
+                r[0] &= op & 0xFF
+                return None
+            if n == 0xA:  # xor #imm,r0
+                r[0] ^= op & 0xFF
+                return None
+            if n == 0xB:  # or #imm,r0
+                r[0] |= op & 0xFF
+                return None
+        if top == 0xD:  # mov.l @(disp,PC),Rn
+            r[n] = self.read((pc & ~3) + 4 + 4 * (op & 0xFF), 4)
+            return None
+        if top == 0xE:  # mov #imm,Rn
+            r[n] = _s8(op & 0xFF) & MASK
+            return None
+        msg = f"0x{op:04X} at 0x{pc:08X} is outside the model"
+        raise ModelError(msg)
+
+    @staticmethod
+    def _extend(value: int, size: int) -> int:
+        bits = 8 * size
+        return (value - (1 << bits) if value >> (bits - 1) else value) & MASK

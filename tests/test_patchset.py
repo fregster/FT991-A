@@ -192,7 +192,7 @@ def test_refuses_bad_arrays(regions: str, patches: str, match: str) -> None:
         ([(1 << 32, 2)], None, "start 0x100000000 is not a 32-bit address"),
         (None, [(0x1004, "0102", "0a")], "expected is 2 bytes but replacement is 1"),
         (None, [(0x1004, "0102", "0102")], "replacement is identical to expected"),
-        (None, [(0x1004, "", "")], "expected must be a non-empty string"),
+        (None, [(0x1004, "", "01")], "expected must be a non-empty string"),
         (None, [(0x1004, "0g", "00")], "expected is not hex bytes: '0g'"),
         (None, [(0x1004, "00", "123")], "replacement is not hex bytes: '123'"),
         (None, [(0x0FFF, "0102", "0a0b")], r"patch\[0\]: 0xFFF\+2 is outside every declared"),
@@ -268,9 +268,9 @@ def test_round_trips_generated_entries(raw_entries: list[tuple[int, bytes]]) -> 
         for offset, data in raw_entries
     ]
     patch_set = PatchSet.from_bytes(patch_set_toml(regions=[(0x1000, 0x108)], entries=entries))
-    assert [(e.address, e.expected.hex(), e.replacement.hex()) for e in patch_set.entries] == (
-        entries
-    )
+    assert [
+        (e.address, (e.expected or b"").hex(), e.replacement.hex()) for e in patch_set.entries
+    ] == (entries)
 
 
 def test_accepts_the_edges_of_the_address_space() -> None:
@@ -421,7 +421,11 @@ def test_section_evidence_is_collected() -> None:
 
 def test_needs_a_patch_or_a_section() -> None:
     with pytest.raises(
-        PatchSetError, match=r"^s\.toml: needs at least one \[\[patch\]\] or \[\[section\]\]$"
+        PatchSetError,
+        match=(
+            r"^s\.toml: needs at least one \[\[patch\]\], \[\[section\]\], "
+            r"\[\[image\]\], \[\[generated\]\] or \[\[repack\]\]$"
+        ),
     ):
         PatchSet.from_bytes(patch_set_toml(entries=[]), source="s.toml")
 
@@ -449,11 +453,16 @@ def test_refuses_unknown_section_keys() -> None:
     with pytest.raises(PatchSetError, match=r"section\[0\]: missing key\(s\) reason$"):
         PatchSet.from_bytes(raw.replace(b'reason = "new code"\n', b""))
     display = patch_set_toml(target="display", entries=[], sections=[(0x1004, "00", None)])
-    with pytest.raises(
-        PatchSetError,
-        match=r"display patches overwrite bytes; only DSP and MAIN images have sections$",
-    ):
+    asm = '{ arch = "sh2a", asm = "\\t.byte 0\\n", bytes = "00", assembler = "GNU assembler x" }'
+    with pytest.raises(PatchSetError, match=r"section\[0\]: display section data must be an asm"):
         PatchSet.from_bytes(display)
+    (section,) = PatchSet.from_bytes(
+        display.replace(b'data = "00"', f"data = {asm}".encode())
+    ).sections
+    assert (section.address, section.data, section.extends) == (0x1004, b"\x00", None)
+    extends = patch_set_toml(target="display", entries=[], sections=[(0x1004, "00", 0x1000)])
+    with pytest.raises(PatchSetError, match=r"extends is DSP-only; MAIN and display sections"):
+        PatchSet.from_bytes(extends)
 
 
 def test_main_sections_parse_but_cannot_extend() -> None:
@@ -466,7 +475,7 @@ def test_main_sections_parse_but_cannot_extend() -> None:
     extends = patch_set_toml(target="main", entries=[], sections=[(0x1004, "00", 0x1000)])
     with pytest.raises(
         PatchSetError,
-        match=r"^s\.toml: section\[0\]: extends is DSP-only; a MAIN section always adds new",
+        match=r"^s\.toml: section\[0\]: extends is DSP-only; MAIN and display sections always",
     ):
         PatchSet.from_bytes(extends, source="s.toml")
 
@@ -505,7 +514,7 @@ def test_reserves_parse_and_carry_evidence() -> None:
 
 def test_a_reserve_alone_is_not_a_change() -> None:
     with pytest.raises(
-        PatchSetError, match=r"needs at least one \[\[patch\]\] or \[\[section\]\]$"
+        PatchSetError, match=r"needs at least one \[\[patch\]\], .* or \[\[repack\]\]$"
     ):
         PatchSet.from_bytes(patch_set_toml(entries=[], reserves=[(0x1008, 4)]))
 
@@ -560,4 +569,58 @@ def test_reserve_errors_name_the_source(old: bytes, new: bytes, match: str) -> N
 def test_reserve_must_be_tables() -> None:
     raw = b"reserve = 3\n" + patch_set_toml()
     with pytest.raises(PatchSetError, match=r"^s\.toml: reserve must be"):
+        PatchSet.from_bytes(raw, source="s.toml")
+
+
+def _hashed(raw: bytes, old: str) -> bytes:
+    """``raw`` with ``expected = "<old>"`` given as ``expected_sha256`` instead."""
+    digest = known_files.sha256(bytes.fromhex(old))
+    return raw.replace(f'expected = "{old}"'.encode(), f'expected_sha256 = "{digest}"'.encode())
+
+
+def test_expected_sha256_stands_in_for_the_stock_bytes() -> None:
+    old = "00" * 40
+    raw = patch_set_toml(regions=[(0x1000, 0x40)], entries=[(0x1004, old, "01" * 40)])
+    (entry,) = PatchSet.from_bytes(_hashed(raw, old)).entries
+    assert entry.expected is None
+    assert entry.expected_sha256 == entry.expected_digest == known_files.sha256(bytes(40))
+    assert entry.holds(bytes(40))
+    assert not entry.holds(bytes(39) + b"\x01")
+    (short,) = PatchSet.from_bytes(patch_set_toml(entries=[(0x1004, "0a", "0b")])).entries
+    assert short.expected_sha256 is None
+    assert short.expected_digest == known_files.sha256(b"\x0a")
+    assert short.holds(b"\x0a")
+    assert not short.holds(b"\x0b")
+
+
+def test_expected_is_capped_at_32_bytes() -> None:
+    fits = patch_set_toml(regions=[(0x1000, 0x40)], entries=[(0x1000, "00" * 32, "01" * 32)])
+    assert len(PatchSet.from_bytes(fits).entries[0].replacement) == 32
+    over = patch_set_toml(regions=[(0x1000, 0x40)], entries=[(0x1000, "00" * 33, "01" * 33)])
+    with pytest.raises(
+        PatchSetError,
+        match=r"^s\.toml: patch\[0\]: expected spells out 33 stock bytes, more than 32: give "
+        r"expected_sha256 \(their SHA-256\) instead$",
+    ):
+        PatchSet.from_bytes(over, source="s.toml")
+
+
+OLD_SHA = known_files.sha256(b"\x01\x02")
+NEW_SHA = known_files.sha256(b"\x0a\x0b")
+
+
+@pytest.mark.parametrize(
+    ("line", "address", "match"),
+    [
+        (f'expected = "0102"\nexpected_sha256 = "{OLD_SHA}"', 0x1004, r"give expected or .*one\)"),
+        ("", 0x1004, r"give expected or expected_sha256 \(exactly one\)"),
+        ('expected_sha256 = "AB"', 0x1004, "expected_sha256 must be a lower-case hex SHA-256"),
+        (f'expected_sha256 = "{NEW_SHA}"', 0x1004, r"replacement is identical to expected"),
+        (f'expected_sha256 = "{OLD_SHA}"', 0x100F, r"0x100F\+2 is outside every declared region"),
+    ],
+)
+def test_refuses_a_bad_expected_sha256(line: str, address: int, match: str) -> None:
+    raw = patch_set_toml(entries=[(address, "0102", "0a0b")])
+    raw = raw.replace(b'expected = "0102"', line.encode())
+    with pytest.raises(PatchSetError, match=rf"^s\.toml: patch\[0\]: {match}"):
         PatchSet.from_bytes(raw, source="s.toml")

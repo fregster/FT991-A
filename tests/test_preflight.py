@@ -88,7 +88,19 @@ def test_a_clean_display_build_passes(tft: tuple[bytes, list[PatchSet], bytes]) 
     image, sets, manifest = tft
     report = preflight.run(image, TFT, sets, manifest)
     assert report.passed
-    assert list(statuses(report)) == ["G1", "G2", "G3", "G4", "T1", "T2", "T3", "T4", "T5", "T6"]
+    assert list(statuses(report)) == [
+        "G1",
+        "G2",
+        "G3",
+        "G4",
+        "T1",
+        "T2",
+        "T3",
+        "T4",
+        "T5",
+        "T6",
+        "T7",
+    ]
     assert set(statuses(report).values()) == {Status.PASS}
     assert report.target is Kind.DISPLAY
     assert report.changes == ((0x0C001001, 0x0C001002),)
@@ -105,7 +117,10 @@ def test_a_clean_display_build_passes(tft: tuple[bytes, list[PatchSet], bytes]) 
     assert detail(report, "T1") == "0x4000 bytes, the same as stock"
     assert detail(report, "T2") == "PC, SP = 0x0C000800, 0xFFF80400, as stock"
     assert detail(report, "T3") == "no byte changed in 0x0C002A84-0x0C002F33"
-    assert detail(report, "T6") == "no new mov.l literal in 0x00000000-0x03FFFFFF"
+    assert detail(report, "T6") == (
+        "no new mov.l literal in 0x00000000-0x03FFFFFF outside image data"
+    )
+    assert detail(report, "T7") == "no [[image]], [[generated]] or [[repack]] records"
 
 
 def test_markdown_report(tft: tuple[bytes, list[PatchSet], bytes]) -> None:
@@ -161,7 +176,13 @@ def test_markdown_report(tft: tuple[bytes, list[PatchSet], bytes]) -> None:
             "T6",
             "new literals into 0x00000000-0x03FFFFFF",
             tft_src,
-            "no new mov.l literal in 0x00000000-0x03FFFFFF",
+            "no new mov.l literal in 0x00000000-0x03FFFFFF outside image data",
+        ),
+        (
+            "T7",
+            "derived and repacked images",
+            "analysis/tft/images.md",
+            "no [[image]], [[generated]] or [[repack]] records",
         ),
     ]
     assert text == "\n".join(

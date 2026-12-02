@@ -216,7 +216,152 @@ New layout check:
   fit in 110.
 - **SWAP keys** at y 206/209: unchanged.
 
-## 4. Open questions
+## 4. Unread bits (census)
+
+Purpose: new MAIN state (issue #99: AGC, NB, DNR for WS7) must go in common-block bits that
+the stock TFT never reads, so that the stock screen does not change. "Read" here means: some
+TFT code path makes the display depend on the bit.
+
+### 4.1 Result: free bits, best first
+
+**No whole byte is unread.** The TFT reads at least one bit of every one of the 81 bytes.
+The free bits are:
+
+| frame byte | free bits | TFT reads | MAIN builder writes | tag |
+|---|---|---|---|---|
+| 35 | **2, 1, 0** | 7–3 only (WIRES-X/GM icons, EMERGENCY: `bld` at 0x0C009734, 0x0C009782, 0x0C0097CC, 0x0C009816, 0x0C00A3F6, 0x0C00A408) | 0x2CF9E–0x2D00E writes only bits 7–3 (`bset`/`bclr #n,@er2`); bits 2–0 are never written | verified |
+| 38 | **5, 4** | 7, 6 (REC/PLAY), 3 (GPS), 2–0 (clock flags) | 0x2D1CC–0x2D268 writes only bits 7, 6, 3, 2, 1, 0 | verified |
+| 37 | **5** | 7, 6 (distance unit/show), 4–3 (tone), 2–0 (split/shift) | 0x2D0FE–0x2D1CA writes only bits 7, 6, 4, 3, 2, 1, 0 | verified |
+| 2 | 1 | 7–5, 4, 3, 2, 0 | never set in stock | verified; **taken by TX (#85)** |
+| 10 | 7–4 | 3–0 only (0x0C0136AC builds the 8 shown digits from fb10 low nibble to fb14 high nibble) | whole byte copied from 0xFF239C or the keypad buffer 0xFFB1F8 (0x2CE98): the 1 GHz BCD digit, 0 on this radio, possibly 0xA (blank) during keypad entry | TFT side verified; MAIN value inferred |
+| 14 | 3–0 | 7–4 only (same routine) | whole byte copied (0x2CEB0): the 1 Hz BCD digit, real data | TFT side verified; MAIN value inferred |
+
+Not free, although some bits look idle:
+
+- Frame byte 2 bit 0: the meter reads it (0x0C014EDA) and MAIN never sets it (stock dead
+  path). Never reuse it.
+- Frame bytes 15 and 19: the VFO-B digit routine 0x0C0147AA ignores fb15 bits 7–4 and fb19
+  bits 3–0, but in the CLAR sub display the same five bytes are `±dddd` ASCII and
+  0x0C014CA6 reads them whole.
+- Frame byte 4 bits 7–6: the meter uses `>> 4` with no mask (0x0C014F94, 0x0C015076), so
+  they change the peak-hold value.
+- Text fields that are drawn only in some states (fb20–34 C4FM, fb72–81 with fb2 bit 4) are
+  read whole whenever they are drawn.
+
+### 4.2 Per-byte census [verified unless tagged]
+
+| frame bytes | bits read | reader(s) |
+|---|---|---|
+| 1 | all (compared as a value) | 0x0C008A3A–0x0C008A4C |
+| 2 | 7–5, 4, 3, 2, 0 | see `tx_status_bit.md` §2 (reproduced by this census) |
+| 3 | all (lo nibble header colour; `>> 4` meter selector) | 0x0C0095C4…, 0x0C00A5CC…, 0x0C015046 |
+| 4 | all (lo `& 15` dimmer; `>> 4` peak hold, unmasked) | 0x0C018EDA, 0x0C014F98, 0x0C015082 |
+| 5 | all (switch index) | 0x0C0098A8 |
+| 6, 7 | all (MULTI function compare chain; value 0–100) | 0x0C013C18…; 0x0C013E32, 0x0C013F00, 0x0C014076 |
+| 8 | all (lo nibble sub-display mode; bits 7–4 digit flags) | 0x0C00A0EA, 0x0C00A222, 0x0C013794…, 0x0C014896… |
+| 9 | all (two mode nibbles, switch indices) | 0x0C009976, 0x0C00A144, 0x0C00B12E |
+| 10 | 3–0 | 0x0C0136AC loop |
+| 11–13 | all (BCD) | 0x0C0136AC loop |
+| 14 | 7–4 | 0x0C0136AC loop |
+| 15–19 | all | 0x0C0147AA (VFO-B digits), 0x0C014CA6 (CLAR ASCII) |
+| 20–29 | all (10 chars) | 0x0C018F08(len 10) via 0x0C00A3E2 |
+| 30–34 | all (5 ASCII digits) | 0x0C017E8A(len 5) via 0x0C00A466 |
+| 35 | 7–3 | §4.1 |
+| 36 | all | §2.1 |
+| 37 | 7, 6, 4–0 | 0x0C009E1C…, 0x0C009F2A…, 0x0C00A452, 0x0C00A478 |
+| 38 | 7, 6, 3–0 | 0x0C009AA0, 0x0C009FFC, 0x0C00A042, 0x0C0141C0, 0x0C0141D0, 0x0C01457A |
+| 39, 40 | all (BCD clock) | 0x0C014210…, 0x0C0142E2… |
+| 41–43 | all (3 chars; fb41 also tested for empty) | 0x0C009A2E, 0x0C018F08(len 3) |
+| 44–55 | all (12 chars) | 0x0C009860, 0x0C009A60, 0x0C018F08(len 12) |
+| 56–71 | all: copied byte by byte to 0x0C314664 by 0x0C0184A8 (bit 7 of each code byte also tested); the consumers of the copy were not traced bit by bit, so every bit counts as read [inferred conservative] | 0x0C0184A8 |
+| 72–79 | all (fb72 tested for empty; 8 chars) | 0x0C013B96, 0x0C019292 (`i < 8`) |
+| 80, 81 | all (2 chars) | 0x0C013BB4, 0x0C018F08(len 2) |
+
+The text drawer 0x0C018F08 reads exactly `len` bytes and does not stop at a NUL; 0x0C017E8A
+and 0x0C019292 likewise use a fixed count. So every byte inside those ranges is read.
+
+### 4.3 Method
+
+`scripts/block_census.py` (run on the objdump listing with `python -I`):
+
+1. Start at each of the 57 call sites of 0x0C019D02. 26 load r4 = 0x20, which makes the call
+   return the block copy 0x0C31D661. All 57 have a constant id, so no call fetches the
+   block through a computed id.
+2. Forward data-flow over the control-flow graph, with states merged at joins. It tracks
+   pointers into the block in registers and stack slots, constants, and, for every value
+   loaded from the block, which block bit sits in which register bit. That covers
+   `and`/`or`/`xor` with constants, shifts, `extu`/`exts`, `swap` and word or long loads.
+3. A bit counts as read when it reaches `tst` (only the bits in the mask), `bld`/`band`/…
+   (only that bit), `cmp/*`, arithmetic, a switch index, a store outside the stack (a byte
+   copy counts as a read of every bit it carries) or an unknown callee. Anything the model
+   does not handle counts as reading every bit.
+4. Pointers and values passed in r4–r7 or on the stack are followed into the callee
+   (54 callees). Switch tables (`mova` / `mov.w @(r0,…)` / `braf`) are resolved. There are
+   no unresolved `braf`/`jmp` on any path. Five entry points that the linear-sweep listing
+   misaligned were re-disassembled from their real start.
+5. Loops that index the block with a variable (ten "unknown offset" reads in six loops: digit
+   loops 0x0C0136AC, 0x0C0147AA, 0x0C014CA6; text loops 0x0C017E8A, 0x0C018F08,
+   0x0C019292) were bounded by hand from their loop counts.
+6. Whole-image cross-checks:
+   - The only aligned words in the image that point into 0x0C31CF78–0x0C31CFC8 or
+     0x0C31D661–0x0C31D6B1 are the five literal-pool entries at 0x0C019F10, 0x0C019F38,
+     0x0C01A290, 0x0C01A520 and 0x0C01A764. They serve the copy to 0x0C31D661, the
+     per-frame receive copies into the record, the clear at 0x0C019C74 and the byte-0 store
+     at 0x0C01A6F8. None of them reads the block.
+   - Every `mov.b`/`movu.b @(d,Rn)` with d = the free byte's offset (34, 36, 37, 9, 13) that is
+     followed within 11 instructions by a test of a free bit, and every memory bit operation on
+     a free bit at those offsets, was listed. The only hits are in image data (above
+     0x0C0F0000; code ends below 0x0C080000) and one stack write (0x0C06DC62
+     `bset.b #5,@(36,r15)`).
+7. Check on known data: the census reproduces the #85 result for frame byte 2 (bits 7–5, 4,
+   3, 2, 0 read; bit 1 not).
+
+All frames except 0x71, 0x73, 0x74 and 0x75 carry the block (MAIN builds it with the shared
+0x2CBAA). The TFT copies each one into the same record 0x0C31CF78 (§1, `tx_status_bit.md`
+§1). So the census covers every frame: a free bit is free on every page.
+
+### 4.4 Limits
+
+- Static and conservative. A reader that reached the block through a pointer stored in RAM
+  would be missed. None of the five literal references does that, and the tracker found no
+  block pointer stored outside the stack. [verified for the image as listed]
+- The SWAP-key copy at 0x0C314664 was not traced bit by bit. Frame bytes 56–71 are counted
+  as fully read, which is the safe direction.
+- The raw serial receive buffer is read by the frame parser and the receive copies. The
+  parser's own checks (length, frame ID) were not re-examined for this census. [unverified
+  that the parser ignores the payload]
+- "Unread" means the stock picture does not depend on the bit. A changed bit still makes
+  MAIN resend frame 0x20 (shadow compare, `tx_status_bit.md` §1), and the TFT redraws the
+  same picture. [inferred]
+- MAIN side: the builder never writes the free flag bits. Most of the 25 callers clear their
+  buffer first (0x2CB64 / 0x2CB70 / 0x2CB88), but at least one reuses the 0xFF2707 buffer
+  without a clear. Because every frame built in that buffer has the common block at the same
+  offsets, and stock never sets these bits, they stay 0 in stock. [inferred] A patch must
+  still **write each bit both ways** (`bst`, as the TX patch does) and never only `bset`.
+- Bench confirmation is still needed: with the patch, the stock screen must look unchanged in
+  every mode (SSB/CW/FM/C4FM, CLAR, split, memory, keypad entry).
+
+### 4.5 Recommendation for #99
+
+The issue asks for 6 bits (AGC 3, NB 1, DNR 1, valid 1). The three free flag-byte groups
+give exactly 6 bits, all verified on both ends:
+
+| field | location |
+|---|---|
+| AGC (3 bits) | frame byte 35 bits 2–0 |
+| NB on | frame byte 38 bit 5 |
+| DNR on | frame byte 38 bit 4 |
+| valid (patch present) | frame byte 37 bit 5 |
+
+A single whole byte is not possible without taking a field that the TFT draws. The only
+8-bit alternative is the two unread BCD nibbles, frame byte 10 bits 7–4 plus frame byte 14
+bits 3–0. It is not recommended:
+- it splits across two bytes;
+- MAIN copies both bytes whole, so the patch would have to rewrite them after the copy;
+- it overwrites the 1 Hz digit;
+- the keypad-entry path also passes through that copy.
+
+## 5. Open questions
 
 1. Which of 0xFFB315 b6/b5 and 0xFF201E b6 is the menu list, the memory list and the
    function menu (frame byte 1).
