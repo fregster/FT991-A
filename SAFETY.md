@@ -23,9 +23,15 @@ plans a menu item that **optionally** selects them. It differs from the third-pa
 always-on "TX unlock" in these ways:
 
 - **Off by default.** With the item off, transmit limits are exactly stock.
-- **Deliberate to enable.** It needs a confirmation step, and the radio shows an
-  indicator while extended TX is on. CAT can read the setting, so logging software can
-  record it. CAT cannot turn it on.
+- **Deliberate to enable.** It needs a confirmation step: one step clockwise on the menu
+  item shows `SURE? TURN -`, and one step anticlockwise from there turns it on. The
+  maintainer accepted these two steps as enough (2026-12-02). The armed `SURE? TURN -`
+  state never persists: leaving edit mode, closing the menu or a power cycle returns it
+  to off. The radio shows an indicator while extended TX is on. CAT can read the setting,
+  so logging software can record it. CAT cannot turn it on.
+- **No release without the indicator.** The indicator needs both the MAIN patch and the
+  matching TFT image that draws it; neither is released without the other (maintainer,
+  2026-12-02).
 - **Settings clones carry it.** The setting lives in the menu settings block. Copying
   settings from another radio (Yaesu's settings clone) therefore also copies an "on"
   state, without the confirmation step on the receiving radio. The maintainer accepted
