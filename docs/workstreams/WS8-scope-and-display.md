@@ -82,6 +82,15 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
   - Evidence `display_options.md` §13; host model `tools/display/waterfall.py`; bench
     procedure `docs/bench/tft-waterfall.md` (needs the maintainer's written go-ahead). Next:
     bench run by the maintainer.
+- D8.4 (10-bit samples) and the TFT side of item 4 are in review as PRs #61 and #62.
+- **D8.3 item 4, MAIN side: ready for review** (PR `ws8-scope-frame-main`).
+  - `patches/scope-frame/`: `jsr` at 0x2F936 to a 32-byte routine at 0x3E200. It fills frame
+    0x21/'p' bytes 0x62–0x64 from 0xFFB469–0xFFB46B (EEPROM 0x27E–0x280, default 0).
+  - Evidence: `analysis/tft/frame_settings_main.md`. Bench procedure: `docs/bench/scope-frame.md`.
+  - The walks from 0xFFB3A6 are verified to be read-only. Their bound is verified for every
+    menu block stock writes itself, but not for an imported (cloned) block.
+- Next: menu items 155–157 (ref, range, trace) on WS7's shared menu-extension patch set (item
+  154 is WS7's extended TX). Open questions for WS3 are listed in `display_options.md` §10.
 - **D8.4 (full 10-bit samples): ready for review** (PR `ws8-tft-10bit`), in
   `patches/tft-waterfall/`.
   - A sampler wrapper replaces the scope ISR's 8-bit getter. It keeps the 10-bit value and

@@ -50,7 +50,7 @@ sitting then starts with the drill again.
 | F2 | TFT | `flash-tft`, `smoke-test`, `scope-frame` | F1 | Stage b of `scope-frame`: the patched TFT W under F | 1 h |
 | F3 | MAIN | `flash-main`, `smoke-test`, `scope-frame` | F2 | Stage c of `scope-frame`: scope settings from MAIN reach the TFT; `scope-frame` can be released | 2 h |
 | D3 | DSP | `flash-dsp`, `smoke-test`, `dnr-v2b` | D1, D2 | DNR v2 stage B phase 1 (MAIN stock) is safe and correct | 5 h |
-| M3 | MAIN | `flash-main`, `smoke-test`, `dnr-v2b` | D3, M1 | Phase 2 session 1: WS7's MAIN image with the stock DSP changes nothing | 2.5 h |
+| M3 | MAIN | `flash-main`, `smoke-test`, WS7's procedure for M (not written yet), then the MAIN-only check of dnr-v2b step 5.7 | D3, M1 | Phase 2 session 1: WS7's MAIN image with the stock DSP changes nothing | 2.5 h |
 | D4 | DSP | `flash-dsp`, `smoke-test`, `dnr-v2b` | M3 | Phase 2 session 2: Wiener NR, the menu override and the new menus work under WS7's MAIN | 3.5 h |
 
 M1, D1 and T1 can run in any order; the table order is the recommended one (MAIN first,
@@ -304,7 +304,7 @@ merged. MAIN and TFT stock.
 
 ```sh
 uv run ft991a build <stock-dsp> patches/dnr-v2a/dnr-v2a.toml -o build/dnr-v2b-V
-uv run ft991a build <stock-dsp> patches/dnr-v2b/dnr-v2b.toml patches/dnr-v2a/dnr-v2a-params.toml -o build/dnr-v2b-B
+uv run ft991a build <stock-dsp> patches/dnr-v2b/dnr-v2b-noborrow.toml patches/dnr-v2a/dnr-v2a-params.toml -o build/dnr-v2b-B
 ```
 
 **Order.** Drill (`flash-dsp` with S, `smoke-test`), then `dnr-v2b` sections 4 to 5.6:
@@ -326,7 +326,15 @@ command will come from that procedure. Drill, M, `smoke-test`, WS7's procedure, 
 `dnr-v2b` step 5.7 session 1. Leave M in the radio.
 
 **D4 (DSP only).** Image B (built as in D3) under the proven M: `dnr-v2b` step 5.7
-session 2.
+session 2. Step 9 also needs the canary image C (bench only):
+
+```sh
+uv run ft991a build <stock-dsp> patches/dnr-v2b/dnr-v2b-canary.toml patches/dnr-v2a/dnr-v2a-params.toml -o build/dnr-v2b-C
+```
+
+M3 lists `dnr-v2b` only in its text, not as a session procedure: the procedure's header
+targets the DSP, and its MAIN-only check in step 5.7 session 1 runs under WS7's
+procedure for M.
 
 **Rollback.** DSP to stock S first (`flash-dsp` section 7), then MAIN to stock S
 (`flash-main` section 7).
@@ -352,11 +360,7 @@ Not for release, ever: the third-party reference T and the parameters-only P
 Procedures this plan already schedules whose files are not on `integration` yet. When one
 merges, remove its row.
 
-| procedure | owner | PR |
-|---|---|---|
-| `tx-status-bit` | WS8 | #85 |
-| `scope-frame` | WS8 | #69 |
-| `dnr-v2b` | WS6 | #93 |
+None: `tx-status-bit` (#85), `scope-frame` (#69) and `dnr-v2b` (#93) have merged.
 
 ## Not scheduled yet
 
