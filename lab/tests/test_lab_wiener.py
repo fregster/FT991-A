@@ -115,3 +115,37 @@ def test_cost_estimate_fits_the_budget() -> None:
     assert c.cycles_per_second == pytest.approx(c.cycles_per_frame * FS / 256, abs=1)
     assert c.worst_block_fraction < 0.02
     assert c.state_bytes < 20_000
+
+
+def test_layouts_and_their_latency() -> None:
+    assert w.min_queue(256, 0) == w.QUEUE == 240
+    expected = {(512, 1): 688, (512, 2): 592, (512, 3): 544, (512, 5): 496, (256, 3): 288}
+    for (frame, steps), latency in expected.items():
+        assert w.layout(frame, steps).latency == latency
+    for frame, steps in ((128, 5), (512, 0), (512, 6), (256, 2)):
+        with pytest.raises(ValueError, match=r"frame|steps_per_block"):
+            w.layout(frame, steps)
+
+
+@pytest.mark.parametrize(("frame", "steps"), [(512, 1), (256, 3), (256, 5)])
+def test_unit_gain_latency_for_each_layout(frame: int, steps: int) -> None:
+    lay = w.layout(frame, steps)
+
+    class Unit(w.WienerNr):
+        def _gain(self, power: np.ndarray, s: w.Strength) -> np.ndarray:  # noqa: ARG002
+            return np.ones(lay.bins, dtype=np.float32)
+
+    x = signals.white_noise(1.0, seed=11).astype(np.float32)
+    y = Unit(lay).process(x, 5).astype(np.float64)
+    n = len(y) - lay.latency
+    assert np.max(np.abs(y[lay.latency :] - x[:n])[frame:]) < 1e-5
+    assert np.max(np.abs(y[: lay.latency])) < 1e-6  # FFT rounding of the zero history
+
+
+def test_spreading_only_delays_the_output() -> None:
+    x = signals.white_noise(2.0, seed=12)
+    whole = w.WienerNr(w.layout(512, 5)).process(x, 10)
+    spread = w.WienerNr(w.layout(512, 1)).process(x, 10)
+    shift = w.layout(512, 1).latency - w.LATENCY
+    assert shift == 4 * BLOCK_SIZE
+    assert np.array_equal(spread[shift:], whole[:-shift])

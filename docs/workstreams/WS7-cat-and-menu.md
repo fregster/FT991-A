@@ -52,4 +52,9 @@ radio automatically.
 
 ## Status
 
-- Not started. Next: D7.1. `analysis/cat/` recommends Y* first, W* as overflow; check against newer Yaesu CAT manuals before fixing the allocation.
+- D7.2 prerequisite: `ft991a build` places new MAIN bytes in unused flash (`[[section]]`
+  on MAIN, `MainFirmware.add_section`). Merged in #46.
+- D7.1: ADR 0006 (vendor CAT namespace and grammar) **accepted** by the maintainer
+  (2026-12-02). Registry `docs/cat/vendor-commands.md`, collision test
+  `tests/test_vendor_commands.py`. Six newer CAT manuals checked: no H\*, W\* or Y\* codes.
+- In progress: D7.2 build-ID command, D7.5 extended TX, shared menu extension.

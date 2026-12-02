@@ -398,3 +398,56 @@ def test_refuses_display_patches_into_the_flash_driver(
     pin(monkeypatch, DISPLAY_BASE, kind=Kind.DISPLAY)
     with pytest.raises(PatchError, match=message):
         apply_patch_sets(DISPLAY_BASE, [display_set([entry])])
+
+
+def main_section_set(sections: list[tuple[int, str, int | None]]) -> PatchSet:
+    return PatchSet.from_bytes(
+        patch_set_toml(
+            base=MAIN_SHA,
+            target="main",
+            regions=[(0x1000, 16), (0x3E000, 0x100)],
+            entries=[(0x1000, "00", "11")],
+            sections=sections,
+        )
+    )
+
+
+def test_main_section_adds_records_in_unused_flash(monkeypatch: pytest.MonkeyPatch) -> None:
+    pin(monkeypatch, MAIN_BASE, kind=Kind.MAIN)
+    data = bytes(range(1, 21))
+    result = apply_patch_sets(MAIN_BASE, [main_section_set([(0x3E000, data.hex(), None)])])
+    built = MainFirmware.from_bytes(result.image)
+    assert built.read(0x3E000, 21) == data + b"\xff"
+    assert built.read(0x1000, 2) == b"\x11\x01"
+    assert [(r.address, len(r.data)) for r in built.records if r.is_data] == [
+        (0x1000, 16),
+        (0x3E000, 16),
+        (0x3E010, 4),
+    ]
+    assert json.loads(result.manifest)["sections"] == [
+        {
+            "patch_set": "test-set",
+            "address": "0x0003E000",
+            "size": 20,
+            "record": "0x0003E000",
+            "record_size": [0, 20],
+        }
+    ]
+
+
+def test_main_section_refuses_overlap_with_stock_records(monkeypatch: pytest.MonkeyPatch) -> None:
+    pin(monkeypatch, MAIN_BASE, kind=Kind.MAIN)
+    patch_set = PatchSet.from_bytes(
+        patch_set_toml(
+            base=MAIN_SHA,
+            target="main",
+            regions=[(0x1000, 16)],
+            entries=[],
+            sections=[(0x100E, "00", None)],
+        )
+    )
+    with pytest.raises(
+        PatchError,
+        match=r"^test-set: section 0x100E\+1: new section 0x100E\+1 overlaps the record at 0x1000$",
+    ):
+        apply_patch_sets(MAIN_BASE, [patch_set])
