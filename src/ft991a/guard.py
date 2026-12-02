@@ -26,9 +26,13 @@ _PATCH_MAGIC: Final = (b"PATCH", b"BPS1", b"UPS1")
 #: hashes (64 hex digits) and short instruction patches stay well below this.
 HEX_RUN_BYTES: Final = 512
 _HEX_RUN: Final = re.compile(rb"(?:[0-9A-Fa-f]{2}[ \t]?){%d}" % HEX_RUN_BYTES)
-#: Except the ``bytes`` of an assembly record (``{ arch, asm, ..., bytes }`` on one line): that
-#: is our own code, and tests/test_assembler.py re-assembles every committed one from its asm.
-_ASSEMBLED: Final = re.compile(rb'(\basm = "[^\n]*?\bbytes = ")[0-9A-Fa-f]*"')
+#: Except the ``bytes`` of an assembly record (``{ arch, asm, ..., bytes }`` on one line) in a
+#: patch set (``patches/**/*.toml``): our own code, which tests/test_assembler.py re-assembles
+#: from its asm where binutils is installed. The exemption is capped, so a record cannot
+#: smuggle a firmware-sized blob past the hex rule where that test is skipped (as in CI).
+_ASSEMBLED: Final = re.compile(rb'(\basm = "[^\n]*?\bbytes = ")([0-9A-Fa-f]*)"')
+#: The largest assembly record the exemption covers (menu-ext's 560 bytes is the largest now).
+ASM_BYTES_MAX: Final = 4096
 MAX_BYTES: Final = 256 * 1024
 #: Generated text files that may legitimately exceed MAX_BYTES (content checks still apply).
 SIZE_EXEMPT_NAMES: Final = frozenset({"uv.lock"})
@@ -54,11 +58,32 @@ def reasons(path: Path) -> list[str]:
         found.append("looks like a DSP .dat container")
     if head.startswith(_PATCH_MAGIC):
         found.append("looks like an IPS, BPS or UPS binary patch")
-    if _HEX_RUN.search(_ASSEMBLED.sub(rb'\1"', raw)):
+    found += _hex_reasons(path, raw)
+    return found
+
+
+def _hex_reasons(path: Path, raw: bytes) -> list[str]:
+    found = []
+    if _is_patch_set(path):
+        for match in _ASSEMBLED.finditer(raw):
+            size = len(match[2]) // 2
+            if size > ASM_BYTES_MAX:
+                line = raw.count(b"\n", 0, match.start()) + 1
+                found.append(
+                    f"line {line}: an assembly record of {size} bytes, more than the "
+                    f"{ASM_BYTES_MAX} the hex rule exempts"
+                )
+        raw = _ASSEMBLED.sub(lambda m: m[0] if len(m[2]) > 2 * ASM_BYTES_MAX else m[1] + b'"', raw)
+    if _HEX_RUN.search(raw):
         found.append(
             f"holds {HEX_RUN_BYTES} or more bytes written as hex (commit image hashes, not bytes)"
         )
     return found
+
+
+def _is_patch_set(path: Path) -> bool:
+    """A ``.toml`` under ``patches/`` at the repository root (pre-commit passes such paths)."""
+    return not path.is_absolute() and path.parts[0] == "patches" and path.suffix == ".toml"
 
 
 def _looks_like_dsp_container(raw: bytes) -> bool:
