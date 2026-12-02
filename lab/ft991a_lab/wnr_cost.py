@@ -91,6 +91,7 @@ class Estimate:
     """Most expensive single 48-sample block over a full schedule period."""
     mean_block: float
     state_bytes: int
+    """Both objects: ``wnr_state`` plus ``wnr_buffers``."""
     table_bytes: int
 
     @property
@@ -101,28 +102,37 @@ class Estimate:
 
 FRAME_MAX: Final = 512
 QUEUE_CAP: Final = max(lay.queue for lay in w.MODES) + BLOCK_SIZE
-"""The output ring, sized for the mode with the longest queue (512 spread: 432 + 48)."""
+"""The output ring, sized for the mode with the longest queue (512: 240 + 48)."""
+STATE_BUDGET: Final = 7020
+"""Issue #95: region B (8,256 B) less ``dnf_state`` (1,232 B) and a 4-B flag."""
+BUFFERS_BUDGET: Final = 2040
+"""Issue #95: what region A has left after the 11,268 loaded bytes (8-byte aligned) of
+WS6's dnr_v2b image built with this kernel."""
 
 
 def state_bytes() -> int:
-    """``sizeof(wnr_state)``: one set of buffers sized for the largest mode, shared by all.
+    """``sizeof(wnr_state)`` on the C674x (4-byte pointers): the core, sized for the largest mode.
 
     From the struct in ``include/wnr.h``. The power spectrum and the gains have no arrays
     of their own: the gain step recomputes the power from the spectrum and scales it in
-    place.
+    place. The work area is free between frames, so its second half collects the new input
+    (the input frame needs only its older half, the history) and its first half keeps the
+    overlap.
     """
     bins = FRAME_MAX // 2 + 1
     floats = (
-        FRAME_MAX  # frame
+        FRAME_MAX // 2  # history
         + FRAME_MAX
         + 2  # work
         + 3 * bins  # noise, spp, prev_g2_snr
-        + FRAME_MAX // 2  # overlap
-        + QUEUE_CAP  # queue ring
-        + 2  # floor, oversub
     )
-    ints = 16  # 13 unsigned (layout, counters, ring indices) + step, mode, pending_mode
-    return 4 * (floats + ints)
+    words = 1 + 12 + 2  # buffers pointer; 12 unsigned (layout, counters, ring); 2 int (modes)
+    return 4 * (floats + words)
+
+
+def buffers_bytes() -> int:
+    """``sizeof(wnr_buffers)``: the output ring."""
+    return 4 * QUEUE_CAP
 
 
 def table_bytes() -> int:
@@ -130,10 +140,10 @@ def table_bytes() -> int:
 
     Half a 512-point window (257; the 256-point window is every second entry), a
     quarter-wave twiddle table (129 complex, from which every twiddle of both frame sizes
-    follows by symmetry), the two strength tables (15 each), and the mode table (3 x 3
+    follows by symmetry), the two strength tables (15 each), and the mode table (2 x 2
     unsigned).
     """
-    return 4 * (257 + 2 * 129 + 2 * 15 + 9)
+    return 4 * (257 + 2 * 129 + 2 * 15 + 2 * 2)
 
 
 @dataclass(frozen=True)
@@ -200,6 +210,6 @@ def estimate(lay: w.Layout) -> Estimate:
         frame_cycles=start + sum(steps) + round(blocks_per_hop * block_io_cycles()),
         worst_block=max(costs),
         mean_block=sum(costs) / len(costs),
-        state_bytes=state_bytes(),
+        state_bytes=state_bytes() + buffers_bytes(),
         table_bytes=table_bytes(),
     )
