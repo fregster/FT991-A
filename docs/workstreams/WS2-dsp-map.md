@@ -89,7 +89,14 @@ Nothing for D2.1–D2.4. D2.5 needs WS1 D1.4.
   cycles per block in SSB (39 %, ≈180–225 MIPS spare with a +0–30 % error bar). The worst
   mode (2/7) peaks at ≈60 %. DNR `lms()` (174k, not pipelined) and DNF (135k) dominate.
   A bench check of the GPIO timing pin is needed to verify.
-- Next: locate the NB and AGC (trace the INT5 body 0x11803B98); D2.5 for DNF/AGC; move
+- **Issue #60 answered** (PR from branch `ws2-dnf-ram`): NOTES §7.4. The stock DNF RAM
+  0x11822000–0x11825C77 (15,480 B) is touched only by the DNF family
+  0x11806B00–0x1180779F; it is **safe to borrow once all three calls are redirected**
+  (0x1180928C, and the init calls 0x11804118 from INT5 and 0x11814FE8 at start-up)
+  [verified (static), `scripts/dnf_ram_scan.py`]. The INT5 init call repeats at 3 kHz
+  while bits 12–15 of id 0x70 are set. The two free regions are now verified (static).
+  Residual: a canary bench step is described for WS6/WS9.
+- Next: issue #8 (gate table), then #31/#72/#76/#78; locate the NB and AGC (trace the INT5 body 0x11803B98); D2.5 for DNF/AGC; move
   symbols to `re/symbols/dsp.toml` when WS1 D1.4 lands.
 - Open for WS6/WS9: whether the DSP boot loader accepts a longer or new `.dat` record is
   unverified; it belongs in the no-op hook bench test.

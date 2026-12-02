@@ -11,6 +11,7 @@ It ships in stages, one pull request each:
 | file | what |
 |---|---|
 | `scope-layout.toml` | S1: hit area over the scope, the hit-path filter, and the state byte |
+| `bench-trace.toml` | **bench only, never released**: the same set with the counter moved onto `tft-waterfall`'s trace-mode byte (0x0C001802), so each scope tap visibly steps the trace (averaged, peak-hold, raw, raw). Build it *instead of* `scope-layout.toml`, with `../tft-waterfall/tft-waterfall.toml`. Not with the frame-0x21 settings copy (#62), which rewrites that byte every sweep. |
 
 The design, the geometry of all four states, the touch path and the evidence are in
 [`analysis/tft/scope_layouts.md`](../../analysis/tft/scope_layouts.md).
@@ -49,9 +50,11 @@ Combined with `tft-waterfall`, no bytes overlap and the order does not matter.
 |---|---|
 | `scope-layout.toml` | `a2f825c608d7fb26c0755bddfaa7077e4ec59dd7451c5b092ef9997f64baa7db` |
 | `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `702aa5f05f8a0223a36f4ce8df2e11ca336f1c8eb8e26ef8ede6753427c01892` |
+| `bench-trace.toml` + `../tft-waterfall/tft-waterfall.toml` (bench only) | `684496b6d96442d4bbc00d5444855373ff4dcf54cdd93374ecf599eb2871065e` |
 
 The golden test `tests/golden/test_scope_layout.py` checks these pins, and checks the
-table against a model of the stock hit test.
+table against a model of the stock hit test. It also checks that `bench-trace.toml` differs
+from `scope-layout.toml` only in the 4-byte state-address literal at 0x0C001C3C.
 
 ## Bench
 

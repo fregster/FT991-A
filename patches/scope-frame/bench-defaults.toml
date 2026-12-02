@@ -1,0 +1,27 @@
+# Bench overlay for scope-frame.toml (WS8 D8.3 item 4): non-zero defaults for the three bytes.
+#
+# Build it together with scope-frame.toml. Until menu items 155-157 exist, the only way to put
+# values in 0xFFB469-0xFFB46B is the menu reset, which copies the ROM default image
+# (0x743C-0x7503) to EEPROM and RAM. This overlay changes the three default bytes from 00 00 00
+# to ref 32, k 16 (window 32..159 counts), trace mode 2 (peak-hold). After flashing and the
+# reset, a TFT built from patches/tft-waterfall/tft-waterfall.toml shows that window and trace.
+# The values stay in EEPROM until the next menu reset (also with a stock MAIN, which ignores them).
+
+format = 1
+name = "scope-frame-bench-defaults"
+description = "Bench overlay: menu-reset defaults ref 32, k 16, peak-hold for the scope-frame bytes."
+target = "main"
+base = "17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd"  # AH067_V0207.SFL V02.07
+
+[[region]]
+name = "default-image-scope-frame"
+start = 0x74FF  # default image bytes for RAM 0xFFB469-0xFFB46B
+size = 3
+evidence = "analysis/tft/frame_settings_main.md#2-ram-bytes-0xffb4690xffb46b-verified-unless-tagged"
+
+[[patch]]
+address = 0x74FF
+expected = "000000"
+replacement = "201002"  # ref 32, k 16, mode 2 (peak-hold)
+reason = "Bench defaults for the scope-frame bytes, applied by the menu reset."
+evidence = "analysis/tft/frame_settings_main.md#2-ram-bytes-0xffb4690xffb46b-verified-unless-tagged"
