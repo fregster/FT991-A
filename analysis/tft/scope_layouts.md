@@ -1123,7 +1123,7 @@ rows still to resolve.
 | HI-SWR (steady) | fb36 b7 [verified] | 39×10 at (0,33) | red badge on the status line (228,77) (§7.5); stays visible in TX |
 | Clock and suffix | fb39–40, fb38 b2–0; clock set by frame 0x75 [inferred] | x 270–318, y 1 | status line right, x 282–318 (§7.5); copy the suffix rule (bench) |
 | GPS fix | fb38 b3 [inferred] | 18×18 at (302,10) | 10×10 glyph (269,77) (§7.5) |
-| Header colour (menu 006) | fb3 b3–0 [inferred] | header gradient | **Decision:** the New layout has no gradient header and ignores menu 006; documented as a deliberate difference |
+| Header colour (menu 006) | fb3 b3–0 → image 12/13/14/15/16/17/11 (0x0C009568–0x0C00960E) [verified TFT] | header gradient | **Honoured as an accent colour** (maintainer sign-off): badges and outlines are tinted, §7.12 |
 | Backlight (menu 008) | fb4 b3–0 → 0x0C018EDA, called from the header [inferred] | brightness | **Requirement:** the New header path still calls 0x0C018EDA |
 | **Icon band** | | | |
 | TUNER / ATAS (blinks while tuning) | fb36 b6–5 [verified / ATAS inferred] | (0,62) | tile 3 (§7.5); the blink comes from MAIN |
@@ -1143,7 +1143,7 @@ rows still to resolve.
 | **Meter** | | | |
 | TX meter selection, forced to SWR while tuning | fb3 b7–4 [verified] | S scale + selected TX scale | arc outer band swaps on the TX bit (§7.8) |
 | Meter value | analogue, TFT ADC ch 0 [verified] | one bar | needle from the same ADC value (§7.8) |
-| PO-selected colour rule | fb3 hi = 0 → bar red and "PO" label red, also in RX [verified code; colours by eye] | red bar / label | the inner band label is red with " TX" on the TX bit (§7.8). The stock RX-red-when-PO rule is **dropped on purpose**, because it would clash with the TX cue; documented |
+| PO-selected colour rule | fb3 hi = 0 → bar red and "PO" label red, also in RX [verified code; colours by eye] | red bar / label | the inner band label is red with " TX" on the TX bit (§7.8). The stock RX-red-when-PO rule is **dropped** (maintainer sign-off): red PO only while transmitting, so red always means TX |
 | Peak hold (menu 009) | fb4 b5–4 × 500 ms [inferred] | held bar segment | **GAP → proposal:** a 1 px peak tick on the arc, held for the same time |
 | PO needle in RX | — | — | hidden (parked), not drawn at zero (§7.8) |
 | Stale bit fb2 b0 | never set by stock [verified] | dead "S" style | never used |
@@ -1168,7 +1168,7 @@ rows still to resolve.
 | Tuner tune | TUNER blink, SWR forced [verified] | blinking icon, SWR | tile 3 blinks; arc on SWR |
 | Split TX | 0x970E copies the VFO-B record in TX [verified]; effect on fb10–14 and icons [unverified] | — | bench item; the New layout draws whatever the frame carries |
 
-**Gaps to resolve before release.** Each has a proposal above:
+**Gaps to resolve before release.** Each has a proposal above, and the maintainer **approved all seven as written** (2026-12-02):
 
 1. DG-ID tag text mode in the VFO-A box.
 2. WIRES-X / GM header badge.
@@ -1178,8 +1178,8 @@ rows still to resolve.
 6. Lower pages 1–3 moved under the New header.
 7. The frame-ID gate (rule P0) in every New-layout hook.
 
-Two **deliberate differences** need the maintainer's sign-off: the header colour (menu 006) is
-ignored, and the stock RX "PO red" rule is dropped.
+Signed off by the maintainer: menu 006 is honoured as an accent colour (§7.12), and the stock
+receive-time red PO is dropped.
 
 **Open items carried to the bench:**
 
@@ -1190,6 +1190,86 @@ ignored, and the stock RX "PO red" rule is dropped.
 - what 0xFF23A8 holds;
 - frames 0xF0–0xF2 (not traced);
 - frame 0x73, which no MAIN sender was found for.
+
+### 7.12 Menu 006 DISPLAY COLOR as the New layout's accent colour (design)
+
+**Maintainer decision:** honour menu 006 on the New layout as an accent colour. Badges and
+outlines take the chosen colour.
+
+**Stock [verified TFT 0x0C009568–0x0C00960E].**
+
+- The header routine reads frame byte 3 bits 3–0 and picks one 320×59 gradient image:
+
+  | fb3 b3–0 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | other |
+  |---|---|---|---|---|---|---|---|---|
+  | image | 12 | 13 | 14 | 15 | 16 | 17 | 11 | 12 |
+  | gradient, mid → bottom row | #000048 → #0000F8 | #282828 → #888888 | #003800 → #00C800 | #280C08 → #883018 | #300030 → #F800F8 | #300000 → #F80000 | #202458 → #E0E4F8 | as 0 |
+
+- The colours were sampled from the decoded images; nothing is copied into the repository.
+- The value order matches the manual list exactly: BLUE (default), GRAY, GREEN, ORANGE,
+  PURPLE, RED, SKY BLUE.
+- That the menu value maps straight to the nibble is **inferred**: the order and the
+  default agree, and MAIN's source is 0xFFB3CD (`status_block.md`).
+- The same routine reads frame byte 4 bits 3–0 for the backlight (0x0C018EDA). The New
+  header path keeps that call (§7.11).
+
+**Which New-layout elements use the accent** [design]:
+
+| element | use |
+|---|---|
+| state badge (132,3) (`VFO-A`, `MEM`, `QMB`…; `WX`/`GM` in WIRES-X/GM states) | filled with the accent, text in the accent's text colour |
+| tile outlines (four tiles, 1 px) | accent |
+| arc meter box outline (1,1)–(129,53) | accent |
+| scope frame outline | accent |
+| status line top rule (1 px, y 76) | accent |
+
+**What never uses the accent:**
+
+- the TX cues ("PO TX", any TX text);
+- HI-SWR;
+- tile labels and values (§7.5 v3 rule);
+- the blue memory channel badge and the light-blue tag (§7.10);
+- the level-coloured spectrum (§7.7) and the RF-P zones (§7.9);
+- the R/T markers, needles and scale text.
+
+So the accent can never hide a state.
+
+**Our accent values and contrast [design; WCAG 2.x contrast, computed].**
+
+- The stock bottom-row colours are not all usable as accents. Dark blue and orange reach
+  only 2.4–2.5:1 against black, so we define our own tones in the same hue family.
+- Rule: an outline must reach ≥ 3:1 against the black background (non-text contrast), and
+  badge text ≥ 4.5:1 against the accent fill.
+
+| menu 006 | accent | outline vs black | badge text | text vs fill |
+|---|---|---|---|---|
+| BLUE | #3C64FF | 4.5:1 | white | 4.7:1 |
+| GRAY | #A0A0A0 | 8.0:1 | black | 8.0:1 |
+| GREEN | #00C800 | 9.3:1 | black | 9.3:1 |
+| ORANGE | #FF8C28 | 9.0:1 | black | 9.0:1 |
+| PURPLE | #C850FF | 6.0:1 | black | 6.0:1 |
+| RED | #FF4040 | 6.1:1 | see below | — |
+| SKY BLUE | #78C8FF | 11.5:1 | black | 11.5:1 |
+
+**RED and "red always means TX".**
+
+- With RED selected the accent outlines are red in receive.
+- To keep red filled shapes for TX only, the RED accent is **outline-only**: the state badge
+  becomes a 1 px red outline with white text on black (21:1), not a red fill.
+- The TX cue keeps both its red colour and the word "TX", so it is still distinct.
+- Flagged for the maintainer: the v3 tile **labels** are also red in receive (§7.5). That
+  predates the "red means TX" rule and may want a second look.
+
+**Host test** (with the WS1 #82 tooling) [design].
+
+- For each of the seven values, compute the contrast of every accent pair in the table and
+  assert the two thresholds.
+- Assert that no element in the "never" list takes its colour from the accent table.
+- Assert that nibble values 7–15 fall back to BLUE, as stock does.
+
+**Bench.** Step through all seven colours in menu 006 on the New layout and photograph each
+one. Check the outlines are visible and the badge text is readable in daylight at the
+lowest backlight setting (menu 008 = 0).
 
 ## 8. Requests to other workstreams
 

@@ -144,3 +144,34 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
   100 W full scale. The New layout scales its zones to the band ceiling (100 or 50 W), taken
   from data already in the frame. Scaling to menus 137–140 instead would need MAIN to send
   that byte. Not started, and only if the maintainer wants it.
+
+## Allocations (WS8 sub-registry)
+
+The WS7 registry (`analysis/main/menu.md` §7.3, on the open WS7 branches) gives WS8 the MAIN
+free-flash block 0x3E200–0x3EFFF and reserves menu items 155–157. That table is being edited
+on four open WS7 PRs, so WS8 does not edit it. It keeps its own sub-allocations here, and WS7
+can link to this section.
+
+MAIN code (free flash, block 0x3E200–0x3EFFF):
+
+| range | owner | status |
+|---|---|---|
+| 0x3E200–0x3E21F | `scope-frame` (#69): writes frame 0x21 bytes 0x62–0x64. Its `[[region]]` declares the whole 0x3E200–0x3E2FF for its evidence, but its section uses 32 bytes | PR open |
+| 0x3E220–0x3E23F | `tx-status-bit` (#85): frame byte 2 bit 1 (section uses 0x3E220–0x3E231) | PR open |
+| 0x3E240–0x3E2FF | reserved: tile-keys (§7.5), PO-in-TX (§7.8 N3), TX MAX POWER byte (§7.9) | backlog, not built |
+| 0x3E300–0x3EFFF | free | — |
+
+Frame bits and bytes used or claimed by WS8:
+
+| field | owner | status |
+|---|---|---|
+| frame 0x20 byte 2 bit 1 = TX | `tx-status-bit` (#85) | PR open |
+| frame 0x21 bytes 0x62–0x64 = waterfall ref, range, trace | `scope-frame` (#69) / TFT (#62) | PR open |
+| frame 0x21 byte 0x52 bits 1–2 (SCOPE LAYOUT), bit 3 (DISPLAY STYLE) | WS7 `menu-display` (#86) for WS8 | PR open |
+| frame 0x21 byte 0x52 bit 0 | proposed for the extended-TX indicator (WS7 #53/#74) | not WS8 |
+| frame 0x20 byte 2 bit 0 | stock dead path: never set, never reuse (`scope_layouts.md` §7.11) | do not allocate |
+| touch codes 5–9 on the main screen (MAIN keys 53–57) | tile-keys (§7.5) | proposed, needs a MAIN patch |
+| PO byte in TX (candidate: common-block bytes 80–81) | §7.8 N3 | proposed, census not done |
+
+Menu items: 155–157 (waterfall settings) are reserved by WS7 for WS8; 158–159 are WS7 #86 for
+WS8.
