@@ -54,7 +54,7 @@ evidence = "analysis/dsp/NOTES.md#4-patch-assessment"
   the symbol database (WS1 D1.4).
 - Unknown keys are errors, so a typo cannot silently drop a field.
 
-## New sections (DSP and MAIN)
+## New sections (DSP, MAIN and the display)
 
 `[[patch]]` changes bytes the stock file already has. If code or data must go where the
 stock file has nothing (L2 memory the DSP `.dat` does not load, or MAIN flash no S-record
@@ -62,7 +62,7 @@ covers), use `[[section]]` instead. A patch set needs at least one `[[patch]]`,
 `[[section]]`, `[[image]]`, `[[generated]]` or `[[repack]]` (the last three are for the
 TFT; see [Derived TFT images](#derived-tft-images) and
 [Generated TFT images](#generated-tft-images)). DSP sections are described first;
-[MAIN sections](#main-sections) follow.
+[MAIN sections](#main-sections) and [display sections](#display-sections) follow.
 
 ```toml
 [[section]]
@@ -112,6 +112,34 @@ evidence = "analysis/main/code_placement.md#1-free-flash-verified-unless-tagged"
   first MAIN section is bench-tested.
 - In the manifest, a MAIN section's `record` is its own address and `record_size` is
   `[0, size]`.
+
+### Display sections
+
+On the display (TFT), a `[[section]]` places **our own** code or tables in the space a
+`[[repack]]` frees. Use it when the image's pad is full. A `[[patch]]` cannot go there: its
+`expected` bytes would be the stock pixels, and the build refuses any patch inside a repack
+block.
+
+```toml
+[[section]]
+address = 0x0C0B2000      # inside a [[region]] and inside a repack's freed space
+data = { arch = "sh2a", asm = "...", bytes = "...", assembler = "..." }
+reason = "Scope layout engine: state-2 tables"
+evidence = "analysis/tft/images.md#5-frame-image-block-0x0c098a20-to-0x0c0e3f80-verified"
+```
+
+- The build writes display sections **after** the repack, so they replace part of its zero
+  fill. A section that is not inside the freed space of a repack in the same build is
+  refused. So is one that overlaps the packed images or a derived image (no `extends`).
+- `data` must be an `asm` value (`arch = "sh2a"`: code, or `.long`/`.word` tables), never
+  raw hex, so the Rebuild check re-assembles every byte (`tools/toolchain/rebuild-check.sh`).
+- These bytes are code and tables that the image **reads** or runs. Nothing here makes the
+  freed space writable at run time; that is unverified (`analysis/tft/scope_layouts.md`
+  §7.4).
+- Preflight T7 checks that each section holds its bytes. It accepts a reference into freed
+  space that lands on a derived image's cell or header, or anywhere inside a declared
+  section. Any other reference fails.
+- The manifest lists them under `images.sections`.
 
 ## Derived TFT images
 
@@ -169,6 +197,7 @@ evidence = "analysis/tft/images.md#1-image-table-verified"
   can switch between the stock and derived images at run time.
 - Every derived image must lie inside a declared region **and** inside space a `[[repack]]`
   in the same build freed. The regions must also cover the table entries the records write.
+
 - `sha256` pins the encoded data, so a different stock file or a changed transform is
   caught at build time. Image hashes are fine to commit; image bytes are not, and the
   `ft991a-guard` hook refuses 512 or more bytes written as hex, and `.ips`/`.bps`/`.ups`

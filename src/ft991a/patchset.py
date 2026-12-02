@@ -141,7 +141,9 @@ class NewSection:
     DSP: with ``extends`` set, the record that loads at ``extends`` grows: it must end
     exactly at ``address`` in the base, which also pins its length (``address - extends``).
     Without it, a new record is added. MAIN: new S-records in unused flash (``extends`` is
-    refused). Either way the bytes may not overlap anything loaded.
+    refused). Either way the bytes may not overlap anything loaded. Display (TFT): our own
+    read-only bytes in the space a ``[[repack]]`` in the same build frees (``extends`` is
+    refused); the build writes them after the repack.
     """
 
     address: int
@@ -420,15 +422,18 @@ def _entry(
 def _section(
     table: dict[str, object], regions: tuple[Region, ...], target: known_files.Kind, where: str
 ) -> NewSection:
-    if target is known_files.Kind.DISPLAY:
-        msg = f"{where}: display patches overwrite bytes; only DSP and MAIN images have sections"
-        raise PatchSetError(msg)
     if "extends" in table and target is not known_files.Kind.DSP:
-        msg = f"{where}: extends is DSP-only; a MAIN section always adds new records"
+        msg = f"{where}: extends is DSP-only; MAIN and display sections always add new bytes"
         raise PatchSetError(msg)
     _check_keys(table, _SECTION_KEYS, where, optional=frozenset({"extends"}))
     address = _address(table, "address", where)
     data, assembly = _value(table, "data", address, target, where)
+    if target is known_files.Kind.DISPLAY and assembly is None:
+        msg = (
+            f"{where}: display section data must be an asm value (sh2a code, or .long/.word "
+            "tables), so the Rebuild check can re-assemble every byte"
+        )
+        raise PatchSetError(msg)
     if not any(region.contains(address, len(data)) for region in regions):
         msg = f"{where}: 0x{address:X}+{len(data)} is outside every declared region"
         raise PatchSetError(msg)

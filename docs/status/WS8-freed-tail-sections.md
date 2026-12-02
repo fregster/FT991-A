@@ -1,0 +1,2 @@
+- Done: display `[[section]]` records in a `[[repack]]` block's freed tail (issue #147). Tests cover: the build writes them after the repack; refuses them outside freed space or over packed or derived images; lists them in the manifest; preflight T7 accepts references into them.
+- Next: WS1 review; then WS8 scope-layout piece (c2) places its state-2 tables and code there.
