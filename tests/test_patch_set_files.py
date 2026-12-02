@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from ft991a import evidence, patchset
+from ft991a import evidence, patchset, values
 from ft991a.patchset import PatchSet
 
 # The nearest ancestor holding patches/ (mutmut runs the tests from a copy in mutants/,
@@ -41,3 +41,8 @@ def test_schema_matches_the_parser() -> None:
     assert SCHEMA["properties"]["format"]["const"] == patchset.FORMAT_VERSION
     assert SCHEMA["properties"]["target"]["enum"] == list(patchset.TARGETS)
     assert SCHEMA["$defs"]["address"]["maximum"] == patchset.ADDRESS_LIMIT - 1
+    asm = SCHEMA["$defs"]["asm"]
+    assert set(asm["required"]) == patchset._ASM_KEYS  # noqa: SLF001
+    assert set(asm["properties"]) == patchset._ASM_KEYS | {"symbols"}  # noqa: SLF001
+    assert asm["properties"]["arch"]["enum"] == list(patchset.ARCHES)
+    assert set(SCHEMA["$defs"]["typed"]["properties"]) == set(values.TYPES)

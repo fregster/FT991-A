@@ -5,7 +5,7 @@ from hypothesis import strategies as st
 from builders import SHA_A, patch_set_toml
 from ft991a import known_files
 from ft991a.errors import PatchSetError
-from ft991a.patchset import Entry, PatchSet, Region, find_overlap
+from ft991a.patchset import Assembly, Entry, PatchSet, Region, find_overlap
 
 GOOD = """
 format = 1
@@ -276,3 +276,108 @@ def test_accepts_the_edges_of_the_address_space() -> None:
     )
     assert [r.end for r in top.regions] == [1, 1 << 32]
     assert top.entries[0].address == 0
+
+
+ASM = (
+    '{ arch = "tic6x", asm = "\\tnop\\n", bytes = "00000000", '
+    'assembler = "GNU assembler (GNU Binutils) 2.43.1" }'
+)
+
+
+def typed(expected: str = '"01 02 03 04"', replacement: str = '"0A0b0c0D"') -> PatchSet:
+    return PatchSet.from_bytes(
+        good(**{'"01 02 03 04"': expected, '"0A0b0c0D"': replacement}).encode(), source="t.toml"
+    )
+
+
+def test_typed_values() -> None:
+    entry = typed("{ f32_le = 0.9971 }", "{ u16_be = [0x1234, 0x5678] }").entries[0]
+    assert entry.expected == bytes.fromhex("f2417f3f")
+    assert entry.replacement == bytes.fromhex("12345678")
+    assert entry.assemblies == ()
+    assert typed("{ u32_le = [1] }", "{ u32_le = 2 }").entries[0].replacement == b"\x02\0\0\0"
+
+
+def test_asm_values_are_locked_bytes() -> None:
+    patch_set = typed(replacement=ASM)
+    entry = patch_set.entries[0]
+    assert entry.replacement == b"\0\0\0\0"
+    assert entry.assemblies == (
+        Assembly(0x1004, "tic6x", "\tnop\n", b"\0\0\0\0", "GNU assembler (GNU Binutils) 2.43.1"),
+    )
+    assert patch_set.assemblers() == ("GNU assembler (GNU Binutils) 2.43.1",)
+    assert typed().assemblers() == ()
+
+
+def test_asm_symbols_and_both_sides() -> None:
+    other = ASM.replace("2.43.1", "2.44").replace('"00000000"', '"01000000"')
+    with_symbols = other.replace("bytes", "symbols = { b = 2, a_1 = 0x11800040 }, bytes")
+    patch_set = typed(ASM, with_symbols)
+    old, new = patch_set.entries[0].assemblies
+    assert old.symbols == ()
+    assert old.address == new.address == 0x1004
+    assert new.symbols == (("a_1", 0x11800040), ("b", 2))
+    assert patch_set.assemblers() == (
+        "GNU assembler (GNU Binutils) 2.43.1",
+        "GNU assembler (GNU Binutils) 2.44",
+    )
+
+
+def test_h8sx_asm_patches_main_only() -> None:
+    raw = patch_set_toml(target="main", entries=[(0x1004, "0102", "0a0b")]).replace(
+        b'replacement = "0a0b"',
+        b'replacement = { arch = "h8300-sx", asm = "rts", bytes = "5470", '
+        b'assembler = "GNU assembler (GNU Binutils) 2.43.1" }',
+    )
+    assert PatchSet.from_bytes(raw).entries[0].assemblies[0].arch == "h8300-sx"
+    with pytest.raises(
+        PatchSetError, match=r"arch 'h8300-sx' cannot patch dsp firmware \(use tic6x\)$"
+    ):
+        typed(replacement=ASM.replace('"tic6x"', '"h8300-sx"'))
+    with pytest.raises(
+        PatchSetError, match=r"arch 'tic6x' cannot patch main firmware \(use h8300-sx\)$"
+    ):
+        PatchSet.from_bytes(raw.replace(b'"h8300-sx"', b'"tic6x"'))
+
+
+@pytest.mark.parametrize(
+    ("replacement", "match"),
+    [
+        (
+            "{ f32_le = 1.0, u16_le = 1 }",
+            "a typed value has exactly one type key, not f32_le, u16_le$",
+        ),
+        ("{}", "a typed value has exactly one type key, not $"),
+        ("{ f64 = [1.0] }", "unknown value type 'f64'"),
+        ("{ u32_le = [] }", "u32_le needs at least one value$"),
+        ("{ u32_le = -1 }", r"u32_le value -1 is outside 0\.\.4294967295$"),
+        ("3", "replacement must be a non-empty string$"),
+        (ASM.replace("bytes", "colour = 1, bytes"), r"unknown key\(s\) colour$"),
+        (ASM.replace('arch = "tic6x", ', ""), r"missing key\(s\) arch$"),
+        (ASM.replace('"tic6x"', "1"), "replacement: arch must be a non-empty string$"),
+        (
+            ASM.replace('"GNU assembler (GNU Binutils) 2.43.1"', "1"),
+            "replacement: assembler must be",
+        ),
+        (ASM.replace('"tic6x"', '"arm"'), r"arch 'arm' cannot patch dsp firmware \(use tic6x\)$"),
+        (
+            ASM.replace("GNU assembler (GNU Binutils)", "gas"),
+            "assembler 'gas 2.43.1' must be the first",
+        ),
+        (ASM.replace('"00000000"', '"0g"'), "bytes is not hex bytes: '0g'$"),
+        (ASM.replace('"\\tnop\\n"', '""'), "asm must be a non-empty string$"),
+        (ASM.replace("bytes", "symbols = 3, bytes"), "symbols must be a table of NAME = address$"),
+        (ASM.replace("bytes", "symbols = { 1x = 3 }, bytes"), "symbols must be a table"),
+        (ASM.replace("bytes", 'symbols = { "a b" = 3 }, bytes'), "symbols must be a table"),
+        (ASM.replace("bytes", "symbols = { x = -3 }, bytes"), r"symbols: x -0x3 is not a 32-bit"),
+        (ASM.replace("bytes", 'symbols = { x = "3" }, bytes'), "symbols: x must be an integer$"),
+    ],
+)
+def test_refuses_bad_typed_and_asm_values(replacement: str, match: str) -> None:
+    with pytest.raises(PatchSetError, match=rf"^t\.toml: patch\[0\]: (replacement: )?{match}"):
+        typed(replacement=replacement)
+
+
+def test_typed_lengths_must_still_match() -> None:
+    with pytest.raises(PatchSetError, match=r"expected is 4 bytes but replacement is 2$"):
+        typed(replacement="{ u16_le = 1 }")
