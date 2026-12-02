@@ -86,6 +86,15 @@ def test_log_spectral_distance_known_answers(clean: np.ndarray, noise: np.ndarra
     assert metrics.log_spectral_distance_db(clean, noisy) > lsd
 
 
+def test_log_spectral_distance_ignores_silent_reference_frames() -> None:
+    on = signals.tone(1.0, 700.0)
+    clean = np.concatenate((on, np.zeros(len(on))))
+    noisy = clean + 1e-3 * signals.white_noise(2.0, seed=5)
+    full = metrics.log_spectral_distance_db(clean, noisy, metrics.Alignment(0, 1.0))
+    half = metrics.log_spectral_distance_db(on, noisy[: len(on)], metrics.Alignment(0, 1.0))
+    assert full == pytest.approx(half, rel=0.05)
+
+
 def test_convergence_time_known_exponential() -> None:
     fs = 12_000
     tau = 0.5

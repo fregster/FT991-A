@@ -27,6 +27,7 @@ FRAME: Final = 256
 HOP: Final = 128
 SEG_FLOOR_DB: Final = -10.0
 SEG_CEILING_DB: Final = 35.0
+LSD_FLOOR_DB: Final = -80.0
 STABILITY_BLOCK: Final = 480
 """Block for power comparisons in :func:`stability_check`: 40 ms at 12 kHz."""
 
@@ -133,13 +134,14 @@ def log_spectral_distance_db(
     alignment: Alignment | None = None,
     *,
     band_hz: tuple[float, float] = (100.0, 3000.0),
-    floor_db: float = -80.0,
+    activity_db: float = -40.0,
 ) -> float:
     """Mean log-spectral distance (RMS over frequency of the dB difference, averaged over frames).
 
     Computed between the aligned, gain-compensated reference and the processed signal,
-    within ``band_hz``. Each spectrum is floored ``floor_db`` below its own peak so that
-    empty bins do not produce infinities.
+    within ``band_hz``, over the reference's active frames (as in
+    :func:`segmental_snr_db`). Each spectrogram is floored ``LSD_FLOOR_DB`` below its
+    own peak so that empty bins do not produce infinities.
     """
     a = align(reference, processed) if alignment is None else alignment
     ref = a.gain * reference[: len(reference) - a.delay]
@@ -150,11 +152,13 @@ def log_spectral_distance_db(
     def to_db(x: Signal) -> npt.NDArray[np.float64]:
         p = power_spectrogram(x)[:, band]
         level: npt.NDArray[np.float64] = 10.0 * np.log10(
-            np.maximum(p, p.max() * 10.0 ** (floor_db / 10.0) + _EPS)
+            np.maximum(p, p.max() * 10.0 ** (LSD_FLOOR_DB / 10.0) + _EPS)
         )
         return level
 
-    diff = to_db(ref) - to_db(proc)
+    energy = np.sum(np.square(_frames(ref)), axis=1)
+    active = energy >= energy.max() * 10.0 ** (activity_db / 10.0)
+    diff = (to_db(ref) - to_db(proc))[active]
     return float(np.mean(np.sqrt(np.mean(np.square(diff), axis=1))))
 
 
