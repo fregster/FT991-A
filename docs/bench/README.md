@@ -1,0 +1,60 @@
+# Bench procedures
+
+Written procedures for the human maintainer, who is the only person who flashes or
+operates the radio. Agents write them and never run them (CLAUDE.md rules 2 and 3). The
+format is in [`TEMPLATE.md`](TEMPLATE.md); results go in [`logs/`](logs/).
+
+## Base procedures (WS9)
+
+| ID | What it does | Radio activity |
+|---|---|---|
+| [`flash-main`](flash-main.md) | Flash MAIN with YFSW024 and roll back to stock V02.07 | flash |
+| [`flash-dsp`](flash-dsp.md) | Flash DSP with FW-DSP and roll back to stock V01.12 | flash |
+| [`flash-tft`](flash-tft.md) | Flash the TFT display with TFW and roll back to stock V02.00 | flash |
+| [`smoke-test`](smoke-test.md) | Ten-minute check after any flash: boot, versions, receive, display, menus, CAT | receive only |
+| [`tx-sanity`](tx-sanity.md) | Power, ALC and spectral purity unchanged from stock, into a dummy load | transmit into a dummy load |
+
+## Feature procedures
+
+| ID | Owner | What it decides |
+|---|---|---|
+| [`dnr-v2a`](dnr-v2a.md) | WS4 D4.3 | Whether DNR v2 stage A can be released |
+
+## How a bench session runs
+
+```
+flash-<cpu> with STOCK (proves the rollback path) ──► smoke-test
+        │
+        ▼
+flash-<cpu> with the image under test ──► smoke-test ──► feature procedure
+        │                                    (and tx-sanity if MAIN or DSP changed)
+        ▼
+flash-<cpu> with STOCK (rollback) ──► smoke-test ──► log committed
+```
+
+- One CPU changes per session. The other two stay stock.
+- Any stop condition ends the run for that image: roll back first, then work out why.
+- **MAIN is the recovery path for the others.** DSP and TFT updates go through a bridge in
+  the MAIN application (`analysis/main/dsp_link.md` §1, `analysis/tft/display_options.md`
+  §6.1), so keep MAIN stock while testing DSP or TFT images, and keep DSP and TFT stock
+  while testing MAIN images.
+
+## USB and COM ports
+
+The FT-991A has a Silicon Labs CP2105 dual USB-to-UART bridge, so the PC sees two serial
+ports.
+
+| port | used for |
+|---|---|
+| **Enhanced** COM port | CAT (MAIN's CAT port 1) and every firmware update |
+| **Standard** COM port | PTT and keying by RTS/DTR, as set in the menu |
+
+| OS | what to expect |
+|---|---|
+| Windows | Install Yaesu's virtual COM port driver **before** plugging in the cable. Device Manager shows "Silicon Labs Dual CP2105 USB to UART Bridge: Enhanced COM Port (COMn)" and "… Standard COM Port (COMm)". The updaters run only on Windows; TFW also needs .NET Framework 3.5. Disable USB selective suspend (Power Options) for flashing. |
+| macOS | Recent macOS has a built-in CP210x driver; the ports appear as `/dev/cu.SLAB_USBtoUART*` or `/dev/cu.usbserial-*`. Which one is Enhanced is not fixed by name: identify it with a read-only `ID;` (answer `ID0670;`). Use the `cu.` device, not `tty.`. CAT only; no updaters. |
+| Linux | The `cp210x` kernel driver gives `/dev/ttyUSB<n>` and `/dev/ttyUSB<n+1>`; the Enhanced port is usually the first one [unverified]. Identify it with `ID;` as on macOS. Your user needs to be in the `dialout` (or `uucp`) group. CAT only; no updaters. |
+
+Opening a serial port can raise RTS and DTR. If the radio's menu routes PTT to RTS or DTR
+(menu 060, 071, 076, 096, 108, 047), opening the **Standard** port can key the transmitter.
+Do CAT work on the Enhanced port only, and close other programs that hold either port.
