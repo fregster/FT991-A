@@ -1,0 +1,1028 @@
+r"""Host model of WS8's New layout (``analysis/tft/scope_layouts.md`` §7.4-§7.12).
+
+The New layout is an FTDX10-style main screen: a split-band arc meter, large Saira digits,
+four inline tiles, a status line with the RF-P bar, and a 40 + 71 row scope. This module is
+the reference the SH-2A drawing code (PR 2) is written against and tested with:
+
+* the geometry of §7.5 (:data:`BOXES`), the touch table with the tile codes 5-9
+  (:func:`touch_table`) and the stock hit-test rule (:func:`hit`);
+* the decoding of frame 0x20 for every element: tiles (:func:`tiles`), badges
+  (:func:`state_badge`, :func:`channel_badge`), digits (:func:`vfo_a_text`), the RF-P bar
+  with its band/mode zones (:func:`bar_segments`, §7.9) and the accent colour (§7.12);
+* the level-coloured spectrum fill of §7.7 (:func:`level_sprite`), with the waterfall's own
+  palettes and window (``tools/display/waterfall.py``);
+* the art: every ``[[generated]]`` image of ``patches/scope-layout/new-layout.toml`` drawn with
+  the build's own generators (:func:`load_art`), with the glyph-strip constants the drawing
+  code needs (:class:`Strip`);
+* :func:`render`, which composes a full 320 x 240 frame from all of the above. Every pixel
+  carries the role that drew it, so the tests can check the colour rules of §7.12 pixel by
+  pixel. The soft keys are stock (drawn by the stock routine) and show as placeholders.
+
+Usage::
+
+    # write PNG previews of the sample states, one per accent colour (never commit them)
+    uv run python tools/display/new_layout.py preview build/new-layout-preview
+    # print the accent, contrast and touch tables and the strip constants
+    uv run python tools/display/new_layout.py tables
+"""
+
+from __future__ import annotations
+
+import argparse
+import functools
+import importlib.util
+import math
+import sys
+import zlib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Final
+
+from ft991a import fonts, glyphs, tft_generated, tft_images
+from ft991a.patchset import PatchSet
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+    from types import ModuleType
+
+ROOT: Final = Path(__file__).resolve().parents[2]
+PATCH_SET: Final = ROOT / "patches" / "scope-layout" / "new-layout.toml"
+RAMPS: Final = ROOT / "patches" / "tft-waterfall" / "ramps.json"
+
+Box = tuple[int, int, int, int]  # inclusive x0, y0, x1, y1
+BadgeStyle = tuple[int, int, int | None]  # fill (-1: none), text colour, outline (None: none)
+
+
+def _sibling(name: str) -> ModuleType:
+    """Load ``tools/display/<name>.py`` (the tools are scripts, not a package)."""
+    module_name = f"ft991a_display_{name}"
+    if module_name in sys.modules:
+        return sys.modules[module_name]
+    spec = importlib.util.spec_from_file_location(
+        module_name, Path(__file__).with_name(f"{name}.py")
+    )
+    if spec is None or spec.loader is None:  # pragma: no cover - the file is in the repo
+        msg = f"cannot load tools/display/{name}.py"
+        raise ImportError(msg)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+waterfall = _sibling("waterfall")
+
+# ------------------------------------------------------------------------- rule P0 (§7.11)
+
+#: The New layout draws only for these screen-frame IDs; every other page stays Classic.
+FRAME_IDS: Final = (0x20, 0x21)
+#: Where the TFT keeps the last screen-frame ID; every New-layout hook tests it first.
+FRAME_ID_ADDRESS: Final = 0x0C37D30C
+
+# ------------------------------------------------------------------------- geometry (§7.5)
+
+SCREEN_W, SCREEN_H = 320, 240
+TILE_COUNT: Final = 4
+TILE_W, TILE_PITCH, TILE_X0 = 78, 79, 2
+BAR_SEGMENTS, BAR_X0, BAR_PITCH, BAR_W = 32, 28, 3, 2
+BAR_Y0, BAR_Y1 = 79, 84
+TICK_Y0, TICK_Y1 = 85, 86
+SPECTRUM_ROWS, WATERFALL_ROWS, SCOPE_W = 40, 71, 299
+#: Where the two arc images go: the outer band (126 x 31) and the inner PO band (126 x 19).
+ARC_OUTER_AT: Final = (2, 2)
+ARC_INNER_AT: Final = (2, 33)
+
+BOXES: Final[dict[str, Box]] = {
+    "arc-box": (1, 1, 129, 53),
+    "arc-art": (2, 2, 127, 51),
+    "badge-state": (132, 3, 170, 12),
+    "badge-mode-a": (132, 15, 170, 24),
+    "badge-b-label": (132, 27, 170, 36),
+    "badge-mode-b": (132, 38, 170, 47),
+    "c4fm": (136, 48, 162, 52),
+    "channel-badge": (134, 31, 168, 47),
+    "vfo-a": (172, 4, 318, 28),
+    "vfo-b-row": (172, 31, 318, 49),
+    "vfo-b": (172, 33, 318, 49),
+    "tag": (178, 31, 318, 49),
+    **{
+        f"tile-{i}": (TILE_X0 + TILE_PITCH * i, 55, TILE_X0 + TILE_PITCH * i + 77, 74)
+        for i in range(4)
+    },
+    "status-line": (0, 76, 319, 87),
+    "status-text": (0, 77, 319, 86),
+    "multi-label": (4, 77, 26, 86),
+    "bar": (BAR_X0, BAR_Y0, BAR_X0 + BAR_PITCH * (BAR_SEGMENTS - 1) + BAR_W - 1, BAR_Y1),
+    "vfo-b-text": (128, 77, 225, 86),
+    "vox-badge": (208, 77, 225, 86),
+    "hi-swr": (228, 77, 265, 86),
+    "tone-badge": (228, 77, 245, 86),
+    "rec-badge": (248, 77, 265, 86),
+    "gps": (269, 77, 278, 86),
+    "clock": (282, 77, 318, 86),
+    "scope-frame": (2, 89, 317, 203),
+    "spectrum": (10, 90, 10 + SCOPE_W - 1, 90 + SPECTRUM_ROWS - 1),
+    "waterfall": (10, 131, 10 + SCOPE_W - 1, 131 + WATERFALL_ROWS - 1),
+    "soft-keys": (0, 206, 319, 239),
+}
+DIVIDER_Y: Final = 130
+STATUS_RULE_Y: Final = 76
+#: The text baselines (screen rows) the strips are drawn on.
+STATUS_BASELINE: Final = 84
+BADGE_BASELINE_OFFSET: Final = 8  # below the badge top
+TILE_BASELINE: Final = 69
+
+# ------------------------------------------------------------------------- colours (§7.12)
+
+BLACK, WHITE = 0x000000, 0xFFFFFF
+TILE_FILL: Final = 0x2D2D34
+VALUE_OFF: Final = 0x96969E
+MODE_A_FILL, MODE_B_FILL, MODE_B_TEXT = 0x4A4A55, 0x3C3C46, 0xDCDCDC
+GREY_DIGITS: Final = 0x96969E
+TAG_BLUE, CHANNEL_FILL = 0x78C8FF, 0x1E50B4
+TX_RED: Final = 0xFF3030
+HI_SWR_FILL: Final = 0xC81E1E  # white text on it is 5.5:1
+BAR_ON, BAR_OFF, BAR_YELLOW, BAR_RED = 0xDCDCDC, 0x3C3C46, 0xFFD200, 0xFF3030
+TICK: Final = 0x96969E
+SCALE_NAME: Final = 0xC8C8C8
+NEEDLE: Final = 0xFFFFFF
+DIVIDER: Final = 0x50505A
+STOCK_PLACEHOLDER: Final = 0x30303A
+#: The floor colour of the stock BLUE spectrum gradient, RGB565 components (10, 20, 27)
+#: (§7.6, verified): the level-coloured fill uses it below the waterfall window.
+FLOOR_565: Final = (10 << 11) | (20 << 5) | 27
+
+
+@dataclass(frozen=True)
+class Accent:
+    """One menu 006 value as the New layout's accent (§7.12)."""
+
+    name: str
+    outline: int
+    badge_text: int
+    label: int
+    filled: bool = True  # RED is outline-only, so a filled red shape always means TX
+
+
+ACCENTS: Final = (
+    Accent("BLUE", 0x3C64FF, WHITE, 0x7896FF),
+    Accent("GRAY", 0xA0A0A0, BLACK, 0xA0A0A0),
+    Accent("GREEN", 0x00C800, BLACK, 0x00C800),
+    Accent("ORANGE", 0xFF8C28, BLACK, 0xFF8C28),
+    Accent("PURPLE", 0xC850FF, BLACK, 0xD278FF),
+    Accent("RED", 0xFF4040, WHITE, 0xC8C8C8, filled=False),
+    Accent("SKY BLUE", 0x78C8FF, BLACK, 0x78C8FF),
+)
+
+
+def accent(nibble: int) -> Accent:
+    """The accent for frame byte 3 bits 3-0; values 7-15 fall back to BLUE, as stock does."""
+    return ACCENTS[nibble] if nibble < len(ACCENTS) else ACCENTS[0]
+
+
+def luminance(rgb: int) -> float:
+    """WCAG 2.x relative luminance of a 0xRRGGBB colour."""
+    out = 0.0
+    for shift, weight in ((16, 0.2126), (8, 0.7152), (0, 0.0722)):
+        c = ((rgb >> shift) & 0xFF) / 255
+        linear = c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4  # noqa: PLR2004 - sRGB
+        out += weight * linear
+    return out
+
+
+def contrast(a: int, b: int) -> float:
+    """WCAG 2.x contrast ratio of two 0xRRGGBB colours (1 to 21)."""
+    high, low = sorted((luminance(a), luminance(b)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def rgb888(word: int) -> int:
+    """An RGB565 word as 0xRRGGBB (each channel scaled to 0..255)."""
+    red, green, blue = (word >> 11) & 0x1F, (word >> 5) & 0x3F, word & 0x1F
+    return (
+        ((red * 255 + 15) // 31) << 16 | ((green * 255 + 31) // 63) << 8 | (blue * 255 + 15) // 31
+    )
+
+
+def is_red(word: int) -> bool:
+    """A pixel that reads as red: strong red, weak green and blue."""
+    rgb = rgb888(word)
+    return (rgb >> 16) >= 150 and ((rgb >> 8) & 0xFF) < 110 and (rgb & 0xFF) < 110  # noqa: PLR2004
+
+
+# ------------------------------------------------------------------------- frame 0x20
+
+FRAME_SIZE: Final = 82  # frame bytes 1-81; index 0 is the frame ID
+MODES: Final = (
+    "LSB", "USB", "CW-U", "CW-L", "AM", "FM", "RTTY-L", "RTTY-U", "DATA-L", "DATA-U", "DATA-FM",
+    "C4FM",
+)  # fmt: skip
+AM: Final = 4
+STATES: Final = {
+    1: "VFO-A", 2: "MEM", 3: "MT", 4: "HOME", 5: "PMS", 6: "QMB", 7: "MT", 8: "MEM", 9: "MEM",
+    10: "MCK",
+}  # fmt: skip
+METERS: Final = ("PO", "ALC", "SWR", "COMP", "ID", "VDD")
+#: The outer-band art per meter: S in receive, the selected meter in transmit (§7.8).
+ARC_IMAGES: Final = {
+    "S": "nl-arc-s",
+    "PO": "nl-arc-po",
+    "ALC": "nl-arc-alc",
+    "SWR": "nl-arc-swr",
+    "COMP": "nl-arc-comp",
+    "ID": "nl-arc-id",
+    "VDD": "nl-arc-vdd",
+}
+SUB_SPLIT, SUB_CLAR, SUB_MEMORY, SUB_C4FM = 0, 1, 2, 3
+RF_PWR: Final = 1
+VHF: Final = 100_000_000  # at or above: 144/430 MHz, full scale 50 W
+
+
+@dataclass(frozen=True)
+class Screen:
+    """What the TFT has when it draws the main screen.
+
+    ``frame`` is frame 0x20 (index = frame byte number, byte 0 the ID). ``meter`` is the
+    analogue meter value on ADC channel 0 (0-255); ``trace`` the scope samples (8-bit).
+    """
+
+    frame: bytes
+    meter: int = 0
+    trace: tuple[int, ...] = ()
+    ref: int = 0
+    k: int = 0
+    palette: str = "blue"
+
+    def __post_init__(self) -> None:
+        """Refuse a frame of the wrong size."""
+        if len(self.frame) != FRAME_SIZE:
+            msg = f"frame 0x20 has {FRAME_SIZE} bytes, not {len(self.frame)}"
+            raise ValueError(msg)
+
+
+def make_frame(fields: dict[int, int | bytes]) -> bytes:
+    """A frame 0x20: every byte zero (the channel and tag spaces) except ``fields``.
+
+    A ``bytes`` value fills consecutive frame bytes from its index.
+    """
+    frame = bytearray(FRAME_SIZE)
+    frame[0] = 0x20
+    frame[41:56] = b" " * 15
+    for index, value in fields.items():
+        if isinstance(value, bytes):
+            frame[index : index + len(value)] = value
+        else:
+            frame[index] = value
+    return bytes(frame)
+
+
+def bcd(hz: int) -> bytes:
+    """A frequency as the 10 BCD digits of frame bytes 10-14."""
+    digits = f"{hz:010d}"
+    return bytes(int(digits[i]) << 4 | int(digits[i + 1]) for i in range(0, 10, 2))
+
+
+def frequency(raw: bytes) -> int:
+    """Frame bytes 10-14 (or 15-19) as Hz; a nibble of 0xA (keypad blank) counts as 0."""
+    out = 0
+    for byte in raw:
+        for nibble in (byte >> 4, byte & 0xF):
+            out = 10 * out + (nibble if nibble < 10 else 0)  # noqa: PLR2004
+    return out
+
+
+def vfo_a_text(raw: bytes) -> str:
+    """The VFO-A digits as drawn: ``MMM.kkk.hh`` (100 MHz to 10 Hz, the eight stock digits).
+
+    Leading zeros of the MHz group are blank (keeping one digit), and a keypad blank (nibble
+    0xA, 0xFF2016 b6) draws as a space. The stock leading-zero rule (fb8 b6) is to be copied
+    in PR 2 once the bench has settled it (§7.11).
+    """
+    nibbles = [n for byte in raw for n in (byte >> 4, byte & 0xF)][1:9]
+    chars = [" " if n >= 10 else str(n) for n in nibbles]  # noqa: PLR2004
+    for i in range(2):
+        if chars[i] in " 0":
+            chars[i] = " "
+        else:
+            break
+    text = "".join(chars)
+    return f"{text[:3]}.{text[3:6]}.{text[6:]}".lstrip()
+
+
+def state_badge(frame: bytes) -> str:
+    """The state badge text, from frame byte 5 (§7.10)."""
+    return STATES.get(frame[5], "VFO-A")
+
+
+def channel_badge(frame: bytes) -> str | None:
+    """The memory channel badge text (§7.10), or None outside the memory states."""
+    state, channel = frame[5], frame[41:44].decode("latin-1").rstrip()
+    names = {3: "MT", 4: "HOME", 5: "PMS", 6: "QMB", 7: "MT", 9: "EMG"}
+    if state in names:
+        return names[state]
+    if state == 8:  # noqa: PLR2004 - 5 MHz channel
+        return f"5M-{channel}"
+    if state == 2:  # noqa: PLR2004 - memory
+        prefix = "P" if channel[-1:] in ("L", "U") else "M"
+        return f"{prefix}-{channel}"
+    return None
+
+
+def tag(frame: bytes) -> str:
+    """The memory tag, frame bytes 44-55, trailing spaces and zeros trimmed."""
+    return frame[44:56].decode("latin-1").rstrip(" \0")
+
+
+# ------------------------------------------------------------------------- tiles (§7.5)
+
+ATT_CODE, IPO_CODE, TUNER_CODE, SPLIT_CODE, VOX_CODE = 5, 6, 7, 8, 9
+SCOPE_CODE: Final = 0xF0
+#: Touch codes 80-87 run whatever the last F page left in RAM (one of them is MOX).
+F_MENU_CODES: Final = range(80, 88)
+
+
+@dataclass(frozen=True)
+class Tile:
+    """One tile: label and value on one line, the value white when active, and its code."""
+
+    label: str
+    value: str
+    active: bool
+    code: int
+
+
+def tiles(frame: bytes) -> tuple[Tile, ...]:
+    """The four tiles from frame bytes 36 and 37 (§7.5, known states first)."""
+    c, d = frame[36], frame[37]
+    preamp = (c >> 2) & 3
+    tuner = (c >> 5) & 3
+    shift, vox = d & 7, c & 3
+    if shift == 1:
+        fourth = Tile("SPLIT", "ON", active=True, code=SPLIT_CODE)
+    elif shift in (2, 3, 4):
+        fourth = Tile("RPT", ("DUP", "-", "+")[shift - 2], active=True, code=SPLIT_CODE)
+    elif vox in (1, 2):
+        fourth = Tile("VOX", ("ON", "D.VOX")[vox - 1], active=True, code=VOX_CODE)
+    else:
+        fourth = Tile("SPLIT", "OFF", active=False, code=SPLIT_CODE)
+    return (
+        Tile("ATT", "ON" if c & 0x10 else "OFF", active=bool(c & 0x10), code=ATT_CODE),
+        Tile("IPO", ("-", "AMP1", "AMP2", "IPO")[preamp], active=preamp in (1, 2), code=IPO_CODE),
+        Tile("TUNER", ("OFF", "ON", "ATAS", "OFF")[tuner], active=tuner in (1, 2), code=TUNER_CODE),
+        fourth,
+    )
+
+
+@dataclass(frozen=True)
+class Touch:
+    """A hit-area table entry: code, x, y, w, h (the hit test is inclusive of x + w, y + h)."""
+
+    code: int
+    x: int
+    y: int
+    w: int
+    h: int
+
+    def covers(self, x: int, y: int) -> bool:
+        """The stock hit test 0x0C01D9F0's rule (§2, verified)."""
+        return self.x <= x <= self.x + self.w and self.y <= y <= self.y + self.h
+
+
+#: The stock soft keys of table 0 (§2, verified): codes 0-3, 71 x 28 at y 209.
+SOFT_KEYS: Final = tuple(Touch(i, 3 + 81 * i, 209, 71, 28) for i in range(4))
+
+
+def touch_table(frame: bytes) -> tuple[Touch, ...]:
+    """Table 0 in the New layout: soft keys, the four tiles, the scope (nine entries)."""
+    tile_entries = tuple(
+        Touch(t.code, 1 + TILE_PITCH * i, 52, 78, 27) for i, t in enumerate(tiles(frame))
+    )
+    return (*SOFT_KEYS, *tile_entries, Touch(SCOPE_CODE, 2, 89, 315, 114))
+
+
+def hit(table: Sequence[Touch], x: int, y: int) -> int | None:
+    """The code of the first entry that covers (x, y), as the stock hit test walks them."""
+    return next((t.code for t in table if t.covers(x, y)), None)
+
+
+# ------------------------------------------------------------------------- RF-P bar (§7.9)
+
+
+def full_scale(hz: int) -> int:
+    """The bar's full scale in watts: 100 on HF/50 MHz, 50 on 144/430 MHz."""
+    return 50 if hz >= VHF else 100
+
+
+def segment_watts(k: int, scale: int) -> float:
+    """The power segment ``k`` (0-31) stands for: its upper edge, in watts."""
+    return (k + 1) * scale / BAR_SEGMENTS
+
+
+def red_zone(mode: int, hz: int) -> frozenset[int]:
+    """Segment indices drawn red when lit: 90-100 W on HF/50 MHz, above 25 W in AM."""
+    scale = full_scale(hz)
+    limit = 25 if mode == AM else 90
+    return frozenset(k for k in range(BAR_SEGMENTS) if segment_watts(k, scale) > limit)
+
+
+def yellow_zone(mode: int, hz: int) -> frozenset[int]:
+    """Segment indices drawn yellow when lit: 80-90 W on HF/50 MHz outside AM."""
+    if mode == AM or hz >= VHF:
+        return frozenset()
+    return frozenset(
+        k
+        for k in range(BAR_SEGMENTS)
+        if 80 < segment_watts(k, 100) <= 90  # noqa: PLR2004
+    )
+
+
+def lit_segments(value: int, scale: int) -> int:
+    """round(32 v / FS) with v capped at FS, rounding halves up (integer arithmetic)."""
+    return (BAR_SEGMENTS * min(value, scale) + scale // 2) // scale
+
+
+def bar_segments(frame: bytes) -> tuple[int, ...]:
+    """The 32 segment colours (0xRRGGBB) of the status-line bar, from frame bytes 6, 7, 9-14.
+
+    The zones apply only to the RF PWR function (byte 6 = 1); any other MULTI function is a
+    plain bar on a 0-100 scale, as stock.
+    """
+    function, value, mode = frame[6], frame[7], frame[9] >> 4
+    hz = frequency(frame[10:15])
+    if function != RF_PWR:
+        lit = lit_segments(value, 100)
+        return tuple(BAR_ON if k < lit else BAR_OFF for k in range(BAR_SEGMENTS))
+    scale = full_scale(hz)
+    lit = lit_segments(value, scale)
+    red, yellow = red_zone(mode, hz), yellow_zone(mode, hz)
+    out = []
+    for k in range(BAR_SEGMENTS):
+        if k >= lit:
+            out.append(BAR_OFF)
+        elif k in red:
+            out.append(BAR_RED)
+        elif k in yellow:
+            out.append(BAR_YELLOW)
+        else:
+            out.append(BAR_ON)
+    return tuple(out)
+
+
+def bar_ticks(frame: bytes) -> tuple[int, ...]:
+    """The x of each tick (5, 25 and 50 W, RF PWR only), in the gap after its segment."""
+    if frame[6] != RF_PWR:
+        return ()
+    scale = full_scale(frequency(frame[10:15]))
+    return tuple(BAR_X0 + BAR_PITCH * (BAR_SEGMENTS * watts // scale) - 1 for watts in (5, 25, 50))
+
+
+# ------------------------------------------------------------------------- spectrum (§7.7)
+
+
+def level(value: int, height: int) -> int:
+    """The stock painters' bar level: clamp(round(H v / 255) - 1, 0, H - 1) (§7.6)."""
+    return min(max((height * value + 127) // 255 - 1, 0), height - 1)
+
+
+def row_colours(height: int, ref: int, k: int, palette: Sequence[int]) -> tuple[int, ...]:
+    """The RGB565 colour of each row height h (0 = floor): the waterfall colour of v_h.
+
+    v_h = round((h + 1) 255 / H) is the sample a bar of level h stands for; its colour is the
+    waterfall's ``palette[clamp(((4 v_h - 4 ref)(16 + k)) >> 8, 0, 63)]``, and index 0 (below
+    the window) takes the stock floor colour.
+    """
+    out = []
+    for h in range(height):
+        sample = ((h + 1) * 255 + height // 2) // height
+        index = waterfall.colour_index(4 * sample, ref, k)
+        out.append(FLOOR_565 if index == 0 else palette[index])
+    return tuple(out)
+
+
+def level_sprite(
+    height: int, ref: int, k: int, palette: Sequence[int]
+) -> tuple[tuple[int, ...], ...]:
+    """The H x H fill sprite, ``sprite[h][l]``: row h of a bar of level l.
+
+    Rows 0..l take the row colours; rows above the bar stay the key 0xF81F, which the painter
+    writes as 0, as stock. There is no white cap (§7.7).
+    """
+    colours = row_colours(height, ref, k, palette)
+    key = tft_images.rgb565(tft_images.DEFAULT_KEY)
+    return tuple(
+        tuple(colours[h] if h <= lvl else key for lvl in range(height)) for h in range(height)
+    )
+
+
+@functools.cache
+def palettes() -> dict[str, tuple[int, ...]]:
+    """The menu 118 palettes, 64 RGB565 words each, from ``ramps.json``."""
+    return {
+        name: tuple(waterfall.palette(points))
+        for name, points in waterfall.load_ramps(RAMPS).items()
+    }
+
+
+def sample_trace(seed: int = 0) -> tuple[int, ...]:
+    """A deterministic 299-point scope trace: a noise floor and three carriers."""
+    out = []
+    for x in range(SCOPE_W):
+        noise = ((x * 7919 + seed * 104729) * 2654435761 >> 7) % 23
+        value = 28 + noise
+        for centre, top, width in ((60, 210, 5), (150 + seed % 7, 150, 9), (240, 95, 3)):
+            distance = abs(x - centre)
+            if distance < width:
+                value = max(value, top - (top - 40) * distance // width)
+        out.append(min(value, 255))
+    return tuple(out)
+
+
+# ------------------------------------------------------------------------- art
+
+
+@dataclass(frozen=True)
+class Strip:
+    """A key-transparent glyph strip and the constants the drawing code uses with it.
+
+    Glyph ``i`` is the cell at ``x = i * cell``. Drawn with its pen at (x, baseline), its cell
+    goes at ``(x + left, baseline - baseline_row)``; the pen then moves by ``advances[c]``.
+    Every non-key pixel is ink, painted in the caller's colour (a 1-bit mask).
+    """
+
+    name: str
+    chars: str
+    pixmap: tft_images.Pixmap
+    cell: int
+    left: int
+    baseline_row: int
+    advances: dict[str, int]
+    key: int
+
+    def width(self, text: str) -> int:
+        """The pen advance of ``text``."""
+        return sum(self.advances[c] for c in text)
+
+
+@dataclass(frozen=True)
+class Art:
+    """Every New-layout image drawn from the patch set: strips and arc scales by name."""
+
+    strips: dict[str, Strip]
+    arcs: dict[str, tft_images.Pixmap]
+    specs: dict[str, tft_generated.ArcScale]
+
+
+def _strip(name: str, spec: tft_generated.GlyphStrip, font: glyphs.Font, key: int) -> Strip:
+    drawn = tft_generated.glyph_strip(spec, font, key)
+    points = [
+        p
+        for char in spec.chars
+        for polygon in glyphs.outline(font, char, spec.size, 0, 0)
+        for p in polygon
+    ]
+    left = math.floor(min(x for x, _ in points))
+    advances = {c: round(glyphs.advance(font, c, spec.size)) for c in spec.chars}
+    if name.startswith("nl-digits"):  # tabular digits, so a frequency never shifts sideways
+        pitch = max(advances[c] for c in "0123456789")
+        advances |= dict.fromkeys("0123456789", pitch)
+    return Strip(
+        name, spec.chars, drawn.pixmap, drawn.cell_width, left, drawn.baseline, advances,
+        tft_images.rgb565(key),
+    )  # fmt: skip
+
+
+@functools.cache
+def load_art(root: Path = ROOT, path: Path = PATCH_SET) -> Art:
+    """Draw every ``[[generated]]`` image of the New-layout patch set with the pinned fonts."""
+    patch_set = PatchSet.from_bytes(path.read_bytes(), source=path.name)
+    images = [i for i in patch_set.images if i.generator is not None]
+    loaded = fonts.load(
+        root, {n for i in images if i.generator for n in tft_generated.fonts_used(i.generator)}
+    )
+    strips, arcs, specs = {}, {}, {}
+    for image in images:
+        generator = image.generator
+        if isinstance(generator, tft_generated.GlyphStrip):
+            key = tft_images.DEFAULT_KEY if image.key is None else image.key
+            strips[image.name] = _strip(image.name, generator, loaded[generator.font], key)
+        elif isinstance(generator, tft_generated.ArcScale):
+            arcs[image.name] = tft_generated.draw(generator, loaded)
+            specs[image.name] = generator
+    return Art(strips, arcs, specs)
+
+
+def needle(spec: tft_generated.ArcScale, value: int) -> tuple[tuple[int, int], tuple[int, int]]:
+    """The needle's two end points in the art for meter value 0-255 (linear placeholder).
+
+    The sweep position is value / 255. The mapping from the ADC value to the scale is
+    unverified until PR 2 calibrates it against the stock bar meter.
+    """
+    at = min(max(value, 0), 255) / 255
+    (x0, y0), (x1, y1) = spec.point(spec.needle_inner, at), spec.point(spec.needle_outer, at)
+    return (round(x0), round(y0)), (round(x1), round(y1))
+
+
+# ------------------------------------------------------------------------- canvas
+
+#: Roles whose pixels may be red (§7.12): the TX cues, HI-SWR, the RF-P red zone, and the
+#: accent's 1 px outlines (which are red with the RED accent).
+#: A role is ``kind`` or ``kind:element``; these rules look at the kind only.
+RED_ROLES: Final = frozenset({"tx-cue", "hi-swr", "rfp-red", "accent-outline"})
+#: Roles that never take their colour from the accent (§7.12 "never" list, and the scope).
+NEVER_ACCENT_ROLES: Final = frozenset(
+    {"tx-cue", "hi-swr", "tile-value", "channel-badge", "tag", "spectrum", "waterfall", "rfp",
+     "rfp-red", "needle", "scale", "digits"}
+)  # fmt: skip
+
+
+def kind(role: str) -> str:
+    """The kind of a role: the part before ``:``."""
+    return role.split(":", 1)[0]
+
+
+@dataclass
+class Canvas:
+    """A 320 x 240 RGB565 frame, with the role that last drew each pixel."""
+
+    pixels: list[list[int]] = field(
+        default_factory=lambda: [[0] * SCREEN_W for _ in range(SCREEN_H)]
+    )
+    roles: list[list[str]] = field(
+        default_factory=lambda: [["background"] * SCREEN_W for _ in range(SCREEN_H)]
+    )
+    ink: dict[str, Box] = field(default_factory=dict)
+
+    def put(self, x: int, y: int, word: int, role: str) -> None:
+        """Set one pixel (clipped to the screen) and remember where ``role`` drew."""
+        if not (0 <= x < SCREEN_W and 0 <= y < SCREEN_H):
+            return
+        self.pixels[y][x] = word
+        self.roles[y][x] = role
+        x0, y0, x1, y1 = self.ink.get(role, (x, y, x, y))
+        self.ink[role] = (min(x0, x), min(y0, y), max(x1, x), max(y1, y))
+
+    def fill(self, box: Box, rgb: int, role: str) -> None:
+        """Fill the inclusive ``box``."""
+        word = tft_images.rgb565(rgb)
+        for y in range(box[1], box[3] + 1):
+            for x in range(box[0], box[2] + 1):
+                self.put(x, y, word, role)
+
+    def outline(self, box: Box, rgb: int, role: str) -> None:
+        """A 1 px outline on the edge of the inclusive ``box``."""
+        x0, y0, x1, y1 = box
+        for edge in ((x0, y0, x1, y0), (x0, y1, x1, y1), (x0, y0, x0, y1), (x1, y0, x1, y1)):
+            self.fill(edge, rgb, role)
+
+    def blit(self, pixmap: tft_images.Pixmap, at: tuple[int, int], role: str) -> None:
+        """Copy an opaque image with its top left at ``at``."""
+        for y, row in enumerate(pixmap.rows):
+            for x, word in enumerate(row):
+                self.put(at[0] + x, at[1] + y, word, role)
+
+    def line(self, ends: tuple[tuple[int, int], tuple[int, int]], rgb: int, role: str) -> None:
+        """A 1 px line (Bresenham) between two end points, both included."""
+        (x0, y0), (x1, y1) = ends
+        dx, dy = abs(x1 - x0), -abs(y1 - y0)
+        sx, sy = (1 if x0 < x1 else -1), (1 if y0 < y1 else -1)
+        error, word = dx + dy, tft_images.rgb565(rgb)
+        while True:
+            self.put(x0, y0, word, role)
+            if (x0, y0) == (x1, y1):
+                return
+            twice = 2 * error
+            if twice >= dy:
+                error, x0 = error + dy, x0 + sx
+            if twice <= dx:
+                error, y0 = error + dx, y0 + sy
+
+    def text(self, strip: Strip, text: str, pen: tuple[int, int], rgb: int, role: str) -> None:
+        """Draw ``text`` from ``strip`` in ``rgb`` with the pen at (x, baseline)."""
+        x, baseline = pen
+        word = tft_images.rgb565(rgb)
+        for char in text:
+            index = strip.chars.index(char)
+            left, top = x + strip.left, baseline - strip.baseline_row
+            for row, pixels in enumerate(strip.pixmap.rows):
+                for column in range(strip.cell):
+                    if pixels[index * strip.cell + column] != strip.key:
+                        self.put(left + column, top + row, word, role)
+            x += strip.advances[char]
+
+    def text_right(
+        self, strip: Strip, text: str, pen: tuple[int, int], rgb: int, role: str
+    ) -> None:
+        """Draw ``text`` with its pen advance ending at x (right-aligned)."""
+        self.text(strip, text, (pen[0] - strip.width(text), pen[1]), rgb, role)
+
+    def text_centred(  # noqa: PLR0913
+        self, strip: Strip, text: str, box: Box, baseline: int, *, rgb: int, role: str
+    ) -> None:
+        """Draw ``text`` centred horizontally in ``box``."""
+        x = (box[0] + box[2] + 1 - strip.width(text)) // 2
+        self.text(strip, text, (x, baseline), rgb, role)
+
+
+# ------------------------------------------------------------------------- render
+
+
+def _badge(
+    canvas: Canvas, art: Art, name: str, text: str, style: tuple[int, int, int | None]
+) -> None:
+    """A 10-row badge: ``style`` is (fill or -1 for none, text colour, outline or None)."""
+    box = BOXES[name]
+    fill, ink, outline = style
+    if fill >= 0:
+        canvas.fill(box, fill, f"badge:{name}")
+    if outline is not None:
+        canvas.outline(box, outline, "accent-outline")
+    baseline = box[1] + BADGE_BASELINE_OFFSET
+    canvas.text_centred(
+        art.strips["nl-text-9"], text, box, baseline, rgb=ink, role=f"badge-text:{name}"
+    )
+
+
+def _meter(canvas: Canvas, art: Art, screen: Screen) -> None:
+    frame = screen.frame
+    tx = bool(frame[2] & 2)
+    selected = METERS[frame[3] >> 4] if (frame[3] >> 4) < len(METERS) else "PO"
+    outer = selected if tx else "S"
+    bands = [("outer", ARC_IMAGES[outer], ARC_OUTER_AT, True)]
+    # Stage N2: the PO needle only while transmitting with METER = PO (the D/A value).
+    bands.append(("inner", "nl-arc-po-inner", ARC_INNER_AT, tx and selected == "PO"))
+    for band, image, (x, y), needle_shown in bands:
+        canvas.blit(art.arcs[image], (x, y), f"scale:{band}")
+        if needle_shown:
+            (a, b) = needle(art.specs[image], screen.meter)
+            canvas.line(((a[0] + x, a[1] + y), (b[0] + x, b[1] + y)), NEEDLE, f"needle:{band}")
+    strip = art.strips["nl-text-9"]
+    canvas.text(strip, outer, (4, 10), SCALE_NAME, "scale-name:outer")
+    if tx:
+        canvas.text(strip, "PO", (4, 50), TX_RED, "tx-cue:po")
+        canvas.text(strip, "TX", (4 + strip.width("PO") + 3, 50), TX_RED, "tx-cue:tx")
+    else:
+        canvas.text(strip, "PO", (4, 50), SCALE_NAME, "scale-name:inner")
+
+
+def _right_column(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> None:
+    state_style: BadgeStyle
+    if colours.filled:
+        state_style = (colours.outline, colours.badge_text, None)
+    else:  # RED: outline only, white text on black
+        state_style = (-1, WHITE, colours.outline)
+    _badge(canvas, art, "badge-state", state_badge(frame), state_style)
+    mode_a, mode_b = frame[9] >> 4, frame[9] & 0xF
+    _badge(
+        canvas,
+        art,
+        "badge-mode-a",
+        MODES[mode_a % len(MODES)],
+        (MODE_A_FILL, WHITE, colours.outline),
+    )
+    sub = frame[8] & 0xF
+    channel = channel_badge(frame)
+    if sub == SUB_MEMORY and channel is not None:
+        box = BOXES["channel-badge"]
+        canvas.fill(box, CHANNEL_FILL, "channel-badge")
+        strip = art.strips["nl-text-11"]
+        canvas.text_centred(strip, channel, box, box[1] + 12, rgb=WHITE, role="channel-badge:text")
+        return
+    if sub == SUB_CLAR:
+        label, mode = "CLAR", ("", "TX", "RX", "RX TX")[(frame[2] >> 2) & 3]
+    else:
+        label, mode = "VFO-B", MODES[mode_b % len(MODES)]
+    secondary = (MODE_B_FILL, MODE_B_TEXT, None)
+    _badge(canvas, art, "badge-b-label", label, secondary)
+    if mode:
+        _badge(canvas, art, "badge-mode-b", mode, secondary)
+
+
+def _fitted_tag(art: Art, text: str) -> Strip:
+    """The large tag font, or the tile font when the tag is wider than the tag box."""
+    box = BOXES["tag"]
+    big = art.strips["nl-tag"]
+    return big if big.width(text) <= box[2] - box[0] + 1 else art.strips["nl-text-11"]
+
+
+def _digits(canvas: Canvas, art: Art, frame: bytes) -> None:
+    box = BOXES["vfo-a"]
+    if frame[2] & 0x10:  # DG-ID text instead of the digits (gap 1)
+        text = frame[72:82].decode("latin-1").rstrip()
+        canvas.text_right(_fitted_tag(art, text), text, (box[2], box[3] - 4), TAG_BLUE, "tag:vfo-a")
+    else:
+        strip = art.strips["nl-digits-a"]
+        pen = (box[2], box[1] + strip.baseline_row)
+        canvas.text_right(strip, vfo_a_text(frame[10:15]), pen, WHITE, "digits:vfo-a")
+    sub, row = frame[8] & 0xF, BOXES["vfo-b"]
+    digits_b = art.strips["nl-digits-b"]
+    pen = (row[2], row[1] + digits_b.baseline_row)
+    memory_tag = tag(frame)
+    if sub == SUB_MEMORY and memory_tag:
+        tag_box = BOXES["tag"]
+        pen = (tag_box[2], tag_box[3] - 4)
+        canvas.text_right(_fitted_tag(art, memory_tag), memory_tag, pen, TAG_BLUE, "tag:tag")
+    elif sub == SUB_CLAR:
+        canvas.text_right(
+            digits_b, frame[15:20].decode("latin-1"), pen, GREY_DIGITS, "digits:vfo-b"
+        )
+    elif sub == SUB_C4FM:
+        call = frame[20:30].decode("latin-1").rstrip()
+        canvas.text(
+            art.strips["nl-text-11"], call, (row[0], row[3] - 4), MODE_B_TEXT, "digits:vfo-b"
+        )
+    else:
+        canvas.text_right(digits_b, vfo_a_text(frame[15:20]), pen, GREY_DIGITS, "digits:vfo-b")
+
+
+def _tiles(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> None:
+    strip = art.strips["nl-text-11"]
+    for i, t in enumerate(tiles(frame)):
+        box = BOXES[f"tile-{i}"]
+        canvas.fill(box, TILE_FILL, f"tile:{i}")
+        canvas.outline(box, colours.outline, "accent-outline")
+        x = (box[0] + box[2] + 1 - strip.width(f"{t.label} {t.value}")) // 2
+        canvas.text(strip, t.label, (x, TILE_BASELINE), colours.label, f"tile-label:{i}")
+        value = WHITE if t.active else VALUE_OFF
+        x += strip.width(f"{t.label} ")
+        canvas.text(strip, t.value, (x, TILE_BASELINE), value, f"tile-value:{i}")
+
+
+def _bar(canvas: Canvas, frame: bytes) -> None:
+    red = red_zone(frame[9] >> 4, frequency(frame[10:15])) if frame[6] == RF_PWR else frozenset()
+    for k, rgb in enumerate(bar_segments(frame)):
+        x = BAR_X0 + BAR_PITCH * k
+        role = f"rfp-red:{k}" if rgb == BAR_RED and k in red else f"rfp:{k}"
+        canvas.fill((x, BAR_Y0, x + BAR_W - 1, BAR_Y1), rgb, role)
+    for x in bar_ticks(frame):
+        canvas.fill((x, TICK_Y0, x, TICK_Y1), TICK, "rfp:tick")
+
+
+def _status_line(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> None:
+    strip = art.strips["nl-text-9"]
+    line = BOXES["status-line"]
+    canvas.fill((line[0], STATUS_RULE_Y, line[2], STATUS_RULE_Y), colours.outline, "accent-outline")
+    label = "RF" if frame[6] == RF_PWR else "MLT"  # the 18 MULTI names are PR 2's (stock labels)
+    canvas.text(strip, label, (4, STATUS_BASELINE), SCALE_NAME, "multi-label")
+    _bar(canvas, frame)
+    if frame[8] & 0xF == SUB_MEMORY:
+        pen = (BOXES["vfo-b-text"][2] - 20, STATUS_BASELINE)
+        canvas.text_right(strip, f"B {vfo_a_text(frame[15:20])}", pen, GREY_DIGITS, "status-text")
+    c, d, e = frame[36], frame[37], frame[38]
+    secondary = (-1, MODE_B_TEXT, None)
+    if c & 0x80:
+        box = BOXES["hi-swr"]  # the HI-SWR cue: a filled red shape is allowed here
+        canvas.fill(box, HI_SWR_FILL, "hi-swr")
+        baseline = box[1] + BADGE_BASELINE_OFFSET
+        canvas.text_centred(strip, "HI-SWR", box, baseline, rgb=WHITE, role="hi-swr:text")
+    else:
+        if (d >> 3) & 3:
+            _badge(canvas, art, "tone-badge", ("", "ENC", "DEC", "DCS")[(d >> 3) & 3], secondary)
+        if e & 0xC0:
+            _badge(canvas, art, "rec-badge", "REC" if e & 0x80 else "PLAY", secondary)
+    if (d & 7) and (c & 3):  # VOX while tile 4 shows SPLIT/RPT (gap 4)
+        _badge(canvas, art, "vox-badge", "VOX", secondary)
+    if e & 0x08:  # placeholder GPS mark until its 10 x 10 glyph is drawn
+        box = BOXES["gps"]
+        canvas.outline(box, MODE_B_TEXT, "gps")
+        canvas.fill((box[0] + 4, box[1] + 4, box[0] + 5, box[1] + 5), MODE_B_TEXT, "gps")
+    hours, minutes = frame[39], frame[40]
+    clock = f"{hours >> 4}{hours & 0xF}:{minutes >> 4}{minutes & 0xF}"
+    canvas.text_right(strip, clock, (BOXES["clock"][2], STATUS_BASELINE), MODE_B_TEXT, "clock")
+
+
+def _scope(canvas: Canvas, screen: Screen, colours: Accent) -> None:
+    frame_box = BOXES["scope-frame"]
+    canvas.outline(frame_box, colours.outline, "accent-outline")
+    palette = palettes()[screen.palette]
+    sprite = level_sprite(SPECTRUM_ROWS, screen.ref, screen.k, palette)
+    key = tft_images.rgb565(tft_images.DEFAULT_KEY)
+    spectrum = BOXES["spectrum"]
+    for x, value in enumerate(screen.trace or sample_trace()):
+        lvl = level(value, SPECTRUM_ROWS)
+        for h in range(SPECTRUM_ROWS):
+            word = sprite[h][lvl]
+            canvas.put(spectrum[0] + x, spectrum[3] - h, 0 if word == key else word, "spectrum")
+    divider = (frame_box[0] + 1, DIVIDER_Y, frame_box[2] - 1, DIVIDER_Y)
+    canvas.fill(divider, DIVIDER, "divider")
+    fall = BOXES["waterfall"]
+    for row in range(WATERFALL_ROWS):
+        for x, value in enumerate(sample_trace(row + 1)):
+            word = palette[waterfall.colour_index(4 * value, screen.ref, screen.k)]
+            canvas.put(fall[0] + x, fall[1] + row, word, "waterfall")
+
+
+def render(screen: Screen, art: Art | None = None) -> Canvas:
+    """Compose the New-layout main screen for ``screen`` (frame 0x20 and the scope)."""
+    art = art or load_art()
+    frame = screen.frame
+    colours = accent(frame[3] & 0xF)
+    canvas = Canvas()
+    canvas.outline(BOXES["arc-box"], colours.outline, "accent-outline")
+    _meter(canvas, art, screen)
+    _right_column(canvas, art, frame, colours)
+    _digits(canvas, art, frame)
+    _tiles(canvas, art, frame, colours)
+    _status_line(canvas, art, frame, colours)
+    _scope(canvas, screen, colours)
+    for key in SOFT_KEYS:  # stock: the stock routine draws them
+        box = (key.x, key.y, key.x + key.w - 1, key.y + key.h - 1)
+        canvas.fill(box, STOCK_PLACEHOLDER, "stock")
+    return canvas
+
+
+# ------------------------------------------------------------------------- samples
+
+RX: Final = make_frame({
+    3: 0x00, 5: 1, 6: RF_PWR, 7: 100, 8: SUB_SPLIT, 9: 0x11, 10: bcd(14_074_000),
+    15: bcd(14_200_000), 36: 0x28 | 0x08, 37: 0x01, 38: 0x08, 39: 0x12, 40: 0x34,
+})  # fmt: skip
+TX: Final = make_frame({
+    2: 0x02, 3: 0x20, 5: 1, 6: RF_PWR, 7: 95, 8: SUB_CLAR, 9: 0x44, 10: bcd(7_150_000),
+    15: b"+0120", 36: 0x80 | 0x20 | 0x01, 37: 0x01, 39: 0x09, 40: 0x05,
+})  # fmt: skip
+MEMORY: Final = make_frame({
+    3: 0x00, 5: 2, 6: RF_PWR, 7: 50, 8: SUB_MEMORY, 9: 0x55, 10: bcd(145_500_000),
+    15: bcd(144_800_000), 36: 0x14, 37: 0x08, 38: 0x80, 39: 0x23, 40: 0x59, 41: b"12 ",
+    44: b"GB3XX RPT   ",
+})  # fmt: skip
+SAMPLES: Final = {
+    "rx": Screen(RX, meter=150),
+    "tx": Screen(TX, meter=60),
+    "tx-po": Screen(make_frame({**dict(enumerate(TX)), 3: 0x00}), meter=200),
+    "memory": Screen(MEMORY, meter=40),
+}
+
+
+def with_accent(screen: Screen, nibble: int) -> Screen:
+    """``screen`` with frame byte 3 bits 3-0 (menu 006) set to ``nibble``."""
+    frame = bytearray(screen.frame)
+    frame[3] = (frame[3] & 0xF0) | nibble
+    return Screen(bytes(frame), screen.meter, screen.trace, screen.ref, screen.k, screen.palette)
+
+
+# ------------------------------------------------------------------------- output
+
+
+def png(canvas: Canvas) -> bytes:
+    """The canvas as a PNG (8-bit RGB), written with the standard library only."""
+    raw = bytearray()
+    for row in canvas.pixels:
+        raw.append(0)
+        for word in row:
+            raw += rgb888(word).to_bytes(3, "big")
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return len(data).to_bytes(4, "big") + body + zlib.crc32(body).to_bytes(4, "big")
+
+    header = SCREEN_W.to_bytes(4, "big") + SCREEN_H.to_bytes(4, "big") + bytes((8, 2, 0, 0, 0))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+        + chunk(b"IEND", b"")
+    )
+
+
+def tables(art: Art) -> Iterable[str]:
+    """Lines describing the accent and contrast tables, the touch table and the strips."""
+    yield "accent      outline  vs black  badge text  label    label vs #2D2D34"
+    for a in ACCENTS:
+        yield (
+            f"{a.name:10}  #{a.outline:06X}  {contrast(a.outline, BLACK):5.2f}    "
+            f"#{a.badge_text:06X}     #{a.label:06X}  {contrast(a.label, TILE_FILL):5.2f}"
+        )
+    yield ""
+    yield "touch table 0 (code, x, y, w, h)"
+    yield from (f"  {t.code:#04x} {t.x:3} {t.y:3} {t.w:3} {t.h:3}" for t in touch_table(RX))
+    yield ""
+    yield "strip       cell  left  baseline  size"
+    for s in art.strips.values():
+        size = f"{s.pixmap.width}x{s.pixmap.height}"
+        yield f"{s.name:11} {s.cell:4}  {s.left:4}  {s.baseline_row:8}  {size}"
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Command line: ``preview OUT_DIR`` or ``tables``."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    preview = commands.add_parser("preview", help="write PNG previews of the sample states")
+    preview.add_argument("out", type=Path)
+    commands.add_parser("tables", help="print the accent, touch and strip tables")
+    args = parser.parse_args(argv)
+    art = load_art()
+    if args.command == "tables":
+        for line in tables(art):
+            print(line)
+        return 0
+    args.out.mkdir(parents=True, exist_ok=True)
+    for name, screen in SAMPLES.items():
+        for nibble, colours in enumerate(ACCENTS):
+            target = args.out / f"{name}-{nibble}-{colours.name.lower().replace(' ', '-')}.png"
+            target.write_bytes(png(render(with_accent(screen, nibble), art)))
+            print(target)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

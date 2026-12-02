@@ -1,0 +1,180 @@
+# New layout art (WS8, scope_layouts.md §7.4-§7.12) on stock TFT V02-00. PR 1 of 2: art only.
+#
+# Every image here is drawn at build time from our own parameters and the vendored Saira fonts
+# (SIL OFL 1.1, ADR 0009). Nothing is derived from a Yaesu image, and nothing draws these
+# images yet: the run-time drawing (PR 2) waits for the layout engine (PR #141). The visible
+# screen is stock, because the repacked frames 825-832 decode to their stock pixels.
+#
+# - [[repack]]: frames 825-832 re-encoded as opaque row-RLE (same pixels), which frees the
+#   frame block. It is the same record as scope-layout-s2.toml's; the two sets are not built
+#   together until PR 2 moves this art next to the S2 art (see new-layout.md).
+# - [[generated]]: the art sits at the top of the freed block, packed down from 0x0C0E3F80,
+#   so the bottom of the freed block stays free for the S2/S3 art and code.
+#   - Text strips (glyph-strip, bg = "key"): one colour (white) with a transparent key, so the
+#     drawing code uses each as a 1-bit mask and paints it in any colour (accent, white, grey,
+#     light blue). Glyph i is at x = i * cell width; tools/display/new_layout.py holds the
+#     advance table (digits tabular) and the cell constants. The VFO-A digits are 24 px per
+#     em: the largest Saira italic size whose eight digits and two points fit 147 px.
+#   - Arc scales (arc-scale): the outer band (S in receive, the selected TX meter in transmit)
+#     as 126 x 31 at (2,2), and the inner PO band as 126 x 19 at (2,33). Two images, one per
+#     band, so each band has its own needle (§7.8). Label values and positions are our
+#     placeholders until PR 2 calibrates them against the stock meter scales.
+#
+# Host model, previews and tests: tools/display/new_layout.py, tests/test_new_layout_model.py,
+# tests/golden/test_new_layout.py. Pins and open items: new-layout.md.
+
+format = 1
+name = "new-layout"
+description = "New layout art: Saira digit and text strips (key-transparent) and the split-band arc-meter scales, placed in the freed frame block; nothing draws them yet."
+target = "display"
+base = "7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4"  # TFT_AH067M_V02-00.bin
+
+[[region]]
+name = "frame-block"
+start = 0x0C098A20
+size = 0x4B560
+evidence = "analysis/tft/images.md#5-frame-image-block-0x0c098a20-to-0x0c0e3f80-verified"
+
+[[region]]
+name = "image-table-825-832"
+start = 0x0C0F41DC
+size = 32
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[repack]]
+images = [825, 826, 827, 828, 829, 830, 831, 832]
+start = 0x0C098A20
+size = 0x4B560
+reason = "Spectrum frames 825-832 re-encoded from raw to opaque row-RLE: the same pixels, about 284 KB freed for the New-layout art."
+evidence = "analysis/tft/images.md#5-frame-image-block-0x0c098a20-to-0x0c0e3f80-verified"
+
+# ------------------------------------------------------------------ text strips (1-bit masks)
+
+[[generated]]
+name = "nl-digits-a"
+generator = "glyph-strip"
+params = { font = "saira-italic", size = 24, chars = "0123456789.-", fg = 0xFFFFFF, bg = "key" }
+encoding = "keyed-rle"
+address = 0x0C0E390C
+sha256 = "41f37e32b04aabce4cdcb11a26f26732bdfea0b46f565be28e7a5421ae61a836"
+reason = "New layout: VFO-A digits, Saira italic fitted to x 172-318: eight tabular digits and two points in 146 px (scope_layouts.md §7.5)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[generated]]
+name = "nl-digits-b"
+generator = "glyph-strip"
+params = { font = "saira-italic", size = 22, chars = "0123456789.-+", fg = 0xFFFFFF, bg = "key" }
+encoding = "keyed-rle"
+address = 0x0C0E32A4
+sha256 = "3bd4b9e97cdecb953805290036b6489a76de210cfec003cb0933fa7ed111a01f"
+reason = "New layout: VFO-B digits and the clarifier offset, grey, y 33-49 (scope_layouts.md §7.5)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[generated]]
+name = "nl-text-9"
+generator = "glyph-strip"
+params = { font = "saira-medium", size = 9, chars = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~", fg = 0xFFFFFF, bg = "key" }
+encoding = "keyed-rle"
+address = 0x0C0E219C
+sha256 = "124fcd22b50f3d4fd6c13d865bfead1cc53e7d79b1db89e7c144ba8b34cc9b13"
+reason = "New layout: badge, status-line and meter-name text, printable ASCII (scope_layouts.md §7.5, §7.10)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[generated]]
+name = "nl-text-11"
+generator = "glyph-strip"
+params = { font = "saira-medium", size = 11, chars = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~", fg = 0xFFFFFF, bg = "key" }
+encoding = "keyed-rle"
+address = 0x0C0E0AC8
+sha256 = "3db60e8b8a0f30945c5129491f0dba57a47da5fa08808be1916ac176f3f4a8f1"
+reason = "New layout: tile labels and values (same size, §7.5 v3) and the long-tag fallback, printable ASCII."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[generated]]
+name = "nl-tag"
+generator = "glyph-strip"
+params = { font = "saira-medium", size = 18, chars = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~", fg = 0xFFFFFF, bg = "key" }
+encoding = "keyed-rle"
+address = 0x0C0DE098
+sha256 = "eff05b6ed73f553ff1bfaa0c0dcd47504b4c2ea85c2b56bc1507f5b51078311d"
+reason = "New layout: large memory tag and DG-ID text, printable ASCII, light blue in the VFO-B row (scope_layouts.md §7.10)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+# ------------------------------------------------------------------ arc scales (opaque)
+# Outer band: 126 x 31, centre (63, 116), radius 104, sweep -26..+26 degrees, labels above the
+# arc on radius 111, needle from radius 96 to 104. One image per meter (§7.8).
+
+[[generated]]
+name = "nl-arc-s"
+generator = "arc-scale"
+params = { width = 126, height = 31, cx = 63, cy = 116, radius = 104, start = -26, end = 26, arc = { thickness = 1.5, colour = 0xA0A0A0 }, ticks = [{ at = 0.0, length = 3 }, { at = 0.0556, length = 3 }, { at = 0.1667, length = 3 }, { at = 0.2778, length = 3 }, { at = 0.3889, length = 3 }, { at = 0.5, length = 3 }, { at = 0.6667, length = 3 }, { at = 0.8333, length = 3 }, { at = 1.0, length = 3 }], labels = [{ text = "1", at = 0.0556 }, { text = "3", at = 0.1667 }, { text = "5", at = 0.2778 }, { text = "7", at = 0.3889 }, { text = "9", at = 0.5 }, { text = "+20", at = 0.6667 }, { text = "+60", at = 1.0 }], label_font = "saira-medium", label_size = 9, label_radius = 111, needle = { inner = 96, outer = 104 }, fg = 0xFFFFFF, bg = 0x000000 }
+address = 0x0C0DDA64
+sha256 = "a41d042793bcf6d802a061a497a76cac29f1e56f30836f1937442750369affbc"
+reason = "New layout: S-meter scale, outer band in receive (scope_layouts.md §7.5, §7.8); +40 dropped so no labels overlap."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[generated]]
+name = "nl-arc-po"
+generator = "arc-scale"
+params = { width = 126, height = 31, cx = 63, cy = 116, radius = 104, start = -26, end = 26, arc = { thickness = 1.5, colour = 0xA0A0A0 }, ticks = [{ at = 0.0, length = 3 }, { at = 0.25, length = 3 }, { at = 0.5, length = 3 }, { at = 0.75, length = 3 }, { at = 1.0, length = 3 }], labels = [{ text = "0", at = 0.0 }, { text = "25", at = 0.25 }, { text = "50", at = 0.5 }, { text = "100", at = 1.0 }], label_font = "saira-medium", label_size = 9, label_radius = 111, needle = { inner = 96, outer = 104 }, fg = 0xFFFFFF, bg = 0x000000 }
+address = 0x0C0DD514
+sha256 = "801aebf49e853a1e87e9c4db97079c2be6cf197d24461f126c8f3cd74775c263"
+reason = "New layout: PO scale, outer band in transmit when METER = PO (scope_layouts.md §7.8)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[generated]]
+name = "nl-arc-alc"
+generator = "arc-scale"
+params = { width = 126, height = 31, cx = 63, cy = 116, radius = 104, start = -26, end = 26, arc = { thickness = 1.5, colour = 0xA0A0A0 }, ticks = [{ at = 0.0, length = 3 }, { at = 0.25, length = 3 }, { at = 0.5, length = 3 }, { at = 0.75, length = 3 }, { at = 1.0, length = 3 }], labels = [{ text = "0", at = 0.0 }, { text = "50%", at = 0.5 }, { text = "MAX", at = 1.0 }], label_font = "saira-medium", label_size = 9, label_radius = 111, needle = { inner = 96, outer = 104 }, fg = 0xFFFFFF, bg = 0x000000 }
+address = 0x0C0DCFC4
+sha256 = "c3e642de36679f9cb6c15a18a6237d34579e879a385e9f125a324be16ce1ad9e"
+reason = "New layout: ALC scale, outer band in transmit when METER = ALC (scope_layouts.md §7.8)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[generated]]
+name = "nl-arc-swr"
+generator = "arc-scale"
+params = { width = 126, height = 31, cx = 63, cy = 116, radius = 104, start = -26, end = 26, arc = { thickness = 1.5, colour = 0xA0A0A0 }, ticks = [{ at = 0.0, length = 3 }, { at = 0.25, length = 3 }, { at = 0.5, length = 3 }, { at = 0.75, length = 3 }, { at = 1.0, length = 3 }], labels = [{ text = "1", at = 0.0 }, { text = "1.5", at = 0.25 }, { text = "2", at = 0.5 }, { text = "3", at = 0.75 }, { text = "5", at = 1.0 }], label_font = "saira-medium", label_size = 9, label_radius = 111, needle = { inner = 96, outer = 104 }, fg = 0xFFFFFF, bg = 0x000000 }
+address = 0x0C0DCB40
+sha256 = "bd1eb6dd3a2c134f0e212045c3d48a903622c72f44e02d532654bc9b7d984cde"
+reason = "New layout: SWR scale, outer band in transmit when METER = SWR or while tuning (scope_layouts.md §7.8)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[generated]]
+name = "nl-arc-comp"
+generator = "arc-scale"
+params = { width = 126, height = 31, cx = 63, cy = 116, radius = 104, start = -26, end = 26, arc = { thickness = 1.5, colour = 0xA0A0A0 }, ticks = [{ at = 0.0, length = 3 }, { at = 0.25, length = 3 }, { at = 0.5, length = 3 }, { at = 0.75, length = 3 }, { at = 1.0, length = 3 }], labels = [{ text = "0", at = 0.0 }, { text = "5", at = 0.25 }, { text = "10", at = 0.5 }, { text = "15", at = 0.75 }, { text = "20", at = 1.0 }], label_font = "saira-medium", label_size = 9, label_radius = 111, needle = { inner = 96, outer = 104 }, fg = 0xFFFFFF, bg = 0x000000 }
+address = 0x0C0DC614
+sha256 = "fe39d463319195ae359d1b5485370993ba7d59030ff0808cea2688975b822e90"
+reason = "New layout: COMP scale (dB), outer band in transmit when METER = COMP (scope_layouts.md §7.8)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[generated]]
+name = "nl-arc-id"
+generator = "arc-scale"
+params = { width = 126, height = 31, cx = 63, cy = 116, radius = 104, start = -26, end = 26, arc = { thickness = 1.5, colour = 0xA0A0A0 }, ticks = [{ at = 0.0, length = 3 }, { at = 0.2, length = 3 }, { at = 0.4, length = 3 }, { at = 0.6, length = 3 }, { at = 0.8, length = 3 }, { at = 1.0, length = 3 }], labels = [{ text = "0", at = 0.0 }, { text = "5", at = 0.2 }, { text = "10", at = 0.4 }, { text = "15", at = 0.6 }, { text = "20", at = 0.8 }, { text = "25", at = 1.0 }], label_font = "saira-medium", label_size = 9, label_radius = 111, needle = { inner = 96, outer = 104 }, fg = 0xFFFFFF, bg = 0x000000 }
+address = 0x0C0DC054
+sha256 = "ee71203229d31e230fb981ceaaf0ac334436018d679a3e499e9fbd5182d2f43e"
+reason = "New layout: ID scale (A), outer band in transmit when METER = ID (scope_layouts.md §7.8)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[generated]]
+name = "nl-arc-vdd"
+generator = "arc-scale"
+params = { width = 126, height = 31, cx = 63, cy = 116, radius = 104, start = -26, end = 26, arc = { thickness = 1.5, colour = 0xA0A0A0 }, ticks = [{ at = 0.0, length = 3 }, { at = 0.3333, length = 3 }, { at = 0.6667, length = 3 }, { at = 0.92, length = 3 }, { at = 1.0, length = 3 }], labels = [{ text = "0", at = 0.0 }, { text = "5", at = 0.3333 }, { text = "10", at = 0.6667 }, { text = "15", at = 1.0 }], label_font = "saira-medium", label_size = 9, label_radius = 111, needle = { inner = 96, outer = 104 }, fg = 0xFFFFFF, bg = 0x000000 }
+address = 0x0C0DBBC0
+sha256 = "69ddb34d7b2aeb071478af6524d430ae9134f667b0751dbb0312a93772c9b1c2"
+reason = "New layout: VDD scale (V), outer band in transmit when METER = VDD (scope_layouts.md §7.8)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+# Inner band: 126 x 19, centre (63, 74), radius 70, sweep -24..+24 degrees, labels inside the
+# arc on radius 65, needle from radius 68 to 73 (just over the arc, clear of the labels).
+
+[[generated]]
+name = "nl-arc-po-inner"
+generator = "arc-scale"
+params = { width = 126, height = 19, cx = 63, cy = 74, radius = 70, start = -24, end = 24, arc = { thickness = 1.5, colour = 0xA0A0A0 }, ticks = [{ at = 0.25, length = 2 }, { at = 0.75, length = 2 }], labels = [{ text = "0", at = 0.0 }, { text = "50", at = 0.5 }, { text = "100", at = 1.0 }], label_font = "saira-medium", label_size = 9, label_radius = 65, needle = { inner = 68, outer = 73 }, fg = 0xFFFFFF, bg = 0x000000 }
+address = 0x0C0DB838
+sha256 = "255157d09d1a00cf452d25686485a5787bdf5f4ebd41463be2c4d255a199179c"
+reason = "New layout: PO scale (W), inner band, shown with its own needle only while transmitting (scope_layouts.md §7.8)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
