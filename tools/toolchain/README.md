@@ -9,7 +9,7 @@ Nothing here is vendored. Toolchains are built from pinned upstream sources into
 | `assemble.py` | Assembles C674x (`tic6x`), H8SX (`h8300-sx`) or SH-2A (`sh2a`, the TFT CPU) source into the locked `asm` values that patch sets carry (`patches/README.md#values`), and re-checks them. |
 | `build-binutils.sh` | Downloads, checks and builds the pinned GNU binutils for every target the project reads (below). |
 | `build-gcc-tic6x.sh` | Builds the GCC C cross-compiler for the DSP (ADR 0007); see [below](#gcc-1620-for-tic6x-c-compiler-for-the-dsp). |
-| `check_sections.py` | Requires every hex `[[section]]` data in the patch sets to be the rebuilt bytes of a `dsp/target` image (at its pinned address and SHA-256), zero fill, or a table of at most 64 bytes. |
+| `check_sections.py` | Requires every `[[section]]` in the patch sets that is not an `asm` value to be the rebuilt bytes of a `dsp/target` image (at its pinned address and SHA-256) or zero fill. |
 | `rebuild-check.sh` | Rebuilds every `dsp/target` image, re-assembles every `asm` value and runs `check_sections.py`: see [below](#rebuilding-the-committed-code-in-ci). |
 
 ## Building the toolchains
@@ -134,8 +134,10 @@ comes from our sources:
 1. `dsp/target/build.sh` for every image: two identical builds, and bytes, section layout
    and symbol map equal to the committed pins;
 2. `assemble.py check` over every patch set: each `asm` value re-assembles to its bytes;
-3. `check_sections.py` over every patch set: each hex `[[section]]` is a rebuilt image,
-   zero fill or a short table. Anything else is refused.
+3. `check_sections.py` over every patch set: each `[[section]]` that is not an `asm` value
+   is a rebuilt image or zero fill. Anything else is refused, so data tables (pointer
+   words, descriptors) are written as `asm` values (`.long`, `.byte`) and re-assembled
+   too: every non-zero byte a section carries is rebuilt or re-assembled.
 
 ```sh
 tools/toolchain/build-binutils.sh tic6x-elf h8300-elf sh-elf

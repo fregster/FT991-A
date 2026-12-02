@@ -11,8 +11,8 @@
 #   1. builds every image under dsp/target/ with build.sh, which requires two identical
 #      builds and the bytes, section layout and symbol map to equal the committed pins;
 #   2. re-assembles every `asm` value in the patch sets (assemble.py check);
-#   3. requires every hex [[section]] data to be the rebuilt bytes of an image at its pinned
-#      address and SHA-256, zero fill, or a short table (check_sections.py).
+#   3. requires every [[section]] that is not an asm value to be the rebuilt bytes of an
+#      image at its pinned address and SHA-256, or zero fill (check_sections.py).
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)

@@ -8,11 +8,11 @@ re-assembled by ``assemble.py check`` instead) must be one of:
 * **rebuilt**: byte for byte the ``.bin`` that ``dsp/target/build.sh`` just built for an
   image under ``dsp/target/``, at that image's load address, with the SHA-256, size and
   address of the image's committed pin (``<image>/<image>.sha256``);
-* **zero fill**: every byte zero (padding up to an alignment boundary);
-* **a short table**: at most :data:`SHORT_TABLE` bytes (pointer words, a descriptor),
-  small enough to review by eye in the patch set's diff.
+* **zero fill**: every byte zero (padding up to an alignment boundary).
 
-Anything else fails: a section of non-zero bytes that no committed source rebuilds to.
+Anything else fails: a section of non-zero bytes that no committed source rebuilds to. Data
+tables (pointer words, descriptors) are written as ``asm`` values (``.long``, ``.byte``), so
+they are re-assembled too and every non-zero byte has a source.
 
     uv run python tools/toolchain/check_sections.py patches/**/*.toml
 
@@ -36,8 +36,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[2]
-#: The largest non-zero section accepted without a source that rebuilds it.
-SHORT_TABLE: Final = 64
 _PIN: Final = re.compile(
     r"^(?P<sha256>[0-9a-f]{64})  (?P<name>\S+)\.bin  (?P<size>\d+) bytes at "
     r"(?P<address>0x[0-9a-f]+)  gcc \S+ binutils \S+$"
@@ -96,8 +94,6 @@ def verdict(address: int, data: bytes, known: Sequence[Image]) -> tuple[bool, st
         return True, f"rebuilt from dsp/target/{image.name} (sha256 {digest})"
     if not any(data):
         return True, "zero fill"
-    if len(data) <= SHORT_TABLE:
-        return True, f"short table, reviewed in the diff: {data.hex()}"
     return False, f"{len(data)} bytes (sha256 {digest}) that no dsp/target image rebuilds to"
 
 

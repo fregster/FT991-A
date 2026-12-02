@@ -54,8 +54,9 @@ the raw `.bin` and its listing `.lst`. Never commit them.
 The patch set carries the bytes. The golden tests prove that those bytes build into the
 pinned image. This script proves that the committed C produces those bytes, and the
 `Rebuild` workflow (`.github/workflows/rebuild.yml`) runs it in CI for every image, through
-`tools/toolchain/rebuild-check.sh`, which also requires every hex `[[section]]` in the patch
-sets to be one of these rebuilt images (`tools/toolchain/check_sections.py`).
+`tools/toolchain/rebuild-check.sh`, which also requires every `[[section]]` in the patch
+sets that is not an `asm` value to be one of these rebuilt images or zero fill
+(`tools/toolchain/check_sections.py`).
 
 ## Kernels
 

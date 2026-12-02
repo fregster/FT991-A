@@ -12,7 +12,7 @@ from builders import patch_set_toml
 
 REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "tools").is_dir())
 SCRIPT = REPO_ROOT / "tools" / "toolchain" / "check_sections.py"
-CODE = bytes(range(1, 101))  # 100 non-zero bytes: more than a short table
+CODE = bytes(range(1, 101))
 AT = 0x1000
 
 
@@ -101,14 +101,11 @@ def test_unrebuilt_code_is_refused() -> None:
     assert sections.verdict(AT, CODE, [other]) == refused
 
 
-def test_zero_fill_and_short_tables_need_no_source() -> None:
+def test_zero_fill_needs_no_source_but_any_other_byte_does() -> None:
     assert sections.verdict(AT, bytes(4096), []) == (True, "zero fill")
-    table = b"\x01" * sections.SHORT_TABLE
-    assert sections.verdict(AT, table, []) == (
-        True,
-        f"short table, reviewed in the diff: {table.hex()}",
-    )
-    assert not sections.verdict(AT, table + b"\x01", [])[0]
+    digest = hashlib.sha256(b"\x01").hexdigest()
+    refused = (False, f"1 bytes (sha256 {digest}) that no dsp/target image rebuilds to")
+    assert sections.verdict(AT, b"\x01", []) == refused
 
 
 def _set(tmp_path: Path, *section: tuple[int, str, int | None]) -> Path:
