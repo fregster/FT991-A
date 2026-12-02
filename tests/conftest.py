@@ -49,7 +49,12 @@ def firmware_file() -> Callable[[str, str], bytes]:
         raw = _find_by_hash(known.sha256)
         if raw is None:
             reason = f"{name} {version} not found under FT991A_FIRMWARE_DIR"
-            if os.environ.get("FT991A_REQUIRE_FIRMWARE") == "1":
+            # CI's private firmware repository holds official files only: third-party
+            # files are never stored there, so their tests skip even when files are required.
+            if (
+                os.environ.get("FT991A_REQUIRE_FIRMWARE") == "1"
+                and known.origin is not known_files.Origin.THIRD_PARTY
+            ):
                 pytest.fail(reason)
             pytest.skip(reason)
         return raw
