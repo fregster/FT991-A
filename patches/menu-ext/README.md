@@ -29,7 +29,7 @@ item registry: `analysis/main/menu.md` §7.
 | 0x1C94A | `mov.b @(0x1CBD2:32,er0),r1l` | `jsr mx_digits; nop; nop` |
 | 0x3F000–0x3F22F | erased | core: count, slot lookup, wrappers, placeholder item |
 
-0x3F800–0x3F81B (the slot table) stays erased in this set.
+0x3F800–0x3F83F (the slot table, items 154–169) stays erased in this set.
 
 ## Adding a menu item (for dependent sets)
 
@@ -50,7 +50,7 @@ the other items never shift.
 
 | file | output SHA-256 | size |
 |---|---|---|
-| `menu-ext.toml` | `678bc97d4d261b9d5b8c7b55b2bc75a72eea64b11b59868f722dfe9ed01ed9ac` | 718 134 |
+| `menu-ext.toml` | `22aa43976d117dd6b0fb2787845f1d3bb19ece97e990336d06bec1f69f7c1540` | 718 134 |
 
 `tests/golden/test_menu_ext.py` checks the pin, the evidence links, reproducibility and
 the declared bytes, then runs the stock and the patched code of every hooked site through

@@ -61,5 +61,7 @@ radio automatically.
   count and a slot table for items 154–160, no Yaesu table copied; no visible change on
   its own (interpreter golden test). Registry: item 154 extended TX, 155–157 reserved for
   WS8 (`analysis/main/menu.md` §7). PR #67.
+- `menu-ext` slot table extended to 16 slots (items 154–169) for the DNR/DNF items (#84).
+  PR: ws7-menu-ext-16.
 - In progress: D7.2 build-ID command (#52), D7.5 extended TX (part 1 #55; part 2, item 154
   on top of `menu-ext`, #74).
