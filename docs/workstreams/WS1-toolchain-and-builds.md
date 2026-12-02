@@ -58,10 +58,11 @@ Nothing.
 
 ## Status
 
-- **D1.1 in review:** PR #11 (patch-set format, `ft991a build`, manifest, evidence
-  resolver, golden rebuild of the third-party DNR file). Gate follow-ups: #13 (mutation
-  gate fix) and #15 (import layers, schema hook, mutation ratchet to 96).
-- **D1.2 in review** (branch `ws1-typed-values`, built on #11):
+- **D1.1 done:** merged in #15, with #11's commit squashed in. That covers the patch-set
+  format, `ft991a build`, the manifest, the evidence resolver, the golden rebuild of the
+  third-party DNR file, the import layers, the schema hook and the mutation ratchet to
+  96. The mutation-gate fix is #13 (merged).
+- **D1.2 in review** (PR #23):
   - Typed values: `f32_le`/`f32_be`/`u16_*`/`u32_*` (`src/ft991a/values.py`).
   - Locked `asm` values for `tic6x` and `h8300-sx`, produced and re-checked by
     `tools/toolchain/assemble.py`.
