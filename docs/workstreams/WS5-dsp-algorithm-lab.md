@@ -77,4 +77,12 @@ Nothing.
   where the tables differ; the wrapper adds about 10 dB. No LMS variant, stock included,
   survives full-scale input, so the WS4 gate needs a maintainer decision (relative gate
   proposed). DNR facts for WS2: issue #31.
-- Next: D5.3 (Wiener NR reference model).
+- **D5.3 done** (PR, ws5-wiener): `lab/ft991a_lab/wiener.py` (512/256 STFT Wiener NR,
+  SPP noise tracker, decision-directed SNR, level 1-15 mapped to a -3..-15 dB floor;
+  no divergence by construction; about 1.1 Mcycles/s and 18 KB estimated),
+  `lab/ft991a_lab/wiener_eval.py` and `lab/reports/d5.3-wiener-nr.md`. It beats stage A
+  on speech in white, pink and fading noise with far less residual-tone noise and is
+  level-independent. It is behind on impulsive noise, attenuates steady carriers with
+  the noise, and has a higher log-spectral distance (a listening check is needed).
+- Next: D5.4 (C99 kernel of the Wiener NR, host-tested against the model, with the frame
+  spread over the blocks of a hop).
