@@ -46,4 +46,17 @@ Nothing for D9.1–D9.3.
 
 ## Status
 
-- Not started. Next: D9.1 and D9.2.
+- **D9.1 done:** merged in #37. It covers the bench format (`docs/bench/TEMPLATE.md`,
+  checked by `tests/test_bench_procedures.py`), the standard safety blocks, the base
+  procedures `flash-main`, `flash-dsp`, `flash-tft`, `smoke-test` and `tx-sanity`, and the
+  results-log template. WS4's `dnr-v2a.md` was brought into the format; no step changed.
+- **D9.2** in two PRs:
+  - **Done:** #39 merged ADR 0005 (accepted by the maintainer: pyserial as the optional
+    `cat` extra), the layering contract and the lock file.
+  - **In review:** this PR (`ws9-cat-client`) adds `src/ft991a/cat/`. It has the guarded
+    transport with the hard deny-list, the simulated radio, the read-only conformance
+    suite generated from `analysis/cat/commands.yaml`, opt-in set checks that restore and
+    verify the previous value, stock-regression record and diff, and
+    `python -m ft991a.cat`. It is 100 % tested against the simulated radio.
+- Next: a `docs/bench/cat-conformance.md` procedure for the maintainer's stock and image
+  runs, then D9.3 (audio capture, using WS5's merged metrics) and D9.4 (release pipeline).
