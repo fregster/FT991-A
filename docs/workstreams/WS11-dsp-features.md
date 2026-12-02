@@ -200,8 +200,22 @@ image behaves exactly as stage B does.
   three-section APF (4); BOTH (1) is conditional on WS10's Wiener optimisation; phase 2
   is the manual notch (6); the stretch items are the second DNF (5) and the audio spectrum
   (3). These are D11.1–D11.10 above.
-- **D11.4 done, in review** (branch `ws11-apf-routing`, `analysis/features/apf_routing.md`):
-  stock MAIN never selects the type-0 resonator. The stock APF is types 1–3, which changes
-  D11.5's baseline.
-- Next: D11.1 (NLMS model, branch `ws11-nlms-model`), then the D11.5 plan and the decoding
-  of the type 1–3 FIRs.
+- **D11.4 done, in review** ([#123](https://github.com/fregster/FT991-A/pull/123),
+  `analysis/features/apf_routing.md`): stock MAIN never selects the type-0 resonator. The
+  stock APF is types 1–3 (NARROW/MEDIUM/WIDE, CW/CW-R only), which changes D11.5's baseline.
+  Corrections filed for WS2 (#127); #77 answered.
+- **D11.1 built, in review** ([#130](https://github.com/fregster/FT991-A/pull/130)):
+  `lab/ft991a_lab/nlms.py`.
+  - Stable at peak full scale on every D5.2 stress signal at all 15 levels.
+  - Level-independent within 1 dB from −50 dBFS to full scale.
+  - Far fewer residual tones than stock.
+  - It loses tone enhancement at levels 1–3 at −30 dBFS.
+  - The quality gate as written above is not met. A revised gate, the variant choice
+    (`nlms-ftdx10` recommended) and the low-level trade-off are maintainer decisions
+    (report §5).
+- Cross-workstream asks:
+  - #125 (WS5: lab file names; who models the stock APF types 1–3);
+  - #126 (WS6/WS10: the shared `lms()` call site);
+  - #127 (WS2).
+- Next: D11.2 (the NLMS kernel), once the variant is chosen. Then D11.5 (a), which decodes
+  and models the stock type 1–3 FIRs.
