@@ -64,7 +64,7 @@ flashing. Never commit images.
 | **S** | stock MAIN V02-07 | official download | `17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd` |
 | **F** | scope-frame, values 0 | `uv run ft991a build <stock> patches/scope-frame/scope-frame.toml -o build-F` | `eaa6fb05333452c2e867c9adb8fcb9409ec46e9c947b7a08a0b373cf0451886d` |
 | **D** | F with bench defaults (ref 32, k 16, peak-hold) | `uv run ft991a build <stock> patches/scope-frame/scope-frame.toml patches/scope-frame/bench-defaults.toml -o build-D` | `94c62790f862d76c1ce7492b318c20a9d9f3ea55589bb89b0413fd85aab51083` |
-| **N** | F with menu items 155–157 (`menu-ext` + `scope-frame` + `menu-waterfall`), values 0 | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/scope-frame/scope-frame.toml patches/menu-waterfall/menu-waterfall.toml -o build-N` | `ff5383d8f3e3463127da0c7e1c309308cf98bf92be9ea6668ddf3d1df9527dac` |
+| **N** | F with menu items 155–157 (`menu-ext` + `scope-frame` + `menu-waterfall`), values 0 | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/scope-frame/scope-frame.toml patches/menu-waterfall/menu-waterfall.toml -o build-N` | `12789060240c5c7d2bdc42dba440a3f1375a62c8d657c78fe462ad7726001f35` |
 | **W** | patched TFT | `docs/bench/tft-waterfall.md` section 2 (image W, at the pin in that procedure) | see there |
 
 Updater: the official `YFSW024.exe`, SHA-256
@@ -149,16 +149,16 @@ Ends at MAIN F, TFT W. To leave the radio stock, follow section 7.
 Starts from MAIN F, TFT W (end of F3). Changes only MAIN.
 
 1. Flash **N** (MAIN), then do the reset from the guide.
-   **Expect:** menu items 155 `WF REF LEVEL` = 0, 156 `WF RANGE` = 0, 157 `WF TRACE` =
-   `RAW`; the waterfall looks as in 5.2.
-2. Set 155 = 32, 156 = 16, 157 = `PEAK HOLD` with the dial, leave the menu, and repeat steps
-   2–4 of 5.3. **Expect:** the same results as with D in 5.3.
-3. Turn each item past its ends. **Expect:** 155 and 156 stop at 0 and 255, 157 at `RAW` and
-   `PEAK HOLD`; no wrap.
+   **Expect:** menu items 155 `WF REF LEVEL` = `0`, 156 `WF RANGE` = `FULL`, 157 `WF TRACE`
+   = `RAW`; the waterfall looks as in 5.2.
+2. Set 155 = `2`, 156 = `1/2`, 157 = `PEAK HOLD` with the dial (the bytes D writes: ref 32,
+   k 16, peak-hold), leave the menu, and repeat steps 2–4 of 5.3. **Expect:** the same
+   results as with D in 5.3.
+3. Turn each item past its ends. **Expect:** 155 stops at `0` and `9`, 156 at `FULL` and
+   `1/10`, 157 at `RAW` and `PEAK HOLD`; no wrap.
 4. With the PC (CAT, 38400 bd as in `cat-build-id`), send `EX155;`, `EX156;`, `EX157;`.
-   **Expect:** `EX155032;`, `EX156016;`, `EX1572;`. Send `EX155256;` and `EX1573;`.
-   **Expect:** `?;` for both, and the values unchanged. Send `EX155000;`, `EX156000;`,
-   `EX1570;`. **Expect:** the 5.2 look again.
+   **Expect:** `EX1552;`, `EX1561;`, `EX1572;`. Send `EX1573;`. **Expect:** `?;` and the
+   value unchanged. Send `EX1550;`, `EX1560;`, `EX1570;`. **Expect:** the 5.2 look again.
 5. Set the three items again as in step 2 and power-cycle. **Expect:** the values are kept.
 6. Menu reset (as in the guide). **Expect:** all three back to 0 / `RAW`.
 

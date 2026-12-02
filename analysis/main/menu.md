@@ -262,8 +262,8 @@ Items:
 | Item | Owner | Storage (RAM / EEPROM) | Status |
 |---|---|---|---|
 | 154 EXT TX | WS7 `ext-tx-menu` (opt-in, default off, `SAFETY.md`) | 0xFFB468 / 0x27D | `patches/ext-tx/ext-tx-menu.toml`, descriptor 0x3F840 |
-| 155 WF REF LEVEL | WS7 `menu-waterfall` for WS8 (issue #167) | 0xFFB469 / 0x27E | `patches/menu-waterfall/`; 0–255, sent by `scope-frame` in frame 0x21 byte 0x62 |
-| 156 WF RANGE | WS7 `menu-waterfall` for WS8 (issue #167) | 0xFFB46A / 0x27F | `patches/menu-waterfall/`; 0–255, frame 0x21 byte 0x63 |
+| 155 WF REF LEVEL | WS7 `menu-waterfall` for WS8 (issue #167) | 0xFFB469 / 0x27E | `patches/menu-waterfall/`; steps 0–9 stored as 16 × step, sent by `scope-frame` in frame 0x21 byte 0x62 |
+| 156 WF RANGE | WS7 `menu-waterfall` for WS8 (issue #167) | 0xFFB46A / 0x27F | `patches/menu-waterfall/`; FULL, 1/2 … 1/10 stored as 16 × step, frame 0x21 byte 0x63 |
 | 157 WF TRACE | WS7 `menu-waterfall` for WS8 (issue #167) | 0xFFB46B / 0x280 | `patches/menu-waterfall/`; 0 RAW, 1 AVERAGE, 2 PEAK HOLD, frame 0x21 byte 0x64 |
 | 158 SCOPE LAYOUT | WS7 `menu-display` for WS8 (issue #81) | 0xFFB46C bits 0–1 / 0x281 | `patches/menu-display/`; frame 0x21 byte 0x52 bits 1–2 |
 | 159 DISPLAY STYLE | WS7 `menu-display` for WS8 (issue #81) | 0xFFB46C bit 2 / 0x281 | `patches/menu-display/`; frame 0x21 byte 0x52 bit 3 |
@@ -305,7 +305,7 @@ Code in free flash (`code_placement.md` §1):
 | 0x3F840–0x3F9FF | `ext-tx` menu item: item 154 descriptor, cases, indicator helper and disarm hooks (uses 0x3F840–0x3F993) |
 | 0x3FA00–0x3FDFF | `menu-display`, items 158 and 159 (uses 0x3FA00–0x3FC41) |
 | 0x3FE00–0x401FF | `menu-dsp`, items 160–162 and the DSP senders (uses 0x3FE00–0x401E1) |
-| 0x40200–0x405FF | `menu-waterfall`, items 155–157 (uses 0x40200–0x40467) |
+| 0x40200–0x405FF | `menu-waterfall`, items 155–157 (uses 0x40200–0x405E7) |
 
 A new menu item claims a row here and a slot in its patch set's README before it is
 written.

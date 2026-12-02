@@ -1,3 +1,3 @@
-- Done: menu items 155 WF REF LEVEL, 156 WF RANGE and 157 WF TRACE (`patches/menu-waterfall/`, issue #167), PR #171. Golden test runs every case for all 256 values of each byte, the stock numeric text and three-digit `EX` tails included.
+- Done: menu items 155 WF REF LEVEL, 156 WF RANGE and 157 WF TRACE (`patches/menu-waterfall/`, issue #167), PR #171. WS8's spec from #167: steps 0–9 stored as 16 × step for 155/156, one-digit `EX`. Golden test runs every case for all 256 values of each byte.
 - Next: AGC/NB/DNR state to the TFT (#99), then anything ext-TX needs for WS8's indicator (#53), then D7.3 (YN/YL/YP).
 - Bench: `scope-frame` gains stage F4 (image N, `menu-waterfall`); add N to that row's images in docs/bench/README.md if listed there.
