@@ -1,4 +1,4 @@
-# Scope spans 5/10/20 kHz (WS8 D8.3 item 2): let menu 116 SCP SPAN FREQ and CAT EX116 reach
+# Scope spans 5/10/20 kHz (WS8 D8.3 item 1): let menu 116 SCP SPAN FREQ and CAT EX116 reach
 # the three narrow spans that stock MAIN V02-07 already has strings and scope tables for.
 #
 # Evidence: analysis/tft/display_options.md section 11 (exact instructions) and

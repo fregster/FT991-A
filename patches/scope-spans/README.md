@@ -1,6 +1,6 @@
 # Scope spans 5/10/20 kHz (`patches/scope-spans/`, WS8)
 
-WS8 D8.3 item 2, approved by the maintainer on 2026-12-02. MAIN only.
+WS8 D8.3 item 1, approved by the maintainer on 2026-12-02. MAIN only.
 
 Stock MAIN V02-07 already holds the menu strings, scope parameters and span tables for
 5, 10 and 20 kHz, but menu 116 SCP SPAN FREQ and CAT `EX116` stop at index 3 (50 kHz).

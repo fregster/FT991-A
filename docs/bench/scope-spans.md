@@ -1,4 +1,4 @@
-# Bench procedure: scope spans 5/10/20 kHz (WS8 D8.3 item 2)
+# Bench procedure: scope spans 5/10/20 kHz (WS8 D8.3 item 1)
 
 Format: the interim `docs/bench/TEMPLATE.md`. WS9 owns the bench format (D9.1) and is
 writing it now; this procedure will be brought into line with WS9's format when it lands.
@@ -6,7 +6,7 @@ Written by an agent; **only the human maintainer runs it**.
 
 ## 1. Purpose
 
-Decide whether the `scope-spans` MAIN patch set can be released. It closes the D8.3 item 2
+Decide whether the `scope-spans` MAIN patch set can be released. It closes the D8.3 item 1
 gate:
 
 - the radio boots and runs normally with the patched MAIN;
