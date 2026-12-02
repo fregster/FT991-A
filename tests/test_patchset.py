@@ -424,7 +424,7 @@ def test_needs_a_patch_or_a_section() -> None:
         PatchSetError,
         match=(
             r"^s\.toml: needs at least one \[\[patch\]\], \[\[section\]\], "
-            r"\[\[image\]\] or \[\[repack\]\]$"
+            r"\[\[image\]\], \[\[generated\]\] or \[\[repack\]\]$"
         ),
     ):
         PatchSet.from_bytes(patch_set_toml(entries=[]), source="s.toml")

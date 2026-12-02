@@ -34,16 +34,17 @@ import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Protocol, Self
 
-from ft991a import __version__, known_files, tft_images
+from ft991a import __version__, known_files, tft_generated, tft_images
 from ft991a.display_fw import DisplayFirmware
 from ft991a.dsp_fw import DspFirmware
-from ft991a.errors import FormatError, PatchError
+from ft991a.errors import FormatError, PatchError, PatchSetError
 from ft991a.main_fw import MainFirmware
 from ft991a.patchset import find_overlap
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
+    from ft991a import glyphs
     from ft991a.patchset import DerivedImage, NewSection, PatchSet, Repack
 
 #: Version of the ``manifest.json`` layout.
@@ -66,8 +67,12 @@ class BuildResult:
     manifest: bytes
 
 
-def apply_patch_sets(base: bytes, patch_sets: Sequence[PatchSet]) -> BuildResult:
+def apply_patch_sets(
+    base: bytes, patch_sets: Sequence[PatchSet], fonts: Mapping[str, glyphs.Font] | None = None
+) -> BuildResult:
     """Apply ``patch_sets`` to the stock file ``base``.
+
+    ``fonts`` (by name, :mod:`ft991a.fonts`) are what ``[[generated]]`` records draw with.
 
     Raises:
         PatchError: the build is refused (see the module docstring for every case).
@@ -82,7 +87,7 @@ def apply_patch_sets(base: bytes, patch_sets: Sequence[PatchSet]) -> BuildResult
         ((section, p.name) for p in patch_sets for section in p.sections),
         key=lambda pair: pair[0].address,
     )
-    plan = _tft_plan(base, patch_sets)
+    plan = _tft_plan(base, patch_sets, fonts or {})
     overlap = find_overlap(
         [(e.address, e.end, f"patch {name} 0x{e.address:X}") for e, name in entries]
         + [(s.address, s.end, f"section {name} 0x{s.address:X}") for s, name in sections]
@@ -198,6 +203,7 @@ class _TftPlan:
                     "patch_set": p.name,
                     "name": image.name,
                     "source": image.source,
+                    "generator": _generator_name(image.generator),
                     "cell": f"0x{placed.cell:08X}",
                     "header": f"0x{placed.header:08X}",
                     "data": f"0x{placed.data:08X}",
@@ -209,13 +215,23 @@ class _TftPlan:
         }
 
 
-def _tft_plan(base: bytes, patch_sets: Sequence[PatchSet]) -> _TftPlan:
+def _generator_name(generator: tft_generated.Generator | None) -> str | None:
+    if generator is None:
+        return None
+    return "glyph-strip" if isinstance(generator, tft_generated.GlyphStrip) else "arc-scale"
+
+
+def _tft_plan(
+    base: bytes, patch_sets: Sequence[PatchSet], fonts: Mapping[str, glyphs.Font]
+) -> _TftPlan:
     repacks = [
         (repack, p.name, _repacked(base, repack, p.name))
         for p in patch_sets
         for repack in p.repacks
     ]
-    derived = [(image, p, _derived(base, image, p.name)) for p in patch_sets for image in p.images]
+    derived = [
+        (image, p, _derived(base, image, p.name, fonts)) for p in patch_sets for image in p.images
+    ]
     table_writes = [
         (tft_images.TABLE + 4 * index, header, f"repack {name} image {index}")
         for _, name, result in repacks
@@ -229,7 +245,9 @@ def _tft_plan(base: bytes, patch_sets: Sequence[PatchSet]) -> _TftPlan:
     return _TftPlan(repacks, derived, table_writes)
 
 
-def layout(base: bytes, patch_sets: Sequence[PatchSet]) -> list[tuple[str, int, str]]:
+def layout(
+    base: bytes, patch_sets: Sequence[PatchSet], fonts: Mapping[str, glyphs.Font] | None = None
+) -> list[tuple[str, int, str]]:
     """Fit every ``[[image]]`` into the space the ``[[repack]]`` records free, first fit.
 
     Returns ``(name, address, sha256)`` per image, in file order: the values an author puts
@@ -244,7 +262,7 @@ def layout(base: bytes, patch_sets: Sequence[PatchSet]) -> list[tuple[str, int, 
         for result in (_repacked(base, r, p.name) for r in p.repacks)
     ]
     images = [image for p in patch_sets for image in p.images]
-    encoded = [derive(base, image) for image in images]
+    encoded = [derive(base, image, fonts or {}) for image in images]
     addresses = tft_images.allocate(free, [tft_images.block_size(e) for e in encoded])
     return [(i.name, a, e.sha256) for i, a, e in zip(images, addresses, encoded, strict=True)]
 
@@ -257,17 +275,27 @@ def _repacked(base: bytes, repack: Repack, name: str) -> tft_images.Repacked:
         raise PatchError(msg) from exc
 
 
-def derive(base: bytes, image: DerivedImage) -> tft_images.Encoded:
+def derive(
+    base: bytes, image: DerivedImage, fonts: Mapping[str, glyphs.Font] | None = None
+) -> tft_images.Encoded:
     """Re-derive the encoded data of ``image`` from the stock file ``base``.
+
+    A ``[[generated]]`` image is drawn with ``fonts`` instead; its default encoding is opaque
+    row-RLE, and keyed row-RLE takes :data:`~ft991a.tft_images.DEFAULT_KEY` unless ``key``
+    is given.
 
     Without an ``encoding`` the source's own row-RLE type is kept (raw sources become
     opaque row-RLE); without a ``key`` a keyed image takes the source's key, or
     :data:`~ft991a.tft_images.DEFAULT_KEY`.
 
     Raises:
-        PatchError: the source is empty, not decodable, or a transform does not fit it.
+        PatchError: the source is empty, not decodable, or a transform does not fit it; or a
+            generated image cannot be drawn or breaks its generator's rules.
     """
     try:
+        if image.generator is not None:
+            return _drawn(image, fonts or {})
+        assert image.source is not None  # noqa: S101 - set for every [[image]] record
         source = tft_images.stock_image(base, image.source)
         keyed = source.header.type == tft_images.ImageType.KEYED_RLE
         default = tft_images.ImageType.KEYED_RLE if keyed else tft_images.ImageType.RLE
@@ -276,13 +304,24 @@ def derive(base: bytes, image: DerivedImage) -> tft_images.Encoded:
         if kind is tft_images.ImageType.KEYED_RLE and key is None:
             key = source.header.key if keyed else tft_images.DEFAULT_KEY
         return tft_images.derive(base, image.source, image.transforms, kind, key)
-    except (PatchError, FormatError) as exc:
+    except (PatchError, PatchSetError, FormatError) as exc:
         msg = f"image {image.name}: {exc}"
         raise PatchError(msg) from exc
 
 
-def _derived(base: bytes, image: DerivedImage, name: str) -> tft_images.Placed:
-    encoded = derive(base, image)
+def _drawn(image: DerivedImage, fonts: Mapping[str, glyphs.Font]) -> tft_images.Encoded:
+    assert image.generator is not None  # noqa: S101 - the caller checks
+    kind = image.encoding or tft_images.ImageType.RLE
+    key = image.key
+    if kind is tft_images.ImageType.KEYED_RLE and key is None:
+        key = tft_images.DEFAULT_KEY
+    return tft_images.encode(tft_generated.draw(image.generator, fonts), kind, key)
+
+
+def _derived(
+    base: bytes, image: DerivedImage, name: str, fonts: Mapping[str, glyphs.Font]
+) -> tft_images.Placed:
+    encoded = derive(base, image, fonts)
     if encoded.sha256 != image.sha256:
         msg = (
             f"{name}: image {image.name} derives to data with SHA-256 {encoded.sha256}, "

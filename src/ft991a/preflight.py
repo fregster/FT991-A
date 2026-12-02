@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
@@ -39,8 +39,9 @@ from ft991a import (
 from ft991a.errors import Ft991aError, PatchError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
+    from ft991a import glyphs
     from ft991a.patchset import DerivedImage, PatchSet, Region
 
 
@@ -182,10 +183,20 @@ class _Inputs:
     kind: known_files.Kind
     #: The changed ranges, or why they could not be found.
     changes: tuple[tuple[int, int], ...] | str
+    #: The fonts ``[[generated]]`` records draw with, by name.
+    fonts: Mapping[str, glyphs.Font] = field(default_factory=dict)
 
 
-def run(image: bytes, stock: bytes, patch_sets: Sequence[PatchSet], manifest: bytes) -> Report:
+def run(
+    image: bytes,
+    stock: bytes,
+    patch_sets: Sequence[PatchSet],
+    manifest: bytes,
+    fonts: Mapping[str, glyphs.Font] | None = None,
+) -> Report:
     """Run every check for the image's target and return the report.
+
+    ``fonts`` are what ``[[generated]]`` records draw with (:mod:`ft991a.fonts`).
 
     Raises:
         PatchError: no patch sets were given, or the target cannot be told from the stock
@@ -199,7 +210,7 @@ def run(image: bytes, stock: bytes, patch_sets: Sequence[PatchSet], manifest: by
         changes: tuple[tuple[int, int], ...] | str = _changes(kind, stock, image)
     except (Ft991aError, ValueError) as exc:
         changes = str(exc)
-    inputs = _Inputs(image, stock, patch_sets, manifest, kind, changes)
+    inputs = _Inputs(image, stock, patch_sets, manifest, kind, changes, fonts or {})
     checks = tuple(
         _checked(inputs, ident, title, source, body)
         for ident, title, source, body in (*_COMMON, *_BY_KIND[kind])
@@ -349,7 +360,7 @@ def _base(inputs: _Inputs) -> tuple[Status, str]:
 
 
 def _rebuild(inputs: _Inputs) -> tuple[Status, str]:
-    rebuilt = build.apply_patch_sets(inputs.stock, inputs.patch_sets).image
+    rebuilt = build.apply_patch_sets(inputs.stock, inputs.patch_sets, inputs.fonts).image
     digest = known_files.sha256(rebuilt)
     if rebuilt != inputs.image:
         image = known_files.sha256(inputs.image)
@@ -532,7 +543,7 @@ def _tft_images(inputs: _Inputs) -> tuple[Status, str]:
     repacks = [r for p in inputs.patch_sets for r in p.repacks]
     derived = [i for p in inputs.patch_sets for i in p.images]
     if not repacks and not derived:
-        return Status.PASS, "no [[image]] or [[repack]] records"
+        return Status.PASS, "no [[image]], [[generated]] or [[repack]] records"
     image, stock = inputs.image, inputs.stock
     problems = [
         f"repacked image {index} does not decode to its stock pixels"
@@ -546,7 +557,7 @@ def _tft_images(inputs: _Inputs) -> tuple[Status, str]:
     for item in derived:
         header = _word(image, item.address)
         built = tft_images.read_image(image, header)
-        if built.pixmap() != tft_images.decode(*_expected(stock, item)):
+        if built.pixmap() != tft_images.decode(*_expected(stock, item, inputs.fonts)):
             problems.append(f"image {item.name} at 0x{item.address:08X} does not decode as derived")
         if item.table_word is not None and _word(image, item.table_word) != header:
             problems.append(f"image {item.name}: table entry 0x{item.table_word:08X} is not set")
@@ -577,9 +588,9 @@ def _word(image: bytes, address: int) -> int:
 
 
 def _expected(
-    stock: bytes, item: DerivedImage
+    stock: bytes, item: DerivedImage, fonts: Mapping[str, glyphs.Font]
 ) -> tuple[tft_images.ImageType, int, int, int, bytes]:
-    encoded = build.derive(stock, item)
+    encoded = build.derive(stock, item, fonts)
     return encoded.type, encoded.width, encoded.height, encoded.flags, encoded.data
 
 
