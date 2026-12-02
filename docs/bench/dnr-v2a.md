@@ -1,8 +1,43 @@
 # Bench procedure: DNR v2 stage A (WS4 D4.3)
 
-Format: the interim `docs/bench/TEMPLATE.md`. WS9 owns the bench format (D9.1); this
-procedure follows WS9's format once it exists. Written by an agent; **only the human
+| field | value |
+|---|---|
+| ID | dnr-v2a |
+| Version | 1 |
+| Owner | WS4 D4.3 |
+| Targets | DSP |
+| Radio activity | flash, receive only |
+| Needs first | `flash-dsp` (rollback drill with S), `smoke-test` |
+| Status | draft |
+
+Format: `docs/bench/TEMPLATE.md` (WS9 D9.1). Written by an agent; **only the human
 maintainer runs it**.
+
+## Safety
+
+**General.** Agents wrote this procedure; only the human maintainer runs it. Use a stable
+13.8 V supply that can deliver at least 25 A. Stop at once if the radio gets hot, smells,
+draws unusual current or behaves in a way you do not understand; stopping is always
+allowed. Keep the official stock files and updaters, with their hashes checked, on the PC
+before you start.
+
+**Flashing.** Flash one CPU at a time, with the official Yaesu updater, on a Windows PC
+with the FT-991A USB driver installed. Check the image and updater hashes first (section
+2). Disable PC sleep and USB selective suspend, and do not touch the cable or the supply
+while a write is running. If a write fails or stops part way, do not power-cycle in a
+hurry: follow the procedure's stop conditions and section 7. A MAIN reset after a MAIN
+update clears all memories and settings: save them before you start.
+
+**Receive only.** Do not transmit at any point in this procedure. Turn VOX off, set TX
+power to minimum, and close every PC program that can key the radio (logging, digital
+modes, CAT tools) except the one the procedure names.
+
+**Signal generator protection.** An accidental transmit (PTT, VOX, a CAT `TX` or `MX`
+command, or a data program keying the radio) puts up to 100 W into whatever is on the
+antenna socket, which destroys most signal generators. Before connecting the generator:
+set TX power to minimum (menu), turn VOX off, close any PC software that can key the radio,
+and put a power attenuator or a TX-protected sampler rated for at least 100 W between the
+radio and the generator's step attenuator.
 
 ## 1. Purpose
 
@@ -26,18 +61,9 @@ whether v2a can be released, by closing these items of the gate in
 It also measures the fade-in and fast-start durations, which checks the 12 kHz processing
 rate that is inferred in `analysis/dsp/NOTES.md` §9.
 
-**Receive only. Do not transmit at any point in this procedure.**
+## 2. Images under test
 
-**Protect the signal generator.** An accidental transmit (PTT, VOX, a CAT `TX` command or a
-data app keying the radio) puts up to 100 W into whatever is on the antenna socket, which
-destroys most signal generators. Before connecting the generator: set TX power to minimum
-(menu), turn VOX off, close any PC software that can key the radio, and put a power
-attenuator or a TX-protected sampler rated for at least 100 W between the radio and the
-generator's step attenuator.
-
-## 2. Images under test (DSP only; MAIN and TFT stay stock)
-
-Build each image locally and check its SHA-256 before flashing. Never commit images.
+DSP only; MAIN and TFT stay stock. Build each image locally and check its SHA-256 before flashing. Never commit images.
 `<stock>` is the official `AH067_V0112.dat`.
 
 | label | what | how to get it | expected SHA-256 |
@@ -190,7 +216,8 @@ radio. Step 4.2 tests the path with stock before any modified image is flashed.
 
 ## 8. Results log
 
-Copy into `docs/bench/logs/dnr-v2a-<YYYY-MM-DD>.md` and fill in. Do not commit the
+Copy `logs/TEMPLATE.md` to `docs/bench/logs/dnr-v2a-<YYYY-MM-DD>.md`, fill in its common
+header, and paste this below it. Do not commit the
 recordings themselves unless the maintainer decides to; list their names and SHA-256.
 
 ```
