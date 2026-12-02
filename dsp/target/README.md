@@ -51,9 +51,11 @@ helpers GCC calls, such as `__c6xabi_divu`; our sources are compiled with
 Outputs go to `build/dsp-target/<kernel>/` (git-ignored): the `.s`, `.o`, `.elf`, `.map`,
 the raw `.bin` and its listing `.lst`. Never commit them.
 
-CI does not run the compiler. The patch set carries the bytes. The golden tests prove that
-those bytes build into the pinned image. This script proves, locally, that the committed C
-produces those bytes.
+The patch set carries the bytes. The golden tests prove that those bytes build into the
+pinned image. This script proves that the committed C produces those bytes, and the
+`Rebuild` workflow (`.github/workflows/rebuild.yml`) runs it in CI for every image, through
+`tools/toolchain/rebuild-check.sh`, which also requires every hex `[[section]]` in the patch
+sets to be one of these rebuilt images (`tools/toolchain/check_sections.py`).
 
 ## Kernels
 

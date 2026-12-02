@@ -9,6 +9,8 @@ Nothing here is vendored. Toolchains are built from pinned upstream sources into
 | `assemble.py` | Assembles C674x (`tic6x`), H8SX (`h8300-sx`) or SH-2A (`sh2a`, the TFT CPU) source into the locked `asm` values that patch sets carry (`patches/README.md#values`), and re-checks them. |
 | `build-binutils.sh` | Downloads, checks and builds the pinned GNU binutils for every target the project reads (below). |
 | `build-gcc-tic6x.sh` | Builds the GCC C cross-compiler for the DSP (ADR 0007); see [below](#gcc-1620-for-tic6x-c-compiler-for-the-dsp). |
+| `check_sections.py` | Requires every hex `[[section]]` data in the patch sets to be the rebuilt bytes of a `dsp/target` image (at its pinned address and SHA-256), zero fill, or a table of at most 64 bytes. |
+| `rebuild-check.sh` | Rebuilds every `dsp/target` image, re-assembles every `asm` value and runs `check_sections.py`: see [below](#rebuilding-the-committed-code-in-ci). |
 
 ## Building the toolchains
 
@@ -122,3 +124,29 @@ Notes:
   compiler's size, not the code it generates.
 - Verified on macOS (arm64) with Apple clang: 5 min 22 s with `JOBS=10`, 53 MB installed.
   `--enable-host-pie` is needed there (see the script). Linux is untested.
+
+## Rebuilding the committed code in CI
+
+The guard lets a patch set carry hex for our own code: an `asm` value's `bytes` and a
+compiled `[[section]]`'s `data` (`src/ft991a/guard.py`). `rebuild-check.sh` proves that hex
+comes from our sources:
+
+1. `dsp/target/build.sh` for every image: two identical builds, and bytes, section layout
+   and symbol map equal to the committed pins;
+2. `assemble.py check` over every patch set: each `asm` value re-assembles to its bytes;
+3. `check_sections.py` over every patch set: each hex `[[section]]` is a rebuilt image,
+   zero fill or a short table. Anything else is refused.
+
+```sh
+tools/toolchain/build-binutils.sh tic6x-elf h8300-elf sh-elf
+tools/toolchain/build-gcc-tic6x.sh
+tools/toolchain/rebuild-check.sh
+```
+
+The `Rebuild` workflow (`.github/workflows/rebuild.yml`) runs exactly these on
+`ubuntu-latest` for every pull request and for pushes to `integration` and `main`. It caches
+the installed `binutils-2.43.1` and `gcc-16.2.0-tic6x` directories under a key that names
+both versions and hashes both build scripts (which hold every source URL and SHA-256), so a
+changed pin or script builds afresh. A run that misses the cache builds the toolchains
+first; restore and save are separate steps, so a fresh build is kept even if the check
+then fails.

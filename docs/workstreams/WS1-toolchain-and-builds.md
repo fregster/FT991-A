@@ -101,4 +101,9 @@ Nothing.
   - A first-fit allocator (`ft991a layout`), and preflight T7.
   - Guard refusals for hex-encoded bytes and binary patch files.
   - Evidence: `analysis/tft/images.md`.
+- **Rebuild check in review:** the `Rebuild` workflow builds and caches the pinned
+  binutils and GCC for tic6x, rebuilds every `dsp/target` image against its pin,
+  re-assembles every `asm` value, and refuses any hex `[[section]]` that is not a rebuilt
+  image, zero fill or a short table (`tools/toolchain/rebuild-check.sh`). Not yet a
+  required check; the coordinator makes it one once it is green on integration.
 - Issue #17 (WS3): golden test pinning the stock TX-limit selection, merged in #20.

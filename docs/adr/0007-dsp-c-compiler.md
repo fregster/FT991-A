@@ -99,6 +99,10 @@ deprecated.
   difference. A reviewer who changes the C must rebuild and update the pin and the patch
   set in the same PR. If a CI cache for the toolchain is wanted later, that is a separate,
   shared-file change.
+  *Later change (WS1, at the coordinator's request):* the `Rebuild` workflow now builds
+  the pinned compiler in CI, caches it, and rebuilds every image and every hex
+  `[[section]]` (`tools/toolchain/README.md#rebuilding-the-committed-code-in-ci`). The
+  decision itself (GCC 16.2.0, these flags) is unchanged.
 
 ## Evidence (D6.1 spike)
 
