@@ -1,0 +1,1 @@
+- Done: fix(ws8) for integration: scope-layout-s2.toml meets the 32-byte expected cap from #150. Its six long zero-fill expected values become expected_sha256. #141 and #150 merged separately, which left integration failing. The build output and the pins are unchanged.

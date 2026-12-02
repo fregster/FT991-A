@@ -19,7 +19,7 @@ The first-pass analysis (maintainer's project files, 2026-12-02; summary below) 
 that the stock DNR `lms()` runs about 28 cycles per tap, on every block, even with DNR
 off. An identical rewrite frees about 10 percentage points of DSP load. Cycle savings
 only reduce power if the processor then idles, and the DSP's parameter link appears to
-accept one byte per 4 ms block. The selected items address those three findings, plus
+accept one byte per 4 ms block (D10.0 refuted this last point; D10.3 is closed). The selected items address those three findings, plus
 measurement and TFT work.
 
 ## Inputs
@@ -34,19 +34,22 @@ measurement and TFT work.
 
 ### First-pass findings this brief relies on
 
-All of these come from recorded notes or reasoning, not from new disassembly. D10.0
-must confirm the ones marked as gates before any patch relies on them (CLAUDE.md rule 6).
+The first pass drew these from recorded notes and reasoning. D10.0 re-read them from the
+binaries; results and evidence are in `analysis/perf/NOTES.md` (§ numbers below).
 
-| finding | tag | gate for |
-|---|---|---|
-| `lms()` 0x1180D900 costs about 28 cycles/tap, ~177.5k cycles per block, and runs with DNR off | verified (D2.3 count) | D10.1 |
-| op order per tap `w = A·(w + g1·(mu·x)); y += w·x`, one sequential accumulator | verified via the D5.2 model; re-read in D10.0 | D10.1 |
-| with that order, ADDSP latency bounds a rewrite at ~4 cycles/tap (~28k per block, ~150k saved) | inferred | D10.1 |
-| the DSP main loop busy-waits for the block flag (no `idle`) | unverified | D10.2 |
-| the command handler 0x1180EB20 takes ≤ 1 byte per call | verified (§12.2) | D10.3 |
-| the main loop makes one pass per 4 ms block, so a 3-byte write takes 8–12 ms to acknowledge | inferred | D10.3 |
-| on DNR OFF→ON the stock code runs one LMS block with the weights evolved while off, then resets; the fade weights that block's output by ≤ 0.0047 | verified (model) | D10.4 |
-| the waterfall scroll is 28 memmoves of 598 B inside IRQ1 at each sweep start | verified | D10.6 |
+| finding | D10.0 result | tag | gate for |
+|---|---|---|---|
+| `lms()` 0x1180D900 costs about 28 cycles/tap, ~177.5k cycles per block, and runs with DNR off | **confirmed**: 28 cycles/tap, ~34/sample, 173.7k for `lms()` alone, every block (§2, §3.1) | verified | D10.1 |
+| the 28 cycles/tap come from protected-load packets | **refuted**: the tap loop has no protected packet; the cost is 17 NOP cycles in a serial schedule. Only the per-sample clip packet is protected (§2.2) | verified | D10.1 |
+| op order per tap `w = A·(w + g1·(mu·x)); y += w·x`, one sequential accumulator | **confirmed**, plus `g1 = beta·e_prev`, y starts at +0.0, clip y then `e = d − y`, clip e (§2.1–§2.3) | verified | D10.1 |
+| with that order, ADDSP latency bounds a rewrite at ~4 cycles/tap (~28k per block, ~150k saved) | **confirmed as an estimate**: ~548 cycles/sample, ~26.5–27k per block, ~147k saved (§2.5) | inferred | D10.1 |
+| the DSP main loop busy-waits for the block flag (no `idle`) | **confirmed, corrected**: no IDLE opcode in the image; the main loop itself polls `0x1180EB20; 0x11804A84` back to back, and 0x11804A84 returns at once while the flag is clear (§4) | verified | D10.2 |
+| the command handler 0x1180EB20 takes ≤ 1 byte per call | **confirmed** (§5.3) | verified | D10.3 |
+| the main loop makes one pass per 4 ms block, so a 3-byte write takes 8–12 ms to acknowledge | **refuted**: thousands of passes per block; UART receive is interrupt-driven (16-byte FIFO + 32-byte ring); bytes wait at most for the chain run, ~1–2 ms (§4.3, §5) | verified (structure); inferred (times) | D10.3 |
+| on DNR OFF→ON the stock code runs one LMS block with the weights evolved while off, then resets; the fade weights that block's output by ≤ 0.0047 | **confirmed** from the code; exact order and the state a skip must keep are in §3 | verified | D10.4 |
+| the waterfall scroll is 28 memmoves of 598 B inside IRQ1 at each sweep start | **confirmed**; all 28 calls take the 32-bit shift-merge path (word copy), ~30–45k cycles per sweep (§6.1) | verified (path); inferred (cycles) | D10.6 |
+| full-frame (153,600 B) DMA copies are frequent | **refuted**: the full-frame routine 0x0C003204 is never referenced; every live caller copies rectangles row by row (§6.3) | verified (references) | D10.7 |
+| the painters' inner loops are slow per-pixel colour-key loops | **confirmed**: ~38 instructions per pixel, unoptimised (§6.2) | verified (instructions); inferred (cycles) | D10.8 |
 
 ## Owns
 
@@ -69,15 +72,15 @@ must confirm the ones marked as gates before any patch relies on them (CLAUDE.md
 
 | ID | Deliverable | Class | Gate |
 |---|---|---|---|
-| D10.0 | **Second pass on the binaries.** Re-read `lms()` in full (op order, protected-load packets, clip sequence); 0x11804A84 (does it spin, one pass per block?); search `.text` for `idle`; UART0 driver 0x1180F3F4 and INT6 (is receive buffered?); TFT memmove 0x0C01DEFC, the painters' inner loops and how often full-frame copies run. Findings go into `analysis/perf/NOTES.md`, tagged. | — | Every "gate for" row above is verified or explicitly refuted. Items refuted remove or change the deliverable that depends on them (update this brief). |
-| D10.1 | **`lms()` rewrite**, same float operation order, SPLOOP, ~4 cycles/tap; reached by retargeting the `callp` inside `dnr_process` (0x1180DC90). | identical | Bit-identity shown by (a) translation validation and (b) differential emulation (Approach notes). Cycle count of the new loop recorded. Bench: shadow run with zero mismatches over all modes, TX/RX and band changes; GPIO-pin timing shows the saving. |
-| D10.2 | **`IDLE` in the DSP block wait**, race-free with respect to INT5 and INT6. | identical (output) | Audio identical in the shadow run. Bench: block timing unchanged, no lost UART bytes, supply current before/after logged (same mode, band, DNR on and off). |
-| D10.3 | **Drain the DSP command UART each pass:** call the stock handler 0x1180EB20 again while the driver has bytes, up to a bound (e.g. 8 per pass). | timing-only | Host test of the wrapper logic. Bench: parameter acknowledge time measured before/after on the MAIN↔DSP line; unsolicited messages and MAIN's 15-tick timeout unaffected; no change in audio for a fixed setting. |
-| D10.4 | **Skip `lms()` while DNR is off.** Keep the pre-filter, delay line and history copy running so the first ON block sees the same input history. | **near-identical** | The difference from stock is confined to the first block after OFF→ON and bounded by the fade (≤ 0.0047 × LMS output, about −47 dB, for 4 ms); shown on the host model across the stage-A and stock tables. Ship as a separate patch set so it can be left out. Saving is ~174k cycles/block on stock code, ~27k after D10.1. |
+| D10.0 | **Second pass on the binaries.** Re-read `lms()` in full (op order, protected-load packets, clip sequence); 0x11804A84 (does it spin, one pass per block?); search `.text` for `idle`; UART0 driver 0x1180F3F4 and INT6 (is receive buffered?); TFT memmove 0x0C01DEFC, the painters' inner loops and how often full-frame copies run. Findings go into `analysis/perf/NOTES.md`, tagged. | — | Every "gate for" row above is verified or explicitly refuted. Items refuted remove or change the deliverable that depends on them (update this brief). **Done 2026-12-02** (`analysis/perf/NOTES.md`): D10.3 and D10.7 closed, D10.1, D10.2, D10.4 and D10.6 refined. |
+| D10.1 | **`lms()` rewrite**, same float operation order, SPLOOP, ~4 cycles/tap (estimate ~26.5–27k cycles per block, ~147k saved); reached by retargeting the `callp` inside `dnr_process` (0x1180DC90), which keeps the DP+400 store and the e_prev load in that packet. Must reproduce the exact per-sample sequence of `analysis/perf/NOTES.md` §2.3 and write w, y and e. | identical | Bit-identity shown by (a) translation validation and (b) differential emulation (Approach notes). Cycle count of the new loop recorded. Bench: shadow run with zero mismatches over all modes, TX/RX and band changes; GPIO-pin timing shows the saving. |
+| D10.2 | **`IDLE` in the DSP main loop.** The stock "wait" is the main loop polling `0x1180EB20; 0x11804A84` (NOTES §4). Wrap the `callp 0x11804A84` at 0x11815044 (or the loop's back edge): after the stock call, `IDLE` only if the block flag (u16 0x11825C9C) is 0 **and** the UART receive count (u16 0x1183336E) is 0. A lost wake-up costs at most one INT5 period (333 µs); whether IDLE with GIE = 0 returns on an enabled interrupt must be checked in TI's CPU guide before choosing the race-free form. | identical (output) | Audio identical in the shadow run. Bench: block timing unchanged, no lost UART bytes, supply current before/after logged (same mode, band, DNR on and off). |
+| D10.3 | ~~**Drain the DSP command UART each pass**~~ **Closed by D10.0 (2026-12-02): not needed.** The premise (one main-loop pass per 4 ms block) is refuted: the loop polls the handler thousands of times per block, and receive is interrupt-driven into a 16-byte FIFO and a 32-byte ring. Bytes wait at most for the chain run (~1–2 ms); a drain wrapper would save microseconds. The "do not idle while bytes wait" condition moves into D10.2; the remaining control-latency lever is D10.1, which shortens the chain. | — | — |
+| D10.4 | **Skip `lms()` while DNR is off.** Retarget only the `callp 0x1180D900` at 0x1180DC90 to a wrapper that skips when `*(u16*)0x1182F5C4 == 0` (the value the stock bypass tests) and then **returns A4 = A10** (the caller stores A4 as e_prev). Everything else in `dnr_process` stays stock, which keeps the state listed in `analysis/perf/NOTES.md` §3.3 (pre-filter, delay ring and index, d, x history, latch, `prev`, kick counter, beta, DP+400). | **near-identical** | The difference from stock is confined to the 48 samples of the first block after OFF→ON and bounded by the fade: `|Δout[k]| ≤ (k·1e-4)·|Δy[k]| ≤ (k·1e-4)·20`, k = 0..47 (≤ 0.0047 × LMS output, about −47 dB, for 4 ms; NOTES §3.3); shown on the host model across the stage-A and stock tables. Ship as a separate patch set so it can be left out. Saving is ~174k cycles/block on stock code, ~27k after D10.1. |
 | D10.5 | **MAIN super-loop pass time (M1):** bench procedure using the WS3 test hook (`code_placement.md` §5) to toggle a spare pin each pass, plus a passive logic-analyser capture of MAIN→TFT and MAIN→DSP traffic during a knob turn. Nothing is sent to the radio over CAT. | measurement | Procedure in `docs/bench/`, run by the maintainer, log committed. Results decide whether any further MAIN or TFT work is worth doing. |
-| D10.6 | **TFT waterfall scroll as a ring buffer (T2):** replace the 28 × 598 B memmove in IRQ1 with a row index and a two-part blit. | identical (pixels) | Host test: rendered frames equal stock for the same sample stream (model of the stock painter, translation-validated against its disassembly). Bench: visual check per WS8's waterfall procedure; IRQ1 duration measured if a pin is available. |
-| D10.7 | **TFT dirty-row DMA copies (T4):** copy only changed rows to the hidden buffer instead of the full 153,600 B frame, using the existing row mode of helper 0x0C00262E. | identical (pixels) | Only if D10.0 shows full-frame copies are frequent; otherwise close as not needed. Host test: same final buffer contents for recorded draw sequences. Bench: no tearing or stale rows across screens, menus and scope layouts. |
-| D10.8 | **Faster TFT painter loops (T6):** replace the per-pixel colour-key loops in the three column painters (0x0C015A12, 0x0C015C54, 0x0C015E98) with word-wide or precomputed-mask copies. | identical (pixels) | Translation validation or exhaustive host comparison over all 256 sample values × colour tables × x positions (the input space is small enough to enumerate). Bench per WS8. |
+| D10.6 | **TFT waterfall scroll as a ring buffer (T2):** replace the 28 × 598 B memmove in IRQ1 with a row index and a two-part blit. D10.0: the memmove already copies 32-bit words; the saving is ~30–45k cycles and one ~0.2–0.3 ms stretch of IRQ1 per sweep (inferred). The code that draws buffer 0x0C3146B8 to the screen is not yet located and must change too (unverified); locate it first. | identical (pixels) | Host test: rendered frames equal stock for the same sample stream (model of the stock painter, translation-validated against its disassembly). Bench: visual check per WS8's waterfall procedure; IRQ1 duration measured if a pin is available. |
+| D10.7 | ~~**TFT dirty-row DMA copies (T4)**~~ **Closed by D10.0 (2026-12-02): not needed.** The only full-frame copy routine (0x0C003204) is never referenced; every live caller of helper 0x0C00262E already copies a rectangle row by row (NOTES §6.3). | — | — |
+| D10.8 | **Faster TFT painter loops (T6):** the spectrum painters 0x0C015A12 and 0x0C015C54 spend ~38 instructions per pixel (two `mulr`, level and x reloaded from RAM, literal loads, the 0xF81F key test). Replace the column loops with stride copies held in registers or precomputed key-mapped columns; keep the painters' updates of x (0x0C31CE6C) and the level variable. The waterfall painter 0x0C015E98 writes 1–2 pixels per point and gains little. | identical (pixels) | Translation validation or exhaustive host comparison over all 256 sample values × colour tables × x positions (the input space is small enough to enumerate). Bench per WS8. |
 
 ## Approach notes
 
@@ -95,22 +98,33 @@ must confirm the ones marked as gates before any patch relies on them (CLAUDE.md
   3. *On-target shadow run:* a test build runs stock and new code on copies of each block,
      compares bitwise, and pulses GPIO 0x01E26018 bit 17 or mutes on a mismatch.
 - **D10.1 rules:** no reassociation and no partial sums; the same MPYSP/ADDSP/SUBSP and
-  clip instructions as stock. The ~1.5 cycles/tap figure in `analysis/dsp/NOTES.md` §11.4
+  CMPGTSP/CMPLTSP clip instructions as stock, with the same src1/src2 placement; one
+  accumulator that starts at +0.0 (so `0.0 + p0` is kept); clip y before `e = d − y`;
+  write w, y and e and return the clipped e. `mu·x` may be computed ahead of the e
+  dependency, because mu (DP+404) is written only by `.cinit` (NOTES §2.1, §2.5). The ~1.5 cycles/tap figure in `analysis/dsp/NOTES.md` §11.4
   needs several accumulators and is **not** acceptable here. Expect hand-written assembly;
   GCC is unlikely to schedule this loop at 4 cycles/tap.
-- **D10.2 and D10.1 together** are what reduce heat. D10.1 alone only adds headroom if
-  the stock loop busy-waits. Expect a drop of tens of mA in supply current, not a cooler
+- **D10.2 and D10.1 together** are what reduce heat. The stock loop does busy-poll
+  (D10.0), so D10.1 alone only adds headroom. Expect a drop of tens of mA in supply current, not a cooler
   radio; the processors are a small share of receive dissipation.
 - **Latency:** none of these change audio latency, which is set by the 4 ms block
-  buffering and filter group delay. D10.3 changes control latency only.
+  buffering and filter group delay. Control latency on the DSP side is capped by the
+  chain's run time (~1–2 ms), which D10.1 shortens.
+- **D10.5 inputs from D10.0** (NOTES §7): MAIN stage 0x300A4 calls 0x30A2C every pass,
+  which busy-waits on the A/D for 6 conversions, or up to 38 when 0xFF2007 bit 1 is set;
+  the synthesiser write 0x2A2B0 bit-bangs 12 bytes with a delay loop per bit and is called
+  from the sweep code (0x2C18C, 0x2C23A). Both are likely visible in the measured pass time.
 - Stage B (Wiener for voice) replaces the LMS by default in voice modes, but the LMS stays
   the CW/data default and stock `lms()` runs whenever the stock DNR path is in use, so
   D10.1 and D10.4 stay worthwhile.
 
 ## Risks and open questions
 
-- D10.0 may refute the busy-wait or one-pass-per-block findings; D10.2 or D10.3 then
-  shrink or close.
+- The INT6 receive ring (32 bytes) has no full check; more than 32 unread bytes would
+  overwrite. Not reachable today (≤ ~8 bytes arrive during a chain run), but D10.2 must
+  not add a path that leaves bytes unread for longer.
+- `docs/PROGRAM.md` phase 3d still lists the UART drain and the dirty-row copies. It is a
+  shared file and needs a small separate PR to match this brief.
 - The stack already overruns its nominal 4 KB on the DNR path (`analysis/dsp/NOTES.md`
   §7.2): new DSP code must keep frames minimal.
 - D10.4 changes output; it must never be merged into an identical-class patch set.
@@ -122,3 +136,13 @@ must confirm the ones marked as gates before any patch relies on them (CLAUDE.md
 - 2026-12-02: brief created from the first-pass analysis; maintainer selected D1, D2, D3,
   D4, M1, T2, T4 and T6 from it (here D10.1–D10.8). Next: D10.0, blocked on firmware access
   in the analysis environment.
+- 2026-12-02: **D10.0 done** on the maintainer's machine, against SHA-256-pinned files
+  (`analysis/perf/NOTES.md`, PR on branch `ws10-d10.0`).
+  - Confirmed: `lms()` cost, op order and single accumulator; the ~4 cycles/tap floor
+    (estimate); no IDLE; ≤ 1 byte per handler call; the OFF→ON order; the 28 × 598 B scroll.
+  - Refuted: protected loads as the cause of 28 cycles/tap; one main-loop pass per block;
+    frequent full-frame copies.
+  - **D10.3 and D10.7 closed.** D10.1, D10.2, D10.4, D10.6 and D10.8 refined above.
+  - Next, awaiting the maintainer's go-ahead: D10.1 with the translation validator; D10.2
+    (check TI's IDLE semantics first); D10.5 procedure; D10.6 after locating the waterfall
+    blit.
