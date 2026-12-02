@@ -223,3 +223,29 @@ def test_the_committed_patch_sets_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     sets = sorted(Path("patches").glob("**/*.toml"))
     assert sets
     assert {str(p): guard.reasons(p) for p in sets} == {str(p): [] for p in sets}
+
+
+def test_expected_hex_is_capped_in_patch_sets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "patches" / "x").mkdir(parents=True)
+    cap = guard.EXPECTED_HEX_MAX
+    fits = Path("patches/x/set.toml")
+    fits.write_bytes(f'expected = "{"00" * cap}"\nexpected = {{ u16_be = [0] }}\n'.encode())
+    assert guard.reasons(fits) == []
+    over = Path("patches/x/over.toml")
+    spaced = " ".join(["ab"] * (cap + 1))
+    over.write_bytes(
+        f'# head\nexpected = "{"00" * (cap + 1)}"\n'
+        f'expected = {{ arch = "sh2a", asm = "nop", bytes = "{spaced}" }}\n'
+        f'expected_sha256 = "{"0" * 64}"\n'.encode()
+    )
+    message = (
+        f"expected spells out {cap + 1} stock bytes as hex, more than {cap}: give "
+        "expected_sha256 (their SHA-256) instead"
+    )
+    assert guard.reasons(over) == [f"line 2: {message}", f"line 3: {message}"]
+    elsewhere = Path("notes.toml")
+    elsewhere.write_bytes(over.read_bytes())
+    assert guard.reasons(elsewhere) == []
