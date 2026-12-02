@@ -214,7 +214,9 @@ Patch set `patches/scope-layout/scope-layout.toml`. Nothing is drawn differently
   - For 0xF0 it reports a miss (`*r11 = 0`, returns −1). Both press paths then do exactly
     what they do for a stock scope tap: nothing is queued and MAIN sees no difference.
   - When the previous event was "not pressed" (touch record +16 is zero, which means
-    touch-down), it also advances the state byte at 0x0C001B80: 0 → 1 → 2 → 3 → 0.
+    touch-down), it also advances the state byte at 0x0C001B80. The first version did
+    0 → 1 → 2 → 3 → 0 (`and #3`). Since 5-lite it reads the next state from a table at
+    0x0C001B81, one byte per state byte 0-4 (`layout_state2.md` §16).
   - A finger held or slid onto the scope does not advance the state again.
 - **State byte 0x0C001B80** is a zero byte in the pad: state 1 (stock) at power-on. Nothing
   reads it in S1.

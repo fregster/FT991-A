@@ -653,3 +653,46 @@ expected = "0c01defc"
 replacement = { u32_be = 0x0C001EF0 }
 reason = "Literal-pool word read only by the line painter's jsr/n to the copy routine: route it through the scroll hook."
 evidence = "analysis/tft/layout_state2.md#9-the-waterfall-line-painter-and-the-engines-scroll-s2b-piece-b2b-verified"
+
+# 5-lite (state 5, SPECTRUM ONLY, interim): each state has a scope path byte. A state may
+# follow the stock mode bit (auto) or force the WATER FALL or the SPECTRUM path of the stock
+# scope blit routine. State 5 (state byte 4) forces SPECTRUM: stock code, stock buffers.
+
+[[region]]
+name = "scope-mode-test"
+start = 0x0C015850
+size = 14
+evidence = "analysis/tft/layout_state2.md#16-5-lite-what-it-adds-verified"
+
+[[region]]
+name = "pad-scope-layout-path-table"
+start = 0x0C001B88
+size = 5
+evidence = "analysis/tft/layout_state2.md#16-5-lite-what-it-adds-verified"
+
+[[region]]
+name = "pad-scope-layout-path"
+start = 0x0C001BC0
+size = 22
+evidence = "analysis/tft/layout_state2.md#16-5-lite-what-it-adds-verified"
+
+[[patch]]
+address = 0x0C015850
+expected = "6640626c622c872e8901a08e0009"
+replacement = { arch = "sh2a", asm = "\tmov.l .+0x260,r3\n\tadd #-128,r3\n\tjsr/n @r3\n\tbt 1f\n\tbra .+0x122\n\tnop\n\tnop\n\t1:\n", bytes = "d3977380434b8902a08f00090009", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Scope blit routine 0x0C01584C, its mode test (record byte 0 bit 6): ask the path routine instead. The pool word 0x0C015AB0 holds 0x0C001C40 (the blit hook, b1), and 128 below it is the path routine. T set takes the stock WATER FALL path 0x0C01585E, otherwise the stock SPECTRUM path 0x0C01597A. PR is saved by the routine's movmu.l; r0, r2, r3 and r6 are set again on both paths before use; r4 is kept."
+evidence = "analysis/tft/layout_state2.md#16-5-lite-what-it-adds-verified"
+
+[[patch]]
+address = 0x0C001BC0
+expected = "00000000000000000000000000000000000000000000"
+replacement = { arch = "sh2a", asm = "\tadd #-64,r3\n\tmov.b @r3,r0\n\tadd #8,r0\n\tmov.b @(r0,r3),r0\n\ttst r0,r0\n\tbt 1f\n\tcmp/eq #1,r0\n\trts/n\n\t1:\tmov.b @r4,r0\n\tbld #6,r0\n\trts/n\n", bytes = "73c060307008003c200889018801006b6040870e006b", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Path routine (our code, tools/display/layouts.py path_asm): T = 1 for the WATER FALL path. Path byte of the current state (table at 0x0C001B88): 0 = auto, record byte 0 bit 6 as stock; 1 = force WATER FALL; 2 = force SPECTRUM."
+evidence = "analysis/tft/layout_state2.md#16-5-lite-what-it-adds-verified"
+
+[[patch]]
+address = 0x0C001B88
+expected = "0000000000"
+replacement = "0000000002"
+reason = "Path per state byte 0-4 (path_table): states 1-4 auto (stock), state 5 forces SPECTRUM (5-lite)."
+evidence = "analysis/tft/layout_state2.md#16-5-lite-what-it-adds-verified"
