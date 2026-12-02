@@ -421,7 +421,11 @@ def test_section_evidence_is_collected() -> None:
 
 def test_needs_a_patch_or_a_section() -> None:
     with pytest.raises(
-        PatchSetError, match=r"^s\.toml: needs at least one \[\[patch\]\] or \[\[section\]\]$"
+        PatchSetError,
+        match=(
+            r"^s\.toml: needs at least one \[\[patch\]\], \[\[section\]\], "
+            r"\[\[image\]\], \[\[generated\]\] or \[\[repack\]\]$"
+        ),
     ):
         PatchSet.from_bytes(patch_set_toml(entries=[]), source="s.toml")
 
@@ -505,7 +509,7 @@ def test_reserves_parse_and_carry_evidence() -> None:
 
 def test_a_reserve_alone_is_not_a_change() -> None:
     with pytest.raises(
-        PatchSetError, match=r"needs at least one \[\[patch\]\] or \[\[section\]\]$"
+        PatchSetError, match=r"needs at least one \[\[patch\]\], .* or \[\[repack\]\]$"
     ):
         PatchSet.from_bytes(patch_set_toml(entries=[], reserves=[(0x1008, 4)]))
 
