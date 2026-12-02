@@ -149,7 +149,11 @@ The tool does not replace that go-ahead.
 
 5.3. Hold [F(M-LIST)], [BAND] and [MODE] and press [POWER].
    **Expect:** the TFT is not used in this mode; the front panel shows the indication the
-   official guide gives for TFT update mode.
+   official guide gives for TFT update mode: the **VFO-A LED lights green** (seen on the
+   bench, 2026-12-02). If it does not, you are not in TFT update mode: TFW then sits at
+   "wait for update respose..." and 0 bps with no progress, and nothing is written. Switch
+   off with DC removed and repeat 5.1–5.3. Also put `TFW.exe` and the `.bin` in the same
+   short local folder (not a cloud-synced one), as the official guide asks.
    **Record:** update mode entered yes/no.
 
 5.4. Start `TFW.exe`. On the COM Port Select screen choose the **Enhanced** COM port.
