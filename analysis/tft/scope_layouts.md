@@ -702,7 +702,8 @@ uses our 64-step palettes and the ref-level window (`patches/tft-waterfall/`).
 
 - **The painter.** The full-height painter is 0x0C015A12 (59 rows); the half-height painter is
   0x0C015C54 (29 rows, WATER FALL mode). Each computes
-  `level = clamp(round(H·v/255) − 1, 0, H − 1)` for H = 59 or 29, then copies column `level`
+  `level = clamp(floor(H·v/255) − 1, 0, H − 1)` for H = 59 or 29 (the magic multiply
+  0x80808081 with `shad` −7; `layout_state2.md` §8), then copies column `level`
   of an H×H RGB565 sprite into the scope column: row r takes `sprite[r][level]`, and 0xF81F
   is written as 0 (`display_options.md` §2.4).
 - **Seven sprites per height**, one per menu 117 colour:
@@ -781,7 +782,8 @@ ref/range window.
 - **The new colour depends only on the row.** A level-coloured fill colours each pixel by the
   height of its row, not by its column, so it is again a per-row table. For row height
   h = 0 … H − 1 above the floor, the row stands for the 8-bit sample
-  `v_h ≈ (h + 1) · 255 / H`, the inverse of `level = round(H·v/255) − 1`. Its colour is
+  `v_h = ⌈(h + 1) · 255 / H⌉`, the lowest sample whose `level = floor(H·v/255) − 1`
+  reaches row h. Its colour is
   `palette[clamp(((4·v_h − 4·ref) · (16 + k)) >> 8, 0, 63)]`, the waterfall formula from
   `patches/tft-waterfall/` (`display_options.md` §13–§14), with 4·v_h in place of the 10-bit
   sample. Index 0, which covers everything below `ref`, uses the plain floor colour.

@@ -556,20 +556,24 @@ def bar_ticks(frame: bytes) -> tuple[int, ...]:
 
 
 def level(value: int, height: int) -> int:
-    """The stock painters' bar level: clamp(round(H v / 255) - 1, 0, H - 1) (§7.6)."""
-    return min(max((height * value + 127) // 255 - 1, 0), height - 1)
+    """The stock painters' bar level: clamp(floor(H v / 255) - 1, 0, H - 1).
+
+    Floor, not round: the painter divides by 255 with the magic multiply 0x80808081 and
+    ``shad`` -7 (``layout_state2.md`` §8, proved by differential emulation).
+    """
+    return min(max((height * value) // 255 - 1, 0), height - 1)
 
 
 def row_colours(height: int, ref: int, k: int, palette: Sequence[int]) -> tuple[int, ...]:
     """The RGB565 colour of each row height h (0 = floor): the waterfall colour of v_h.
 
-    v_h = round((h + 1) 255 / H) is the sample a bar of level h stands for; its colour is the
+    v_h = ceil((h + 1) 255 / H), the lowest sample that lights row h; its colour is the
     waterfall's ``palette[clamp(((4 v_h - 4 ref)(16 + k)) >> 8, 0, 63)]``, and index 0 (below
     the window) takes the stock floor colour.
     """
     out = []
     for h in range(height):
-        sample = ((h + 1) * 255 + height // 2) // height
+        sample = ((h + 1) * 255 + height - 1) // height
         index = waterfall.colour_index(4 * sample, ref, k)
         out.append(FLOOR_565 if index == 0 else palette[index])
     return tuple(out)

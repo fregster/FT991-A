@@ -545,6 +545,15 @@ def test_level_matches_the_stock_painter_rule() -> None:
     assert [nl.level(v, 59) for v in (0, 3, 4, 255)] == [0, 0, 0, 58]
     assert nl.level(255, 40) == 39
     assert nl.level(128, 40) == 19
+    assert nl.level(10, 40) == 0  # floor(400 / 255) - 1; rounding would give 1
+
+
+def test_row_h_is_lit_from_its_own_sample_up() -> None:
+    for height in (nl.SPECTRUM_ROWS, nl.SPECTRUM_ONLY_ROWS):
+        for h in range(height):
+            sample = ((h + 1) * 255 + height - 1) // height
+            assert nl.level(sample, height) >= h
+            assert sample == 0 or nl.level(sample - 1, height) < h or h == 0
 
 
 @pytest.mark.parametrize(("ref", "k"), [(0, 0), (40, 48), (100, 240)])
