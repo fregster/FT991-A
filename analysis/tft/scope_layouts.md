@@ -911,16 +911,18 @@ on the bench. [design]
     against the mock-up.**
   - **In receive the PO needle is hidden (parked), not drawn at zero** (maintainer decision).
     It appears only while the TX bit is set. [design]
-  - **Stage N3, a small MAIN patch (proposed).** Send PO (0xFF242A) serially during
-    transmit so both needles always move. The candidate place is a common-block byte that
-    the stock TFT ignores in that state, for example bytes 80–81, which the TFT draws only
-    when frame byte 2 bit 4 is set (`status_block.md` §2.2). It needs the same census as
-    `tx_status_bit.md` before it is relied on [unverified].
-    - Cost: PO changes continuously, so frame 0x20 would be resent at about the meter rate
-      during transmit. Frame 0x21's slot is free in transmit, so the link has room
-      (`display_options.md` §8.3) [inferred].
-    - Rate limiting (only resend when PO moves by more than one step, or at most every
-      100 ms) keeps the load small. [design]
+  - **Stage N3, MAIN patch `patches/po-in-tx/` (built; evidence `po_in_tx.md`).** In TX,
+    MAIN puts PO7 = 0xFF242A >> 1 into the two common-block nibbles the stock TFT never reads:
+    frame byte 14 bits 3–0 (PO7 bits 3–0) and frame byte 10 bits 7–5 (PO7 bits 6–4), with
+    frame byte 10 bit 4 as a marker. The TFT draws the PO needle only when frame byte 2 bit 1
+    (TX) and that marker are both set. In receive the frame is stock. [verified MAIN and TFT
+    census; emulated]
+    - 0xFF242A is computed on every meter pass whatever METER is selected, and is the D/A
+      value stock sends for METER = PO. [verified]
+    - Bytes 80–81, the earlier candidate, were dropped: they are drawn when frame byte 2
+      bit 4 is set, whose meaning is unknown. Frame 0x21 stops in TX. [verified]
+    - Cost: frame 0x20 is resent when PO7 changes. Whether a stock TFT flickers then is a
+      bench item (`docs/bench/po-in-tx.md`). [unverified]
 - **Split needles are drawn by code.** Each band has its own needle: a line from the inner
   to the outer radius of its band, drawn over a copy of the scale art. Sweep angles come from
   the band's own scale. There is one sin/cos table for both bands (§7.4 budget). [design]

@@ -1,0 +1,3 @@
+- Done: MAIN side of PO in transmit (New layout split needles, §7.8 N3), `patches/po-in-tx/`. Verified: PO (0xFF242A) is computed every meter pass whatever METER is selected, and is the D/A value for METER = PO; the stock TFT never reads frame byte 10 bits 7–4 or frame byte 14 bits 3–0; in receive the builder output is stock (emulated). Uses 0x3E280–0x3E2C1; 0x3E2C2–0x3E2FF stays free (TX MAX POWER feasibility in `analysis/tft/po_in_tx.md` §6). No effect on WS7's #99 bits.
+- Next: New-layout TFT reads the field (valid = frame byte 2 bit 1 and frame byte 10 bit 4) and draws the PO needle.
+- Bench: `po-in-tx` row added to `docs/bench/README.md` (the bench-procedure test requires it); add it to `PLAN.md` after `tx-status-bit` (M2).

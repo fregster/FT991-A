@@ -45,7 +45,7 @@ sitting then starts with the drill again.
 | D2 | DSP | `flash-dsp`, `smoke-test`, `dnr-v2a` | D1 | DNR v2 stage A can be released | 6–7 h |
 | T1 | TFT | `flash-tft`, `smoke-test`, `tft-waterfall` | none | The TFT update path is safe for our images; the waterfall and trace can be released | 5 h |
 | T2 | TFT | `flash-tft`, `smoke-test`, `scope-layout` | T1 | Catching scope taps inside the TFT is harmless | 3 h |
-| M2 | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `ext-tx`, `tx-status-bit` | M1 | Extended TX (MAIN side) behaves as `SAFETY.md` requires; the TX flag in the status frames is harmless | 6.5 h |
+| M2 | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `ext-tx`, `tx-status-bit`, `po-in-tx` | M1 | Extended TX (MAIN side) behaves as `SAFETY.md` requires; the TX flag and PO in the status frames are harmless | 7.5 h |
 | F1 | MAIN | `flash-main`, `smoke-test`, `scope-frame` | M1, T1 | Stage a of `scope-frame`: image F with the stock TFT | 1.5 h |
 | F2 | TFT | `flash-tft`, `smoke-test`, `scope-frame` | F1 | Stage b of `scope-frame`: the patched TFT W under F | 1 h |
 | F3 | MAIN | `flash-main`, `smoke-test`, `scope-frame` | F2 | Stage c of `scope-frame`: scope settings from MAIN reach the TFT; `scope-frame` can be released | 2 h |
