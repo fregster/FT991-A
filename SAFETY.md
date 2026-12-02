@@ -25,7 +25,12 @@ always-on "TX unlock" in these ways:
 - **Off by default.** With the item off, transmit limits are exactly stock.
 - **Deliberate to enable.** It needs a confirmation step, and the radio shows an
   indicator while extended TX is on. CAT can read the setting, so logging software can
-  record it.
+  record it. CAT cannot turn it on.
+- **Settings clones carry it.** The setting lives in the menu settings block. Copying
+  settings from another radio (Yaesu's settings clone) therefore also copies an "on"
+  state, without the confirmation step on the receiving radio. The maintainer accepted
+  this (2026-12-02): the on-screen indicator shows the state, and a menu reset turns it
+  off. After cloning settings onto a radio, check the indicator.
 - **It changes what the radio permits, not what the law permits.** Transmitting outside
   your licence privileges is illegal in most jurisdictions. Legitimate uses include MARS
   and CAP, and holders of other appropriate licences. Whether a given use is lawful is

@@ -687,3 +687,67 @@ r0 = index (0x0C015A1E, 0x0C015C60), and then overwrite r4 (`mov #33,r4` at 0x0C
 
 **Point index range:** the hook only uses its state when the index is below 256. At 256 or above it
 draws the raw sample. The sweep has 201 points (§2.1). [verified code; the bound is our own guard]
+
+## 14. Full 10-bit samples, TFT V02-00 [verified]
+
+The facts D8.4 (`patches/tft-waterfall/`) relies on, read from the stock image
+`TFT_AH067M_V02-00.bin` (SHA-256 `7df2119c…4582fd4`) and its disassembly. [verified unless
+tagged]
+
+**The two getters read the same register.** Both take the channel in r4 and load the halfword
+at `0x3C0C0000 + 2·r4` (literal 0x0C002548):
+
+| getter | after the load | returns |
+|---|---|---|
+| 0x0C0024F0 (8-bit) | `extu.w`; `shad #-8`; `and #255` | `(u >> 8) & 0xFF` |
+| 0x0C00250A (10-bit) | `extu.w`; `shad #-6`; `and #1023` | `(u >> 6) & 0x3FF` |
+
+So for the same conversion `((u >> 6) & 0x3FF) >> 2 == (u >> 8) & 0xFF`: the top 8 of the
+10-bit value is exactly the stock sample. Neither getter has side effects.
+
+**Scope ISR 0x0C00348C** (vector at 0x0C000D00):
+
+- `mov #1,r4` (0x0C00349E); `mov.l 0x0C0034D8,r3` (0x0C0034A0, literal 0x0C0024F0);
+  `jsr/n @r3`; `mov r0,r2`.
+- It stores `extu.b` of the result at `0x0C2A0084[idx]`, idx from 0x0C3747E4.
+- It calls the renderer 0x0C0159E0(array, idx) with the **same** idx, then increments idx.
+- After the call the ISR reloads r1, r2, r3, r4, r5, r6 and r7 before using them; only r0
+  carries the result.
+- The literal word 0x0C0024F0 occurs twice in the image: 0x0C0034D8 (this ISR) and
+  0x0C015008 (loaded at 0x0C014EC6, `mov #0,r4`, another channel, left stock). Only the
+  `mov.l` at 0x0C0034A0 loads 0x0C0034D8, and no aligned word in the image points at it.
+
+**Pairing.** The renderer 0x0C0159E0 is called only from the ISR (0x0C0034C2), and the
+waterfall painter 0x0C015E98 only from the renderer (`bsr` at 0x0C015A0A). The painter keeps the
+point index in r13 (`mov r5,r13`, 0x0C015EA0) and the sample at `@(4,r15)`. So when the painter
+runs, the last sample the ISR read is the one it draws. The patch still checks this: the window
+routine uses the kept 10-bit value only if its top 8 bits equal the painter's sample, and
+`4 · v` otherwise.
+
+**Painter call site.** The painter's prologue `movmu.l r12,@-r15` saves r12–r14 and PR, and it
+already calls 0x0C019D02 with `jsr/n`, so a further `jsr/n` at 0x0C015F88 is safe. The routine
+leaves r12, r13 and r14 alone and returns the palette byte offset in r0. Since D8.3 the code
+from 0x0C015F94 to 0x0C015FC3 is no longer reached; the patch leaves those stock bytes as they
+are.
+
+**Patch layout (D8.4):**
+
+- ISR literal 0x0C0034D8 → sampler wrapper 0x0C001220–0x0C001237. The wrapper calls
+  0x0C00250A, stores the u16 at 0x0C001B04 and returns `v10 >> 2`.
+- Waterfall index 0x0C015F88–0x0C015F93 → `jsr` to the window routine 0x0C001240–0x0C00128B,
+  then `bra 0x0C016038`.
+- The window is `clamp(((w − 4·ref) · (16 + k)) >> 8, 0, 63)`, with ref and k in settings
+  bytes 0 and 1. With k = 0 it equals D8.3's `clamp((v − ref) >> 2, 0, 63)` for every ref. The
+  window spans `4096 / (16 + k)` 8-bit counts: 256 at k = 0, 16 at k = 240.
+- **k encoding change:** D8.3 used `64 + k` on the 8-bit sample. The bench overlay's
+  128-count window is now k = 16, not 64.
+- 0x0C001B04 is in the zero pad, past the D8.3 state block (§13), and nothing in the image
+  refers to it.
+
+**Cost per sweep point** [counted from the code; the bench measures the time]: the wrapper
+adds 8 instructions and a call in the ISR. The window routine is 33 instructions against
+about 25 in the stock index block it replaces, which ran on every point too.
+
+**Why only the waterfall** [inferred]: the spectrum painters draw at most 59 px from the sample,
+so 10 bits add nothing visible to the trace. The sample array, the trace hook and both spectra
+keep the stock 8-bit value, so a full-range window draws exactly what D8.3 drew.

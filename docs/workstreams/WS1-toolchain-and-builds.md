@@ -89,4 +89,9 @@ Nothing.
   `model` field (shared-file PR #68) with provenance not yet re-verified. `build` and the
   symbol tables refuse every model but the FT-991A. The golden test validates and
   re-encodes all ten files byte for byte.
+- **Pre-flight command in review:** `ft991a preflight` (`src/ft991a/preflight.py`) re-checks
+  a built image before a bench flash and prints a Markdown report for the log. It runs the
+  checks in `docs/bench/flash-{main,dsp,tft}.md` section 4, and those procedures now call it.
+  Per the maintainer's decision of 2026-12-02, a new TFT literal in 0x00000000–0x03FFFFFF
+  is a warning listed for review, not a failure (`analysis/tft/display_options.md` §12).
 - Issue #17 (WS3): golden test pinning the stock TX-limit selection, merged in #20.
