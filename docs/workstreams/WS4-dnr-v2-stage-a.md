@@ -54,11 +54,16 @@ scaling. Without that scaling the larger step sizes risk instability.
 
 ## Status
 
-- **D4.2, partial, not for release** (branch `ws4-dnr-v2a-patchset`):
-  `patches/dnr-v2a/dnr-v2a-params.toml` (spec rows 1–15, 15 guarded entries; builds
-  reproducibly and differs from stock only at the declared words) and `wrapper.s` (the
-  −10/+10 dB scaling, our own code). **Blocked:** the wrapper cannot be built until
-  `ft991a build` can grow DSP record 0x1181EAC4
-  ([#24](https://github.com/fregster/FT991-A/issues/24), WS4→WS1). **Pending:** the WS5
-  full-scale divergence model, and a golden test (asked in #24).
-- D4.1 spec: see its PR (`ws4-dnr-v2a-spec`). Next: D4.3 bench procedure.
+- **D4.1 done:** merged in #26. `analysis/dsp/dnr_v2a.md` is checked by
+  `analysis/dsp/scripts/dnr_v2a_check.py` against both images (ALL OK). It lists 17
+  differences: 12 table words, 3 instruction immediates, and the −10/+10 dB scaling. The
+  scaling is a wrapper at 0x1181EB40 reached from the call site 0x11809294. Levels 9–15
+  are confirmed identical in both radios.
+- **D4.2 partial, not for release** (PR #28):
+  - `patches/dnr-v2a/dnr-v2a-params.toml` holds spec rows 1–15 as 15 guarded entries. It
+    builds reproducibly and differs from stock only at the declared words.
+  - `wrapper.s` is the −10/+10 dB scaling, our own code.
+  - **Blocked:** the wrapper cannot be built until `ft991a build` supports new DSP
+    sections ([#24](https://github.com/fregster/FT991-A/issues/24), WS4→WS1).
+  - **Pending:** the WS5 full-scale divergence model, and a golden test (asked for in #24).
+- Next: D4.3 bench procedure (PR #29).

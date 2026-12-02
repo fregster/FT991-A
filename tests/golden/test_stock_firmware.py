@@ -89,3 +89,22 @@ def test_build_rebuilds_third_party_dnr_retune_from_a_patch_set(firmware_file: L
     manifest = json.loads(result.manifest)
     assert manifest["base"]["sha256"] == known_files.sha256(stock)
     assert manifest["output"]["sha256"] == known_files.sha256(result.image)
+
+
+def test_stock_dsp_with_a_new_section_in_free_l2_reparses(firmware_file: Loader) -> None:
+    """The D1.3 gate: stock plus one section in an unused L2 range survives a round trip.
+
+    0x1181EB24..0x11821FFF is a gap no section loads and nothing references
+    (analysis/dsp/NOTES.md section 7, inferred free). This test only proves the container;
+    whether the range is safe at run time is WS2's call.
+    """
+    raw = firmware_file("AH067_V0112.dat", "V01.12")
+    stock = DspFirmware.from_bytes(raw)
+    added = stock.add_section(0x1181EB40, b"\x00" * 0x100)
+    rebuilt = added.to_bytes()
+    reparsed = DspFirmware.from_bytes(rebuilt)
+    assert reparsed == added
+    assert reparsed.sections[:-1] == stock.sections
+    assert reparsed.entry_point == stock.entry_point
+    assert len(rebuilt) == len(raw) + 8 + 0x100
+    assert rebuilt[8 : len(raw) - 4] == raw[8:-4]  # stock sections serialised unchanged
