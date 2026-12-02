@@ -1,0 +1,68 @@
+# Vendor CAT command YI (build identification), WS7 D7.2: the first new MAIN code in
+# unused flash. `YI;` answers `YI01CATID001;` (ADR 0006, docs/cat/vendor-commands.md).
+#
+# How: the dispatch slot of the stub BG (index 9, a 4-byte `bra 0x203FA` that answers `?;`)
+# is renamed YI, and its port-1 and port-2 handler entries point at a new handler at
+# 0x3E000. `BG;` then matches nothing and still answers `?;`, so no existing answer changes.
+#
+# Handler: read form only (r3l = 0, cat_dispatch.md section 3). It copies the answer text
+# to the work buffer after the code letters and jumps to the stock answer routine 0x2040C
+# with r0l = 13; any parameter jumps to the stock `?;` routine 0x203FA. Every instruction
+# form it uses also occurs in stock MAIN code. Bench procedure: docs/bench/cat-build-id.md.
+
+format = 1
+name = "cat-build-id"
+description = "Vendor CAT command YI (read-only build identification) in the BG stub slot, handler in unused flash at 0x3E000."
+target = "main"
+base = "17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd"  # AH067_V0207.SFL V02.07
+
+[[region]]
+name = "code-string-slot-9"
+start = 0x20638  # 113 two-letter codes from 0x20626; slot 9 is BG
+size = 2
+evidence = "analysis/main/cat_dispatch.md#2-dispatch-verified"
+
+[[region]]
+name = "port1-handler-slot-9"
+start = 0x20486  # port-1 table: longwords from 0x20462, after `jsr 0x2C38E` and max 0x70
+size = 4
+evidence = "analysis/main/cat_dispatch.md#2-dispatch-verified"
+
+[[region]]
+name = "port2-handler-slot-9"
+start = 0x25542  # port-2 table: longwords from 0x2551E
+size = 4
+evidence = "analysis/main/cat_dispatch.md#2-dispatch-verified"
+
+[[region]]
+name = "vendor-cat-code"
+start = 0x3E000
+size = 0x100
+evidence = "analysis/main/code_placement.md#1-free-flash-verified-unless-tagged"
+
+[[patch]]
+address = 0x20638
+expected = "4247"  # "BG"
+replacement = "5949"  # "YI"
+reason = "Rename the BG stub slot to the vendor code YI (ADR 0006)"
+evidence = "analysis/main/cat_dispatch.md#5-reconciliation-with-analysiscatcommandsyaml"
+
+[[patch]]
+address = 0x20486
+expected = { u32_be = 0x20BD0 }  # BG stub: `bra 0x203FA`
+replacement = { u32_be = 0x3E000 }
+reason = "Port 1: slot 9 calls the YI handler"
+evidence = "analysis/main/cat_dispatch.md#2-dispatch-verified"
+
+[[patch]]
+address = 0x25542
+expected = { u32_be = 0x20BD0 }
+replacement = { u32_be = 0x3E000 }
+reason = "Port 2: slot 9 calls the YI handler (same handler on both ports, as for every non-service code)"
+evidence = "analysis/main/cat_dispatch.md#2-dispatch-verified"
+
+[[section]]
+address = 0x3E000
+data = { arch = "h8300-sx", asm = "\tcmp.b #0,r3l\n\tbne 2f\n\tmov.l #3f,er1\n\tmov.l #cat_params,er2\n\t1: mov.b @er1+,r0l\n\tmov.b r0l,@er2+\n\tcmp.b #0x3B,r0l\n\tbne 1b\n\tmov.b #13,r0l\n\tjmp @cat_answer:24\n\t2: jmp @cat_reject:24\n\t3: .ascii \"01CATID001;\"\n\t.align 1\n", symbols = { cat_answer = 0x2040C, cat_params = 0xFF8FF6, cat_reject = 0x203FA }, bytes = "ab00461c7a010003e0247a0200ff8ff66c1801736ca8a83b46f6f80d5a02040c5a0203fa303143415449443030313b00", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "YI handler: answer YI01CATID001; to `YI;`, `?;` to anything else"
+evidence = "analysis/main/cat_dispatch.md#3-handler-contract-verified-unless-tagged"

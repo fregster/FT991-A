@@ -66,6 +66,9 @@ jobs:
 
   mutation:
     name: mutation testing (score gate)
+    # Pull requests into the integration branch skip this slow gate; the batch pull request
+    # from integration into main runs it on the combined code (CONTRIBUTING.md).
+    if: github.base_ref != 'integration'
     runs-on: ubuntu-latest
     permissions:
       contents: read

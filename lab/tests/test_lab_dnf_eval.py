@@ -2,6 +2,7 @@ import math
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from ft991a_lab import dnf_eval as e
 from ft991a_lab import signals
@@ -41,6 +42,8 @@ def test_with_step_and_formatting() -> None:
     assert e._fmt(1.25, " s") == "1.2 s"  # noqa: SLF001
 
 
+# End-to-end report run: about 15 s locally, over 60 s on shared CI runners.
+@pytest.mark.timeout(300)
 def test_main_writes_report(tmp_path: Path) -> None:
     out = tmp_path / "r.md"
     assert e.main(["--out", str(out), "--workers", "1"], base=TINY) == 0
