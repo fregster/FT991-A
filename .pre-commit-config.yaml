@@ -13,10 +13,14 @@ repos:
       - id: check-merge-conflict
       - id: check-toml
       - id: check-yaml
+      # Vendored third-party files (fonts and their licence) stay byte-identical to upstream.
       - id: end-of-file-fixer
+        exclude: ^assets/fonts/
       - id: trailing-whitespace
+        exclude: ^assets/fonts/
       - id: mixed-line-ending
         args: ["--fix=lf"]
+        exclude: ^assets/fonts/
       - id: detect-private-key
       - id: no-commit-to-branch # all changes reach main through a pull request
         args: ["--branch", "main"]

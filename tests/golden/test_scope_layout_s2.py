@@ -81,6 +81,7 @@ def test_images_keep_or_derive_their_pixels(firmware_file: Loader) -> None:
         built = t.read_image(image, header)
         encoded = derive(stock, item)
         assert built.sha256 == item.sha256 == encoded.sha256
+        assert item.source is not None
         source = t.stock_image(stock, item.source).pixmap()
         expected = source
         for transform in item.transforms:

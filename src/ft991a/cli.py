@@ -16,12 +16,14 @@ from ft991a import (
     build,
     dsp_fw,
     evidence,
+    fonts,
     known_files,
     main_fw,
     preflight,
     release,
     sfl2,
     symbols,
+    tft_generated,
     tft_images,
 )
 from ft991a.errors import Ft991aError
@@ -29,6 +31,8 @@ from ft991a.patchset import PatchSet
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+
+    from ft991a import glyphs
 
 
 LOGS = Path("docs/bench/logs")
@@ -92,11 +96,23 @@ def _extract(path: Path, out: Path) -> int:
     return 0
 
 
+def _fonts(patch_sets: Sequence[PatchSet], root: Path) -> dict[str, glyphs.Font]:
+    """The pinned fonts the sets' ``[[generated]]`` records draw with, read from ``root``."""
+    names = [
+        name
+        for p in patch_sets
+        for image in p.images
+        if image.generator is not None
+        for name in tft_generated.fonts_used(image.generator)
+    ]
+    return fonts.load(root, names)
+
+
 def _build(base: Path, patch_set_paths: Sequence[Path], out: Path, root: Path) -> int:
     patch_sets = [PatchSet.from_bytes(p.read_bytes(), source=str(p)) for p in patch_set_paths]
     for patch_set in patch_sets:
         evidence.check(patch_set.evidence_links(), root)
-    result = build.apply_patch_sets(base.read_bytes(), patch_sets)
+    result = build.apply_patch_sets(base.read_bytes(), patch_sets, _fonts(patch_sets, root))
     out.mkdir(parents=True, exist_ok=True)
     (out / result.name).write_bytes(result.image)
     (out / build.MANIFEST_NAME).write_bytes(result.manifest)
@@ -124,10 +140,16 @@ def _symbols(table_path: Path, firmware_path: Path) -> int:
     return 1 if problems else 0
 
 
-def _preflight(image: Path, stock: Path, patch_set_paths: Sequence[Path], manifest: Path) -> int:
+def _preflight(
+    image: Path, stock: Path, patch_set_paths: Sequence[Path], manifest: Path, root: Path
+) -> int:
     patch_sets = [PatchSet.from_bytes(p.read_bytes(), source=str(p)) for p in patch_set_paths]
     report = preflight.run(
-        image.read_bytes(), stock.read_bytes(), patch_sets, manifest.read_bytes()
+        image.read_bytes(),
+        stock.read_bytes(),
+        patch_sets,
+        manifest.read_bytes(),
+        _fonts(patch_sets, root),
     )
     print(report.to_markdown(image.name, stock.name), end="")
     return 0 if report.passed else 1
@@ -150,11 +172,23 @@ def _images(stock: Path) -> int:
     return 0
 
 
-def _layout(base: Path, patch_set_paths: Sequence[Path]) -> int:
+def _layout(base: Path, patch_set_paths: Sequence[Path], root: Path) -> int:
     patch_sets = [PatchSet.from_bytes(p.read_bytes(), source=str(p)) for p in patch_set_paths]
-    for name, address, sha256 in build.layout(base.read_bytes(), patch_sets):
+    loaded = _fonts(patch_sets, root)
+    images = {image.name: image for p in patch_sets for image in p.images}
+    for name, address, sha256 in build.layout(base.read_bytes(), patch_sets, loaded):
         print(f'# {name}\naddress = 0x{address:08X}\nsha256 = "{sha256}"')
+        generator = images[name].generator
+        if isinstance(generator, tft_generated.GlyphStrip):
+            strip = tft_generated.glyph_strip(generator, loaded[generator.font])
+            print(
+                f"# glyph i at x = i * {strip.cell_width}; {strip.pixmap.width} x "
+                f"{strip.pixmap.height}, baseline at row {strip.baseline}"
+            )
     return 0
+
+
+_ROOT_HELP = "repository root that evidence links and fonts resolve against (default: .)"
 
 
 def _reader(root: Path) -> release.Reader:
@@ -293,12 +327,7 @@ def build_parser() -> argparse.ArgumentParser:
     build_cmd.add_argument(
         "-o", "--out", type=Path, default=Path("build"), help="output directory (default: build)"
     )
-    build_cmd.add_argument(
-        "--root",
-        type=Path,
-        default=Path(),
-        help="repository root that evidence links resolve against (default: .)",
-    )
+    build_cmd.add_argument("--root", type=Path, default=Path(), help=_ROOT_HELP)
 
     symbols_cmd = commands.add_parser(
         "symbols", help="check a symbol table's hashes against its stock image"
@@ -320,6 +349,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--manifest", type=Path, required=True, help="the manifest.json written with the image"
     )
     preflight_cmd.add_argument("patch_sets", nargs="+", type=Path, metavar="patch_set")
+    preflight_cmd.add_argument("--root", type=Path, default=Path(), help=_ROOT_HELP)
 
     images_cmd = commands.add_parser(
         "images", help="list the TFT image table: index, type, size and the data's SHA-256"
@@ -328,10 +358,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     layout_cmd = commands.add_parser(
         "layout",
-        help="print the address and sha256 each [[image]] record needs (first fit in freed space)",
+        help="print the address and sha256 each [[image]] and [[generated]] record needs "
+        "(first fit in freed space)",
     )
     layout_cmd.add_argument("base", type=Path, help="the stock file the patch sets name")
     layout_cmd.add_argument("patch_sets", nargs="+", type=Path, metavar="patch_set")
+    layout_cmd.add_argument("--root", type=Path, default=Path(), help=_ROOT_HELP)
 
     _release_parser(commands)
     return parser
@@ -346,9 +378,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "extract": lambda a: _extract(a.file, a.out),
         "build": lambda a: _build(a.base, a.patch_sets, a.out, a.root),
         "symbols": lambda a: _symbols(a.table, a.firmware),
-        "preflight": lambda a: _preflight(a.image, a.stock, a.patch_sets, a.manifest),
+        "preflight": lambda a: _preflight(a.image, a.stock, a.patch_sets, a.manifest, a.root),
         "images": lambda a: _images(a.stock),
-        "layout": lambda a: _layout(a.base, a.patch_sets),
+        "layout": lambda a: _layout(a.base, a.patch_sets, a.root),
         "release": _release,
     }
     try:

@@ -136,3 +136,116 @@ def make_tft(
             raw[table : table + 4] = struct.pack(">I", header)
             cursor = header + len(data)
     return bytes(raw)
+
+
+def _glyph(contours: Sequence[Sequence[tuple[int, int, bool]]]) -> bytes:
+    """A simple TrueType glyph: flags compressed with REPEAT, coordinates as short, same or long."""
+    points = [p for contour in contours for p in contour]
+    ends, total = [], -1
+    for contour in contours:
+        total += len(contour)
+        ends.append(total)
+    flags, xs, ys = [], b"", b""
+    last_x = last_y = 0
+    for x, y, on in points:
+        flag = 0x01 if on else 0
+        for value, last, short, same in ((x, last_x, 0x02, 0x10), (y, last_y, 0x04, 0x20)):
+            delta = value - last
+            if delta == 0:
+                flag |= same
+            elif -255 <= delta <= 255:
+                flag |= short | (same if delta > 0 else 0)
+            encoded = (
+                b""
+                if delta == 0
+                else bytes([abs(delta)])
+                if -255 <= delta <= 255
+                else struct.pack(">h", delta)
+            )
+            if short == 0x02:
+                xs += encoded
+            else:
+                ys += encoded
+        last_x, last_y = x, y
+        flags.append(flag)
+    packed = b""
+    k = 0
+    while k < len(flags):
+        run = 1
+        while k + run < len(flags) and flags[k + run] == flags[k] and run < 256:
+            run += 1
+        packed += bytes([flags[k] | 0x08, run - 1]) if run > 1 else bytes([flags[k]])
+        k += run
+    head = struct.pack(">h4h", len(contours), 0, 0, 0, 0)
+    return head + b"".join(struct.pack(">H", e) for e in ends) + b"\x00\x00" + packed + xs + ys
+
+
+def make_font(  # noqa: PLR0913 - keyword knobs for test data
+    glyphs: Sequence[Sequence[Sequence[tuple[int, int, bool]]] | bytes],
+    chars: dict[int, int],
+    *,
+    advances: Sequence[int] = (),
+    long_loca: bool = False,
+    ranged: dict[int, int] | None = None,
+    ranged_delta: int = 0,
+    mac_first: bool = False,
+    skip: Sequence[str] = (),
+    platform: tuple[int, int] = (3, 1),
+    version: int = 0x00010000,
+) -> bytes:
+    """A minimal TrueType font: glyph 0 is empty; ``glyphs`` follow (contours, or raw bytes).
+
+    ``chars`` map code points to glyph indices through idDelta segments; ``ranged`` maps
+    consecutive code points through the glyphIdArray (idRangeOffset), adding
+    ``ranged_delta``. ``mac_first`` puts a (1, 0) record first. ``advances`` give the
+    leading hmtx metrics (the rest repeat the last). Tables in ``skip`` are left out.
+    """
+    bodies = [b""] + [g if isinstance(g, bytes) else _glyph(g) for g in glyphs]
+    offsets, glyf = [0], b""
+    for body in bodies:
+        glyf += body + b"\x00" * (len(body) % 2)
+        offsets.append(len(glyf))
+    count = len(bodies)
+    loca = b"".join(
+        struct.pack(">I", o) if long_loca else struct.pack(">H", o // 2) for o in offsets
+    )
+    metrics = list(advances) or [500] * count
+    hmtx = b"".join(struct.pack(">Hh", a, 0) for a in metrics)
+    head = bytearray(54)
+    struct.pack_into(">H", head, 18, 1000)
+    struct.pack_into(">h", head, 50, 1 if long_loca else 0)
+    hhea = bytearray(36)
+    struct.pack_into(">hh", hhea, 4, 800, -200)
+    struct.pack_into(">H", hhea, 34, len(metrics))
+    maxp = struct.pack(">IH", 0x00005000, count)
+    segments = [(c, c, (g - c) & 0xFFFF, 0) for c, g in sorted(chars.items())]
+    ranged = ranged or {}
+    if ranged:
+        first, last = min(ranged), max(ranged)
+        segments.append((first, last, ranged_delta & 0xFFFF, -1))
+    segments.append((0xFFFF, 0xFFFF, 1, 0))
+    n = len(segments)
+    ids = [ranged.get(c, 0) for c in range(min(ranged), max(ranged) + 1)] if ranged else []
+    sub = struct.pack(">HHHHHHH", 4, 0, 0, 2 * n, 0, 0, 0)
+    sub += b"".join(struct.pack(">H", s[1]) for s in segments) + b"\x00\x00"
+    sub += b"".join(struct.pack(">H", s[0]) for s in segments)
+    sub += b"".join(struct.pack(">H", s[2]) for s in segments)
+    # idRangeOffset for the ranged segment: from its own word to glyphIdArray[0]
+    sub += b"".join(
+        struct.pack(">H", 2 * (n - k) if s[3] == -1 else 0) for k, s in enumerate(segments)
+    )
+    sub += b"".join(struct.pack(">H", i) for i in ids)
+    if mac_first:  # a Macintosh record first, pointing at the same subtable
+        cmap = struct.pack(">HHHHIHHI", 0, 2, 1, 0, 20, *platform, 20) + sub
+    else:
+        cmap = struct.pack(">HHHHI", 0, 1, *platform, 12) + sub
+    tables = {"cmap": cmap, "glyf": glyf, "head": bytes(head), "hhea": bytes(hhea)}
+    tables |= {"hmtx": hmtx, "loca": loca, "maxp": maxp}
+    tables = {k: v for k, v in tables.items() if k not in skip}
+    out = struct.pack(">IHHHH", version, len(tables), 0, 0, 0)
+    offset = 12 + 16 * len(tables)
+    directory, data = b"", b""
+    for tag, body in tables.items():
+        directory += tag.encode() + struct.pack(">III", 0, offset + len(data), len(body))
+        data += body + b"\x00" * (-len(body) % 4)
+    return out + directory + data
