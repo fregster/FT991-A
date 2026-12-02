@@ -215,12 +215,12 @@ reproducible from `out/text_stock.dis` and `out/stock/l2_flat_11800000.bin`.
 | 0x118172E0–0x1181A8EB | 13.8 KB | `.cinit` (consumed by `_auto_init` at boot, but rewriting it changes boot) | verified |
 | 0x1181A8F0–0x1181CF6F | 9,856 B | high-entropy blob 1 (shared with the FTDX10). **No code or data references in either image.** | verified (no refs); purpose unknown |
 | 0x1181CF70–0x1181EB23 | 7.1 KB | `.const`, RTS constants, switch tables | verified |
-| **0x1181EB24–0x11821FFF** | **13,532 B** | **gap: not loaded, no references** | inferred free |
-| 0x11822000–0x11833527 | 70 KB | run-time data: `.far`/`.bss` arrays (lowest referenced address 0x11822000), EDMA buffers (0x11825CA0, 0x118260A0), `.cinit` destinations 0x1182B110–0x11833xxx, DNR state 0x1182F578–0x118301D8, parameter window from 0x11832000 | verified (references) |
+| **0x1181EB24–0x11821FFF** | **13,532 B** | **gap: not loaded, no references** | free: verified (static), see §7.4 |
+| 0x11822000–0x11833527 | 70 KB | run-time data: `.far`/`.bss` arrays (lowest referenced address 0x11822000; its first 15,480 B, 0x11822000–0x11825C77, belong to the stock DNF alone, §7.4), EDMA buffers (0x11825CA0, 0x118260A0), `.cinit` destinations 0x1182B110–0x11833xxx, DNR state 0x1182F578–0x118301D8, parameter window from 0x11832000 | verified (references) |
 | 0x11833528–0x11834E03 | 6,364 B | high-entropy blob 2. No references, and it lies inside the stack's growth range (§7.2), so its contents are overwritten at run time | verified (no refs); inferred (overwritten) |
 | 0x11834E04–0x11835DFF | 4 KB | stack (SP = 0x11835E00 after `and -8`, grows down) | verified (c_int00) |
 | 0x11835E08–0x11835FBF | 440 B | near `.bss` via DP: B14 = 0x11835E08, highest DP offset 436 (halfword), last `.cinit` destination 0x11835FBC (2 bytes) | verified |
-| **0x11835FC0–0x11837FFF** | **8,256 B** | **not loaded, no references; RAM in every possible L2 cache mode** | inferred free |
+| **0x11835FC0–0x11837FFF** | **8,256 B** | **not loaded, no references; RAM in every possible L2 cache mode** | free: verified (static), see §7.4 |
 | 0x11838000–0x1183FFFF | 32 KB | not loaded, no references. RAM only if L2 cache is off. The application never writes L2CFG (no 0x0184xxxx references), but the boot loader is not in the image, so its L2 mode is unknown | unverified |
 
 Why the cache caveat stops at 32 KB: C674x L2 cache is taken from the top of L2 in
@@ -247,7 +247,8 @@ at 0x11830000–0x11835FBF, so the only possible cache modes are 0 and 32 KB. [i
 
 | confidence | regions | total |
 |---|---|---|
-| inferred free (no references, RAM in all cache modes) | 0x1181EB24–0x11821FFF, 0x11835FC0–0x11837FFF | **21,788 B (21.3 KB)** |
+| free, verified (static, §7.4; RAM in all cache modes) | 0x1181EB24–0x11821FFF, 0x11835FC0–0x11837FFF | **21,788 B (21.3 KB)** |
+| reusable only once the stock DNF is fully replaced (§7.4) | 0x11822000–0x11825C77 | +15,480 B |
 | plus, if the boot loader leaves L2 cache off | 0x11838000–0x1183FFFF | 54,556 B (53.3 KB) |
 | not counted (purpose unknown) | blob 1 | +9,856 B |
 
@@ -259,6 +260,96 @@ where the last `.const`-area record (switch tables, 0x1181EAC4, length 0x60) end
 patch can **grow that record's length** instead of adding a new record to the `.dat`. Whether
 the boot loader accepts new or longer records is [unverified] and is part of the WS6 no-op
 hook bench test. Use 0x11835FC0–0x11837FFF for larger state buffers.
+
+### 7.4 Who touches the free regions and the stock DNF RAM (issue #60)
+
+"Verified (static)" in this section means: every check below was run over the whole
+loaded image and found nothing, and the remaining gaps are named. It does not cover the
+resident boot loader at 0x11800000 (not in the image), which runs only before `c_int00`.
+
+**The two free regions.** `scripts/gap_scan.py … 1181EB24 11822000` and
+`… 11835FC0 11838000` report nothing for either region: no data
+value at any byte offset, no `.cinit` destination, no MVKL/MVKH pair, no branch target.
+For the top region, which lies above DP, the DP reach was checked separately: the
+largest real B14 offset is 436 (halfword, 0x11835FBC); the only larger offsets in the
+listing (26008–109960 at 0x118171B0–0x11817204) are a constant table inside `.text`
+decoded as instructions next to undefined opcodes. `addaw b14,n` (address-of) uses n ≤ 106
+words. **Both regions: free, verified (static).**
+
+**The stock DNF RAM, 0x11822000–0x11825C77 (15,480 B).** Layout [verified from the
+init 0x11807240 and the formed addresses]:
+
+| range | size | content |
+|---|---|---|
+| 0x11822000–0x11822E1B | 3,612 B | canceller struct 1 (0x11822006: latched DNF on/off, +0x098) |
+| 0x11822E1C–0x11823C37 | 3,612 B | canceller struct 2 (0x11823C30 = 1.0 at init) |
+| 0x11823C38–0x11823C77 | 64 B | DNF state (zeroed by the init) |
+| 0x11823C78–0x11825C77 | 8,192 B | ring of 2,048 floats, index DP+340 masked to 11 bits (`extu b0,21,21` at 0x118076E0) |
+
+The next object, at 0x11825C78, is a 40-byte block cleared by 0x11804800 and used by
+INT5 and the command handler with positive offsets only; the EDMA TX buffers start at
+0x11825CA0. Nothing lies below 0x11822000 except the gap.
+
+`scripts/dnf_ram_scan.py` checks, over the whole image [all verified, exit status 0]:
+
+1. No data value (any byte offset, every record including both blobs, global or local
+   alias) lies in the range, and no `.cinit` record writes it.
+2. All 37 MVKL/MVKH pairs that form an address in the range are inside the DNF family
+   0x11806B00–0x1180779F (uncalled clear helper 0x11806B00, reset 0x11806B74, on/off latch
+   0x11806CCC, canceller 0x11806F20, init 0x11807240, DNF 0x118072C0).
+3. B14-relative accesses cannot reach it (unsigned offsets, DP = 0x11835E08).
+4. Code outside the family enters it only by three direct calls: the chain
+   (0x1180928C → 0x118072C0), the INT5 path (0x11804118 → 0x11807240) and start-up
+   (0x11814FE8 → 0x11807240). The meter 0x118077A0 starts after the family.
+5. No data word and no MVKL/MVKH pair outside the family holds a family code address, so
+   no indirect call can reach it. The only data words pointing into it are the family's
+   own switch table 0x1181EB14–0x1181EB23, whose address is formed only at 0x118072E0.
+6. The DP variables the family owns (DP+328..343: a float, two state halfwords,
+   the state-machine word at DP+336 and the ring index at DP+340) are used only inside it.
+   None holds a pointer; the family stores pointers into its RAM only into its own structs
+   and its stack frames [store survey: inferred].
+7. EDMA: the two PaRAM templates move 256 B between McASP0 and 0x118260A0 (RX) or
+   0x11825CA0 (TX). PaRAM is written by the EDMA setup 0x1180F868–0x1180F9B4 (through
+   0x11804D48/0x11804E64, the only callers) with the buffers 0x118260A0/0x118262A0 and
+   0x11825CA0/0x11825DA0, and by INT5 at 0x11803C6C with 0x11825CA0/0x11825DA0 [verified].
+   The other uses of the CC base (built as `7 << 22` at 0x1180FA18, 0x11812BE6,
+   0x11812C18) pass channel numbers to 0x11805100/0x11805260 [inferred: enable/trigger,
+   no addresses]. No IDMA (0x0182xxxx) address is formed. The family passes its RAM only
+   to `memset` 0x11816660 and the biquad 0x11811AA8, as arguments.
+
+When the init 0x11807240 runs [verified call sites; condition meaning unverified]:
+
+- **Start-up, once:** 0x11814FE8 in `main`'s list of initialisers, before GIE is set
+  (0x11815034) and before the main loop.
+- **INT5, repeatedly:** 0x11804118 is in the INT5 path, after `callp 0x1180E0D0`
+  (0x118040B0) returns non-zero: the 32-sample block buffer is zeroed, then the AGC init
+  0x11807884 and the DNF init run. 0x1180E0D0 returns 0 when the halfword 0x11832AFA is 0,
+  and 0x11832AFA holds bits 12–15 of parameter id 0x70 (+0x0EC), latched whenever that
+  field changes (0x1180E100–0x1180E128). So while bits 12–15 of id 0x70 are non-zero the
+  DNF is re-initialised **on every INT5 block (3 kHz), in interrupt context**. What id
+  0x70 means is unknown (MAIN sender 0x697A, analysis/main/dsp_link.md §4).
+- **Not** on mode or band changes: the mode-change routine 0x11814D80 and every other
+  caller were checked (item 4). The DNF's own reset 0x11806B74 is called only from inside
+  the DNF (0x118074D4); the on/off latch 0x11806CCC clears the structs itself when +0x098
+  changes.
+
+**Verdict: SAFE TO BORROW once all three calls are redirected** [verified (static)]. A
+patch that reuses the range must retarget 0x1180928C, 0x11804118 and 0x11814FE8 (or
+neutralise the last two), and then nothing in the stock image reads or writes
+0x11822000–0x11825C77. Notes for the replacement reset:
+
+- It runs from INT5 at 3 kHz while id 0x70 bits 12–15 are set, so it pre-empts the main
+  loop, possibly in the middle of our own DNF or Wiener block. It should only set a flag
+  that our main-loop code acts on, and must not touch state the main loop is using.
+- Stock DNF semantics to keep: full reset at start-up and on every such INT5 block; the
+  structs are also cleared on an on/off change of +0x098.
+
+Residual risk [unverified]: an address built some other way than MVKL/MVKH or a data
+pointer (for example a far index from a `.const` base, the nearest of which is 13.5 KB
+below) was not modelled; none was seen in the store survey. A bench step would settle it:
+retarget the two init calls to a stub that fills the range with a canary pattern, and let
+the no-op DNR hook check the canary every block and toggle the GPIO timing pin
+(0x01E26018 bit 17) or mute on a mismatch; run all modes, TX/RX and band changes.
 
 ## 8. DNR symbols and hook specification (WS2 D2.5, DNR part)
 
@@ -637,6 +728,9 @@ the GPIO 0x01E26018 bit 17 pulse that 0x11804A84 toggles each block (§10.1).
 
 - `scripts/dnr_hook_check.py`: checks the DNR symbols, stage A patch sites and chain call
   sites (§8) in `AH067_V0112.dat`; seed for WS1's drift tests.
+- `scripts/gap_scan.py`: whole-image scan for anything that reaches an L2 range (§7.4;
+  optional `LO HI` arguments in hex).
+- `scripts/dnf_ram_scan.py`: the stock DNF RAM checks of §7.4 (issue #60).
 - `scripts/parse_dat.py`: parses the container, verifies the checksum, and dumps sections plus a flat L2 image.
 - `scripts/parse_cinit.py`, `scripts/classify_cinit.py`: decode the .cinit records.
 - `scripts/dump_words.py`: word/float dump of the flat image.
