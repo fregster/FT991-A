@@ -102,6 +102,14 @@ repos:
         language: system
         types: [python]
         pass_filenames: false
+      - id: pytest-lab
+        name: pytest lab/ (DSP lab, 100% branch coverage; ADR 0004)
+        entry: >-
+          uv run pytest -q -o addopts= -ra --strict-markers --strict-config
+          --cov=ft991a_lab --cov-branch --cov-report=term-missing --cov-fail-under=100 lab/tests
+        language: system
+        types: [python]
+        pass_filenames: false
       - id: mutation
         name: mutation testing (score gate)
         entry: bash -c 'uv run mutmut run --max-children 4 >/dev/null && uv run python tools/mutation_gate.py'
