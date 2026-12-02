@@ -53,10 +53,18 @@ Nothing for D9.1–D9.3.
 - **D9.2** in two PRs:
   - **Done:** #39 merged ADR 0005 (accepted by the maintainer: pyserial as the optional
     `cat` extra), the layering contract and the lock file.
-  - **In review:** this PR (`ws9-cat-client`) adds `src/ft991a/cat/`. It has the guarded
-    transport with the hard deny-list, the simulated radio, the read-only conformance
-    suite generated from `analysis/cat/commands.yaml`, opt-in set checks that restore and
-    verify the previous value, stock-regression record and diff, and
-    `python -m ft991a.cat`. It is 100 % tested against the simulated radio.
-- Next: a `docs/bench/cat-conformance.md` procedure for the maintainer's stock and image
-  runs, then D9.3 (audio capture, using WS5's merged metrics) and D9.4 (release pipeline).
+  - **Done:** #43 merged `src/ft991a/cat/`: the guarded transport with the hard
+    deny-list, the simulated radio, the read-only conformance suite generated from
+    `analysis/cat/commands.yaml`, opt-in set checks that restore and verify the previous
+    value, stock-regression record and diff, and `python -m ft991a.cat`.
+- **Bench plan, in review** (`ws9-bench-plan`): `docs/bench/PLAN.md` sequences every
+  procedure into one-chip sessions (M1, D1, D2, T1, T2, M2, F1–F3, D3, M3, D4) with
+  prerequisites, build commands, decisions, rollbacks and estimates.
+  `tests/test_bench_plan.py` checks that every procedure is scheduled, every scheduled
+  procedure exists or names its open PR, sessions follow what they need, and every build
+  command matches its procedure. No session has been run yet.
+- Next: issue #51 (vendor reads `YI`/`YX` in the CAT client) and a
+  `docs/bench/cat-conformance.md` procedure; D9.4 (release bundle and pipeline); D9.3
+  (audio capture, using WS5's merged metrics).
+- Blocked: M3/D4 (`dnr-v2b` phase 2) need a bench procedure for WS7's MAIN image (#94);
+  extended TX cannot be released before WS8's TFT indicator (#53) has a procedure.

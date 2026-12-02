@@ -2,7 +2,9 @@
 
 Written procedures for the human maintainer, who is the only person who flashes or
 operates the radio. Agents write them and never run them (CLAUDE.md rules 2 and 3). The
-format is in [`TEMPLATE.md`](TEMPLATE.md); results go in [`logs/`](logs/).
+format is in [`TEMPLATE.md`](TEMPLATE.md); results go in [`logs/`](logs/). The order to
+run them in, session by session, is [`PLAN.md`](PLAN.md); a new procedure must be
+scheduled there too (`tests/test_bench_plan.py`).
 
 ## Base procedures (WS9)
 
