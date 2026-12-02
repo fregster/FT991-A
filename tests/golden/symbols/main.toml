@@ -1,0 +1,42 @@
+# Reference symbol table for the drift tests (MAIN V02.07). The project's real table is
+# re/symbols/main.toml (owned by WS3); this file only proves the mechanism end to end.
+
+format = 1
+target = "main"
+base = "17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd"  # AH067_V0207.SFL V02.07
+
+[[symbol]]
+name = "tx_limit_wide_select"
+address = 0x284E8
+size = 0x22
+kind = "code"
+sha256 = "9bb9c9ef4240416e21873fd4b7cac6e40db92d1e3b0a1b97c24a3b0035a4b29f"
+evidence = "verified"
+note = "The two btst/beq/mov.l groups that pick wide table A or B (analysis/main/tx_limits.md section 1)."
+
+[[symbol]]
+name = "tx_limit_region_pointers"
+address = 0x2852C
+size = 32
+kind = "data"
+sha256 = "081eed5629d890d8f451524712d41837d0c6791e48443226e4ecc1255a955bed"
+evidence = "verified"
+note = "Eight big-endian pointers to the region limit tables (analysis/main/tx_limits.md section 2)."
+
+[[symbol]]
+name = "tx_limit_wide_a"
+address = 0x2854C
+size = 18
+kind = "data"
+sha256 = "031d7865c7c327aa849b3e825b67bab4d65d57129818bbf69ecc6f4e7c55b85b"
+evidence = "verified"
+note = "Wide table A: count 2, 1.8-30 and 50-54 MHz (analysis/main/tx_limits.md section 2)."
+
+[[symbol]]
+name = "tx_limit_wide_b"
+address = 0x2855E
+size = 18
+kind = "data"
+sha256 = "6d3723dba38797b4dbf58f623810a2252413b2d9dd958b316e2540098db1bc89"
+evidence = "verified"
+note = "Wide table B: count 2, 137-164 and 420-470 MHz (analysis/main/tx_limits.md section 2)."
