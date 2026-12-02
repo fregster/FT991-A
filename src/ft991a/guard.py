@@ -26,6 +26,9 @@ _PATCH_MAGIC: Final = (b"PATCH", b"BPS1", b"UPS1")
 #: hashes (64 hex digits) and short instruction patches stay well below this.
 HEX_RUN_BYTES: Final = 512
 _HEX_RUN: Final = re.compile(rb"(?:[0-9A-Fa-f]{2}[ \t]?){%d}" % HEX_RUN_BYTES)
+#: Except the ``bytes`` of an assembly record (``{ arch, asm, ..., bytes }`` on one line): that
+#: is our own code, and tests/test_assembler.py re-assembles every committed one from its asm.
+_ASSEMBLED: Final = re.compile(rb'(\basm = "[^\n]*?\bbytes = ")[0-9A-Fa-f]*"')
 MAX_BYTES: Final = 256 * 1024
 #: Generated text files that may legitimately exceed MAX_BYTES (content checks still apply).
 SIZE_EXEMPT_NAMES: Final = frozenset({"uv.lock"})
@@ -51,7 +54,7 @@ def reasons(path: Path) -> list[str]:
         found.append("looks like a DSP .dat container")
     if head.startswith(_PATCH_MAGIC):
         found.append("looks like an IPS, BPS or UPS binary patch")
-    if _HEX_RUN.search(raw):
+    if _HEX_RUN.search(_ASSEMBLED.sub(rb'\1"', raw)):
         found.append(
             f"holds {HEX_RUN_BYTES} or more bytes written as hex (commit image hashes, not bytes)"
         )

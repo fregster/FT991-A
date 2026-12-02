@@ -109,6 +109,21 @@ def test_lockfile_is_exempt_from_size_but_not_content_checks(tmp_path: Path) -> 
         ),
         ("set.toml", b"x = '" + b"F8 1f " * guard.HEX_RUN_BYTES + b"'", "written as hex"),
         ("set.toml", b"x = '" + b"F8\t1f\t" * guard.HEX_RUN_BYTES + b"'", "written as hex"),
+        (  # bytes with no asm source beside them
+            "set.toml",
+            b'data = { arch = "sh", bytes = "' + b"ab" * guard.HEX_RUN_BYTES + b'" }\n',
+            "written as hex",
+        ),
+        (  # the asm on another line does not cover them
+            "set.toml",
+            b'asm = "nop"\ndata = { bytes = "' + b"ab" * guard.HEX_RUN_BYTES + b'" }\n',
+            "written as hex",
+        ),
+        (  # hex elsewhere on an assembly record's line is still checked
+            "set.toml",
+            b'data = { asm = "nop", bytes = "00", x = "' + b"ab" * guard.HEX_RUN_BYTES + b'" }\n',
+            "written as hex",
+        ),
     ],
 )
 def test_image_bytes_and_binary_patches_are_refused(
@@ -125,6 +140,9 @@ def test_image_bytes_and_binary_patches_are_refused(
         b"x = '" + b"ab  " * guard.HEX_RUN_BYTES + b"'",
         b"x = '" + b"a" * (2 * guard.HEX_RUN_BYTES - 1) + b"'",
         b"# PATCH notes start with a word, not the magic\n",
+        b'data = { arch = "h8300-sx", asm = "nop\\n", bytes = "'
+        + b"ab" * guard.HEX_RUN_BYTES
+        + b'", assembler = "GNU as" }\n',
     ],
 )
 def test_hashes_and_short_hex_pass(tmp_path: Path, data: bytes) -> None:
