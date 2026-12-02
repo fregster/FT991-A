@@ -6,9 +6,10 @@ on the same values, in the same order and with the same operand order. DNR outpu
 therefore bit-identical; only the cycle count changes.
 
 - **Effect (cycle model, not yet measured on hardware):** one 48-sample DNR block goes from
-  179,870 cycles to 26,795 cycles, 6.7 times fewer. That frees about 153k cycles per block
-  while DNR is on. Nothing changes while DNR is off: `lms()` is not called then
-  (`analysis/perf/NOTES.md` §3.1).
+  179,870 cycles to 26,795 cycles, 6.7 times fewer. That frees about 153k cycles in every
+  block, with DNR on or off: stock `dnr_process` calls `lms()` whatever the level
+  (`analysis/perf/NOTES.md` §3.1, step 6). D10.4 (`perf-lms-dnroff.toml`) also skips the
+  remaining ~27k while DNR is off.
 - **Status:** proved equal to stock by translation validation (below). It has not been on
   a radio yet. The bench check is WS10 D10.5 (`docs/workstreams/WS10-performance.md`).
 - Composes with `dnr-v2a` and `dsp-noop-hook`; the tests build each pair.
