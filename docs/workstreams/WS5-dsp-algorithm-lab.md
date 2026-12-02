@@ -84,5 +84,12 @@ Nothing.
   on speech in white, pink and fading noise with far less residual-tone noise and is
   level-independent. It is behind on impulsive noise, attenuates steady carriers with
   the noise, and has a higher log-spectral distance (a listening check is needed).
-- Next: D5.4 (C99 kernel of the Wiener NR, host-tested against the model, with the frame
-  spread over the blocks of a hop).
+- **D5.4 done** (PR, ws5-wiener-c; gates in the separate shared-file PR #45):
+  `dsp/kernels/` C99 Wiener NR (no heap, float32, own radix-2 FFT, generated
+  bit-exact tables). Build options are 512 or 256 frames, with 1 to 5 work steps per
+  48-sample block. It matches the model to 3.6e-7 of peak (512) and 4.5e-5 (256),
+  against tolerances of 1e-4 of peak and -90 dB RMS. The default build (512, fully
+  spread) is estimated at 36k cycles worst-case per block (2.5 %), with 12.2 KB state,
+  4.2 KB tables and 57 ms latency. Unspread is 41 ms; 256 frames give 20 to 24 ms for
+  1 to 1.5 dB less gain. Report: `lab/reports/d5.4-wiener-c-kernel.md`.
+- Next: D5.5 (DNF, AGC, contour and APF) in value order; the optional A/B listening set.
