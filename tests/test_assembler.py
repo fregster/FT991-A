@@ -132,6 +132,7 @@ ASM_SETS = [
 def test_committed_asm_values_reassemble(path: Path) -> None:
     patch_set = PatchSet.from_bytes(path.read_bytes())
     arches = {a.arch for e in patch_set.entries for a in e.assemblies}
+    arches |= {a.arch for s in patch_set.sections for a in s.assemblies}
     if not all(asm.available(arch) for arch in arches):
         pytest.skip("toolchain not built")
     assert asm.check([path]) == 0
