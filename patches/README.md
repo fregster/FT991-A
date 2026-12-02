@@ -158,7 +158,8 @@ evidence = "analysis/tft/images.md#1-image-table-verified"
 - `sha256` pins the encoded data, so a different stock file or a changed transform is
   caught at build time. Image hashes are fine to commit; image bytes are not, and the
   `ft991a-guard` hook refuses 512 or more bytes written as hex, and `.ips`/`.bps`/`.ups`
-  files.
+  files. Our own code is exempt: an assembly record's `bytes`, and a `[[section]]`'s
+  `data` in a `patches/**/*.toml` (compiled C, ADR 0007) up to 32 KiB per section.
 
 To fill in `address` and `sha256`, write the records with placeholders (any address inside
 a region, 64 zeros) and run:
