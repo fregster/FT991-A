@@ -54,4 +54,11 @@ scaling. Without that scaling the larger step sizes risk instability.
 
 ## Status
 
-- Not started. Next: D4.1.
+- **D4.3 procedure in review** (branch `ws4-dnr-v2a-bench`): `docs/bench/dnr-v2a.md`
+  covers stock vs third-party vs v2a (and a diagnostic params-only image), DNR off and
+  levels 1–15, full-scale stability, timing, stop conditions and rollback with
+  FW-DSP.exe. `docs/bench/` had no WS9 template, so this PR adds an interim
+  `docs/bench/TEMPLATE.md` for WS9 to replace. The gate (human run and committed log)
+  waits for the complete v2a image (#24).
+- D4.1 spec and D4.2 patch set: see their PRs (`ws4-dnr-v2a-spec`,
+  `ws4-dnr-v2a-patchset`).
