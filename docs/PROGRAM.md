@@ -15,8 +15,11 @@ official firmware (MAIN V02.07, DSP V01.12, TFT V02.00):
    an audio-spectrum feed over CAT.
 6. **Performance:** bit-identical speedups and idle on the DSP, faster control response,
    and pixel-identical TFT drawing improvements (WS10).
+7. **DSP features:** new receive features that use the freed DSP headroom: a
+   power-normalised LMS DNR, a three-section CW APF, a Wiener + LMS mode and a manual
+   notch (WS11).
 
-The work is split into **workstreams (WS1–WS10)**, each run by a director agent. See
+The work is split into **workstreams (WS1–WS11)**, each run by a director agent. See
 [`docs/workstreams/README.md`](workstreams/README.md) for the index, dependency graph and
 rules. Phases below are the program view; workstreams are the execution view. A phase is
 done when its exit gate is met.
@@ -102,6 +105,11 @@ and the third-party DNR image is rebuilt from a patch set.
   **Gate:** identical items are proven bit-identical by translation validation and
   differential emulation, then a bench shadow run; the near-identical item's difference
   is bounded and documented.
+- **3e: DSP features** (WS11, maintainer selection 2026-12-02): an NLMS DNR ("stage A+")
+  and a three-section CW APF first; a Wiener + LMS "BOTH" mode once WS10's Wiener
+  optimisation (D10.9) lands; then an FTX-1-style manual notch. Each is a host model,
+  then a kernel proved against the model, then a change to the stage-B image. **Gate:**
+  the per-feature gate above.
 
 ### Phase 4: Menu, CAT and extended TX (WS7), scope and display (WS8)
 
@@ -128,6 +136,7 @@ now ──► WS5 D5.3–D5.4 ──► WS6 (needs WS1, WS2) ──► DNR v2 B 
 now ──► WS3 ──► WS7 (CAT/menu/ext TX) ──► release 3
 TFT/CAT analysis ──► WS8
 firmware access ──► WS10 D10.0 ──► D10.1–D10.4 (with WS6 hook) ──► WS9 bench
+now ──► WS11 D11.1/D11.4 (lab, analysis) ──► stage-B image (WS6) ──► WS9 bench
 now ──► WS9 D9.1–D9.2 (harness ready before the first patch)
 ```
 
