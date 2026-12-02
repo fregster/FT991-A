@@ -25,13 +25,12 @@ redesigned on a setting change, with the state cleared at every redesign.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Final
 
 import numpy as np
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     import numpy.typing as npt
 
 F32 = np.float32
@@ -111,7 +110,7 @@ def cascade_coeffs(f_hz: float, width_hz: float) -> Coeffs:
     return (alpha / a0, 0.0, -alpha / a0, -2.0 * math.cos(w0) / a0, (1.0 - alpha) / a0)
 
 
-Design = tuple[float, int, "Callable[[float], Coeffs]"]
+Design = tuple[float, int, Callable[[float], Coeffs]]
 """Output gain, number of identical sections, and the per-section designer."""
 
 
