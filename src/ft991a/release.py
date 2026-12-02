@@ -203,6 +203,40 @@ def _log_of(procedure: str, file_name: str) -> bool:
     )
 
 
+def _product_problems(
+    product: Product, names: set[str], read: Reader, passed: set[str]
+) -> list[str]:
+    where = f"product {product.name}"
+    found: list[str] = []
+    bases: set[str] = set()
+    for path in product.patch_sets:
+        raw = read(path)
+        if raw is None:
+            found.append(f"{where}: patch set {path} does not exist")
+            continue
+        try:
+            bases.add(_patch_set(product, path, raw).base)
+        except ReleaseError as exc:
+            found.append(str(exc))
+    if len(bases) > 1:
+        found.append(f"{where}: its patch sets name different bases")
+    for procedure in product.bench:
+        if read(f"docs/bench/{procedure}.md") is None:
+            found.append(f"{where}: bench procedure {procedure} does not exist")
+        elif not any(_log_of(procedure, n) for n in passed):
+            found.append(f"{where}: no bench log of {procedure} with Result: PASS")
+    found.extend(
+        f"{where}: requires {other}, which is not in this release"
+        for other in product.requires
+        if other not in names
+    )
+    return found
+
+
+def _passed(bench_logs: Mapping[str, str]) -> set[str]:
+    return {name for name, text in bench_logs.items() if _PASS.search(text)}
+
+
 def problems(
     products: Sequence[Product],
     read: Reader,
@@ -215,34 +249,27 @@ def problems(
         read: returns a repository file's bytes by its relative path, or ``None``.
         bench_logs: every committed bench log, file name (``<procedure>-<date>.md``) to text.
     """
-    found: list[str] = []
-    names = {p.name for p in products}
-    passed = {name for name, text in bench_logs.items() if _PASS.search(text)}
-    for product in products:
-        where = f"product {product.name}"
-        bases: set[str] = set()
-        for path in product.patch_sets:
-            raw = read(path)
-            if raw is None:
-                found.append(f"{where}: patch set {path} does not exist")
-                continue
-            try:
-                bases.add(_patch_set(product, path, raw).base)
-            except ReleaseError as exc:
-                found.append(str(exc))
-        if len(bases) > 1:
-            found.append(f"{where}: its patch sets name different bases")
-        for procedure in product.bench:
-            if read(f"docs/bench/{procedure}.md") is None:
-                found.append(f"{where}: bench procedure {procedure} does not exist")
-            elif not any(_log_of(procedure, n) for n in passed):
-                found.append(f"{where}: no bench log of {procedure} with Result: PASS")
-        found.extend(
-            f"{where}: requires {other}, which is not in this release"
-            for other in product.requires
-            if other not in names
-        )
-    return found
+    names, passed = {p.name for p in products}, _passed(bench_logs)
+    return [line for p in products for line in _product_problems(p, names, read, passed)]
+
+
+def ready(
+    products: Sequence[Product],
+    read: Reader,
+    bench_logs: Mapping[str, str],
+) -> tuple[Product, ...]:
+    """The products that can be released together: drop blocked ones until none is left.
+
+    Dropping a product can block another that requires it, so this repeats until stable.
+    The result may be empty: a release of the tools alone.
+    """
+    chosen, passed = tuple(products), _passed(bench_logs)
+    while True:
+        names = {p.name for p in chosen}
+        kept = tuple(p for p in chosen if not _product_problems(p, names, read, passed))
+        if kept == chosen:
+            return kept
+        chosen = kept
 
 
 def manifest(products: Sequence[Product], read: Callable[[str], bytes], version: str) -> bytes:

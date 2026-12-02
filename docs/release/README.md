@@ -85,6 +85,13 @@ uv run ft991a release check                         # which products are ready
 uv run ft991a release bundle <products> --version <version> -o dist
 ```
 
+Normally the release workflow (`.github/workflows/release.yml`) does this: release-please
+keeps a release pull request open on `main`; merging it creates the GitHub-signed tag and
+the release, and the workflow attaches the wheel, the bundle of the **ready** products
+(`release bundle --ready`; none ready gives a tools-only release), `SHA256SUMS` and
+build-provenance attestations. [`DRY-RUN.md`](DRY-RUN.md) runs that flow once in a test
+repository.
+
 `release check` lists every product in `release/products.toml` as ready or blocked, and
 why: a patch set that is missing or invalid, a bench procedure without a committed log
 saying `Result: PASS`, or a required product left out. `release bundle` refuses unless

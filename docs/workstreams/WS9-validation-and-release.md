@@ -65,8 +65,13 @@ Nothing for D9.1–D9.3.
   scope-spans, tft-waterfall), and `docs/release/README.md` is the user guide. Every
   candidate is blocked until its bench log says `Result: PASS`. A local dry run built
   every candidate from a reproducible bundle and the real stock files, to the pinned hashes.
-- Next: D9.4 part 2, the release workflow (release-please with GitHub-signed tags,
-  provenance attestations; `.github/` is shared, so its own PR). The dry-run release waits
-  for the maintainer's choice of fork or test repo. Then D9.3.
+- **D9.4 part 2, in review** (`ws9-release-workflow`, stacked on #106):
+  `.github/workflows/release.yml` (release-please, GitHub-signed tags, wheel, bundle of
+  the ready products, `SHA256SUMS`, provenance attestations; never runs in the firmware
+  repository), the release-please config, `ft991a release bundle --ready`, and
+  `docs/release/DRY-RUN.md`. The procedure is for the dry run in the private, empty
+  `fregster/FT991-A-release-test`.
+- Next: the dry run itself, after this PR is merged and reviewed; its log goes in
+  `docs/release/logs/`. Then D9.3.
 - Blocked: no product can ship before its bench run; extended TX also needs WS8's TFT
   indicator (#53).

@@ -566,3 +566,17 @@ def test_an_invalid_patch_set_in_a_bundle_names_its_path() -> None:
     )
     with pytest.raises(PatchSetError, match=SET_PATH):
         release.build_product(bundle, "demo", BASE)
+
+
+def test_ready_keeps_products_without_problems() -> None:
+    assert release.ready([product()], reader(), PASS_LOG) == (product(),)
+    assert release.ready([], reader(), PASS_LOG) == ()
+
+
+def test_ready_drops_blocked_products_and_what_requires_them() -> None:
+    good = product(name="good")
+    unlogged = product(name="unlogged", bench=("ghost",))
+    pair = product(name="pair", requires=("unlogged",))
+    chain = product(name="chain", requires=("pair",))
+    assert release.ready([good, unlogged, pair, chain], reader(), PASS_LOG) == (good,)
+    assert release.ready([good, unlogged, pair, chain], reader(), {}) == ()
