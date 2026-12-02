@@ -12,7 +12,9 @@ KERNELS := wnr dnf
 wnr_SRCS := src/wnr.c src/wnr_fft.c src/wnr_tables.c
 wnr_COV := src/wnr.c src/wnr_fft.c
 # tests/wnr_ref.c is the frozen pre-#95 kernel, the oracle for the bit-identity test.
-wnr_TESTS := tests/test_wnr.c tests/wnr_ref.c
+# tests/c674x_div.c models the DSP's division (WS10 D10.9 (a)) for the lab's
+# target-semantics build; it is unit-tested here.
+wnr_TESTS := tests/test_wnr.c tests/wnr_ref.c tests/c674x_div.c
 # DNF (D5.5).
 dnf_SRCS := src/dnf.c
 dnf_COV := src/dnf.c
@@ -21,7 +23,8 @@ dnf_TESTS := tests/test_dnf.c
 SRCS := $(foreach k,$(KERNELS),$($(k)_SRCS))
 COV_SRCS := $(foreach k,$(KERNELS),$($(k)_COV))
 TESTS := $(foreach k,$(KERNELS),$($(k)_TESTS))
-HEADERS := include/wnr.h src/wnr_fft.h src/wnr_tables.h include/dnf.h tests/wnr_ref.h
+HEADERS := include/wnr.h src/wnr_fft.h src/wnr_tables.h src/wnr_div.h include/dnf.h tests/wnr_ref.h \
+	tests/c674x_div.h
 BUILD := build
 
 WARN := -std=c99 -pedantic -Wall -Wextra -Werror -Wshadow -Wconversion -Wdouble-promotion \

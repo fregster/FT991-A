@@ -4,6 +4,8 @@
  * Equivalence with the Python model is tested from lab/tests/test_lab_wnr_c.py.
  * Bit-identity with the kernel before the #95 split is tested here against the frozen
  * copy in tests/wnr_ref.c, and from the lab on its test signals.
+ * The C674x division model (tests/c674x_div.c, WS10 D10.9 (a)) is unit-tested here; the
+ * kernel built with it is compared with the model from lab/tests/test_lab_wnr_target.py.
  */
 #include <math.h>
 #include <stddef.h>
@@ -12,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "c674x_div.h"
 #include "wnr.h"
 #include "wnr_fft.h"
 #include "wnr_ref.h"
@@ -455,6 +458,81 @@ static void test_bit_identical_to_the_pre_split_kernel(void)
     }
 }
 
+/* Distance in floats between two finite floats of the same sign. */
+static long ulps_apart(float a, float b)
+{
+    int32_t x;
+    int32_t y;
+    (void)memcpy(&x, &a, sizeof x);
+    (void)memcpy(&y, &b, sizeof y);
+    return labs((long)x - (long)y);
+}
+
+/* One seed model on random divisors: the estimate meets SPRUFE8B's RCPSP specification
+ * (the exact exponent, mantissa error below 2^-8); returns the worst distance of the
+ * modelled quotient from the correctly rounded one, in ulp. */
+static long check_seed_model(int seed)
+{
+    long worst = 0;
+    int n;
+    CHECK(c674x_div_config(seed, 0) == 0);
+    for (n = 0; n < 20000; n++) {
+        float b = ldexpf(1.0f + 0.5f * (uniform() + 1.0f), (n % 200) - 100);
+        float a = uniform();
+        float s = c674x_rcpsp(b);
+        int e_exact;
+        int e_seed;
+        double exact = frexp(1.0 / (double)b, &e_exact);
+        double mant = frexp((double)s, &e_seed);
+        long d = ulps_apart(wnr_c674x_div(a, b), a / b);
+        CHECK(e_seed == e_exact || (seed == C674X_SEED_EXACT && e_seed == e_exact + 1));
+        CHECK(e_seed != e_exact || fabs(2.0 * mant - 2.0 * exact) < 1.0 / 256.0);
+        CHECK(c674x_rcpsp(-b) == -s);
+        worst = d > worst ? d : worst;
+    }
+    return worst;
+}
+
+/* WS10 D10.9 (a): the C674x division model. After the two Newton steps every seed model
+ * gives a quotient within 3 ulp of the correctly rounded one (measured: 3). */
+static void test_c674x_div(void)
+{
+    int seed;
+    long worst = 0;
+    CHECK(c674x_div_config(-1, 0) == -1);
+    CHECK(c674x_div_config(C674X_SEEDS, 0) == -1);
+    for (seed = 0; seed < C674X_SEEDS; seed++) {
+        long w = check_seed_model(seed);
+        worst = w > worst ? w : worst;
+    }
+    CHECK(worst <= 3);
+    (void)printf("c674x division model: worst %ld ulp from a / b over %d seed models\n", worst,
+                 C674X_SEEDS);
+}
+
+/* RCPSP's special cases. */
+static void test_c674x_div_edges(void)
+{
+    (void)c674x_div_config(C674X_SEED_EXACT, 0);
+    CHECK(wnr_c674x_div(3.0f, 512.0f) == 3.0f / 512.0f);
+    CHECK(isinf(c674x_rcpsp(0.0f)) && c674x_rcpsp(-0.0f) < 0.0f);
+    CHECK(isinf(c674x_rcpsp(1e-40f)));
+    CHECK(c674x_rcpsp(INFINITY) == 0.0f && c674x_rcpsp(1e38f) == 0.0f);
+    CHECK(isnan(c674x_rcpsp(NAN)));
+}
+
+/* The extra-ulp margin moves the reciprocal away from (+) or toward (-) zero. */
+static void test_c674x_div_ulps(void)
+{
+    CHECK(c674x_div_config(C674X_SEED_EXACT, 2) == 0);
+    CHECK(ulps_apart(wnr_c674x_div(1.0f, 3.0f), 1.0f / 3.0f) == 2);
+    CHECK(wnr_c674x_div(1.0f, 3.0f) > 1.0f / 3.0f);
+    CHECK(c674x_div_config(C674X_SEED_EXACT, -2) == 0);
+    CHECK(wnr_c674x_div(1.0f, 3.0f) < 1.0f / 3.0f);
+    CHECK(ulps_apart(wnr_c674x_div(-1.0f, 3.0f), -1.0f / 3.0f) == 2);
+    (void)c674x_div_config(C674X_SEED_EXACT, 0);
+}
+
 int main(void)
 {
     test_layout();
@@ -464,6 +542,9 @@ int main(void)
     test_streaming();
     test_switching();
     test_bit_identical_to_the_pre_split_kernel();
+    test_c674x_div();
+    test_c674x_div_edges();
+    test_c674x_div_ulps();
     if (failures != 0) {
         (void)fprintf(stderr, "%d check(s) failed\n", failures);
         return EXIT_FAILURE;

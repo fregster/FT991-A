@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "wnr_div.h"
 #include "wnr_fft.h"
 #include "wnr_tables.h"
 
@@ -115,10 +116,10 @@ static void update_noise(wnr_state *st)
         float noise = st->noise[k];
         if (st->frames_seen < WNR_INIT_FRAMES) {
             float seen = (float)st->frames_seen;
-            st->noise[k] = (noise * seen + p) / (seen + 1.0f);
+            st->noise[k] = WNR_DIV(noise * seen + p, seen + 1.0f);
         } else {
-            float snr = p / (noise > TINY ? noise : TINY);
-            float presence = 1.0f / (1.0f + (1.0f + WNR_XI_H1) * expf(-snr * ratio));
+            float snr = WNR_DIV(p, noise > TINY ? noise : TINY);
+            float presence = WNR_DIV(1.0f, 1.0f + (1.0f + WNR_XI_H1) * expf(-snr * ratio));
             float expected;
             st->spp[k] = WNR_SPP_SMOOTH * st->spp[k] + (1.0f - WNR_SPP_SMOOTH) * presence;
             if (st->spp[k] > WNR_SPP_CAP && presence > WNR_SPP_CAP) {
@@ -146,7 +147,7 @@ static void apply_gain(wnr_state *st, int level)
         if (noise < TINY) {
             noise = TINY;
         }
-        gamma = power(st, k) / noise;
+        gamma = WNR_DIV(power(st, k), noise);
         ml = gamma - 1.0f;
         if (ml < 0.0f) {
             ml = 0.0f;
@@ -155,7 +156,7 @@ static void apply_gain(wnr_state *st, int level)
         if (xi < WNR_XI_MIN) {
             xi = WNR_XI_MIN;
         }
-        g = xi / (1.0f + xi);
+        g = WNR_DIV(xi, 1.0f + xi);
         if (g < gain_floor) {
             g = gain_floor;
         }
@@ -231,7 +232,7 @@ static float fade_in(const wnr_state *st, unsigned since)
     if (since - st->latency >= WNR_RAMP) {
         return 1.0f;
     }
-    return (float)(since - st->latency + 1U) / (float)(WNR_RAMP + 1);
+    return WNR_DIV_CONST((float)(since - st->latency + 1U), (float)(WNR_RAMP + 1));
 }
 
 int wnr_process(wnr_state *st, const float *in, float *out, int level)
@@ -275,7 +276,7 @@ int wnr_process(wnr_state *st, const float *in, float *out, int level)
     if (st->pending_mode >= 0) {
         /* Fade this block out, then start the new mode from the next block. */
         for (n = 0U; n < WNR_BLOCK; n++) {
-            out[n] *= (float)(WNR_BLOCK - n) / (float)(WNR_BLOCK + 1);
+            out[n] *= WNR_DIV_CONST((float)(WNR_BLOCK - n), (float)(WNR_BLOCK + 1));
         }
         restart(st, st->buf, st->pending_mode, 1);
     }
