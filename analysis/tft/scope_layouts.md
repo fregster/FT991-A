@@ -325,9 +325,8 @@ The buffer plan and the space budget for both looks are in §7.4. In short:
 - The buffers live in the freed frame block and in the stock scope buffers.
 - One scope area is shared by both scope modes and both looks, and is cleared on every
   switch.
-- The fill sprites are resampled at run time for the current height and colour. The stock
-  sprites have 2-D shading [verified], so a single column per height would not reproduce
-  them.
+- The fill sprites are rebuilt at run time for the current height and colour from two
+  pieces of data: a per-row colour gradient and a white cap that grows with the bar (§7.6).
 - The frame is composed at run time from its 7 row patterns.
 
 ### 7.4 One image: Classic and New layout, with a space budget
@@ -386,12 +385,13 @@ is typically several times smaller.
 |---|---|---|
 | Scope buffers: the larger of WATER FALL mode (spectrum 51 + waterfall 74 rows = 74 750) and SPECTRUM mode (108 rows = 64 584). The two modes and the two layouts share one area, cleared on every switch | 74 750 | arithmetic on §6 and the New-layout figures |
 | Composed frame image: the larger of 316×106 and 316×110, ×2 bytes | 69 520 | arithmetic |
-| Fill sprites at the current height and colour, resampled at run time by our code from the stock sprites already in the image (one variant at a time, because menu 117 picks one) | 104² + 51² pixels × 2 ≈ 26 800 | the sprites hold 2-D shading, not one column per height [verified]; run-time resampling: design |
+| Fill sprites at the current height and colour, resampled at run time by our code from the stock sprites already in the image (one variant at a time, because menu 117 picks one) | 104² + 51² pixels × 2 ≈ 26 800 | upper bound; §7.6 shows the sprites reduce to a gradient plus a cap rule, so a 40-row sprite is 3.2 KB [verified structure; build: design] |
 | **Total** | **≈ 171 000** | |
 
 Fill sprites are built at run time, not stored, because storing all of them at the new
-heights would take about 264 KB. Each column c of a stock sprite is a bar of height c + 1
-with a white cap over a 2-D shading; the unfilled pixels are the 0xF81F key [verified].
+heights would take about 264 KB. Each column c of a stock sprite is a bar of height c + 1:
+a white cap over a colour that depends only on the row; the unfilled pixels are the 0xF81F
+key [verified; details in §7.6].
 
 #### Result
 
@@ -562,6 +562,73 @@ coordinator's v2/v3 mock-up script for three cases: receive with ATT off, AMP2 a
 memory with CLAR and the MULTI knob turning; transmit with SPLIT and HI-SWR, with the touch
 rectangles outlined. It is illustrative and not committed (the preview tool waits for
 WS1 #82's rasteriser). The tables above are the design; the bench compares them with photos.
+
+### 7.6 Spectrum fill: how stock draws it, and the New layout's 40 rows
+
+Maintainer requirement (both looks): the **spectrum keeps the stock shaded fill**. The waterfall
+uses our 64-step palettes and the ref-level window (`patches/tft-waterfall/`).
+
+**How stock draws it [verified].**
+
+- **The painter.** The full-height painter is 0x0C015A12 (59 rows); the half-height painter is
+  0x0C015C54 (29 rows, WATER FALL mode). Each computes
+  `level = clamp(round(H·v/255) − 1, 0, H − 1)` for H = 59 or 29, then copies column `level`
+  of an H×H RGB565 sprite into the scope column: row r takes `sprite[r][level]`, and 0xF81F
+  is written as 0 (`display_options.md` §2.4).
+- **Seven sprites per height**, one per menu 117 colour:
+  - 59 rows: 0x0C08B4B4 (blue) and six more;
+  - 29 rows: from 0x0C0E3F80, through the literals 0x0C015D54–0x0C015D6C.
+- **The sprites are not free 2-D art.** Measured on all seven 59-row sprites and the blue
+  29-row one, each sprite is exactly two pieces of data:
+  1. **A colour per row, by height above the floor.** Below the cap, every filled pixel in
+     row r has the same colour in every column. So the colour depends on the **absolute row**
+     (height above the scope floor), not on the fraction of the bar. In blue it runs from
+     dark blue (RGB565 components 10,20,27) at the floor to light blue (26,53,31) about 45
+     rows up. The top 13 rows of the 59-row sprite are white in every column (5 rows in the
+     29-row one).
+  2. **A white cap that grows with the bar.** The top k pixels of a bar of level l are white:
+     - 59 rows: k = 1 at level 0, otherwise k = 2 + ⌊l/5⌋ (2 for levels 1–4, 3 for 5–9,
+       … up to 13);
+     - 29 rows: k = 1 at level 0, otherwise k = 2 + ⌊(l − 1)/8⌋ (2 for 1–8, … up to 5).
+     The cap is not proportional to the height: its maximum is 13/59 of the height in one
+     and 5/29 in the other.
+     All seven colours use the same cap rule.
+- **The 29-row gradient spans the same range as the 59-row one; it is not cut off.**
+  - It runs from the same dark blue at the floor to light blue (25,50,31) about 22 rows up,
+    with white above. So stock scales the gradient with the **painter height**, roughly as
+    colour = f(row / H). Within one height it is an absolute-row gradient. [verified
+    endpoints and shape]
+  - It is **not an exact index resample** of the 59-row gradient: the best simple rule,
+    `G_59[⌊r·59/29⌋]`, matches only 17 of the 29 rows. The white band is also relatively
+    smaller (5/29 against 13/59). [verified] The two were probably drawn separately.
+    [inferred]
+
+**New layout (40 rows) and Classic states 2–4 (20, 51, 29, 71 and 104 rows).**
+
+- **Reuse the stock painter algorithm, with a sprite built for the height.** The engine's
+  painter takes H from the layout record, computes `level` with H, and copies from an H×H
+  sprite built at run time when the layout or menu 117 changes:
+  - `G_H[r] = G_59[round(r · 58 / (H − 1))]`, the stock gradient by fraction of the height;
+  - the cap is a step rule per height. It is the stock rule for H = 59 and H = 29. For other
+    heights the step is interpolated between the two stock steps (5 at 59, 8 at 29). For
+    H = 40 that gives k = 1 at level 0, otherwise 2 + ⌊(l − 1)/7⌋, up to 7. This is a design
+    choice for the maintainer to tune on the bench [proposal];
+  - pixels above the bar stay 0xF81F, written as 0, as in stock.
+- **So the gradient scales with the taller spectrum.** It is neither clipped nor stretched:
+  - Taking the bottom 40 rows of the 59-row sprite would clip it, losing the light blue and
+    the white top.
+  - Stretching the 29-row sprite to 40 rows would repeat rows.
+  - Both are avoided by resampling `G_59` by fraction, which is exactly what stock does
+    between 59 and 29.
+- **Cost.** One 40×40 sprite is 3.2 KB in RAM, rebuilt in well under a frame. The source is
+  the stock 59-row sprite already in the image; no new art.
+- **Heights 59 and 29 keep the stock sprites unchanged**, since the 29-row one is not an
+  exact resample. Every other height is built from `G_59` by fraction.
+- **Host test (with WS1 #82 tooling):**
+  - the builder reproduces the 59-row stock sprites exactly for H = 59 (identity);
+  - for H = 40 and the Classic heights, the gradient is monotonic from floor to top, ends at
+    the stock top colour, and the cap stays within the stock maximum fraction;
+  - a golden test pins the painter's H and its sprite address per layout record.
 
 ## 8. Requests to other workstreams
 
