@@ -102,4 +102,13 @@ Nothing.
   is 10,204 B and tables 2,216 B for all modes (shared buffers and tables; the power and
   gain arrays are gone). Code is estimated at 7.3 to 9.0 KB, so the build fits WS2's free
   L2 (13,312 + 8,256 B) but tightly; a C6000 compiler build should confirm it.
-- Next: D5.5 (DNF, AGC, contour and APF) in value order.
+- **D5.5 DNF model and comparison done** (PR #59, ws5-dnf): `lab/ft991a_lab/dnf.py` (stock
+  FT-991A DNF modelled from the disassembly: two 128-tap leaky LMS cancellers at 24 kHz
+  that take turns, unnormalised step, ±0.9 clip on the chain even when off; and an
+  FTX-1-style normalised LMS), `dnf_eval.py`, `lab/reports/d5.5-dnf.md`. Verdict: worth
+  upgrading. The FTX-1-style DNF at 12 kHz notches -53 dB from -50 dBFS up (stock: none
+  below -45 dBFS), cancels far less voice (8.4 against 1.3 dB voice SNR), adds no delay
+  (stock 10.8 ms) and costs about 18k cycles per block against the stock's 135k, which
+  the stock spends even when off. The maintainer approved the kernel (2026-12-02),
+  with a run-time speed setting for a menu item.
+- Next: D5.5 AGC, then contour and APF; the optional A/B listening set.
