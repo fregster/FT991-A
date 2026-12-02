@@ -23,6 +23,7 @@ format is in [`TEMPLATE.md`](TEMPLATE.md); results go in [`logs/`](logs/).
 | [`tft-waterfall`](tft-waterfall.md) | WS8 D8.3 | Whether the 64-step waterfall and averaged/peak-hold trace can be released |
 | [`dsp-noop-hook`](dsp-noop-hook.md) | WS6 D6.3 | Whether our compiled C runs in the DSP audio chain identically to stock (before any real kernel) |
 | [`cat-build-id`](cat-build-id.md) | WS7 D7.2 | Whether new MAIN code in unused flash is programmed and runs: vendor CAT `YI` answers, stock answers unchanged |
+| [`ext-tx`](ext-tx.md) | WS7 D7.5 | Whether the MAIN side of opt-in extended TX (menu item 154) behaves as `SAFETY.md` requires |
 
 ## How a bench session runs
 
