@@ -524,3 +524,62 @@ def test_only_the_seven_words_reach_the_hook_and_return_addresses_are_exact(
             assert not lm.HOOK <= target < hook_end, hex(a)
     assert len(returns) == 31
     assert {ret for ret, _ in lm.BLIT_CALLS} <= returns
+
+
+# --------------------------------------------------------------------------- our painters
+
+
+def test_painter_params_hold_the_stock_constants() -> None:
+    spectrum, waterfall = lm.PAINTERS
+    block = lm.painter_params(spectrum, lm.STATES[0])
+    assert len(block) == lm.PARAMS_SIZE
+    assert block[:4] == bytes.fromhex("003b003b")
+    words = [int.from_bytes(block[k : k + 4], "big") for k in range(4, 48, 4)]
+    assert words == [
+        spectrum.buffer,
+        spectrum.column,
+        spectrum.level,
+        spectrum.default,
+        *spectrum.sprites,
+        0,
+    ]
+    assert lm.painter_params(waterfall, lm.STATES[0])[:4] == bytes.fromhex("001d001d")
+    assert lm.params_table(waterfall, lm.STATES[:1]) == lm.painter_params(waterfall, lm.STATES[0])
+    with pytest.raises(ValueError, match="only state 1 has painter parameters"):
+        lm.painter_params(spectrum, STATE_2)
+
+
+def test_painter_asm_text() -> None:
+    entry = lm.entry_asm(0x0C001E90)
+    assert entry.splitlines()[-1] == f"2:\t.long 0x{lm.PAINT:08X}"
+    assert "1:\t.long 0x0C001E90" in entry
+    paint = lm.paint_asm(2)
+    assert "\tmov #2,r2" in paint
+    assert f"\tmov #{lm.PARAMS_SIZE},r0" in paint.replace("1:\t", "\t")
+    assert paint.count(f"\tmovi20 #{lm.COLUMNS},r2") == 2
+
+
+def test_painter_patches_match_the_model() -> None:
+    from ft991a.patchset import PatchSet  # noqa: PLC0415 - the model itself needs no package
+
+    path = REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml"
+    entries = {e.address: e for e in PatchSet.from_bytes(path.read_bytes()).entries}
+    with path.open("rb") as handle:
+        raw = tomllib.load(handle)
+    asm = {p["address"]: p["replacement"]["asm"] for p in raw["patch"] if "asm" in str(p)}
+
+    def tabbed(text: str) -> str:
+        lines = text.splitlines()
+        return "".join(f"{x if x.startswith(chr(9)) else chr(9) + x}\n" for x in lines)
+
+    assert asm[lm.PAINT] == tabbed(lm.paint_asm(1))
+    paint_end = lm.PAINT + len(entries[lm.PAINT].replacement)
+    blocks = paint_end
+    for painter in lm.PAINTERS:
+        table = lm.params_table(painter, lm.STATES[:1])
+        assert entries[blocks].replacement == table
+        start = painter.entry + painter.entry % 4
+        assert asm[start] == tabbed(lm.entry_asm(blocks))
+        if start != painter.entry:
+            assert entries[painter.entry].replacement == bytes.fromhex("0009")
+        blocks += len(table)

@@ -11,7 +11,7 @@ It ships in stages, one pull request each:
 | file | what |
 |---|---|
 | `scope-layout.toml` | S1: hit area over the scope, the hit-path filter, and the state byte |
-| `scope-layout-s2.toml` | S2, built up in pieces. (a) repacks the WATER FALL frames 825-832 and derives the 27 state-2 images into the freed space. (b1) adds the engine's blit hook with state 1 only, which draws exactly as stock. |
+| `scope-layout-s2.toml` | S2, built up in pieces. (a) repacks the WATER FALL frames 825-832 and derives the 27 state-2 images into the freed space. (b1) adds the engine's blit hook, and (b2a) our own painter for both scope painters; state 1 only, which draws exactly as stock. |
 | `bench-trace.toml` | **bench only, never released**: the same set with the counter moved onto `tft-waterfall`'s trace-mode byte (0x0C001802), so each scope tap visibly steps the trace (averaged, peak-hold, raw, raw). Build it *instead of* `scope-layout.toml`, with `../tft-waterfall/tft-waterfall.toml`. It sets the settings lock (byte 3 of 0x0C001800), so the frame-0x21 settings refresh skips its copy and the taps stay. Not with `bench-window.toml` or `bench-averaged.toml`: all three write the settings block, so `ft991a build` refuses them together. |
 
 The design, the geometry of all four states, the touch path and the evidence are in
@@ -92,15 +92,33 @@ The layout engine's first part, with **state 1 only**: the image still draws exa
 - The painters' row counts and the bar-zone clear are not blit arguments. They come in a
   later piece.
 
+## What S2 piece (b2a) adds
+
+- **One painter of our own at 0x0C001D90** replaces both stock scope painters.
+  - The SPECTRUM painter 0x0C015A12 and the WATER FALL painter 0x0C015C54 differ only in
+    constants. Our painter takes those constants from a 48-byte parameter block per
+    painter and state: rows, buffer, column and level variables, and sprites.
+  - Each stock entry now jumps to our painter with its blocks, so every caller reaches it
+    unchanged, including tft-waterfall's ISR hook. None of tft-waterfall's bytes are
+    touched.
+- Only state 1 exists, so the image still draws exactly as stock.
+- `tests/golden/test_scope_painters.py` proves this by **differential emulation**:
+  - our SH-2A interpreter (`tests/sh2a_emu.py`) runs the stock painters and ours on every
+    level, on column and index edge cases, and on every sprite selection;
+  - the two runs must write the same bytes and leave the same callee-saved state.
+
+  This is the `docs/PROGRAM.md` phase 3d gate. The evidence is in
+  `analysis/tft/layout_state2.md` §8, which also states the painter interface for WS10.
+
 ## Pins (TFT V02-00)
 
 | build | SHA-256 |
 |---|---|
 | `scope-layout.toml` | `a2f825c608d7fb26c0755bddfaa7077e4ec59dd7451c5b092ef9997f64baa7db` |
 | `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `3c1cae694188379b5799e3f37056d3f72cfa7818cb3195897dfa547bdbfec440` |
-| `scope-layout-s2.toml` | `6f36acb58403498f2e95d854dd840020596ebcaf6bb96ad54e24f2f7fdce9301` |
-| `scope-layout.toml` + `scope-layout-s2.toml` | `e408c71496ab59a249d6ec8209ae1827ab545a8138b4bbca7e6db93ddeb1f7e7` |
-| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `6bf058123181081f39a4ef7ddac6c9892937853c6282d9aa77ef70e4addf62d2` |
+| `scope-layout-s2.toml` | `bee8c5c2bdcc65d6af0be6f6a25f2d9e412c72152e9bff33aed50151827b9de1` |
+| `scope-layout.toml` + `scope-layout-s2.toml` | `262e0d8af46729f1032cb2dbfa961dcb460076057765892792f2c18efe2c522a` |
+| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `501d08dfface8862fc494af86320aea4843a6a34f200392414e45565b997ff88` |
 | `bench-trace.toml` + `../tft-waterfall/tft-waterfall.toml` (bench only) | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 The golden test `tests/golden/test_scope_layout.py` checks these pins, and checks the

@@ -467,3 +467,72 @@ expected = "0c025a00"
 replacement = { u32_be = 0x0C001C40 }
 reason = "Literal-pool word read only by jsr/n calls to the blit: route them through the hook."
 evidence = "analysis/tft/layout_state2.md#7-the-engines-blit-hook-s2b-piece-b1-verified"
+
+
+# --- S2b piece (b2a): the engine's painters, state 1 only -------------------------------
+#
+# Both stock scope painters (SPECTRUM 0x0C015A12, WATER FALL 0x0C015C54) now jump to one
+# painter of our own at 0x0C001D90, with r1 = that painter's parameter blocks (rows,
+# buffer, column and level variables, sprites). Only state 1 exists in this piece: its
+# blocks hold the stock constants, and a differential emulation test shows the painter
+# writes exactly what the stock painter writes.
+
+[[region]]
+name = "pad-scope-layout-painters"
+start = 0x0C001D90
+size = 0x160
+evidence = "analysis/tft/layout_state2.md#8-the-engines-painters-s2b-piece-b2a-verified"
+
+[[region]]
+name = "painter-entry-0C015A12"
+start = 0x0C015A12
+size = 18
+evidence = "analysis/tft/layout_state2.md#8-the-engines-painters-s2b-piece-b2a-verified"
+
+[[region]]
+name = "painter-entry-0C015C54"
+start = 0x0C015C54
+size = 16
+evidence = "analysis/tft/layout_state2.md#8-the-engines-painters-s2b-piece-b2a-verified"
+
+[[patch]]
+address = 0x0C001D90
+expected = "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+replacement = { arch = "sh2a", asm = "\tmovmu.l r8,@-r15\n\tsts.l macl,@-r15\n\tsts.l mach,@-r15\n\tmov r1,r14\n\tmov r5,r13\n\tmov r5,r0\n\tmov.b @(r0,r4),r8\n\textu.b r8,r8\n\tmov.l 91f,r1\n\tmov.b @r1,r1\n\textu.b r1,r1\n\tmov #1,r2\n\tcmp/hs r2,r1\n\tbf 1f\n\tmov #0,r1\n\t1:\tmov #48,r0\n\tmulr r0,r1\n\tadd r1,r14\n\tmov #33,r4\n\tmov.l 92f,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 93f,r1\n\tand r1,r2\n\tlds r2,fpscr\n\tmov.l @(16,r14),r12\n\ttst r0,r0\n\tbt 2f\n\tmov.b @(15,r0),r0\n\textu.b r0,r0\n\tshlr2 r0\n\tshlr2 r0\n\tadd #-1,r0\n\tmov #6,r1\n\tcmp/hs r1,r0\n\tbt 2f\n\tshll2 r0\n\tadd #20,r0\n\tmov.l @(r0,r14),r12\n\t2:\tmov.l @(8,r14),r9\n\tcmp/pl r13\n\tbf 3f\n\tmov.l @r9,r1\n\tmovi20 #299,r2\n\tcmp/ge r2,r1\n\tbf 4f\n\t3:\tmov #0,r1\n\tmov.l r1,@r9\n\t4:\tmov.w @r14,r10\n\tmov r10,r0\n\tmov r8,r2\n\tmulr r0,r2\n\tmov.l 94f,r6\n\tdmuls.l r2,r6\n\tsts mach,r6\n\tadd r2,r6\n\tmov #-7,r7\n\tshad r7,r6\n\tadd #-1,r6\n\tcmp/ge r10,r6\n\tbf 5f\n\tmov r10,r6\n\tadd #-1,r6\n\t5:\tcmp/pz r6\n\tbt 6f\n\tmov #0,r6\n\t6:\tmov.l @(12,r14),r1\n\tmov.l r6,@r1\n\tmov.l @(44,r14),r0\n\ttst r0,r0\n\tbt 7f\n\tmov.b @(r0,r6),r6\n\textu.b r6,r6\n\t7:\tshll r6\n\tadd r6,r12\n\tmov.w @(2,r14),r0\n\tshll r0\n\tmov r0,r11\n\tmov.l @(4,r14),r8\n\tbsr 8f\n\tnop\n\tmov.l @r9,r1\n\tmovi20 #299,r2\n\tcmp/ge r2,r1\n\tbt 9f\n\tmov r13,r0\n\ttst #1,r0\n\tbt 9f\n\tbsr 8f\n\tnop\n\t9:\tlds.l @r15+,mach\n\tlds.l @r15+,macl\n\tmovmu.l @r15+,r8\n\trts/n\n\t8:\tmov.l @r9,r1\n\tshll r1\n\tadd r8,r1\n\tmov r12,r2\n\tmov r10,r3\n\tmovi20 #0xF81F,r4\n\tmovi20 #598,r5\n\t10:\tmov.w @r2,r0\n\textu.w r0,r0\n\tcmp/eq r4,r0\n\tbf 11f\n\tmov #0,r0\n\t11:\tmov.w r0,@r1\n\tadd r11,r2\n\tdt r3\n\tbf/s 10b\n\tadd r5,r1\n\tmov.l @r9,r1\n\tadd #1,r1\n\trts\n\tmov.l r1,@r9\n\t.align 2\n\t91:\t.long 0x0C001B80\n\t92:\t.long 0x0C019D02\n\t93:\t.long 0xFFE7FFFF\n\t94:\t.long 0x80808081\n", bytes = "48f04f124f026e136d536053084c688cd1376110611ce20131228b00e100e03041803e1ce421d333434b026ad1322219426a5ce42008890a840f600c4009400970ffe10630128902400870140cee59e24d158b0461920200012b31238b01e10029126ae160a362834280d624362d060a362ce7f9467c76ff36a38b0166a376ff46118900e60051e3216250eb20088901066c666c46003c6c85e140006b0358e1b00e000961920200012b3123890460d3c8018901b00400094f064f1648f4006b61924100318c62c363a30400f81f050002566021600d30408b00e000210132bc43108ff6315c61927101000b291200090c001b800c019d02ffe7ffff80808081", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Our painter (tools/display/layouts.py paint_asm): one routine for both scope painters, every constant from the state's parameter block; r1 = the painter's state-1 block, r4 = levels, r5 = column index."
+evidence = "analysis/tft/layout_state2.md#8-the-engines-painters-s2b-piece-b2a-verified"
+
+[[patch]]
+address = 0x0C001E90
+expected = "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+replacement = "003b003b0c3748880c31ce6c0c31ce680c08b4b40c08d0000c08eb4c0c0906980c0921e40c093d300c09587c00000000"
+reason = "SPECTRUM painter parameter blocks (painter_params, state 1): rows 59, sprite stride 59, buffer 0x0C374888, column 0x0C31CE6C, level 0x0C31CE68, default and six sprites as stock, no column map."
+evidence = "analysis/tft/layout_state2.md#8-the-engines-painters-s2b-piece-b2a-verified"
+
+[[patch]]
+address = 0x0C001EC0
+expected = "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+replacement = "001d001d0c318a760c31ce740c31ce700c0e3f800c0e48740c0e4f1c0c0e55c40c0e5c6c0c0e63140c0e69bc00000000"
+reason = "WATER FALL painter parameter blocks (painter_params, state 1): rows 29, sprite stride 29, buffer 0x0C318A76, column 0x0C31CE74, level 0x0C31CE70, default and six sprites as stock, no column map."
+evidence = "analysis/tft/layout_state2.md#8-the-engines-painters-s2b-piece-b2a-verified"
+
+[[patch]]
+address = 0x0C015A12
+expected = "4cf0"
+replacement = "0009"
+reason = "SPECTRUM painter entry is 2 mod 4: a nop, so the jump below starts on a 4-byte boundary."
+evidence = "analysis/tft/layout_state2.md#8-the-engines-painters-s2b-piece-b2a-verified"
+
+[[patch]]
+address = 0x0C015A14
+expected = "4f124f027fec6d5360d3024c662c6063"
+replacement = { arch = "sh2a", asm = "\tmov.l 1f,r1\n\tmov.l 2f,r0\n\tjmp @r0\n\tnop\n\t1:\t.long 0x0C001E90\n\t2:\t.long 0x0C001D90\n", bytes = "d101d002402b00090c001e900c001d90", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "SPECTRUM painter entry: r1 = its parameter blocks, then jump to our painter. The stock body after it is no longer reached."
+evidence = "analysis/tft/layout_state2.md#8-the-engines-painters-s2b-piece-b2a-verified"
+
+[[patch]]
+address = 0x0C015C54
+expected = "4cf04f124f027fec6d5360d3024c662c"
+replacement = { arch = "sh2a", asm = "\tmov.l 1f,r1\n\tmov.l 2f,r0\n\tjmp @r0\n\tnop\n\t1:\t.long 0x0C001EC0\n\t2:\t.long 0x0C001D90\n", bytes = "d101d002402b00090c001ec00c001d90", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "WATER FALL painter entry: r1 = its parameter blocks, then jump to our painter. The stock body after it is no longer reached."
+evidence = "analysis/tft/layout_state2.md#8-the-engines-painters-s2b-piece-b2a-verified"

@@ -766,6 +766,15 @@ uses our 64-step palettes and the ref-level window (`patches/tft-waterfall/`).
     the stock top colour, and the cap stays within the stock maximum fraction;
   - a golden test pins the painter's H and its sprite address per layout record.
 
+**S2b decision (WS8, 2026-12-02): row-mapped sprites, no run-time builder for now.**
+State 2's sprites are build-time `[[image]]` row maps of the stock sprites: 71 rows × 59
+columns for SPECTRUM, and 20 × 29 for WATER FALL. The painter picks a column at run time,
+nearest-neighbour, through a column map in its parameter block (`layout_state2.md` §8).
+The reason is that a run-time builder needs a writable sprite buffer. The pad and the freed
+block are only inferred writable, and the stock-written RAM is already used for the scope
+buffers. The cost is the same nearest-neighbour look as Patch C. The gradient-plus-cap
+builder above stays the design for the New layout, once writable space is verified.
+
 ### 7.7 New layout: level-coloured spectrum fill (design, not built)
 
 Maintainer decision (2026-12-02). In the **New layout only**, each filled spectrum pixel is

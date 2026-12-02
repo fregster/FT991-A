@@ -408,7 +408,75 @@ The painters' and the waterfall scroll's row counts (§2, 20 sites) and the bar-
 (§3.1, two sites, arguments of 0x0C03740C) are not blit arguments. They come in a later
 piece.
 
-## 8. Open items
+## 8. The engine's painters (S2b piece b2a) [verified]
+
+**What the two stock painters do.** This is read statically from stock TFT V02-00, and the
+differential test below checks it.
+
+- **SPECTRUM 0x0C015A12 and WATER FALL 0x0C015C54 are the same routine with different
+  constants.** [verified] Each is entered with r4 = the level bytes and r5 = the column
+  index, and does the following:
+  1. It reads v = r4[r5].
+  2. It calls 0x0C019D02(0x21) for the frame-0x21 record. Byte 15's high nibble (menu 117
+     colour) picks one of six sprites when it is 1-6. Otherwise, or with no record, it uses
+     the default sprite.
+  3. It sets the column variable X to 0 when r5 ≤ 0 or X ≥ 299.
+  4. It sets the level variable to L = floor(N·v/255) − 1, clamped to 0..N−1. The division
+     is the magic multiply 0x80808081 with `shad` −7.
+  5. It paints column X. Row r takes sprite pixel (r·N + L), and the key 0xF81F becomes 0,
+     into buffer + r·598 + 2X.
+  6. It increments X. If X < 299 and r5 is odd, it paints a second column with the same L
+     and increments X again.
+
+| constant | SPECTRUM | WATER FALL |
+|---|---|---|
+| rows N (also the sprite stride) | 59 | 29 |
+| buffer | 0x0C374888 | 0x0C318A76 |
+| column variable X | 0x0C31CE6C | 0x0C31CE74 |
+| level variable L | 0x0C31CE68 | 0x0C31CE70 |
+| default sprite | 0x0C08B4B4 | 0x0C0E3F80 |
+| sprites 1-6 | pool 0x0C015AC4-0x0C015AD8 | pool 0x0C015D54-0x0C015D68 |
+
+**Our painter.** It replaces both, at 0x0C001D90, and is our own code (`paint_asm` in
+`tools/display/layouts.py`).
+
+- Each stock entry is overwritten by `r1 = that painter's parameter blocks; jump`. The
+  SPECTRUM entry is 2 mod 4, so it gets a `nop` first. Every caller therefore reaches the
+  new painter unchanged, including `tft-waterfall`'s ISR hook at 0x0C001180 and its
+  0x0C0159E4 patch, with none of `tft-waterfall`'s bytes touched.
+- It selects the block for the state byte. A value not below the state count selects
+  state 1.
+- A **parameter block** is 48 bytes:
+  - N and the sprite stride S (two u16);
+  - buffer, &X, &L and the default sprite;
+  - six sprites;
+  - a column map (u32 each; 0 means the level is the sprite column).
+- Only state 1 exists in this piece. Its blocks hold the stock constants above.
+- **The stock arithmetic is kept exactly.** The level formula, the clamps, the X reset and
+  wrap at 299, the key test, and the FPSCR mask after the frame lookup (`and` 0xFFE7FFFF,
+  as stock does) are all the same. The painter saves r8-r14, PR, MACH and MACL, as stock
+  saves r12-r14, PR, MACH and MACL.
+
+**Proof: differential emulation** (`tests/golden/test_scope_painters.py`, using our
+interpreter `tests/sh2a_emu.py`). This is the `docs/PROGRAM.md` phase 3d gate. The stock
+image and the image built with S1, S2 and `tft-waterfall` run from each painter's entry
+on the same inputs:
+
+- every level 0-255;
+- column indices −1, 0, 1, 2 and 7;
+- X at 0, 150, 297, 298, 299 and 400;
+- no frame record, and styles 0-15.
+
+The frame lookup is a stub that both runs share. Each run must leave every byte outside
+the stack, r8-r15, MACH, MACL and FPSCR identical. [verified]
+
+**For WS10 (faster painters).** The painters now live at one entry, 0x0C001D90, and take
+every constant from a parameter block. A faster painter should replace that routine and
+keep the r1 block interface, not patch the stock bodies, which are no longer reached. The
+stock entries 0x0C015A12 (18 bytes) and 0x0C015C54 (16 bytes) belong to this set. The
+differential test above compares any replacement with stock.
+
+## 9. Open items
 
 - The timer unit, and therefore the redraw period: unverified (bench: time to the new layout
   after a tap).
