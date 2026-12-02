@@ -106,6 +106,8 @@ TINY = ev.Config(
     sweep_levels=(1,),
     sweep_dbfs=(-30.0,),
     references=(-24.0,),
+    gate_levels=(1,),
+    gate_dbfs=(-30.0,),
     workers=1,
 )
 
@@ -116,7 +118,7 @@ def test_main_writes_the_report(tmp_path: Path) -> None:
     assert ev.main(["--out", str(out), "--workers", "1"], base=TINY) == 0
     text = out.read_text(encoding="utf-8")
     assert text.startswith("# D11.1 NLMS DNR: generated results")
-    for heading in ("## 1. Stability", "## 2. Full-scale", "## 3. Choice", "## 4. Quality"):
+    for heading in ("## 1. Stability", "## 2. Full-scale", "## 3. Choice", "## 6. D11.1"):
         assert heading in text
     assert "| 1 |" in text
 
@@ -174,3 +176,18 @@ def test_lms_block_equals_the_written_specification() -> None:
     assert np.array_equal(y, want_y)
     assert np.array_equal(e, want_e)
     assert np.array_equal(m.weights, want_w)
+
+
+def test_gate_rule() -> None:
+    def q(gain: float, kurt: float) -> dnr_eval.Quality:
+        return dnr_eval.Quality(gain, 0.0, 0.0, kurt, float("nan"))
+
+    assert ev.gate_ok(q(3.0, 2.0), q(3.9, 1.9))
+    assert not ev.gate_ok(q(2.8, 2.0), q(3.9, 2.0))
+    assert not ev.gate_ok(q(5.0, 2.3), q(3.0, 2.0))
+    assert ev.exempt("carrier 1 kHz + white 0 dB", 2)
+    assert not ev.exempt("carrier 1 kHz + white 0 dB", 5)
+    assert not ev.exempt("voice + white 5 dB", 1)
+    assert ev.verdict("carrier 1 kHz + white 0 dB", 1, q(0.0, 9.0), q(9.0, 1.0)) == "exempt"
+    assert ev.verdict("voice + white 5 dB", 1, q(0.0, 9.0), q(9.0, 1.0)) == "FAIL"
+    assert ev.verdict("voice + white 5 dB", 1, q(9.0, 1.0), q(9.0, 1.0)) == "ok"

@@ -76,10 +76,38 @@ class Config:
     sweep_levels: tuple[int, ...] = (1, 5, 10, 15)
     sweep_dbfs: tuple[float, ...] = (-60.0, -50.0, -40.0, -30.0, -20.0, -10.0, -3.0)
     references: tuple[float, ...] = REFERENCE_SWEEP
+    gate_levels: tuple[int, ...] = (1, 3, 5, 8, 10, 12, 15)
+    gate_dbfs: tuple[float, ...] = (-50.0, -40.0, -30.0, -20.0, -10.0, -3.0)
     workers: int = field(default_factory=lambda: os.cpu_count() or 1)
 
 
 FULL: Final = Config()
+GATE_BASELINE: Final = Model(d.STAGE_A)
+GATE_CANDIDATE: Final = Model(nlms.NLMS_FTDX10)
+GATE_GAIN_DB: Final = 1.0
+GATE_KURTOSIS: Final = 1.10
+TONE_SCENARIOS: Final = ("CW 700 Hz + white 0 dB", "carrier 1 kHz + white 0 dB")
+TONE_EXEMPT_LEVELS: Final = (1, 2, 3)
+
+
+def gate_ok(candidate: e.Quality, baseline: e.Quality) -> bool:
+    """D11.1 gate: gain >= baseline - 1 dB and kurtosis ratio <= baseline + 10 %."""
+    return (
+        candidate.snr_gain_db >= baseline.snr_gain_db - GATE_GAIN_DB
+        and candidate.kurtosis_ratio <= baseline.kurtosis_ratio * GATE_KURTOSIS
+    )
+
+
+def verdict(scenario: str, level: int, candidate: e.Quality, baseline: e.Quality) -> str:
+    """Return exempt, ok or FAIL for one gate cell."""
+    if exempt(scenario, level):
+        return "exempt"
+    return "ok" if gate_ok(candidate, baseline) else "FAIL"
+
+
+def exempt(scenario: str, level: int) -> bool:
+    """Steady tones at levels 1-3: the weaker tone enhancement the maintainer accepted."""
+    return scenario in TONE_SCENARIOS and level in TONE_EXEMPT_LEVELS
 
 
 def diverges(model: Model, level: int, x: Signal) -> metrics.Stability:
@@ -323,6 +351,52 @@ def quality_section(cfg: Config) -> list[str]:
     return lines
 
 
+def gate_section(cfg: Config) -> list[str]:
+    """The D11.1 quality gate: the chosen NLMS against stage A, every scenario and level."""
+    scen = e.scenarios(cfg.quality_s)
+    jobs = [
+        (m, level, sc, db)
+        for m in (GATE_BASELINE, GATE_CANDIDATE)
+        for sc in scen
+        for level in cfg.gate_levels
+        for db in cfg.gate_dbfs
+    ]
+    found = dict(
+        zip(
+            ((j[0].name, j[1], j[2].name, j[3]) for j in jobs),
+            e.parallel_map(_quality_job, jobs, cfg.workers),
+            strict=True,
+        )
+    )
+    base, cand = GATE_BASELINE.name, GATE_CANDIDATE.name
+    lines = [
+        "## 6. D11.1 quality gate",
+        "",
+        (
+            f"`{cand}` against `{base}`. Pass: SNR gain >= {base} - {GATE_GAIN_DB:.0f} dB and "
+            f"kurtosis ratio <= {base} x {GATE_KURTOSIS:.2f}. Steady-tone scenarios at levels "
+            f"{', '.join(map(str, TONE_EXEMPT_LEVELS))} are exempt (maintainer, 2026-12-02). "
+            "Cell: gain difference dB, then ok / FAIL / exempt."
+        ),
+        "",
+    ]
+    failures = 0
+    for sc in scen:
+        rows = []
+        for level in cfg.gate_levels:
+            row = [str(level)]
+            for db in cfg.gate_dbfs:
+                c, b = found[cand, level, sc.name, db], found[base, level, sc.name, db]
+                outcome = verdict(sc.name, level, c, b)
+                failures += outcome == "FAIL"
+                row.append(f"{c.snr_gain_db - b.snr_gain_db:+.1f} {outcome}")
+            rows.append(row)
+        lines += [f"### {sc.name}", ""]
+        lines += e.table(["level", *(f"{db:.0f} dBFS" for db in cfg.gate_dbfs)], rows)
+    lines += [f"Gate failures: {failures}.", ""]
+    return lines
+
+
 def report(cfg: Config) -> str:
     """The whole generated report as Markdown."""
     lines = [
@@ -339,6 +413,7 @@ def report(cfg: Config) -> str:
     lines += stability_section(cfg)
     lines += reference_section(cfg)
     lines += quality_section(cfg)
+    lines += gate_section(cfg)
     return "\n".join(lines).rstrip() + "\n"
 
 
