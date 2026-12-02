@@ -385,6 +385,25 @@ each state, the values of `all_site_values(record)`. For state 1 these are the s
 immediates: the test reads each one from the image. **So with state 1 every argument is the
 stock value, and the blit draws exactly what stock draws.**
 
+- **Only the seven words lead in, and the PR match is exact.** In the image built with S1 and
+  `tft-waterfall`, the only words equal to 0x0C001C40 are the seven literal-pool words, and no
+  `bra`/`bsr` lands in the hook. Every way in is a `jsr/n` after a load from one of them,
+  so PR is one of 31 exact return addresses. The table matches PR with `cmp/eq` against 21
+  of them, and the other 10 differ from all 21. No other code, including `tft-waterfall`'s
+  ISR hook, can reach the hook. [verified, `test_layouts_model.py`] The hook keeps no
+  state, so an interrupt that arrives while it runs leaves it correct, provided the ISR
+  restores the registers it uses, as any ISR must for the stock code too. [inferred]
+- **The stack depth never changes.** The hook writes only @r15 and @(4,r15), and only for an
+  argument `trace_call` found the call itself pushing, as its last or second-to-last push,
+  with no other r15 change before the `jsr/n`. The hook never pushes, pops or adjusts r15.
+  [verified, `test_layouts_model.py`]
+- **The state byte 0x0C001B80 is inferred writable.** It lies in the pad inside the image
+  span, and no static route confirms that the span is RAM. The loader that copies the image
+  is not in our files, no stock variable lies in the span (`_INITSCT` places .data and BSS
+  from 0x0C2A0010 up), and the application never sets up the memory controller. If the byte
+  cannot be written, a tap changes nothing and the radio stays stock: a safe failure. The S2
+  bench procedure makes this an early gate. [inferred]
+
 The painters' and the waterfall scroll's row counts (§2, 20 sites) and the bar-zone clear
 (§3.1, two sites, arguments of 0x0C03740C) are not blit arguments. They come in a later
 piece.

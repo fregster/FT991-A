@@ -455,3 +455,72 @@ def test_engine_patches_match_the_model() -> None:
     (asm,) = [p["replacement"]["asm"] for p in raw["patch"] if p["address"] == lm.HOOK]
     lines = lm.hook_asm(table, 1).splitlines()
     assert asm == "".join(f"{x if x.startswith(chr(9)) else chr(9) + x}\n" for x in lines)
+
+
+def test_hook_never_moves_the_stack() -> None:
+    """The hook only rewrites @r15 and @(4,r15); it never pushes, pops or adjusts r15."""
+    lines = [line.split("\t")[-1] for line in lm.hook_asm(0x0C001C90, 2).splitlines()]
+    stores = [line for line in lines if "r15" in line]
+    assert stores == ["mov.l r2,@r15", "mov.l r2,@(4,r15)"]
+    assert not any(line.endswith((",r15", "@-r15", "@r15+")) for line in lines)
+
+
+def test_stack_writes_only_hit_slots_the_caller_pushed() -> None:
+    """A w or h value is in the table only where the call pushed that slot itself.
+
+    ``trace_call`` reports w and h only from the call's own last two pushes, with no other
+    change to r15 before ``jsr/n`` (any other r15 instruction stops the model), so @r15 and
+    @(4,r15) at the hook are exactly those two argument words.
+    """
+    table = lm.hook_table(lm.STATES[:2])
+    entry = lm.hook_entry_size(2)
+    for k, (_, params) in enumerate(lm.BLIT_CALLS):
+        for state in range(2):
+            base = k * entry + 4 + 8 * state
+            w, h = (int.from_bytes(table[base + i : base + i + 2], "big") for i in (2, 4))
+            assert (w != lm.KEEP) == ("w" in params)
+            assert (h != lm.KEEP) == ("h" in params)
+
+
+@pytest.mark.firmware
+def test_only_the_seven_words_reach_the_hook_and_return_addresses_are_exact(
+    firmware_file: Callable[[str, str], bytes],
+) -> None:
+    """Built with S1 and tft-waterfall: nothing else points at the hook or branches into it.
+
+    Every way in is a ``jsr/n`` after a load from one of the seven words, so PR is that
+    call's address + 2. The table matches PR exactly (``cmp/eq``) against 21 of those 31
+    addresses; the other 10 are distinct from all 21, so they pass through.
+    """
+    from ft991a.build import apply_patch_sets  # noqa: PLC0415
+    from ft991a.patchset import PatchSet  # noqa: PLC0415
+
+    stock = firmware_file("TFT_AH067M_V02-00.bin", "V02.00")
+    paths = [
+        REPO_ROOT / "patches" / "scope-layout" / "scope-layout.toml",
+        REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml",
+        REPO_ROOT / "patches" / "tft-waterfall" / "tft-waterfall.toml",
+    ]
+    image = apply_patch_sets(stock, [PatchSet.from_bytes(p.read_bytes()) for p in paths]).image
+
+    def half(address: int) -> int:
+        return int.from_bytes(image[address - BASE : address - BASE + 2], "big")
+
+    pointing = [
+        BASE + offset
+        for offset in range(0, len(image) - 3, 4)
+        if int.from_bytes(image[offset : offset + 4], "big") == lm.HOOK
+    ]
+    assert sorted(pointing) == sorted(lm.HOOK_LITERALS)
+    hook_end = lm.HOOK + 0x50
+    returns = set()
+    for a in range(BASE, 0x0C070000, 2):
+        op = half(a)
+        if op >> 12 == 0xD and (a & ~3) + 4 + 4 * (op & 0xFF) in lm.HOOK_LITERALS:
+            assert half(a + 2) == 0x404B | (op & 0x0F00), hex(a)
+            returns.add(a + 4)
+        if op >> 12 in (0xA, 0xB) and not lm.HOOK <= a < hook_end:  # bra / bsr
+            target = a + 4 + 2 * ((op & 0xFFF) - ((op & 0x800) << 1))
+            assert not lm.HOOK <= target < hook_end, hex(a)
+    assert len(returns) == 31
+    assert {ret for ret, _ in lm.BLIT_CALLS} <= returns
