@@ -176,6 +176,29 @@ The image format notes were mapped with the help of M0OAI's
 [FT991A-Waterfall-Envy](https://github.com/M0OAI/FT991A-Waterfall-Envy) (MIT), used as a
 reference only: every fact was re-derived from our own disassembly, and none of its code or
 patches is used.
+## Run-time reservations (DSP)
+
+New DSP code usually needs RAM at run time: filter state, buffers, flags. That memory is
+not loaded by the image, so neither `[[patch]]` nor `[[section]]` describes it, and
+nothing would stop two patch sets from putting their state at the same address. Declare
+it with `[[reserve]]`:
+
+```toml
+[[reserve]]
+address = 0x11835FC0      # first reserved byte; must be inside a [[region]]
+size = 0x4D0              # bytes; address and size word-aligned
+reason = "DNF kernel state (dnf_state)"
+evidence = "analysis/dsp/NOTES.md#73-free-space-totals"
+```
+
+- DSP only. A reserve alone is not a change: the set still needs a `[[patch]]` or
+  `[[section]]`.
+- The build refuses a reserve that leaves L2, overlaps any byte the built image loads
+  (stock records and new sections), or overlaps any patched byte, section or other
+  reserve, in this or any other patch set built with it.
+- The manifest lists every reserve under `reserved`.
+- As with sections, run-time freedom of the range is not checked; take it from WS2's
+  memory map.
 
 ## Values
 
@@ -232,6 +255,8 @@ The build **refuses**, with exit status 2 and a message, when:
 | An entry's `expected` bytes are not what the base holds | build |
 | Two entries or sections overlap (in one patch set or across several) | build |
 | A section's `extends` record is missing, or does not end exactly at `address`; a section overlaps loaded bytes, leaves L2, is not word-aligned, or makes the file exceed 256 KiB | build |
+| A reserve leaves L2, or overlaps loaded bytes, a patched or new byte, or another reserve (in any patch set) | build |
+| A reserve is outside every declared region, not word-aligned, empty, or not in a DSP patch set | patch-set parser |
 | A **display (TFT)** entry writes the reset vectors or the dead NOR-flash driver, or leaves a 32-bit word pointing into the flash window 0x20000000–0x23FFFFFF or the driver, or a `bra`/`bsr` landing in the driver (`src/ft991a/display_fw.py`, evidence `analysis/tft/display_options.md` §12) | build |
 | A MAIN section overlaps a stock data record or leaves the header `CHECK SUM` range | build |
 | A section is outside every declared region, targets the display, names `extends` on MAIN, or names `extends` at or above `address` | patch-set parser |
@@ -254,6 +279,7 @@ command line does not matter.
   "patch_sets": [{"entries": 9, "name": "…", "sha256": "<SHA-256 of the TOML file>"}],
   "sections": [{"address": "0x1181EB24", "patch_set": "…", "record": "0x1181EAC4",
                 "record_size": [96, 324], "size": 228}],
+  "reserved": [{"address": "0x11835FC0", "patch_set": "…", "size": 1232}],
   "target": "dsp",
   "tool": {"name": "ft991a", "version": "0.1.0"}
 }
