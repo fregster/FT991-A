@@ -192,11 +192,14 @@ def convergence_time_s(
 def tf_kurtosis(x: Signal) -> float:
     """Kurtosis (not excess) of the short-time power values over the time-frequency plane.
 
-    For Gaussian noise each power value is exponentially distributed, whose kurtosis is 9.
-    Isolated short-lived spectral peaks ("musical noise", "watery" residual tones) make
-    the distribution heavier-tailed and raise it.
+    Each frequency bin is first divided by its own mean power over time, so a coloured but
+    steady noise (pink, or white after a fixed filter) scores like white noise and only
+    fluctuations count. For Gaussian noise each normalised value is then exponentially
+    distributed, whose kurtosis is 9. Isolated short-lived spectral peaks ("musical
+    noise", "watery" residual tones) make the distribution heavier-tailed and raise it.
     """
-    p = power_spectrogram(x)[:, 1:-1].ravel()
+    spec = power_spectrogram(x)[:, 1:-1]
+    p = (spec / (spec.mean(axis=0, keepdims=True) + _EPS)).ravel()
     centred = p - p.mean()
     var = float(np.mean(np.square(centred)))
     return float(np.mean(centred**4)) / (var * var + _EPS)

@@ -116,6 +116,14 @@ def test_tf_kurtosis_of_gaussian_noise_is_nine(seed: int) -> None:
     assert metrics.tf_kurtosis(signals.white_noise(20.0, seed=seed)) == pytest.approx(9.0, rel=0.06)
 
 
+def test_tf_kurtosis_ignores_steady_colouring() -> None:
+    white = signals.white_noise(20.0, seed=4)
+    pink = signals.pink_noise(20.0, seed=4)
+    assert metrics.tf_kurtosis(pink) == pytest.approx(metrics.tf_kurtosis(white), rel=0.1)
+    shaped = signals.band_limit(white, 300.0, 2700.0)  # a fixed filter is not musical noise
+    assert metrics.kurtosis_ratio(white, shaped) < 1.3
+
+
 def test_kurtosis_ratio_flags_residual_tones(noise: np.ndarray) -> None:
     assert metrics.kurtosis_ratio(noise, noise) == pytest.approx(1.0)
     assert metrics.kurtosis_ratio(noise, 0.1 * noise) == pytest.approx(1.0)
