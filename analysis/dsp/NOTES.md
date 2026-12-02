@@ -509,8 +509,8 @@ Arguments follow the C6000 ABI (A4, B4, A6, B6, A8, B8; return A4).
 | 3 | 0x1180CA8C (modes 5/6) | 0x1180D328 (0.82) | **manual notch** at audio rate: w0 = 2π·10f/12000, 6 sections, 360-sample cross-fade between coefficient sets | +0x082 bits 0–11 = f/10 Hz (0 = off), bit 12 = width | verified arithmetic, role inferred |
 | 4 | 0x118072C0 | 0x118061F0 (0.50) | **DNF (auto-notch)**: ±0.9 clip and µ×0.1 on overload, ×2 interpolation, 64-tap LMS line canceller, µ 0.003→0.03 after 20000 samples, two banks | +0x098 on/off (latched at 0x11822006; a change zeroes the weights) | inferred |
 | 5 | 0x1180DA0C | 0x1180A7CC | **DNR** (§3, §8) | +0x096 | verified |
-| 6 | 0x11811E8C | none | **contour**: RBJ peaking biquad, w0 = 2π·10f/12000, gain from the dB table 0x118327D0[dB+40] | +0x0A0 f/10 Hz, +0x0A2 dB (−40..+40), +0x0A4 width | inferred, strong |
-| 7 | 0x1180692C | 0x11805818 (0.68) | **heterodyne audio band-pass** (APF candidate): 3 oscillators, FIR per type, +3/+4/+5 dB | +0x0DE bits 12–15 type 1–3, bits 0–11 f/10 Hz | arithmetic verified; APF unverified |
+| 6 | 0x11811E8C | none | **contour**: Regalia–Mitra peaking section (§13.3; not RBJ), w0 = 2π·10f/12000, gain from the dB table 0x118327D0[dB+40] | +0x0A0 f/10 Hz, +0x0A2 dB (−40..+40), +0x0A4 width | inferred, strong |
+| 7 | 0x1180692C | 0x11805818 (0.68) | type 0: **Q 30 resonator, the APF candidate** (designer 0x11806570, §13.3); types 1–3: **heterodyne audio band-pass**, 3 oscillators, FIR per type, +5/+4/+3 dB | +0x0DE bits 12–15 type 0–3, bits 0–11 f/10 Hz | arithmetic verified; APF role inferred |
 | 8 | 0x118115C8 → 0x118113A0 | 0x11813384 → 0x11812FC0 | **AF high-cut** (bilinear) | +0x0D6 × 50 Hz, clamped 700–4000 | inferred, strong |
 | 9 | 0x11810D38 → 0x11810B00 | 0x11812DE8 → 0x11812A20 | **AF low-cut**, b0 = 2fs/(2fs+ωa) | +0x0DA × 50 Hz, clamped 100–1000 | clamp verified, role inferred |
 
@@ -530,14 +530,14 @@ low-cut and high-cut filters. [inferred]
 | 0x1180B8B0, 0x118132CC, 0x11813164 | 0x11810014 (0.30) | **transmit audio** (32-sample blocks): BPF cascade chosen by +0x0B6 (0–6, default 3), monitor copy to 0x1182A8A0 | +0x0AE, +0x0B6 | inferred |
 | 0x1180E0D0, 0x1180DF48 | 0x11810734 (0.49) | transmit processing: gain from signed dB via exp10, two coefficient sets | +0x0EC | unverified role |
 | 0x11815EF4 | 0x11817DB4 (0.54) | **CTCSS encoder**, tone table 0x1181E770, 2π/12000 | +0x0BA | inferred |
-| 0x11807A48, 0x118077A0 | 0x11808A68 (0.47) | 32-sample RMS → 16-bit level, dB and time-constant logic | +0x084 | **AGC or meter candidate**, unverified |
+| 0x11807A48, 0x118077A0 | 0x11808A68 (0.47) | **receive AGC** (0x11807A48, INT5 path) and **level meter** (0x118077A0), §13.2 | +0x084…+0x08C | AGC located (WS5, spot-checked) |
 | 0x1180AE6C → 0x1180A804, 0x1180ADC0 | 0x118086B0 (0.67) | received audio × 1/32768 to the NOR flash | +0x09A | unverified |
 
 Helpers: 0x11811AA8 biquad section, direct form II transposed, `(x A4, b[3] B4, a[2] A6,
 state B6, y A8, n B8)` [verified]; 0x118160E0 complex FFT `(data, twiddles, N)` and
 0x118169A0 bit reversal [inferred]; 0x118170A0 exp10 (double) [verified]; 0x11816EC0
 fast divide (rcpsp plus two Newton steps) [verified]; 0x11810660 IEEE divide; 0x11813D40
-sinf; 0x118136C0 cosf; 0x11814A20 sqrtf; 0x118148B0 ring-buffer FIR; 0x11816660 memset
+`tanf` (not `sinf`; §13.3, verified); 0x118136C0 cosf; 0x11814A20 sqrtf; 0x118148B0 ring-buffer FIR; 0x11816660 memset
 [inferred unless noted].
 
 ### 10.4 Table sets
@@ -557,7 +557,7 @@ sinf; 0x118136C0 cosf; 0x11814A20 sqrtf; 0x118148B0 ring-buffer FIR; 0x11816660 
 
 - **Noise blanker:** no 1/3/10 ms width or 10/30/40 dB constants on the chain. It is most
   likely in the 96 kHz INT5 body, which was not traced.
-- **AGC:** only the 0x11807A48/0x118077A0 candidate.
+- **AGC:** located: 0x11807A48 in the INT5 path (§13.2).
 - **Squelch:** not located.
 - **Mode numbering of +0x06E:** only 2/7 = CW pair and 6 = FM are supported (inferred);
   5 = AM is a guess.
@@ -741,6 +741,67 @@ recorder status reports.
   0x1180EF84` at 0x11814FC0 to a wrapper that calls it and then sets gate[0x7A..0x7D] avoids
   that window. Writing gates from a patch also makes 0xFA–0xFD read back the stored values,
   which MAIN can use to detect a patched DSP.
+
+## 13. Facts from WS5's models (issues #31, #72, #76, #78)
+
+WS5 found these facts while modelling the stock stages (lab reports `d5.5-*.md` and the
+models in `lab/ft991a_lab/`). WS2 re-checked each one. Tags: **verified (WS2)** means WS2
+re-derived it from the bytes or the listing. **WS5, spot-checked** means WS2 checked the
+constants, addresses and call structure, while the remaining arithmetic is WS5's reading.
+**WS5 only** means WS2 did not re-check it.
+
+### 13.1 DNR details (#31)
+
+| # | fact | tag |
+|---|---|---|
+| 1 | **Pre-filter = 12th-order elliptic low-pass.** Six `biquad_block` calls (0x1180DA84…0x1180DB3C); b at 0x11833158 (6×3), a at 0x118331A0 (6×2), both `.cinit`; state 0x1182F578. Computed at 12 kHz with `1 + a1 z⁻¹ + a2 z⁻²`: −0.3 to −0.5 dB up to 2.8 kHz, −45.6 dB at 2.9 kHz, −103 dB at 3.0 kHz, below −100 dB beyond. **The DNF (0x118075A0/0x118075B8) uses the same coefficient tables.** | verified (WS2) |
+| 2a | Desired sample d[n] = f[n−31]: ring of 32 floats at 0x1182F5D8, u16 index 0x1182F5C0 compared with 32; the store and the read are in consecutive packets, with the index advanced in between (0x1180DB84–0x1180DBA4) | verified (WS2) |
+| 2b | Regressor history `xl`: 176 floats at 0x1182FDD8, weights at 0x1182F7D8; for sample n the window is xl[n..n+127] with the new block at xl[128..175], so f[n−31] sits at tap 97. Without leakage the optimum is the identity at tap 97: a regularised identity predictor, not a classic decorrelation-delay ALE. Output delay ≈ 35 samples (2.9 ms). | addresses verified (WS2); tap index and its consequences WS5, inferred |
+| 3 | One-sample delayed gradient: g1 = β·e_prev multiplies the current window | WS5 only |
+| 4 | **History shift copies 127 floats, not 128**: 0x1180DCAC `mvk 127,a0; add -4,a0; mvc a0,ilc; sploopd 1` → 123 + 4 = 127 iterations (rule §11.1). xl[127] is never rewritten after boot. The FTDX10 copies 128 (0x1180AC18 `mvk 128; add -2; sploopd 2` → 126 + 2 = 128). A one-immediate fix (127 → 128 at 0x1180DCAC) is a WS4 decision and is not a verified patch. | verified (WS2) |
+| 5 | The OFF→ON reset runs after that block's LMS and zeroes w, e_prev 0x1182F5BC, counter 0x1182F5C8, g 0x1182F5D0 and the pre-filter state; ring and xl are not cleared; 1e-4 is stored to 0x1182F5B8 | WS5 only |
+| 6 | Boot state 0x1180D800: buffers zeroed, leak 0.999 (0x3F7FBE77) at DP+400, latched level 999, previous level 0, so the first non-zero level counts as OFF→ON | 999 and 0.999 verified (WS2); the rest WS5 |
+| 7 | FTDX10 pre-filter (0x11827A30/0x11827A78) byte-identical to the FT-991A's | WS5 only |
+| 8 | FTDX10 dry term is the −10 dB copy, so the §8.4 in-place wrapper is exactly equivalent if it skips both multiplies at level 0 | WS5 only |
+| 9 | FTDX10 reset: at 0x1180AC4C, if level = 0 and w[0] ≠ 0, `callp 0x1180A4C8`, which zeroes the whole state | branch verified (WS2); what 0x1180A4C8 clears WS5 only |
+| 10 | FTDX10 history copy is 128 floats | verified (WS2), item 4 |
+
+Correction to §3: the `lms()` pseudo-code (`x[n+i]`) and "classic ALE" describe the
+structure; items 2a/2b refine what the filter actually predicts.
+
+### 13.2 AGC located (#72)
+
+| fact | tag |
+|---|---|
+| **0x11807A48 is the receive AGC**; it multiplies the 32-sample buffer in place (`sploopd` at 0x11808060). It runs in the INT5 path (`callp` at 0x118040EC), after the meter 0x118077A0 (0x118040CC), 0x1180B28C, 0x11808860 and 0x118037EC, so on 32-sample blocks at the converter rate [rate inferred] | call order verified (WS2); in-place gain WS5, spot-checked |
+| 0x118077A0 is only the level meter (32-sample RMS, scaled by DP+88, stored at DP+108; clamped 16-bit levels at DP+104, DP+102, 0x118330FC, 0x11833100) | WS5, spot-checked (call site); role inferred |
+| Parameters at 0x11832084 up (ids 0x3C–0x40), latched copies from 0x118330D0 (both formed at 0x11807A54/0x11807A58). +0x084 on/off (off: gain held at Gmax); +0x086 P1, +0x088 P2: `Gmax_dB = 0.09456265·clamp(E,0,1023) + 0.5(P1−255) + 0.5(255−P2) − 40` (slope 0x3DC1AA10 at 0x11807D00; E = DP+320); +0x08C P3 release; +0x08A is not read | addresses and constants verified (WS2); formula WS5, spot-checked |
+| Target `0.0035355339/level` (0x3B67B46A at 0x11807E08), capped at Gmax; instant attack; hang of 60 blocks; release `Gmax_dB − span·expf(−3.14x)` (0xC048F5C3 at 0x11807F8C, `expf` 0x11815240 at 0x11807F98) | constants and calls verified (WS2); control flow WS5 |
+| Defaults at start-up: on, P1 = 254, P2 = 120, P3 = 3000 (§12.3) | verified (WS2) |
+| When 0x1180E0D0 returns non-zero (id 0x70 bits 12–15, §7.4), INT5 zeroes the buffer and runs the AGC init 0x11807884 and the DNF init | verified (WS2) |
+| Helpers: 0x1181508C `exp10f`, 0x11815240 `expf`, 0x11815380 `log10f`, 0x11815360 `log2f` | WS5 only |
+| Quirk: an attack to a target above 60 dB skips the hang; unreachable unless Gmax > 60 dB | WS5 only |
+
+This replaces the "AGC or meter candidate" row in §10.3 and the AGC entry in §10.5.
+
+### 13.3 Contour and the +0x0DE stage (#76, #78)
+
+| fact | tag |
+|---|---|
+| **Contour (0x11811E8C, designer 0x11811C00) is a Regalia–Mitra peaking section, not RBJ.** K = 0x118327D0[clamp(dB+40, 0, 80)] used as an amplitude; w0 = 6.2831855·f·8.333333e-5 (constants at 0x11811C4C/0x11811C74); q = w0/(2W) for a boost or w0/(2WK) for a cut (two divides 0x11816EC0); r = (1−q)/(1+q); c = `cosf(w0)` (0x118136C0); b0 = (K−1)(1−r)/2 + 1, b1 = a1 = −c(1+r), b2 = (1−K)(1−r)/2 + r, a2 = r. One section, n = 48. It is redesigned only when a setting changes (no cross-fade); its state is zeroed only when it switches on. | constants and calls verified (WS2); coefficient algebra WS5; name of the form inferred |
+| Contour fields: 0x118320A0 f/10 Hz (low 12 bits; 0 = off), 0x118320A2 dB, 0x118320A4 width (0 → 0.5, no clamp); state 0x118333E0–0x11833424 | WS5, spot-checked (0x118320A2 and 0x118333E2 formed) |
+| **0x11813D40 is `tanf`, not `sinf`**: reduction by 2/π (0x3F22F983 at 0x11813D50), a rational polynomial, and a tail call to the IEEE divide 0x11810660 with the operand order chosen by the quadrant parity (`and 1` at 0x11813E6C) | verified (WS2) |
+| **APF candidate: type 0 of +0x0DE** (designer 0x11806570, also duplicated at 0x11806788 with no direct caller). t = `tanf`(πf/12000); a0 = 1 + t/30 + t²; b0 = (1 + 33.333t + t²)/a0; b1 = a1 = 2(t²−1)/a0; a2 = (1 − t/30 + t²)/a0; b × 0.001 (0x3A83126F); then the biquad 0x11811AA8 and ×1.9952623 (0x3FFF64C1, +6 dB). A +60 dB, Q 30 resonator with unity gain at f and a −60 dB floor. | constants verified (WS2); algebra verified (WS2) from 0x11806604–0x118066A0 |
+| b2 as read: `(1 − (t² + 33.333t))/a0` (0x11806668 `addsp`, 0x11806674 `subsp .L1X b11,a3,a3`) instead of the textbook `1 − 33.333t + t²`. Opcode 0x15 prints the cross-path operand first at both 0x1180664C and 0x11806674; reading it as dst = first − second gives the needed t² − 1 at 0x1180664C, so the same reading applies here. The effect is at most +0.2 dB at the centre (WS5). | instructions verified (WS2); operand order inferred |
+| Types 1–3: heterodyne band-pass (phase increments 2π(3000−f)/12000 and 2π(1500−f)/12000, three accumulators, FIR through 0x11814970 not decoded); output +5/+4/+3 dB | WS5 only |
+| 0x1180692C does not read +0x06E, so MAIN chooses which modes use it | WS5 only |
+
+Corrections: §10.2 row 6 (contour is Regalia–Mitra, not RBJ), row 7 (the APF candidate
+is type 0, the Q 30 resonator) and §10.3 helpers (0x11813D40 is `tanf`).
+
+The FTX-1 corrections in #78 (0x221288 is a three-section RBJ notch, not the APF; the
+FTX-1 APF is not located) concern `analysis/ftx1/NOTES.md` and are WS5's reading of the
+Xtensa listing; WS2 has not re-checked them yet.
 
 ## Files
 
