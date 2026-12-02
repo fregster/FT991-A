@@ -126,6 +126,10 @@ A second item was traced as a cross-check: **001 AGC FAST DELAY**.
 
 ### 4.2 Add a new item (for example 154, an on/off flag)
 
+> **Superseded for this project by §7**, which adds items 154+ through wrappers and a slot
+> table and copies no Yaesu table. The relocation plan below is kept as the analysis that
+> located the sites.
+
 Every structure that knows the count is fixed-size and packed, so **relocate** into free
 flash (`code_placement.md`: 0x3E000 and up):
 
@@ -147,8 +151,8 @@ flash (`code_placement.md`: 0x3E000 and up):
    - screen builder 0x2E2C6, 0x2E2E4 and 0x2E332;
    - auto-information loop 0x20258.
 
-   The dirty bitmap (20 bytes) covers up to 160 items [inferred: the RAM after 0xFF2D95
-   was not checked].
+   The dirty bitmap covers up to 240 items: 0x2028C clears 30 bytes from 0xFF2D82, and
+   0xFF2D82 is the only absolute reference into it [verified].
 5. **Special-index checks** at 0xA728 and 0xA732 stay valid if the new item is appended at
    the end.
 6. **Storage:** use a free bit inside the 200-byte menu block, so the EEPROM save and load
@@ -182,3 +186,100 @@ Named only, by the publication policy:
 - 137–140 and 149 (transmit power and emergency transmit);
 - 039 (reference-frequency adjustment);
 - the post-reset fix-ups at 0x7082.
+
+## 7. Menu extension (mx): wrappers and registry [verified]
+
+`patches/menu-ext/menu-ext.toml` is the one shared set that every menu-item set depends
+on. It copies no Yaesu table: every hook keeps stock behaviour for indices 0–152 and
+handles 153+ itself. With no slot filled the radio behaves as stock
+(`tests/golden/test_menu_ext.py` runs both images through an H8SX interpreter for every
+input value).
+
+### 7.1 Hooks [verified sites and contracts]
+
+| Site | Stock bytes | Becomes | Contract it keeps |
+|---|---|---|---|
+| 0x16A06, 0x175F8, 0x1817E, 0x18C32, 0x19640, 0x1C968, 0x1E0A6 | `jsr 0x2C38E` + table | `jsr mx_sw_*` (table left in place) | index in r0l; below 153 → `jmp 0x2C38E` with the stack untouched, so the stock helper pops the table pointer as before |
+| 0x2E300 | `add.l #0x1A540,er1` | `jsr mx_name; nop` | er1 = name record address (index × 0x28 on entry) |
+| 0x16976, 0x2E2E2, 0x2E330 | `inc r0l; cmp #0x99; bcs; mov #0` | `jsr mx_next; nop; nop` | r0l = (r0l + 1) mod count; er1 kept |
+| 0x1699E | `andc; subx #1; bcc; mov #0x98` | `jsr mx_prev; nop; nop` | r0l = (r0l − 1) mod count |
+| 0x2E2C2 | `sub.b r0h,r0l; bcc; add #0x99` | `jsr mx_sub; nop` | r0l = (r0l − r0h) mod count |
+| 0x20256 | `inc r0l; cmp #0x99` (then `bcs`) | `jsr mx_inc_cmp` | carry as `cmp count` |
+| 0x21896 | `cmp.w #0x9A,r0` (then `bcc ?;`) | `jsr mx_ex_range` | carry as `cmp count + 1` |
+| 0x1C94A | `mov.b @(0x1CBD2,er0),r1l` | `jsr mx_digits; nop; nop` | r1l = digit count |
+
+No stock code branches into the middle of a hooked range: a scan of every branch and
+call target in the disassembly finds only 0x1C94C, the second half of a `brn`/`bls`
+pair that decodes data as code (0x1C8FE, 0x1C92A), not a real target [verified]. The two
+hooks whose flags feed a branch (0x20256 `bcs`, 0x21896 `bcc`) return the carry exactly as
+stock, and the test compares it; after every other hook the next stock instruction sets
+the flags afresh (a store, push, `inc` or `dec`) [verified].
+
+Out-of-range indices behave as stock: the stock helper returns (`rts`) for an index above
+its table's maximum, and `mx_sw_*` does the same (`adds #4,er7; rts`) for 153 and up when
+no slot covers them.
+
+### 7.2 Slot table and descriptors
+
+- **Slot table at 0x3F800**, 16 longwords: slot *n* is menu item 154 + *n* (index 153 + *n*),
+  items 154–169.
+  Erased (0xFFFFFFFF, bit 7 of the first byte set) means empty. A dependent set fills its
+  slot with a 4-byte `[[section]]` holding the address of its descriptor, so two sets
+  never write the same bytes.
+- **Count** = 154 + the highest filled slot, or 153 when none is filled (`mx_count`,
+  computed on every call; there is no RAM copy to go stale).
+- **Gap:** an empty slot below a filled one shows the placeholder item
+  `--- (NOT INSTALLED)`, value `----`, always "default", EX set refused, EX read `?;`.
+- **Descriptor** (69 bytes, any address):
+
+  | Offset | Size | Content |
+  |---|---|---|
+  | 0 | 40 | name record as the menu screen shows it: `"154 "`, group, name (ASCII, space-padded, same layout as the stock records at 0x1A540) |
+  | 40 | 4 | increment case |
+  | 44 | 4 | decrement case |
+  | 48 | 4 | is-default case (carry set = default) |
+  | 52 | 4 | set-default case |
+  | 56 | 4 | value-text case (r0l = value; copy 16 bytes to er3, e.g. via 0x19936 with er1 = text) |
+  | 60 | 4 | CAT EX set case (carry set = accepted, clear = `?;`) |
+  | 64 | 4 | CAT EX read case (answer via 0x2040C, or `jmp 0x203FA` for `?;`) |
+  | 68 | 1 | CAT EX parameter digit count |
+
+  Each case is entered exactly as a stock case is: by `jmp` from the switch, with the
+  switch's return address on the stack, and returns with `rts`.
+- **Sixteen slots fit the firmware's own structures**: the dirty bitmap is 30 bytes
+  (indices 0–239, §4.2 step 4), and every access to it is indexed by an item index below
+  the count, so with at most 169 items only bytes 0–21 (0xFF2D82–0xFF2D97) are ever
+  touched [verified: 0xFF2D82 is the only absolute reference; the accesses are 0x201F6,
+  0x20204, 0x202BC/0x202C6 (indexed by item or cursor) and the clear at 0x2028C, which has
+  no static caller]. Bytes 22–29 (0xFF2D98–0xFF2D9F) are zeroed at start-up (0x98A) and
+  otherwise unused; §7.3 allocates them. The slot table ends at 0x3F83F, where the
+  `ext-tx` item code starts, so a longer table would need a new place.
+
+### 7.3 Registry
+
+Items:
+
+| Item | Owner | Storage (RAM / EEPROM) | Status |
+|---|---|---|---|
+| 154 EXT TX | WS7 `ext-tx` (opt-in, default off, `SAFETY.md`) | 0xFFB468 / 0x27D | planned (D7.5 part 2) |
+| 155 | WS8: waterfall reference level | 0xFFB469 / 0x27E (proposed by WS8) | reserved |
+| 156 | WS8: waterfall range | 0xFFB46A / 0x27F (proposed by WS8) | reserved |
+| 157 | WS8: waterfall trace mode | 0xFFB46B / 0x280 (proposed by WS8) | reserved |
+| 158–169 | unallocated | — | free |
+
+The storage bytes are the end of the 200-byte menu block (§4.2 step 6), so the stock
+EEPROM save and load carry them without change. 0xFFB46C–0xFFB46D stay free.
+
+Code in free flash (`code_placement.md` §1):
+
+| Range | Owner |
+|---|---|
+| 0x3E000–0x3E0FF | `cat-build-id` (YI) |
+| 0x3E100–0x3E1FF | `ext-tx` core (selector helpers, YX) |
+| 0x3E200–0x3EFFF | WS8 |
+| 0x3F000–0x3F7FF | `menu-ext` core (uses 0x3F000–0x3F22F) |
+| 0x3F800–0x3F83F | slot table (one longword per item 154–169) |
+| 0x3F840–0x3F9FF | `ext-tx` menu item (item 154 descriptor and cases) |
+
+A new menu item claims a row here and a slot in its patch set's README before it is
+written.

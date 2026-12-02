@@ -3,7 +3,7 @@
 | field | value |
 |---|---|
 | ID | flash-main |
-| Version | 1 |
+| Version | 2 |
 | Owner | WS9 D9.1 |
 | Targets | MAIN |
 | Radio activity | flash |
@@ -88,6 +88,14 @@ of the file in the folder you browse to, every time.
 3. **Hash checks.** Check the SHA-256 of `YFSW024.exe`, S-MAIN and (if used) X-MAIN
    against section 2. Run `uv run ft991a verify <file>` on S-MAIN and X-MAIN; both must
    pass. Record all three hashes.
+   **X-MAIN pre-flight:** run `uv run ft991a preflight build-X/AH067_V0207.SFL --stock
+   <S-MAIN> --manifest build-X/manifest.json <patch sets…>` with the patch sets X-MAIN was
+   built from, and paste its report into the results log. Any `FAIL` (exit status 1), or a
+   run that did not finish, means X-MAIN is not flashed. It checks that S-MAIN is the pinned
+   Yaesu file, that X-MAIN is the byte-for-byte rebuild named in the manifest, that every
+   changed byte is inside a declared region, that X-MAIN decodes with valid checksums,
+   that its preamble and every stock record are kept, that any added record is inside the
+   CHECK SUM range, and that the reset vectors are unchanged.
 4. **Prove the rollback with stock first.** If this PC, cable and radio have not yet done
    a stock-to-stock MAIN reflash in this session, do section 5 with **S-MAIN** now, then
    run `smoke-test`. Only after that passes may X-MAIN be flashed.
@@ -135,8 +143,9 @@ of the file in the folder you browse to, every time.
 Stop and go to section 7 (or, if the updater cannot connect at all, to 7.4) if any of
 these happen:
 
-- A hash does not match section 2, or `ft991a verify` fails. (Do not flash. This is a stop
-  before anything changed; no rollback is needed.)
+- A hash does not match section 2, `ft991a verify` fails, or (X image) `ft991a preflight`
+  fails or was not run. (Do not flash. This is a stop before anything changed; no
+  rollback is needed.)
 - The display is not blank after step 5.3 (the radio did not enter program mode). Switch
   the supply off and repeat 5.1–5.3 once; if it still fails, stop. Nothing was written.
 - YFSW024 reports an error, does not reach "OK?", or the transfer stops part way.
@@ -184,4 +193,5 @@ and add:
 YFSW024 messages (as shown):
 Duration of each write:
 Memories saved before and restored after: yes/no
+Pre-flight report (X-MAIN): paste the `ft991a preflight` output, and who ran it
 ```
