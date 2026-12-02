@@ -43,11 +43,11 @@ class Config:
 FULL: Final = Config()
 
 
-def run_wiener(level: int) -> Callable[[Signal], Signal]:
+def run_wiener(level: int, frame: int = w.FRAME) -> Callable[[Signal], Signal]:
     """A fresh Wiener NR per call, as :func:`dnr_eval.score` expects."""
 
     def run(x: Signal) -> Signal:
-        return w.WienerNr().process(x, level).astype(np.float64)
+        return w.WienerNr(w.layout(frame)).process(x, level).astype(np.float64)
 
     return run
 

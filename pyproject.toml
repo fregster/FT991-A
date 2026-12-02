@@ -40,9 +40,15 @@ dev = [
 lab = [
     "numpy>=2.3",
 ]
+# WS5 C kernels (dsp/kernels/): formatter and linter, pinned so every machine formats and
+# lints identically. cppcheck and the compilers come from the system package manager.
+c = [
+    "clang-format==23.1.4",
+    "clang-tidy==23.1.4",
+]
 
 [tool.uv]
-default-groups = ["dev", "lab"]
+default-groups = ["dev", "lab", "c"]
 
 [build-system]
 requires = ["hatchling>=1.26"]
@@ -131,7 +137,7 @@ type = "layers"
 layers = [
     "ft991a.cli | ft991a.guard | ft991a.cat",
     "ft991a.build",
-    "ft991a.main_fw | ft991a.dsp_fw | ft991a.patchset | ft991a.evidence",
+    "ft991a.main_fw | ft991a.dsp_fw | ft991a.display_fw | ft991a.patchset | ft991a.evidence",
     "ft991a.sfl | ft991a.srec | ft991a.known_files",
     "ft991a.errors",
 ]

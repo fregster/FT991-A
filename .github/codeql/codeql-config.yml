@@ -2,6 +2,12 @@
 # - tools/semgrep/: deliberately bad fixture files that prove our Semgrep rules fire;
 # - analysis/: the reverse-engineering lab notebook, outside the quality gates (ADR 0002).
 name: ft991a CodeQL config
+# py/ineffectual-statement is excluded: it flags the `...` bodies of typing.Protocol method
+# stubs (false positives dismissed on #11, #15 and #43). ruff's B018 enforces the same rule
+# and understands Protocol stubs.
+query-filters:
+  - exclude:
+      id: py/ineffectual-statement
 paths-ignore:
   - tools/semgrep/**
   - analysis/**

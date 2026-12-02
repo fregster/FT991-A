@@ -1,0 +1,28 @@
+# C kernels (WS5). Every enabled check is an error. Disabled checks and why:
+#  readability-magic-numbers, readability-identifier-length: DSP code is full of small
+#    literal constants and conventional short names (k, n, re, im).
+#  readability-uppercase-literal-suffix: 1.0f is the C convention.
+#  bugprone-easily-swappable-parameters: (in, out) buffer pairs are the kernel interface.
+#  clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling: wants C11
+#    Annex K (memcpy_s), which is optional and not available on the C674x toolchain.
+#  readability-math-missing-parentheses: a * b + c is the normal way to write DSP maths.
+#  misc-include-cleaner: reports math.h symbols as coming from internal headers on some
+#    platforms.
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  clang-analyzer-*,
+  misc-*,
+  performance-*,
+  portability-*,
+  readability-*,
+  -readability-magic-numbers,
+  -readability-identifier-length,
+  -readability-uppercase-literal-suffix,
+  -bugprone-easily-swappable-parameters,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  -readability-math-missing-parentheses,
+  -misc-include-cleaner
+WarningsAsErrors: "*"
+HeaderFilterRegex: "dsp/kernels/(include|src)/.*"

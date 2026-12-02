@@ -98,7 +98,10 @@ def test_region_contains_is_inclusive_of_start_and_end() -> None:
         (good(**{'"dsp"': "3"}).encode(), "target must be a non-empty string"),
         (good(**{f'"{SHA_A}"': "3"}).encode(), "base must be a non-empty string"),
         (good(**{"start = 0x1000": "start = true"}).encode(), r"region\[0\]: start must be an int"),
-        (good(**{'"dsp"': '"display"'}).encode(), "target must be one of main, dsp, not 'display'"),
+        (
+            good(**{'"dsp"': '"tft"'}).encode(),
+            "target must be one of main, dsp, display, not 'tft'",
+        ),
         (good(**{SHA_A: SHA_A.upper()}).encode(), "base must be a lower-case hex SHA-256"),
         (good(**{SHA_A: SHA_A[1:]}).encode(), "base must be a lower-case hex SHA-256"),
         (good(**{"[[region]]": "[[regionx]]"}).encode(), r"unknown key\(s\) regionx"),
@@ -446,7 +449,10 @@ def test_refuses_unknown_section_keys_and_main_sections() -> None:
     with pytest.raises(PatchSetError, match=r"section\[0\]: missing key\(s\) reason$"):
         PatchSet.from_bytes(raw.replace(b'reason = "new code"\n', b""))
     main = patch_set_toml(target="main", entries=[], sections=[(0x1004, "00", None)])
-    with pytest.raises(PatchSetError, match="only DSP images have sections; MAIN patches existing"):
+    with pytest.raises(
+        PatchSetError,
+        match=r"only DSP images have sections; MAIN and display patches overwrite bytes$",
+    ):
         PatchSet.from_bytes(main)
 
 

@@ -26,6 +26,9 @@ jobs:
         with:
           enable-cache: false
       - run: uv sync --locked
+      # cppcheck for the C kernel gates (dsp/kernels/); gcc, clang and make are on the image.
+      - name: Install cppcheck (runner package manager)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cppcheck
       - name: pre-commit run --all-files
         run: uv run pre-commit run --all-files --show-diff-on-failure
         env:

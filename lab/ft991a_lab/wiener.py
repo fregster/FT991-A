@@ -7,7 +7,12 @@ recovered, so those are our own choices (WS5 brief, "Risks"):
 
 - **Analysis/synthesis:** periodic square-root Hann window on both sides. At a hop of
   N/2 the squared windows sum to one (Princen and Bradley, 1986), so with unit gains the
-  output is the input delayed by :data:`LATENCY` samples, to float32 rounding.
+  output is the input delayed by the layout's latency, to float32 rounding.
+- **Layout and schedule** (:class:`Layout`): 512-point frames by default (D5.3), or 256
+  for lower latency. Each frame's work is :data:`STEPS` steps; running fewer than all of
+  them per 48-sample block spreads a frame over several blocks, as the C kernel
+  (``dsp/kernels/``, D5.4) does to bound its per-block cost. The numbers are unchanged;
+  only the output is released later.
 - **Noise PSD:** the speech-presence-probability (SPP) estimator of Gerkmann and Hendriks,
   "Unbiased MMSE-based noise power estimation with low complexity and low tracking
   delay", IEEE TASLP 20(4), 2012. It does not freeze during speech the way a plain
@@ -44,13 +49,8 @@ if TYPE_CHECKING:
 
     F32 = npt.NDArray[np.float32]
 
-FRAME: Final = 512
-HOP: Final = FRAME // 2
-BINS: Final = FRAME // 2 + 1
-QUEUE: Final = HOP - math.gcd(HOP, BLOCK_SIZE)
-"""Pre-filled output queue: the least that never runs dry with 48-sample blocks (240)."""
-LATENCY: Final = QUEUE + HOP
-"""Output delay in samples: one hop of framing plus :data:`QUEUE` (496 = 41.3 ms)."""
+STEPS: Final = 5
+"""Work steps per frame: forward FFT, noise update, gain, inverse FFT, overlap-add."""
 ALPHA_DD: Final = np.float32(0.98)
 XI_MIN: Final = np.float32(10.0 ** (-25.0 / 10.0))
 # Gerkmann-Hendriks SPP estimator constants (their recommended values).
@@ -62,10 +62,80 @@ INIT_FRAMES: Final = 8
 """Frames averaged to initialise the noise PSD (171 ms): assumes the first moments are noise-led."""
 
 
-def window() -> F32:
-    """Periodic square-root Hann window of :data:`FRAME` points."""
-    n = np.arange(FRAME)
-    return np.sqrt(0.5 - 0.5 * np.cos(2.0 * np.pi * n / FRAME)).astype(np.float32)
+def min_queue(hop: int, delay_blocks: int) -> int:
+    """Fewest pre-filled output samples for which the queue never runs dry.
+
+    A frame completes when ``hop`` new samples have arrived; its ``hop`` output samples
+    join the queue ``delay_blocks`` blocks later, before that block's 48 are taken. The
+    pattern repeats every ``lcm(hop, 48)`` samples, so two periods settle it.
+    """
+    period_blocks = math.lcm(hop, BLOCK_SIZE) // BLOCK_SIZE
+    level = 0
+    lowest = 0
+    for block in range(2 * period_blocks + delay_blocks):
+        start = block - delay_blocks
+        if start >= 0:
+            level += hop * ((start + 1) * BLOCK_SIZE // hop - start * BLOCK_SIZE // hop)
+        level -= BLOCK_SIZE
+        lowest = min(lowest, level)
+    return -lowest
+
+
+@dataclass(frozen=True)
+class Layout:
+    """Frame size and work schedule; everything that sets the latency."""
+
+    frame: int
+    hop: int
+    bins: int
+    steps_per_block: int
+    delay_blocks: int
+    """Blocks between a frame completing and its output joining the queue."""
+    queue: int
+    """Pre-filled output queue (:func:`min_queue`)."""
+    latency: int
+    """Output delay in samples: one hop of framing plus the queue."""
+
+
+def layout(frame: int = 512, steps_per_block: int = STEPS) -> Layout:
+    """The layout for a frame size and a number of work steps run per block.
+
+    A frame's steps run in the block it completes in and the following ones, so its output
+    is ready ``ceil(STEPS / steps_per_block) - 1`` blocks later. Frames complete at least
+    ``hop // 48`` blocks apart, and a frame must finish before the next one completes.
+    """
+    if frame not in (256, 512):
+        msg = f"frame must be 256 or 512, got {frame}"
+        raise ValueError(msg)
+    hop = frame // 2
+    delay = -(-STEPS // steps_per_block) - 1 if 1 <= steps_per_block <= STEPS else -1
+    if not 0 <= delay < hop // BLOCK_SIZE:
+        msg = f"steps_per_block {steps_per_block} does not fit frame {frame}"
+        raise ValueError(msg)
+    queue = min_queue(hop, delay)
+    return Layout(frame, hop, hop + 1, steps_per_block, delay, queue, queue + hop)
+
+
+DEFAULT: Final = layout()
+"""The D5.3 reference: 512-point frames, whole frame in one block."""
+FRAME: Final = DEFAULT.frame
+HOP: Final = DEFAULT.hop
+BINS: Final = DEFAULT.bins
+QUEUE: Final = DEFAULT.queue
+"""Pre-filled output queue: the least that never runs dry with 48-sample blocks (240)."""
+LATENCY: Final = DEFAULT.latency
+"""Output delay in samples: one hop of framing plus :data:`QUEUE` (496 = 41.3 ms)."""
+MODES: Final = (layout(512, STEPS), layout(512, 1), layout(256, STEPS))
+"""The menu's latency/CPU choices, indexed like the C kernel's ``WNR_MODE_*``: 512-point
+frames in one block (41.3 ms), 512-point frames spread one step per block (57.3 ms,
+lowest worst-case block), and 256-point frames in one block (20.0 ms)."""
+MODE_NAMES: Final = ("512", "512 spread", "256")
+
+
+def window(frame: int = FRAME) -> F32:
+    """Periodic square-root Hann window of ``frame`` points."""
+    n = np.arange(frame)
+    return np.sqrt(0.5 - 0.5 * np.cos(2.0 * np.pi * n / frame)).astype(np.float32)
 
 
 @dataclass(frozen=True)
@@ -97,18 +167,21 @@ def strength(level: int) -> Strength:
 class WienerNr:
     """Streaming Wiener noise reducer, fed 48-sample blocks like the FT-991A audio chain."""
 
-    def __init__(self) -> None:
+    def __init__(self, lay: Layout = DEFAULT) -> None:
         """Start with empty buffers and an uninitialised noise estimate."""
-        self.window = window()
-        self.frame = np.zeros(FRAME, dtype=np.float32)
+        self.layout = lay
+        self.window = window(lay.frame)
+        self.frame = np.zeros(lay.frame, dtype=np.float32)
         self.pending = np.zeros(0, dtype=np.float32)
-        self.overlap = np.zeros(HOP, dtype=np.float32)
-        self.ready = np.zeros(QUEUE, dtype=np.float32)
-        self.noise = np.zeros(BINS, dtype=np.float32)
-        self.spp = np.zeros(BINS, dtype=np.float32)
-        self.prev_gain2_snr = np.zeros(BINS, dtype=np.float32)
+        self.overlap = np.zeros(lay.hop, dtype=np.float32)
+        self.ready = np.zeros(lay.queue, dtype=np.float32)
+        self.in_flight: list[tuple[int, F32]] = []
+        """Finished frames waiting for their release block: (blocks left, samples)."""
+        self.noise = np.zeros(lay.bins, dtype=np.float32)
+        self.spp = np.zeros(lay.bins, dtype=np.float32)
+        self.prev_gain2_snr = np.zeros(lay.bins, dtype=np.float32)
         self.frames_seen = 0
-        self.last_gain = np.ones(BINS, dtype=np.float32)
+        self.last_gain = np.ones(lay.bins, dtype=np.float32)
 
     def _update_noise(self, power: F32) -> None:
         if self.frames_seen < INIT_FRAMES:
@@ -139,14 +212,15 @@ class WienerNr:
 
     def _process_frame(self, s: Strength) -> F32:
         spectrum = np.fft.rfft(self.frame * self.window)
+        hop = self.layout.hop
         power = (spectrum.real * spectrum.real + spectrum.imag * spectrum.imag).astype(np.float32)
         self._update_noise(power)
         gain = self._gain(power, s)
         self.frames_seen += 1
         self.last_gain = gain
-        out = np.fft.irfft(spectrum * gain, n=FRAME).astype(np.float32) * self.window
-        hop_out = self.overlap + out[:HOP]
-        self.overlap = out[HOP:].copy()
+        out = np.fft.irfft(spectrum * gain, n=self.layout.frame).astype(np.float32) * self.window
+        hop_out = self.overlap + out[:hop]
+        self.overlap = out[hop:].copy()
         return hop_out
 
     def process_block(self, block: F32, level: int) -> F32:
@@ -159,11 +233,19 @@ class WienerNr:
         if level == 0:
             return x
         s = strength(level)
+        hop = self.layout.hop
         self.pending = np.concatenate((self.pending, x))
-        while len(self.pending) >= HOP:
-            self.frame = np.concatenate((self.frame[HOP:], self.pending[:HOP]))
-            self.pending = self.pending[HOP:]
-            self.ready = np.concatenate((self.ready, self._process_frame(s)))
+        while len(self.pending) >= hop:
+            self.frame = np.concatenate((self.frame[hop:], self.pending[:hop]))
+            self.pending = self.pending[hop:]
+            self.in_flight.append((self.layout.delay_blocks, self._process_frame(s)))
+        waiting = []
+        for left, samples in self.in_flight:
+            if left == 0:
+                self.ready = np.concatenate((self.ready, samples))
+            else:
+                waiting.append((left - 1, samples))
+        self.in_flight = waiting
         out = self.ready[:BLOCK_SIZE]
         self.ready = self.ready[BLOCK_SIZE:]
         return out
