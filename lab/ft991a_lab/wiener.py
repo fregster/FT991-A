@@ -125,6 +125,11 @@ QUEUE: Final = DEFAULT.queue
 """Pre-filled output queue: the least that never runs dry with 48-sample blocks (240)."""
 LATENCY: Final = DEFAULT.latency
 """Output delay in samples: one hop of framing plus :data:`QUEUE` (496 = 41.3 ms)."""
+MODES: Final = (layout(512, STEPS), layout(512, 1), layout(256, STEPS))
+"""The menu's latency/CPU choices, indexed like the C kernel's ``WNR_MODE_*``: 512-point
+frames in one block (41.3 ms), 512-point frames spread one step per block (57.3 ms,
+lowest worst-case block), and 256-point frames in one block (20.0 ms)."""
+MODE_NAMES: Final = ("512", "512 spread", "256")
 
 
 def window(frame: int = FRAME) -> F32:
