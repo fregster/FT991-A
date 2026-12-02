@@ -18,9 +18,14 @@ model. It refuses, with :class:`~ft991a.errors.PatchError`:
 * a new MAIN section that overlaps a data record or leaves the header ``[CHECK SUM]``
   range;
 * for the display (TFT) image, a write into a protected range or one that leaves a pointer
-  or branch into a refused target (:mod:`ft991a.display_fw`).
+  or branch into a refused target (:mod:`ft991a.display_fw`);
+* for the display image, a ``[[repack]]`` whose images do not tile its block or whose block
+  something else points into, or an ``[[image]]`` that does not derive to its pinned
+  SHA-256, lies outside its patch set's regions or outside space a repack freed, fills a
+  used table slot (``slot``) or retargets an empty one (:mod:`ft991a.tft_images`).
 
-Entries are applied first, then new sections in address order.
+Entries are applied first, then new sections in address order, then repacks and derived
+images. Derived images are always built from the stock originals in ``base``.
 
 Writes outside declared regions are refused earlier, when the patch set is parsed
 (:mod:`ft991a.patchset`). The result is deterministic: the same inputs always give the same
@@ -33,17 +38,17 @@ import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Protocol, Self
 
-from ft991a import __version__, known_files
+from ft991a import __version__, known_files, tft_images
 from ft991a.display_fw import DisplayFirmware
 from ft991a.dsp_fw import L2_END, L2_START, DspFirmware
-from ft991a.errors import PatchError
+from ft991a.errors import FormatError, PatchError
 from ft991a.main_fw import MainFirmware
 from ft991a.patchset import find_overlap
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from ft991a.patchset import NewSection, PatchSet, Reserve
+    from ft991a.patchset import DerivedImage, Entry, NewSection, PatchSet, Repack, Reserve
 
 #: Version of the ``manifest.json`` layout.
 MANIFEST_FORMAT: Final = 1
@@ -85,16 +90,55 @@ def apply_patch_sets(base: bytes, patch_sets: Sequence[PatchSet]) -> BuildResult
         ((reserve, p.name) for p in patch_sets for reserve in p.reserves),
         key=lambda pair: pair[0].address,
     )
+    plan = _tft_plan(base, patch_sets)
     overlap = find_overlap(
         [(e.address, e.end, f"patch {name} 0x{e.address:X}") for e, name in entries]
         + [(s.address, s.end, f"section {name} 0x{s.address:X}") for s, name in sections]
         + [(r.address, r.end, f"reserve {name} 0x{r.address:X}") for r, name in reserves]
+        + plan.spans()
+    ) or find_overlap(
+        [(e.address, e.end, f"patch {name} 0x{e.address:X}") for e, name in entries]
+        + [(r.start, r.end, f"repack {name} block 0x{r.start:X}") for r, name, _ in plan.repacks]
     )
     if overlap is not None:
         msg = f"{overlap[0]} overlaps {overlap[1]}"
         raise PatchError(msg)
 
-    firmware = _parse(known.kind, base)
+    firmware = _apply_entries(_parse(known.kind, base), entries)
+
+    records: list[dict[str, object]] = []
+    for section, name in sections:
+        if not isinstance(firmware, DspFirmware | MainFirmware):  # pragma: no cover
+            raise TypeError(known.kind)
+        firmware = _load_section(firmware, section, name, records)
+
+    extra: dict[str, object] = {}
+    if plan.repacks or plan.derived:
+        if not isinstance(firmware, DisplayFirmware):  # pragma: no cover
+            raise TypeError(known.kind)
+        firmware = plan.apply(base, firmware)
+        extra["images"] = plan.records()
+
+    if isinstance(firmware, DspFirmware):  # the parser allows reserves in DSP sets only
+        for reserve, name in reserves:
+            _check_reserve(firmware, reserve, name)
+
+    image = firmware.to_bytes()
+    rebuilt = _parse(known.kind, image)
+    written = [(e.address, e.replacement) for e, _ in entries]
+    written += [(s.address, s.data) for s, _ in sections]
+    written += plan.written()
+    msg = "a patch did not survive re-encoding"
+    if any(rebuilt.read(address, len(data)) != data for address, data in written):
+        raise AssertionError(msg)
+    extra["reserved"] = [
+        {"patch_set": name, "address": f"0x{r.address:08X}", "size": r.size} for r, name in reserves
+    ]
+    return BuildResult(known.name, image, _manifest(known, patch_sets, image, records, extra))
+
+
+def _apply_entries(firmware: _Image, entries: Sequence[tuple[Entry, str]]) -> _Image:
+    """Check each entry's ``expected`` bytes against the base, then write its replacement."""
     for entry, name in entries:
         try:
             actual = firmware.read(entry.address, len(entry.expected))
@@ -108,28 +152,7 @@ def apply_patch_sets(base: bytes, patch_sets: Sequence[PatchSet]) -> BuildResult
             )
             raise PatchError(msg)
         firmware = firmware.patch(entry.address, entry.replacement)
-
-    records: list[dict[str, object]] = []
-    for section, name in sections:
-        if not isinstance(firmware, DspFirmware | MainFirmware):  # pragma: no cover
-            raise TypeError(known.kind)
-        firmware = _load_section(firmware, section, name, records)
-
-    if isinstance(firmware, DspFirmware):  # the parser allows reserves in DSP sets only
-        for reserve, name in reserves:
-            _check_reserve(firmware, reserve, name)
-
-    image = firmware.to_bytes()
-    rebuilt = _parse(known.kind, image)
-    written = [(e.address, e.replacement) for e, _ in entries]
-    written += [(s.address, s.data) for s, _ in sections]
-    msg = "a patch did not survive re-encoding"
-    if any(rebuilt.read(address, len(data)) != data for address, data in written):
-        raise AssertionError(msg)
-    reserved = [
-        {"patch_set": name, "address": f"0x{r.address:08X}", "size": r.size} for r, name in reserves
-    ]
-    return BuildResult(known.name, image, _manifest(known, patch_sets, image, records, reserved))
+    return firmware
 
 
 def _check_reserve(firmware: DspFirmware, reserve: Reserve, name: str) -> None:
@@ -144,6 +167,190 @@ def _check_reserve(firmware: DspFirmware, reserve: Reserve, name: str) -> None:
     )
     if loaded is not None:
         msg = f"{where}: overlaps the record loaded at 0x{loaded.load_address:X}..0x{loaded.end:X}"
+        raise PatchError(msg)
+
+
+@dataclass(frozen=True, slots=True)
+class _TftPlan:
+    """Every TFT ``[[repack]]`` and ``[[image]]`` of a build, derived from the stock file."""
+
+    repacks: list[tuple[Repack, str, tft_images.Repacked]]
+    derived: list[tuple[DerivedImage, PatchSet, tft_images.Placed]]
+    #: ``(table word, header address, label)`` for every table entry the records write.
+    table_writes: list[tuple[int, int, str]]
+
+    def spans(self) -> list[tuple[int, int, str]]:
+        """Every range the records write, labelled, for the overlap check.
+
+        A repack counts only up to its freed space, which derived images may fill.
+        """
+        spans = [
+            (r.start, result.free_start, f"repack {name} 0x{r.start:X}")
+            for r, name, result in self.repacks
+        ]
+        spans += [(d.cell, d.end, f"image {p.name}/{i.name}") for i, p, d in self.derived]
+        spans += [
+            (word, word + 4, f"table entry 0x{word:X} ({label})")
+            for word, _, label in self.table_writes
+        ]
+        return spans
+
+    def apply(self, base: bytes, firmware: DisplayFirmware) -> DisplayFirmware:
+        """Check every derived image's placement, then write repacks, images and table words."""
+        repacked = [result for _, _, result in self.repacks]
+        for image, patch_set, placed in self.derived:
+            _check_derived(base, image, patch_set, placed, repacked)
+        for result in repacked:
+            firmware = firmware.patch(result.start, result.block)
+        for _, _, placed in self.derived:
+            firmware = firmware.patch(placed.cell, placed.block)
+        for word, header, _ in sorted(self.table_writes):
+            firmware = firmware.patch(word, header.to_bytes(4, "big"))
+        return firmware
+
+    def written(self) -> list[tuple[int, bytes]]:
+        """The bytes the records leave in the image (a repack's freed tail may be reused)."""
+        written = [
+            (r.start, result.block[: result.free_start - r.start]) for r, _, result in self.repacks
+        ]
+        written += [(placed.cell, placed.block) for _, _, placed in self.derived]
+        written += [(word, header.to_bytes(4, "big")) for word, header, _ in self.table_writes]
+        return written
+
+    def records(self) -> dict[str, object]:
+        """The ``images`` part of the manifest."""
+        return {
+            "repacks": [
+                {
+                    "patch_set": name,
+                    "images": list(r.images),
+                    "block": [f"0x{r.start:08X}", f"0x{r.end:08X}"],
+                    "free": [f"0x{result.free_start:08X}", f"0x{r.end:08X}"],
+                }
+                for r, name, result in self.repacks
+            ],
+            "derived": [
+                {
+                    "patch_set": p.name,
+                    "name": image.name,
+                    "source": image.source,
+                    "cell": f"0x{placed.cell:08X}",
+                    "header": f"0x{placed.header:08X}",
+                    "data": f"0x{placed.data:08X}",
+                    "sha256": image.sha256,
+                    "table_slot": image.slot if image.slot is not None else image.retarget,
+                }
+                for image, p, placed in self.derived
+            ],
+        }
+
+
+def _tft_plan(base: bytes, patch_sets: Sequence[PatchSet]) -> _TftPlan:
+    repacks = [
+        (repack, p.name, _repacked(base, repack, p.name))
+        for p in patch_sets
+        for repack in p.repacks
+    ]
+    derived = [(image, p, _derived(base, image, p.name)) for p in patch_sets for image in p.images]
+    table_writes = [
+        (tft_images.TABLE + 4 * index, header, f"repack {name} image {index}")
+        for _, name, result in repacks
+        for index, header in result.slots
+    ]
+    table_writes += [
+        (image.table_word, placed.header, f"image {p.name}/{image.name}")
+        for image, p, placed in derived
+        if image.table_word is not None
+    ]
+    return _TftPlan(repacks, derived, table_writes)
+
+
+def layout(base: bytes, patch_sets: Sequence[PatchSet]) -> list[tuple[str, int, str]]:
+    """Fit every ``[[image]]`` into the space the ``[[repack]]`` records free, first fit.
+
+    Returns ``(name, address, sha256)`` per image, in file order: the values an author puts
+    in the patch set. The records' own ``address`` and ``sha256`` are ignored here.
+
+    Raises:
+        PatchError: a repack or derivation is refused, or the images do not fit.
+    """
+    free = [
+        (result.free_start, result.end)
+        for p in patch_sets
+        for result in (_repacked(base, r, p.name) for r in p.repacks)
+    ]
+    images = [image for p in patch_sets for image in p.images]
+    encoded = [derive(base, image) for image in images]
+    addresses = tft_images.allocate(free, [tft_images.block_size(e) for e in encoded])
+    return [(i.name, a, e.sha256) for i, a, e in zip(images, addresses, encoded, strict=True)]
+
+
+def _repacked(base: bytes, repack: Repack, name: str) -> tft_images.Repacked:
+    try:
+        return tft_images.repack(base, repack.images, repack.start, repack.end)
+    except (PatchError, FormatError) as exc:
+        msg = f"{name}: repack 0x{repack.start:X}: {exc}"
+        raise PatchError(msg) from exc
+
+
+def derive(base: bytes, image: DerivedImage) -> tft_images.Encoded:
+    """Re-derive the encoded data of ``image`` from the stock file ``base``.
+
+    Without an ``encoding`` the source's own row-RLE type is kept (raw sources become
+    opaque row-RLE); without a ``key`` a keyed image takes the source's key, or
+    :data:`~ft991a.tft_images.DEFAULT_KEY`.
+
+    Raises:
+        PatchError: the source is empty, not decodable, or a transform does not fit it.
+    """
+    try:
+        source = tft_images.stock_image(base, image.source)
+        keyed = source.header.type == tft_images.ImageType.KEYED_RLE
+        default = tft_images.ImageType.KEYED_RLE if keyed else tft_images.ImageType.RLE
+        kind = image.encoding or default
+        key = image.key
+        if kind is tft_images.ImageType.KEYED_RLE and key is None:
+            key = source.header.key if keyed else tft_images.DEFAULT_KEY
+        return tft_images.derive(base, image.source, image.transforms, kind, key)
+    except (PatchError, FormatError) as exc:
+        msg = f"image {image.name}: {exc}"
+        raise PatchError(msg) from exc
+
+
+def _derived(base: bytes, image: DerivedImage, name: str) -> tft_images.Placed:
+    encoded = derive(base, image)
+    if encoded.sha256 != image.sha256:
+        msg = (
+            f"{name}: image {image.name} derives to data with SHA-256 {encoded.sha256}, "
+            f"but the patch set pins {image.sha256}"
+        )
+        raise PatchError(msg)
+    try:
+        return tft_images.place(encoded, image.address)
+    except PatchError as exc:
+        msg = f"{name}: image {image.name}: {exc}"
+        raise PatchError(msg) from exc
+
+
+def _check_derived(
+    base: bytes,
+    image: DerivedImage,
+    patch_set: PatchSet,
+    placed: tft_images.Placed,
+    repacked: Sequence[tft_images.Repacked],
+) -> None:
+    where = f"{patch_set.name}: image {image.name} 0x{placed.cell:X}..0x{placed.end:X}"
+    if not any(r.contains(placed.cell, len(placed.block)) for r in patch_set.regions):
+        msg = f"{where} is outside every declared region"
+        raise PatchError(msg)
+    if not any(r.free_start <= placed.cell and placed.end <= r.end for r in repacked):
+        msg = f"{where} is not inside space freed by a [[repack]]"
+        raise PatchError(msg)
+    if image.slot is not None and tft_images.table_entry(base, image.slot):
+        msg = f"{where}: table slot {image.slot} is not empty (use retarget to replace it)"
+        raise PatchError(msg)
+    if image.retarget is not None and not tft_images.table_entry(base, image.retarget):
+        msg = f"{where}: table slot {image.retarget} is empty (use slot to fill it)"
         raise PatchError(msg)
 
 
@@ -233,9 +440,9 @@ def _manifest(
     patch_sets: Sequence[PatchSet],
     image: bytes,
     records: list[dict[str, object]],
-    reserved: list[dict[str, object]],
+    extra: dict[str, object],
 ) -> bytes:
-    document = {
+    document: dict[str, object] = {
         "format": MANIFEST_FORMAT,
         "tool": {"name": "ft991a", "version": __version__},
         "target": str(known.kind),
@@ -246,7 +453,7 @@ def _manifest(
         ],
         "assemblers": sorted({a for p in patch_sets for a in p.assemblers()}),
         "sections": records,
-        "reserved": reserved,
         "output": {"name": known.name, "sha256": known_files.sha256(image), "size": len(image)},
     }
+    document.update(extra)
     return (json.dumps(document, indent=2, sort_keys=True) + "\n").encode("utf-8")

@@ -1,6 +1,7 @@
 """Command-line interface.
 
-``ft991a identify | verify | extract | build | symbols | preflight | release``.
+``ft991a identify | verify | extract | build | symbols | preflight | images | layout |
+release``.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from ft991a import (
     release,
     sfl2,
     symbols,
+    tft_images,
 )
 from ft991a.errors import Ft991aError
 from ft991a.patchset import PatchSet
@@ -129,6 +131,30 @@ def _preflight(image: Path, stock: Path, patch_set_paths: Sequence[Path], manife
     )
     print(report.to_markdown(image.name, stock.name), end="")
     return 0 if report.passed else 1
+
+
+def _images(stock: Path) -> int:
+    raw = stock.read_bytes()
+    known = known_files.identify(raw)
+    if known is None or known.kind is not known_files.Kind.DISPLAY:
+        print(f"{stock}: not a pinned TFT (display) image", file=sys.stderr)
+        return 1
+    print("index  type  width x height  bytes  data sha256")
+    for index, address in tft_images.entries(raw):
+        image = tft_images.read_image(raw, address)
+        header = image.header
+        print(
+            f"{index:5}  {header.type:4}  {header.width:5} x {header.height:<6}  "
+            f"{header.size:6}  {image.sha256}"
+        )
+    return 0
+
+
+def _layout(base: Path, patch_set_paths: Sequence[Path]) -> int:
+    patch_sets = [PatchSet.from_bytes(p.read_bytes(), source=str(p)) for p in patch_set_paths]
+    for name, address, sha256 in build.layout(base.read_bytes(), patch_sets):
+        print(f'# {name}\naddress = 0x{address:08X}\nsha256 = "{sha256}"')
+    return 0
 
 
 def _reader(root: Path) -> release.Reader:
@@ -294,6 +320,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--manifest", type=Path, required=True, help="the manifest.json written with the image"
     )
     preflight_cmd.add_argument("patch_sets", nargs="+", type=Path, metavar="patch_set")
+
+    images_cmd = commands.add_parser(
+        "images", help="list the TFT image table: index, type, size and the data's SHA-256"
+    )
+    images_cmd.add_argument("stock", type=Path, help="the stock TFT file")
+
+    layout_cmd = commands.add_parser(
+        "layout",
+        help="print the address and sha256 each [[image]] record needs (first fit in freed space)",
+    )
+    layout_cmd.add_argument("base", type=Path, help="the stock file the patch sets name")
+    layout_cmd.add_argument("patch_sets", nargs="+", type=Path, metavar="patch_set")
+
     _release_parser(commands)
     return parser
 
@@ -308,6 +347,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "build": lambda a: _build(a.base, a.patch_sets, a.out, a.root),
         "symbols": lambda a: _symbols(a.table, a.firmware),
         "preflight": lambda a: _preflight(a.image, a.stock, a.patch_sets, a.manifest),
+        "images": lambda a: _images(a.stock),
+        "layout": lambda a: _layout(a.base, a.patch_sets),
         "release": _release,
     }
     try:

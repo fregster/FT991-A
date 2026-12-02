@@ -25,13 +25,23 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
-from ft991a import __version__, build, display_fw, dsp_fw, known_files, main_fw, sfl, srec
+from ft991a import (
+    __version__,
+    build,
+    display_fw,
+    dsp_fw,
+    known_files,
+    main_fw,
+    sfl,
+    srec,
+    tft_images,
+)
 from ft991a.errors import Ft991aError, PatchError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
 
-    from ft991a.patchset import PatchSet, Region
+    from ft991a.patchset import DerivedImage, PatchSet, Region
 
 
 class Status(StrEnum):
@@ -503,11 +513,76 @@ def _tft_flash_window(inputs: _Inputs) -> tuple[Status, str]:
     return Status.PASS, "no new mov.l literal in 0x20000000-0x23FFFFFF or the driver"
 
 
+def _code_literals(raw: bytes, targets: Sequence[display_fw.Range]) -> set[str]:
+    """:func:`_literals`, without ``mov.l`` sites in image pixel data or headers (not code)."""
+    spans = tft_images.pixel_spans(raw) + tft_images.header_spans(raw)
+    return {
+        site
+        for site in _literals(raw, targets)
+        if not any(start <= int(site.split()[2], 16) < end for start, end in spans)
+    }
+
+
 def _tft_low_window(inputs: _Inputs) -> tuple[Status, str]:
-    new = _new(inputs, _literals, (LOW_WINDOW,))
+    new = _new(inputs, _code_literals, (LOW_WINDOW,))
     if new:
         return LOW_WINDOW_SEVERITY, f"{len(new)} new, review each: " + ", ".join(new)
-    return Status.PASS, "no new mov.l literal in 0x00000000-0x03FFFFFF"
+    return Status.PASS, "no new mov.l literal in 0x00000000-0x03FFFFFF outside image data"
+
+
+def _tft_images(inputs: _Inputs) -> tuple[Status, str]:
+    repacks = [r for p in inputs.patch_sets for r in p.repacks]
+    derived = [i for p in inputs.patch_sets for i in p.images]
+    if not repacks and not derived:
+        return Status.PASS, "no [[image]] or [[repack]] records"
+    image, stock = inputs.image, inputs.stock
+    problems = [
+        f"repacked image {index} does not decode to its stock pixels"
+        for r in repacks
+        for index in r.images
+        if tft_images.stock_image(image, index).pixmap()
+        != tft_images.stock_image(stock, index).pixmap()
+    ]
+    targets: set[int] = set()
+    allowed: set[int] = set()
+    for item in derived:
+        header = _word(image, item.address)
+        built = tft_images.read_image(image, header)
+        if built.pixmap() != tft_images.decode(*_expected(stock, item)):
+            problems.append(f"image {item.name} at 0x{item.address:08X} does not decode as derived")
+        if item.table_word is not None and _word(image, item.table_word) != header:
+            problems.append(f"image {item.name}: table entry 0x{item.table_word:08X} is not set")
+        targets |= {item.address, header}
+        allowed |= {item.address, header + 16} | {w for w in (item.table_word,) if w is not None}
+    for r in repacks:
+        free = tft_images.repack(stock, r.images, r.start, r.end).free_start
+        stray = [
+            word
+            for word in tft_images.references(image, free, r.end, allowed)
+            if _word(image, word) not in targets
+        ]
+        problems += [
+            f"0x{word:08X} points into freed space, not at a derived image" for word in stray
+        ]
+    if problems:
+        return Status.FAIL, _listed(problems)
+    return Status.PASS, (
+        f"{sum(len(r.images) for r in repacks)} repacked image(s) keep their pixels; "
+        f"{len(derived)} derived image(s) decode as derived; references into freed space "
+        "land only on derived cells and headers"
+    )
+
+
+def _word(image: bytes, address: int) -> int:
+    offset = address - tft_images.LOAD_ADDRESS
+    return int.from_bytes(image[offset : offset + 4], "big")
+
+
+def _expected(
+    stock: bytes, item: DerivedImage
+) -> tuple[tft_images.ImageType, int, int, int, bytes]:
+    encoded = build.derive(stock, item)
+    return encoded.type, encoded.width, encoded.height, encoded.flags, encoded.data
 
 
 # --- MAIN
@@ -656,6 +731,7 @@ _BY_KIND: Final[dict[known_files.Kind, tuple[_Row, ...]]] = {
         ("T4", "no new reference into the flash driver", _TFT_SOURCE, _tft_driver),
         ("T5", "no new literal into 0x20000000-0x23FFFFFF", _TFT_SOURCE, _tft_flash_window),
         ("T6", "new literals into 0x00000000-0x03FFFFFF", _TFT_SOURCE, _tft_low_window),
+        ("T7", "derived and repacked images", "analysis/tft/images.md", _tft_images),
     ),
     known_files.Kind.MAIN: (
         ("M1", "structure and checksums", "flash-main §4.3 (`ft991a verify`)", _main_structure),
