@@ -1033,8 +1033,8 @@ Both Classic and the New layout extend it.
 | Classic 4, WATER FALL | 0-57 waterfall (top of a split) | 0-28 spectrum; 29-44 waterfall tail | spectrum, top, tail (cell 0x0C37D2A4) | S3, split (§15.2) |
 | Classic 3/4/5-full, SPECTRUM | 1-45 spectrum top (45 rows), scroll off | 0-58 spectrum bottom (59 rows) | top, bottom | S3, split (§15.2) |
 | Classic 5-lite | not shown | 0-58 spectrum (stock path, forced) | stock SPECTRUM path | after c2 |
-| New, SPECTRUM ONLY | 1-57 | 0-58 (cell 0x0C37D2A4) | New-layout agent | per that agent |
-| New, SPLIT | 1-57 | 40-52 (waterfall tail) | New-layout agent | per that agent |
+| New, SPECTRUM ONLY | the New-layout agent's rows | the New-layout agent's rows | force SPECTRUM | the New-layout agent corrects these rows in its PR 2 |
+| New, SPLIT | the New-layout agent's rows | the New-layout agent's rows | force WATER FALL | the New-layout agent corrects these rows in its PR 2 |
 
 ### 15.1 Rules for every state
 
@@ -1054,9 +1054,11 @@ Both Classic and the New layout extend it.
   - The path that is not blitted leaves its cell idle, and a state may use that cell for a
     split part. That the SPECTRUM cell can be reused in WATER FALL mode is inferred, until
     an emulation test of the hook's extra blit proves it.
-  - The menu can change the mode without changing the state, so the engine writes the
-    descriptors' height (+4), size (+12) and buffer (+16) at blit time. It does not write
-    them only on a state switch.
+  - In an **auto** state (§15.2, `path`), the menu can change the mode without changing
+    the state. So the engine writes the descriptors' height (+4), size (+12) and buffer
+    (+16) at blit time, not only on a state switch.
+    - A forced state's path never changes, but it writes them the same way, so there is
+      one code path.
 
 ### 15.2 The split-buffer mechanism (engine feature; one implementation for Classic and New)
 
@@ -1077,12 +1079,12 @@ Each part is drawn by its own blit at (10, y) and (10, y + k), with h = k and h 
 - buffer, X, L, default sprite and six sprites (u32 each);
 - the column map (u32).
 
-Fields that the split painter and the run-time row map add, after those 48 bytes:
+Fields that the split painter, the row map and the fill mode add, after those 48 bytes:
 
 | offset | field | meaning |
 |---|---|---|
 | +48 | `split` u8 | k, the rows in the first buffer (0 = no split: all N rows at `buffer`) |
-| +49 | `row_step` u8 | reserved (0) |
+| +49 | `fill` u8 | 0 = sprite (as c1); 1 = row table (below) |
 | +50 | `source_rows` u16 | rows of the sprites the block reads (59 for 160-166, 29 for 833/841-846); equal to rows = no row map |
 | +52 | `second` u32 | the bottom part's address Q (row k of the logical buffer) |
 | +56 | `row_map` u32 | address of N bytes: logical row r reads sprite row row_map[r] (0 = identity) |
@@ -1093,6 +1095,19 @@ Fields that the split painter and the run-time row map add, after those 48 bytes
   to `second` + (r − k) · 598.
   - The pixel is sprite[row_map[r]][colmap[level]], with the colour key 0xF81F written as
     0, as today.
+- **Fill mode 1, the row table** (the New layout's level-coloured fill; accepted by the
+  director):
+  - The pixel at height h above the floor is table[h] if h ≤ level, else 0.
+    - h = N − 1 − r for logical row r, because row 0 is the top as in every stock buffer.
+    - The level is quantised over N (`rows`), not over `source_rows`.
+  - The default-sprite word points at N RGB565 words, the table. The table lives in spare
+    buffer rows that the state's buffer map reserves.
+  - `row_map`, `source_rows` and the column map are ignored, and the six sprite words are
+    unused.
+  - The cost is one compare per pixel instead of one sprite read, and no N × N sprite in
+    RAM.
+  - Like everything here, it is proven by differential emulation: fill 0 paints exactly as
+    stock, and fill 1 matches the host model.
 - **The taller spectrum uses this, not new art.** Classic 3/4/5-full SPECTRUM (104 rows)
   and New SPECTRUM ONLY (113 rows) read the stock 59-row SPECTRUM sprites 160-166 through a
   build-time `row_map` (`sprite_rows(59, N)`).
@@ -1102,6 +1117,21 @@ Fields that the split painter and the run-time row map add, after those 48 bytes
   - The New layout's per-row colour table (§7.6 of `scope_layouts.md`) remains its own
     choice of sprite source. It feeds the same `row_map`/sprite interface, with its own
     sprite and `source_rows`.
+
+**Blit path per state** (accepted by the director):
+
+- Each state's record has a `path` byte:
+  - 0 = auto: follow record bit 6, as stock does;
+  - 1 = force WATER FALL: frame plus the spectrum, waterfall and tail blits;
+  - 2 = force SPECTRUM.
+- The blit hook decides the path from this byte, not from bit 6 alone. It does so either
+  by the 14-byte hook in place of the test at 0x0C015856 (§14.2) or by mapping the other
+  path's blits; c2 picks one and proves it by emulation.
+- Classic states 1-4 are auto. Classic 5 forces SPECTRUM. The New layout forces WATER FALL
+  for SPLIT and SPECTRUM for SPECTRUM ONLY, because it ignores bit 6.
+- **The painter gate stays as c1 built it.** A forced state gives its blocks mode 0
+  (always) or 3 (never) to match its path, so no painter consults bit 6 in a forced state.
+  Only auto states use modes 1 and 2.
 
 **Scroll across the join** (a waterfall split; the scroll hook's rows word becomes a small
 record):
