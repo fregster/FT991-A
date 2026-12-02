@@ -52,4 +52,6 @@ radio automatically.
 
 ## Status
 
-- Not started. Next: D7.1. `analysis/cat/` recommends Y* first, W* as overflow; check against newer Yaesu CAT manuals before fixing the allocation.
+- D7.2 prerequisite: `ft991a build` places new MAIN bytes in unused flash (`[[section]]`
+  on MAIN, `MainFirmware.add_section`). PR: ws7-main-sections.
+- In progress: D7.1 (ADR 0006), D7.2 build-ID command, D7.5 extended TX.
