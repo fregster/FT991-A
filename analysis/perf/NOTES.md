@@ -546,7 +546,7 @@ pipelining, and did not model bit reversal.
 | A | hand-scheduled SPLOOP radix-2 FFT, same twiddles and per-butterfly op order; BITR bit reversal | 120–128k | identical | high |
 | B | hand-scheduled `update_noise`/`apply_gain`, as 2 SPLOOPs over about 32-bin chunks (about 46 MPYSP per bin exceeds ii 14) with a 128 B temporary | about 75k | identical | highest |
 | C | C-level FFT restructure: load before store, split the twiddle branch, shifts for divides. Butterfly 26 cycles; 20,000 host rfft/irfft calls bit-identical; +288 B | about 50k | identical | low |
-| D | spread one frame's work over 2–3 blocks. **Refuted as identical (§9.5):** the queue has no whole block of slack, so this adds 4–8 ms of latency | worst block 250k → 90–125k | not identical (latency) | low–medium |
+| D | spread one frame's work over 2–3 blocks. **Refuted as identical (§9.5):** the queue has no whole block of slack, so this adds 4–8 ms of latency; dropped by maintainer decision 2026-12-02 | worst block 250k → 90–125k | not identical (latency) | low–medium |
 | E | SPLOOP the window, copy and overlap-add loops | about 15k | identical | medium |
 | G | one Newton step and a shorter `exp`: about 1.5e-5 relative error in the gain, which the lab metrics could detect | 10–12k | near-identical | low |
 
@@ -675,12 +675,11 @@ output-identical at today's latency: the existing `wnr_ref` bit-identity test wo
 the first frame. This is the trade-off issue #95 already settled when it dropped the
 spread mode (432-sample queue, +16 ms) to save 768 B of RAM.
 
-**Decision for the maintainer.** (1) Accept +4 ms (2 blocks: worst block about 125k) or
-+8 ms (3 blocks: about 90k) of Wiener latency in both modes, plus about 192–384 B for the
-larger ring and 192–384 B to collect input while the work area is busy (no-borrow spare:
-about 952 B in the gap, 792 B in region B); the output would then match the model with
-`layout(frame, steps)` and a re-frozen reference, not the current one. Or (2) skip (b) and
-go straight to (c)–(f), which cut the worst block at today's latency. (b) was not built.
+**Refuted as identical; dropped by maintainer decision 2026-12-02 (latency).** The
+options were: (1) accept +4 ms (2 blocks: worst block about 125k) or +8 ms (3 blocks:
+about 90k) of Wiener latency in both modes, plus about 192–384 B for the larger ring and
+192–384 B to collect input while the work area is busy; or (2) skip (b) and cut the worst
+block at today's latency with (c)–(f). The maintainer chose (2). (b) was not built.
 
 ### 9.6 Bench listening list (rule item 3)
 
