@@ -841,7 +841,13 @@ rows as a data change, once WS1 can derive type-12 images.
 - **Pad map after c1.** The hook is at 0x0C001C40 and its table at 0x0C001C90. The painter
   is at 0x0C001D90 (288 bytes, up to 0x0C001EB0). The scroll hook is at 0x0C001EF0 and its
   rows at 0x0C001F80. The parameter blocks are at 0x0C001F84 (SPECTRUM) and 0x0C001FB4
-  (WATER FALL). **28 bytes are left**, 0x0C001FE4-0x0C001FFF, so §12.5 applies to c2.
+  (WATER FALL). **219 bytes are left** (a census of every TFT patch set's writes in the pad;
+all are zero in stock and in the S1 + S2 build) [verified]:
+  - 0x0C001B81-0x0C001BFF, 127 bytes, after the state byte;
+  - 0x0C001EB0-0x0C001EEF, 64 bytes, after the painter;
+  - 0x0C001FE4-0x0C001FFF, 28 bytes.
+  An earlier version of this section counted only the last range. 219 bytes are still short
+  of c2's ≈ 500, so §12.5 applies to c2.
 
 ### 13.1 Decisions for (c2) (WS8 director, provisional pending the coordinator)
 
