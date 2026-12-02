@@ -1055,6 +1055,142 @@ maintainer's mock-up (`new_layout(mem=…)`).
   sub display shows. This settles what 0xFF23A8 is.
 - Turn on SPLIT in memory mode and confirm the sub display switches to VFO-B.
 
+### 7.11 Parity: every stock state and where the New layout shows it
+
+**Maintainer requirement.** Everything the stock (Classic) screen shows or changes, in any
+state, appears on the New layout in some form. A row with no New-layout equivalent is a
+**gap** and must be resolved before release.
+
+**How the list was built.** It comes from the TFT code: every frame ID in the length table
+0x0C0F4EE0, every reader of the common block, and every whole-screen routine. It is not
+taken from the manual. MAIN's frame choice was traced through its priority chain.
+
+"fb n" means frame 0x20 byte n. Bit and address evidence is in `status_block.md` (PR #88)
+unless the row gives it.
+
+**How stock draws [verified].**
+
+- **One whole-screen routine per frame ID.** The TFT dispatcher 0x0C007778 calls it from the
+  last screen-frame ID (0x0C37D30C). There is no overlay layer, so every stock "popup" is a
+  separate frame that redraws the whole screen.
+- **MAIN chooses the frame** with a priority chain at 0x2C4DC. It runs at most every 50 loop
+  ticks, and the first set condition wins:
+  - 0x74 panel test;
+  - 0x71 version;
+  - 0x72 service list;
+  - 0x70 opening;
+  - 0x75 clock set;
+  - WIRES-X 0x34/0x35;
+  - GM 0x32/0x33;
+  - DP-ID 0x36;
+  - DG-ID 0x37;
+  - text entry 0x50–0x5B;
+  - MENU 0x40;
+  - memory list 0x41;
+  - CW TEXT 0x42 and GPS 0x43;
+  - F menu 0x30;
+  - otherwise the main screen: 0x21, then 0x20.
+- **Shared routines.** The header (0x0C009562) is drawn by every page frame except
+  0x70/0x71/0x73/0x74. The icon band (0x0C009B50), the sub display (0x0C00A082) and the meter
+  strip (0x0C00A4F6) are also drawn by frames 0x30, 0x34, 0x40–0x43 and 0x72.
+
+**Design rule P0** [design]. The New layout replaces drawing **only for frame IDs 0x20 and
+0x21**. Every other page keeps the Classic header, icons, sub display and meter strip, exactly
+as stock. The New-layout hooks test the current frame ID (0x0C37D30C) first. Without this
+gate, patching the shared routines would change the MENU, memory list, F menu and other pages
+too.
+
+**Parity table.** The New-layout column points to the design sections; **GAP** marks the
+rows still to resolve.
+
+| stock event / state | frame / bit source [tag] | Classic shows | New layout shows |
+|---|---|---|---|
+| **Header and frequency** | | | |
+| VFO/memory state (VFO-A, MEM, MT, HOME, PMS, QMB, 5MHz, EMG, MCK) | fb5 (0x2CCD6) [verified] | 41×15 label at (0,0) | state badge (132,3); `MEM` for 2/8/9 (§7.10) |
+| Memory channel | fb41–43 [verified MAIN; §7.10] | text (41,0) | blue channel badge x 134–168, y 31–47 (§7.10) |
+| Memory tag / C4FM `R:`+ID | fb44–55 [verified MAIN] | text (102,0) | large light-blue tag in the VFO-B row; `R:` on the status line (§7.10) |
+| VFO-A mode (12 modes) | fb9 b7–4 [verified] | label (0,18) | mode badge (132,15) |
+| VFO-A frequency | fb10–14 BCD [verified draw] | 32×31 digits, y 18 | OFL digits to x 318, y 4–28 |
+| Scan paused on a signal: MHz dot blinks | fb8 b7, cleared on the blink phase (0x2CD96–0x2CDBE: 0xFF2020 b7, b5, not b0; 0xFF200B b0) [verified] | dot 35 drawn only when b7 | the New MHz dot is drawn only when fb8 b7 is set; MAIN supplies the blink |
+| Keypad frequency entry | 0xFF2016 b6: fb10–14 = keypad buffer, nibble 0xA = blank; cursor digit blanked on the blink phase (0x2CE34) [verified] | digits blank or blink in place | New digit renderer draws nibble 0xA as blank |
+| Leading-zero / digit flags | fb8 b6 (VFO-A), b5/b4 (VFO-B) [inferred] | leading-zero rule (0x0C01378C) | copy the rule; bench |
+| DG-ID memory tag replaces the frequency every 3 s | fb2 b4 (0xFF2065 b3, toggled at 0x3BF68 in C4FM when a DG-ID memory is set); 8 chars fb72–79 + 2 digits fb80–81 [verified code + manual] | 0x0C013B86 draws text instead of the digits | **GAP → proposal:** when fb2 b4 is set, the VFO-A digit box shows the 8 characters and 2 digits in the tag font (§7.10), light blue, right-aligned to x 318 |
+| C4FM sub-mode DN / VW / AN | fb2 b7–5 [verified] | 27×7 at (260,18) | (136,48) (§7.5) |
+| WIRES-X / GM header icons | fb35 b7–4 [inferred; meanings open] | WIRES-X logo 39×32 over the state and mode labels; "X", "P", "(R)" at (45,5) | **GAP → proposal:** a `WX` / `GM` badge in place of the state badge (132,3) while fb35 is non-zero, plus the small X/P/(R) marks to its right. Meanings are to be settled with WS7. |
+| MULTI-knob function (18 codes) | fb6 [verified TFT switch] | label (0,45) | status line label (4,77) (§7.5) |
+| MULTI level, three bar styles | fb7 [verified] | level bar (1,2,9,16,19,23,30,32,34,39); centre-style for NOTCH/CONT/APF (0x0C013EC2); SHIFT/WIDTH style (0x0C014038); no bar for CH-D, MCH, GRP | level style: 32-segment bar (§7.5, §7.9). **GAP → proposal:** a centre-marker variant of the segment bar for NOTCH/CONT/APF and SHIFT/WIDTH, using the stock arithmetic, and no bar for CH-D/MCH/GRP |
+| RF-P setting | fb6 = 1, fb7 = watts [verified] | fixed 100 W bar | band/mode zones (§7.9) |
+| HI-SWR (steady) | fb36 b7 [verified] | 39×10 at (0,33) | red badge on the status line (228,77) (§7.5); stays visible in TX |
+| Clock and suffix | fb39–40, fb38 b2–0; clock set by frame 0x75 [inferred] | x 270–318, y 1 | status line right, x 282–318 (§7.5); copy the suffix rule (bench) |
+| GPS fix | fb38 b3 [inferred] | 18×18 at (302,10) | 10×10 glyph (269,77) (§7.5) |
+| Header colour (menu 006) | fb3 b3–0 [inferred] | header gradient | **Decision:** the New layout has no gradient header and ignores menu 006; documented as a deliberate difference |
+| Backlight (menu 008) | fb4 b3–0 → 0x0C018EDA, called from the header [inferred] | brightness | **Requirement:** the New header path still calls 0x0C018EDA |
+| **Icon band** | | | |
+| TUNER / ATAS (blinks while tuning) | fb36 b6–5 [verified / ATAS inferred] | (0,62) | tile 3 (§7.5); the blink comes from MAIN |
+| ATT | fb36 b4 [verified] | (41,62) | tile 1 |
+| IPO / AMP1 / AMP2 | fb36 b3–2 [verified] | (0,74) | tile 2 |
+| SPLIT / DUP / − / + | fb37 b2–0 [verified / inferred] | (64,62) | tile 4 |
+| VOX / D.VOX | fb36 b1–0 [verified / inferred] | (31,74), shown together with SPLIT | tile 4 only when no split/shift. **GAP → proposal:** while tile 4 shows SPLIT/DUP and VOX is on, a `VOX` badge on the status line next to the tone badge |
+| ENC / DEC / DCS | fb37 b4–3 [inferred] | (64,74) | status line badge (228,77) (§7.5) |
+| REC (blinks) / PLAY | fb38 b7–6 [inferred] | (88,74) | status line badge (248,77) (§7.5) |
+| BUSY, LOCK | not in any frame builder (0xFF2011 b1, 0xFFB312 b5) [verified absence] | not on screen (front-panel LEDs) | nothing needed |
+| NB, DNR, DNF, NAR, CONTOUR, APF, AGC | no dedicated bits [verified] | SWAP keys and the MULTI label | unchanged soft keys and the MULTI label; AGC/NB/DNR tiles are backlog |
+| **Sub display** | | | |
+| VFO-B (split) | fb8 = 0; fb9 b3–0; fb15–19 (0xFF23A2) [verified] | (110,62)–(304,84) | grey VFO-B row, digits to x 318; mode badge (§7.5) |
+| CLAR (default sub display) | fb8 = 1; fb2 b3/b2; `±dddd` [verified] | CLAR, RX/TX, offset | badges plus offset in the VFO-B row (§7.5) |
+| Memory states | fb8 = 2; fb15–19 from 0xFF23A8 [inferred meaning] | frequency only | grey VFO-B row when there is no tag; VFO-B text on the status line. Caveat in §7.10 |
+| C4FM station info | fb8 = 3; callsign fb20–29; distance fb30–34; unit fb37 b7 shown if b6; EMERGENCY if fb35 b7 and b3 [inferred] | box (118,62), distance, km/mile, EMERGENCY | VFO-B row: callsign left, distance and unit right; EMERGENCY as a red badge in the same row. This adds distance, unit and EMERGENCY to the §7.5 entry |
+| **Meter** | | | |
+| TX meter selection, forced to SWR while tuning | fb3 b7–4 [verified] | S scale + selected TX scale | arc outer band swaps on the TX bit (§7.8) |
+| Meter value | analogue, TFT ADC ch 0 [verified] | one bar | needle from the same ADC value (§7.8) |
+| PO-selected colour rule | fb3 hi = 0 → bar red and "PO" label red, also in RX [verified code; colours by eye] | red bar / label | the inner band label is red with " TX" on the TX bit (§7.8). The stock RX-red-when-PO rule is **dropped on purpose**, because it would clash with the TX cue; documented |
+| Peak hold (menu 009) | fb4 b5–4 × 500 ms [inferred] | held bar segment | **GAP → proposal:** a 1 px peak tick on the arc, held for the same time |
+| PO needle in RX | — | — | hidden (parked), not drawn at zero (§7.8) |
+| Stale bit fb2 b0 | never set by stock [verified] | dead "S" style | never used |
+| **Scope** | | | |
+| Spectrum/waterfall, colours, fill | 0x21 bytes 0x52, 0x61 [verified] | 59 or 29+29 rows | 40 + 71 rows, level-coloured fill (§7.5–§7.7) |
+| Span labels | 0x21 bytes 0x53–54 [verified] | (10,187), (280,187) | status line from x 128 outside memory states (§7.5), and at the frame corners |
+| RX / TX markers and off-span arrows | 0x21 frequencies [verified / TX inferred] | R/T at y 129, lines, edge arrows | markers at y 92; the **off-span arrows are kept** at the frame edges |
+| No scope before the first 0x21 | 0x0C008A04 guard [verified] | area blank | same guard |
+| Frozen in TX / ATAS tune | 0x21 suppressed (0x2C0D2) [verified MAIN] | last trace stays | same; optional "TX" over the scope on the TX bit |
+| Scope HOLD / off | does not exist in stock [verified absence] | — | nothing needed |
+| **Soft keys and lower pages** | | | |
+| SWAP keys, value lines, unavailable overlay, `1234` keys, pressed feedback | fb56–71; code b7; 0xFF201E b7; TFT-local [verified / `1234` inferred] | strip (0,206) | unchanged (stock routine) |
+| Band list / mode list / keypad page | fb1 = 1/2/3 [inferred / verified / inferred] | lower page from y 87, with the icon band and sub display still drawn | **GAP → proposal:** while fb1 ≠ 0 the New layout keeps its header rows (y 0–49). The stock lower page is drawn in place of the tiles, status line and scope (y 50–205), moved up by 37 px, and its touch table is offset to match. The stock page draw routine is reused; only its origin changes. Bench check of the touch offsets |
+| **Other frames** | | | |
+| F menu, MENU, memory list, CW TEXT, GPS, service list | 0x30, 0x40–0x43, 0x72 [verified / inferred] | header + icons + sub + meter + page | stay Classic by rule P0 |
+| GM, WIRES-X, DP-ID, DG-ID, text entry and their message boxes | 0x32–0x37, 0x50–0x5B [inferred] | header + page; 254×76 boxes | stay Classic by rule P0 |
+| Opening, version, panel test, clock set | 0x70, 0x71, 0x74, 0x75 [inferred / 0x75 verified] | full screen or header | unchanged; 0x75 feeds the clock |
+| Main-screen error / "please wait" messages | none in stock [verified by image census] | — | nothing needed |
+| **Transmit** | | | |
+| TX state | no stock bit; fb2 b1 with PR #85 [verified] | front-panel LED only | "PO TX" red, arc swap (§7.8) |
+| Frame 0x20 during TX | change-driven [inferred] | — | do not rely on a steady flow; bench (`tx-status-bit` 5.4) |
+| Tuner tune | TUNER blink, SWR forced [verified] | blinking icon, SWR | tile 3 blinks; arc on SWR |
+| Split TX | 0x970E copies the VFO-B record in TX [verified]; effect on fb10–14 and icons [unverified] | — | bench item; the New layout draws whatever the frame carries |
+
+**Gaps to resolve before release.** Each has a proposal above:
+
+1. DG-ID tag text mode in the VFO-A box.
+2. WIRES-X / GM header badge.
+3. MULTI centre-style and SHIFT/WIDTH bar variants.
+4. VOX badge while split.
+5. Arc peak-hold tick.
+6. Lower pages 1–3 moved under the New header.
+7. The frame-ID gate (rule P0) in every New-layout hook.
+
+Two **deliberate differences** need the maintainer's sign-off: the header colour (menu 006) is
+ignored, and the stock RX "PO red" rule is dropped.
+
+**Open items carried to the bench:**
+
+- the frame 0x20 flow in TX;
+- split TX values;
+- the clock suffix flags;
+- the leading-zero rule;
+- what 0xFF23A8 holds;
+- frames 0xF0–0xF2 (not traced);
+- frame 0x73, which no MAIN sender was found for.
+
 ## 8. Requests to other workstreams
 
 - **WS7 (menu and frame bits, issue #81):** menu item 158, "SCOPE LAYOUT", values 1–4, default 1. It
