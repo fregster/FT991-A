@@ -57,8 +57,8 @@ graph LR
 2. **Cross-workstream requests.** Open a GitHub issue titled `[WS<from>→WS<to>] <ask>`.
    Do not edit another workstream's files or brief.
 3. **Branches and PRs.** Use `ws<N>-<slug>` branches, with one PR per deliverable, CI
-   green and the template checklist filled in. Directors never merge; the human
-   maintainer does.
+   green and the template checklist filled in. Directors never merge; the maintainer,
+   or the coordinating agent with the maintainer's authorisation, reviews and merges.
 4. **Status.** Keep the `## Status` section of your own brief current: what is done (with
    the PR link), what is next and what is blocked. This is the only file other directors
    read to learn your progress.
