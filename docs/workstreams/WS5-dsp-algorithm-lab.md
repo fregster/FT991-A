@@ -69,4 +69,12 @@ Nothing.
   synthetic) and `lab/ft991a_lab/metrics.py` (aligned SNR and SNR gain, segmental SNR,
   log-spectral distance, convergence time, kurtosis-ratio residual-tone indicator,
   full-scale stability check), each with known-answer tests.
-- Next: D5.2 (DNR models and evaluation; unblocks WS4).
+- **D5.2 done** (PR, ws5-dnr-models): `lab/ft991a_lab/dnr_lms.py` (float32 stock,
+  third-party, FTDX10-tables-unscaled, stage A and FTDX10-native models matched to the
+  disassembly), `lab/ft991a_lab/dnr_eval.py`, and `lab/reports/d5.2-dnr-lms-evaluation.md`
+  with generated tables in `d5.2-dnr-lms-results.md`. Verdict: without the -10 dB input
+  scaling the FTDX10 tables diverge at full scale, as stock does, with no more headroom
+  where the tables differ; the wrapper adds about 10 dB. No LMS variant, stock included,
+  survives full-scale input, so the WS4 gate needs a maintainer decision (relative gate
+  proposed). DNR facts for WS2: issue #31.
+- Next: D5.3 (Wiener NR reference model).
