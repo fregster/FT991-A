@@ -23,7 +23,10 @@ dsp/target/build.sh --update spike      # after a deliberate change: rewrite the
 1. Two builds in different directories give identical object files and bytes.
 2. Disassembling the raw bytes at their load address (`objdump -b binary`) gives the same
    listing, word for word, as the linked ELF's `.text`.
-3. The bytes' SHA-256 equals the committed pin.
+3. The ELF's entry point is the first byte of `.text`, so a call site can target the
+   section start. An entry that is not the only function goes in `.text.hook`, which the
+   link script places first.
+4. The bytes' SHA-256 equals the committed pin.
 
 Outputs go to `build/dsp-target/<kernel>/` (git-ignored): the `.s`, `.o`, `.elf`, `.map`,
 the raw `.bin` and its listing `.lst`. Never commit them.
@@ -37,3 +40,4 @@ produces those bytes.
 | Kernel | Load address | Purpose |
 |---|---|---|
 | `spike` | 0x1181EC00 | D6.1 toolchain spike: WS4's v2a wrapper logic in C, to check the compiler against the DNR call-site convention. Not a patch. |
+| `noop_hook` | 0x1181EC00 | D6.3 no-op hook: stock DNR, then an empty kernel. Its bytes are the hook section of `patches/dsp-noop-hook/`, and `tests/golden/test_dsp_noop_hook.py` checks them against the pin. |

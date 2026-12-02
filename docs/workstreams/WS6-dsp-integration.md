@@ -62,8 +62,14 @@ will use.
 - Gate wording: the brief named TI CGT as the D6.1 compiler, with LLVM or hand assembly
   as fallbacks. ADR 0007 records why GCC (not listed then) replaces it: no vendor binary
   is run (CLAUDE.md rule 2), and it is reproducible from source.
-- Next: D6.3 no-op hook patch set and bench procedure (before D6.2, as the approach notes
-  ask). Then D6.2 placement for kernels with data. WS5's Wiener NR needs `memset`,
+- **D6.3 built, in review; the bench run is pending** ([#57](https://github.com/fregster/FT991-A/pull/57), stacked on #54). It adds:
+  - `patches/dsp-noop-hook/`, a not-for-release set. The DNR call site calls GCC-compiled
+    `noop_hook` at 0x1181EC00 (stock DNR, then an empty kernel). The image is pinned
+    (`58956bb8…`, 124,288 bytes) in `tests/golden/test_dsp_noop_hook.py`. That test also
+    checks, in CI, that the hook bytes match the compiler-output pin.
+  - Bench procedure `docs/bench/dsp-noop-hook.md`. D6.3's gate closes when the maintainer
+    runs it and commits the log.
+- Next: D6.2 placement for kernels with data (linker script for state and constants). WS5's Wiener NR needs `memset`,
   `memcpy`, `expf`, float division and about 10 KB or more of state; the free regions are
   13.5 KB and 8 KB (NOTES §7.3).
 - Blocked: nothing. D6.4 waits for WS5 D5.4 (branch `ws5-wiener-c`).

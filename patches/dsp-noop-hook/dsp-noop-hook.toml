@@ -1,0 +1,53 @@
+# DSP no-op hook (WS6 D6.3): diagnostic, NOT FOR RELEASE (README.md).
+#
+# Retargets the DNR call site to our compiled C at 0x1181EC00, which calls the stock
+# dnr_process and then an empty kernel: audio must be bit-identical to stock. It proves on
+# the bench (docs/bench/dsp-noop-hook.md) that the boot loader accepts the grown record,
+# that the gap up to 0x1181EC5F is free at run time, and that GCC-compiled code returns
+# correctly through the call site, before any real kernel depends on it.
+#
+# The hook bytes are the output of dsp/target/build.sh noop_hook (GCC 16.2.0 tic6x-elf,
+# binutils 2.43.1; ADR 0007): source dsp/target/noop_hook/noop_hook.c, SHA-256 pinned in
+# dsp/target/noop_hook/noop_hook.sha256 and checked by tests/golden/test_dsp_noop_hook.py.
+# Decoded listing: README.md, "Machine code". Our own code (CLAUDE.md rule 5).
+#
+# Conflicts with dnr-v2a.toml (same call site); build one or the other.
+
+format = 1
+name = "dsp-noop-hook-not-for-release"
+description = "Diagnostic, NOT FOR RELEASE: the DNR call site calls our GCC-compiled no-op hook at 0x1181EC00 (stock DNR, then an empty kernel), to bench-test C integration before any real kernel."
+target = "dsp"
+base = "56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5"  # AH067_V0112.dat V01.12
+
+[[region]]
+name = "dnr-callsite"
+start = 0x11809294  # the only call to dnr_process, in audio_chain
+size = 4
+evidence = "analysis/dsp/NOTES.md#81-symbols"
+
+[[region]]
+name = "dsp-noop-hook"
+start = 0x1181EB24  # start of the unloaded gap; padding, then the hook at 0x1181EC00
+size = 0x13C        # up to 0x1181EC60
+evidence = "analysis/dsp/dnr_v2a.md#45-static-evidence-for-the-wrapper-range-verified-no-static-reference"
+
+[[patch]]
+address = 0x11809294
+expected = "93f10810"
+replacement = "13302b10"
+reason = "Call site: callp .S2 0x1180DA0C,b3 -> callp .S2 0x1181EC00,b3 (the no-op hook); the parallel addaw (A4 = &buf) is untouched"
+evidence = "patches/dsp-noop-hook/README.md#machine-code-verified-dsptargetbuildsh-noop_hook-gnu-binutils-2431-objdump"
+
+[[section]]
+address = 0x1181EB24
+extends = 0x1181EAC4  # the 0x60-byte record ending here grows; no new record
+data = "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+reason = "Padding up to the hook at 0x1181EC00, after the range DNR v2a's wrapper uses (never executed)"
+evidence = "analysis/dsp/dnr_v2a.md#45-static-evidence-for-the-wrapper-range-verified-no-static-reference"
+
+[[section]]
+address = 0x1181EC00
+extends = 0x1181EAC4  # same record, after the padding
+data = "c209be07f682bc0193c1dd1ff4623c0211080000e4623c02e782bc0152088007006000000000000000000000000000000000000000000000000000000000000062030c0000800000000000000000000000000000000000000000000000000000"
+reason = "No-op hook (GCC 16.2.0, dsp/target/noop_hook): noop_hook(buf) { dnr_process(buf); kernel(buf); } with an empty kernel"
+evidence = "patches/dsp-noop-hook/README.md#machine-code-verified-dsptargetbuildsh-noop_hook-gnu-binutils-2431-objdump"
