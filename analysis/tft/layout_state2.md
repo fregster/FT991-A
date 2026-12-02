@@ -112,8 +112,9 @@ published value.
 How each group was confirmed [verified]:
 
 - **WATER FALL mode spectrum painter 0x0C015C54.** 0x0C015D02 is the multiplier in
-  `level = round(29·v/255)` (`mulr` with the 0x80808081 reciprocal). 0x0C015D2E is the clamp
-  `level ≥ 29 → 28`, stored to 0x0C31CE70. 0x0C015D88/DF6/E14/E7E are `cmp/ge` loop bounds over
+  `level = floor(29·v/255) − 1` (`mulr` with the 0x80808081 reciprocal and `shad` −7, a
+  floor; §8 and the emulation tests confirm it). An earlier reading said `round`. 0x0C015D2E
+  is the clamp `level ≥ 29 → 28`, stored to 0x0C31CE70. 0x0C015D88/DF6/E14/E7E are `cmp/ge` loop bounds over
   the rows. 0x0C015D92/E1E multiply the row by 29 to index the 29 × 29 fill sprite, so they are
   the **sprite stride**: in state 2 the sprite must be S × S, which is why the fill-sprite
   pointers change too (§3).
@@ -830,7 +831,9 @@ rows as a data change, once WS1 can derive type-12 images.
     painter's default and six sprites; their data addresses equal the stock literals.
   - The 59-row SPECTRUM sprites are images 160-166 [verified]. They are type 12, which our
     tooling does not decode; option (b) does not need them.
-  - The column map (one byte per level, `round(L · 28 / 19)`) is computed by
+  - The column map (one byte per level, `round(L · 28 / 19)`; this is our own
+    nearest-neighbour map from a level to a sprite column, not the stock level arithmetic,
+    which is a floor, §8) is computed by
     `tools/display/layouts.py`. A test runs our painter on a 20-row block over the derived
     sprite and compares the painted column with the host model.
 - **State 2 is not selectable.** Every state count stays 1. Taps change nothing on screen,
@@ -1099,7 +1102,10 @@ Fields that the split painter, the row map and the fill mode add, after those 48
   director):
   - The pixel at height h above the floor is table[h] if h ≤ level, else 0.
     - h = N − 1 − r for logical row r, because row 0 is the top as in every stock buffer.
-    - The level is quantised over N (`rows`), not over `source_rows`.
+    - The level is quantised over N (`rows`), not over `source_rows`, with the stock
+      painter's floor arithmetic: L = floor(N·v/255) − 1, clamped to 0..N − 1 (the
+      0x80808081 multiply and `shad` −7, §8) [verified by emulation for the stock N].
+    - table[0] is the floor row.
   - The default-sprite word points at N RGB565 words, the table. The table lives in spare
     buffer rows that the state's buffer map reserves.
   - `row_map`, `source_rows` and the column map are ignored, and the six sprite words are
