@@ -6,7 +6,8 @@
 #
 # An image is dsp/target/<image>/<image>.ld (the link script) plus its C sources: the files
 # listed in <image>/sources (repository-relative, one per line, # comments), or else
-# <image>/<image>.c. Files under dsp/target/rt/ (our freestanding runtime) are compiled with
+# <image>/<image>.c. Optional <image>/cflags adds compiler flags for that image only (one
+# per line, # comments; e.g. a -D that selects a bench-only variant). Files under dsp/target/rt/ (our freestanding runtime) are compiled with
 # -fno-builtin so they cannot call themselves. libgcc (GCC Runtime Library Exception) is
 # linked for the helpers GCC calls, such as unsigned division.
 #
@@ -64,6 +65,14 @@ else
   sources=("dsp/target/$kernel/$kernel.c")
 fi
 
+image_cflags=()
+if [ -f "$src/cflags" ]; then
+  while read -r line; do
+    line=${line%%#*}; line=${line//[[:space:]]/}
+    [ -n "$line" ] && image_cflags+=("$line")
+  done < "$src/cflags"
+fi
+
 for t in "$GCC_BIN/tic6x-elf-gcc" "$BINUTILS/tic6x-elf-ld" "$BINUTILS/tic6x-elf-objcopy" \
          "$BINUTILS/tic6x-elf-objdump"; do
   [ -x "$t" ] || { echo "missing $t (tools/toolchain/README.md)" >&2; exit 1; }
@@ -78,8 +87,8 @@ build() {  # build <dir>: compile, link and extract into <dir>
   mkdir -p "$d"
   for s in "${sources[@]}"; do
     o=$(basename "$s" .c)
-    extra=()
-    case $s in dsp/target/rt/*) extra=("${RT_CFLAGS[@]}"); o=rt_$o ;; esac
+    extra=(${image_cflags[@]+"${image_cflags[@]}"})
+    case $s in dsp/target/rt/*) extra+=("${RT_CFLAGS[@]}"); o=rt_$o ;; esac
     # Compiled from the repository root with relative paths, so nothing machine-specific
     # can reach the objects.
     (cd "$repo" &&
@@ -153,6 +162,27 @@ diff -u "$out/elf.lst" "$out/$kernel.lst" \
 if awk '{ $1 = ""; $2 = "" } tolower($0) ~ /(^|[^0-9a-z_])b14([^0-9]|$)/' "$out/$kernel.lst" \
     | grep -q .; then
   echo "the code uses B14 (the stock data-page pointer)" >&2; exit 1
+fi
+
+# Functions named in <image>/isr (one per line) run in interrupt context: each must be a
+# leaf that only returns (b .S2 b3) and never touches the stack (B15), so it cannot call
+# anything or pre-empt more than the registers the stock caller already saves.
+if [ -f "$src/isr" ]; then
+  "$BINUTILS/tic6x-elf-nm" -S "$out/$kernel.elf" > "$out/nm.txt"
+  while read -r fn; do
+    fn=${fn%%#*}; fn=${fn//[[:space:]]/}
+    [ -n "$fn" ] || continue
+    read -r start len < <(awk -v f="$fn" '$4 == f { print $1, $2 }' "$out/nm.txt")
+    [ -n "${start:-}" ] || { echo "isr: no symbol $fn" >&2; exit 1; }
+    # listing addresses are 8 lower-case hex digits, so they compare as strings
+    bad=$(awk -v s="$(printf '%08x' $((16#$start)))" -v e="$(printf '%08x' $((16#$start + 16#$len)))" '
+      $1 >= s && $1 < e {
+        t = tolower($0); sub(/^[^ ]+ +[^ ]+ +/, "", t)
+        if (t ~ /(^|[^a-z])(call|callp|callret|addkpc|bnop|b|bpos|bdec|ret|retp)([ .]|$)/ && t !~ /^(\|\| )?b \.s2 b3$/) print
+        else if (t ~ /(^|[^0-9a-z_])b15([^0-9]|$)/) print }' "$out/$kernel.lst")
+    [ -z "$bad" ] || { echo "isr $fn is not a stack-free leaf:"; echo "$bad"; } >&2
+    [ -z "$bad" ] || exit 1
+  done < "$src/isr"
 fi
 
 size=$(wc -c < "$out/$kernel.bin" | tr -d ' ')

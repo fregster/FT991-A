@@ -179,3 +179,32 @@ def test_the_build_script_pins_what_the_assembler_uses() -> None:
     built = set(targets[1].split())
     assert {a.triple for a in asm.ARCH_TOOLS.values()} <= built
     assert built == {"tic6x-elf", "h8300-elf", "sh-elf", "rx-elf", "arm-none-eabi", "xtensa-elf"}
+
+
+# Issue #140: a .align stricter than the address made the linker pad in front of the code.
+ALIGNED = ["mov.l 1f,r1", "mov.l 2f,r0", "jmp @r0", "nop", ".align 2"]
+ALIGNED += ["1:\t.long 0x0C001E90", "2:\t.long 0x0C001D90"]
+
+
+@needs_sh2a
+def test_code_that_would_start_with_padding_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(asm.PlacementError, match=r"^the code starts at 0xC015A14, not 0xC015A12"):
+        asm.snippet("sh2a", 0x0C015A12, ALIGNED, [])
+    value = asm.snippet("sh2a", 0x0C015A14, ALIGNED, [])
+    assert 'bytes = "d101d002402b0009' in value  # mov.l, mov.l, jmp, nop: no leading padding
+    # a committed value with the shifted bytes is refused by check, not passed
+    shifted = value.replace("d101d002402b0009", "0000d101d002402b0009")
+    data = "0000d101d002402b00090c001e900c001d90"
+    raw = patch_set_toml(
+        target="display", regions=[(0x0C015A00, 0x100)], entries=[(0x0C015A12, "00" * 18, data)]
+    )
+    raw = raw.replace(f'replacement = "{data}"'.encode(), b"replacement = " + shifted.encode())
+    path = tmp_path / "set.toml"
+    path.write_bytes(raw)
+    assert asm.check([path]) == 1
+
+
+def test_the_entry_label_must_be_in_the_symbol_table() -> None:
+    assert asm._symbol_address("0c015a14 l       .text\t00000000 __ft991a_entry\n") == 0x0C015A14  # noqa: SLF001
+    with pytest.raises(asm.ToolchainError, match="objdump -t lists no __ft991a_entry"):
+        asm._symbol_address("0c015a12 l    d  .text\t00000000 .text\n")  # noqa: SLF001

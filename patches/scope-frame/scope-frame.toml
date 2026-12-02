@@ -1,0 +1,42 @@
+# Scope settings in frame 0x21 (WS8 D8.3 item 4, MAIN side) on stock MAIN V02-07.
+#
+# Frame 0x21 bytes 0x62-0x64 are reserved and always 0 in stock MAIN. This set fills them from
+# RAM 0xFFB469-0xFFB46B (EEPROM 0x27E-0x280, the end of the menu block): waterfall reference
+# level, range k and trace mode, which the patched TFT (patches/tft-waterfall/) copies into its
+# settings at every sweep. 0 means stock behaviour, and the reset default of those bytes is 0,
+# so on its own this set changes nothing visible. Menu items 155-157 will set the values once
+# WS7's menu-extension set lands. A stock TFT ignores the bytes.
+#
+# Evidence: analysis/tft/frame_settings_main.md. Code is locked GNU binutils 2.43.1 output
+# (assemble.py check). Bench procedure: docs/bench/scope-frame.md.
+
+format = 1
+name = "scope-frame"
+description = "Fill frame 0x21 (and 'p') scope bytes 0x62-0x64 from RAM 0xFFB469-0xFFB46B: waterfall ref, range and trace mode for the patched TFT."
+target = "main"
+base = "17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd"  # AH067_V0207.SFL V02.07
+
+[[region]]
+name = "scope-bytes-tail"
+start = 0x2F936  # inc.l #1,er2 / inc.l #2,er2 before the rts of 0x2F8C2
+size = 4
+evidence = "analysis/tft/frame_settings_main.md#1-hook-site-main-v02-07-verified"
+
+[[region]]
+name = "ws8-main-code"
+start = 0x3E200  # WS8's block in the free flash (WS7 has 0x3E000-0x3E1FF)
+size = 0x100
+evidence = "analysis/main/code_placement.md#1-free-flash-verified-unless-tagged"
+
+[[patch]]
+address = 0x2F936
+expected = "0b720bf2"  # inc.l #1,er2; inc.l #2,er2
+replacement = { arch = "h8300-sx", asm = "\tjsr @0x3E200:24\n", bytes = "5e03e200", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "End of the scope-byte builder 0x2F8C2 (frames 0x21 and 'p'): call the routine that writes bytes 0x62-0x64 and advances er2 by 3, as the two inc.l did."
+evidence = "analysis/tft/frame_settings_main.md#1-hook-site-main-v02-07-verified"
+
+[[section]]
+address = 0x3E200
+data = { arch = "h8300-sx", asm = "\tmov.b @0xFFB469:32,r0l\n\tmov.b r0l,@er2+\n\tmov.b @0xFFB46A:32,r0l\n\tmov.b r0l,@er2+\n\tmov.b @0xFFB46B:32,r0l\n\tmov.b r0l,@er2+\n\trts\n", bytes = "6a2800ffb46901736ca86a2800ffb46a01736ca86a2800ffb46b01736ca85470", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Write ref, k and trace mode (0xFFB469-0xFFB46B) to frame bytes 0x62-0x64 through er2. Uses only r0l, which 0x2F8C2 already clobbers."
+evidence = "analysis/tft/frame_settings_main.md#2-ram-bytes-0xffb4690xffb46b-verified-unless-tagged"

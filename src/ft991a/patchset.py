@@ -15,7 +15,7 @@ import tomllib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
-from ft991a import known_files, values
+from ft991a import known_files, tft_generated, tft_images, values
 from ft991a.errors import PatchSetError
 
 if TYPE_CHECKING:
@@ -33,15 +33,25 @@ _SHA256_RE: Final = re.compile(r"[0-9a-f]{64}")
 #: ``<repo-relative path>.md#<anchor>``: no absolute paths, no parent directories.
 _EVIDENCE_RE: Final = re.compile(r"([\w.-]+(?:/[\w.-]+)*\.md)#[\w-]+")
 _TOP_KEYS: Final = frozenset({"format", "name", "description", "target", "base", "region"})
-#: At least one of these must be present: guarded changes, or bytes loaded into new L2.
-_CHANGE_KEYS: Final = frozenset({"patch", "section"})
+#: At least one of these must be present: guarded changes, new bytes, or derived TFT images.
+_CHANGE_KEYS: Final = frozenset({"patch", "section", "image", "generated", "repack"})
+_PLACED_KEYS: Final = frozenset({"name", "address", "sha256", "reason", "evidence"})
+_IMAGE_KEYS: Final = _PLACED_KEYS | {"source", "transforms"}
+_GENERATED_KEYS: Final = _PLACED_KEYS | {"generator", "params"}
+_IMAGE_OPTIONAL: Final = frozenset({"encoding", "key", "slot", "retarget"})
+_REPACK_KEYS: Final = frozenset({"images", "start", "size", "reason", "evidence"})
 _SECTION_KEYS: Final = frozenset({"address", "data", "reason", "evidence"})
 #: Optional: RAM the set's code uses at run time but the image does not load (DSP only).
 _RESERVE_KEYS: Final = frozenset({"address", "size", "reason", "evidence"})
 #: Word alignment for new DSP bytes and reservations (as every stock section).
 _DSP_ALIGN: Final = 4
 _REGION_KEYS: Final = frozenset({"name", "start", "size", "evidence"})
-_ENTRY_KEYS: Final = frozenset({"address", "expected", "replacement", "reason", "evidence"})
+_ENTRY_KEYS: Final = frozenset({"address", "replacement", "reason", "evidence"})
+#: Exactly one of these: the stock bytes themselves, or (for more than EXPECTED_MAX bytes)
+#: their SHA-256, so a patch set never carries a whole stock function (CLAUDE.md rule 1).
+_EXPECTED_KEYS: Final = frozenset({"expected", "expected_sha256"})
+#: The longest ``expected`` a patch set may spell out; longer ones use ``expected_sha256``.
+EXPECTED_MAX: Final = 32
 _SYMBOL_RE: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ASM_KEYS: Final = frozenset({"asm", "arch", "bytes", "assembler"})
 #: GNU assembler targets, and the firmware each one may patch.
@@ -90,14 +100,33 @@ class Assembly:
 
 @dataclass(frozen=True, slots=True)
 class Entry:
-    """One guarded change: ``expected`` must be at ``address`` before ``replacement`` is written."""
+    """One guarded change: ``expected`` must be at ``address`` before ``replacement`` is written.
+
+    ``expected`` is ``None`` when the set gives only ``expected_sha256``: the SHA-256 of the
+    stock bytes the replacement overwrites (as many as it has).
+    """
 
     address: int
-    expected: bytes
+    expected: bytes | None
     replacement: bytes
     reason: str
     evidence: str
     assemblies: tuple[Assembly, ...] = ()
+    expected_sha256: str | None = None
+
+    @property
+    def expected_digest(self) -> str:
+        """The SHA-256 of the expected stock bytes, given or computed."""
+        if self.expected is None:
+            assert self.expected_sha256 is not None  # noqa: S101 - the parser gives one
+            return self.expected_sha256
+        return known_files.sha256(self.expected)
+
+    def holds(self, actual: bytes) -> bool:
+        """True if ``actual`` (the base's bytes at ``address``) is what the entry expects."""
+        if self.expected is None:
+            return known_files.sha256(actual) == self.expected_sha256
+        return actual == self.expected
 
     @property
     def end(self) -> int:
@@ -112,7 +141,9 @@ class NewSection:
     DSP: with ``extends`` set, the record that loads at ``extends`` grows: it must end
     exactly at ``address`` in the base, which also pins its length (``address - extends``).
     Without it, a new record is added. MAIN: new S-records in unused flash (``extends`` is
-    refused). Either way the bytes may not overlap anything loaded.
+    refused). Either way the bytes may not overlap anything loaded. Display (TFT): our own
+    read-only bytes in the space a ``[[repack]]`` in the same build frees (``extends`` is
+    refused); the build writes them after the repack.
     """
 
     address: int
@@ -126,6 +157,55 @@ class NewSection:
     def end(self) -> int:
         """One past the last address the new bytes load at."""
         return self.address + len(self.data)
+
+
+@dataclass(frozen=True, slots=True)
+class DerivedImage:
+    """A TFT image the build re-derives or draws (no image bytes are committed).
+
+    An ``[[image]]`` decodes stock image ``source`` and applies ``transforms`` in order; a
+    ``[[generated]]`` record draws ``generator`` instead (:mod:`ft991a.tft_generated`, with
+    ``source`` None). The result is encoded as ``encoding`` (with colour ``key`` for keyed
+    row-RLE), then laid out at ``address`` as a pointer cell, the data and the header
+    (:func:`ft991a.tft_images.place`). ``sha256`` pins the encoded data. With ``slot`` the
+    header also fills that empty table entry; with ``retarget`` it replaces a used one. The
+    stock image itself is left in place.
+    """
+
+    name: str
+    source: int | None
+    transforms: tuple[tft_images.Transform, ...]
+    encoding: tft_images.ImageType | None
+    key: int | None
+    address: int
+    slot: int | None
+    retarget: int | None
+    sha256: str
+    reason: str
+    evidence: str
+    generator: tft_generated.Generator | None = None
+
+    @property
+    def table_word(self) -> int | None:
+        """The table entry this image writes, if any."""
+        index = self.slot if self.slot is not None else self.retarget
+        return None if index is None else tft_images.TABLE + 4 * index
+
+
+@dataclass(frozen=True, slots=True)
+class Repack:
+    """Stock TFT images that tile ``start``..``end``, re-encoded as row-RLE to free space."""
+
+    images: tuple[int, ...]
+    start: int
+    size: int
+    reason: str
+    evidence: str
+
+    @property
+    def end(self) -> int:
+        """One past the last byte of the block."""
+        return self.start + self.size
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +240,8 @@ class PatchSet:
     entries: tuple[Entry, ...]
     sha256: str
     sections: tuple[NewSection, ...] = ()
+    images: tuple[DerivedImage, ...] = ()
+    repacks: tuple[Repack, ...] = ()
     reserves: tuple[Reserve, ...] = ()
 
     @classmethod
@@ -180,7 +262,10 @@ class PatchSet:
             raise PatchSetError(msg) from exc
         _check_keys(doc, _TOP_KEYS, source, optional=_CHANGE_KEYS | {"reserve"})
         if not _CHANGE_KEYS & set(doc):
-            msg = f"{source}: needs at least one [[patch]] or [[section]]"
+            msg = (
+                f"{source}: needs at least one [[patch]], [[section]], [[image]], "
+                "[[generated]] or [[repack]]"
+            )
             raise PatchSetError(msg)
         if doc["format"] != FORMAT_VERSION or isinstance(doc["format"], bool):
             msg = f"{source}: format must be {FORMAT_VERSION}, not {doc['format']!r}"
@@ -213,6 +298,20 @@ class PatchSet:
                 _tables(doc, "section", source) if "section" in doc else ()
             )
         )
+        images = tuple(
+            _image(table, regions, kind, f"{source}: image[{index}]")
+            for index, table in enumerate(_tables(doc, "image", source) if "image" in doc else ())
+        ) + tuple(
+            _generated(table, regions, kind, f"{source}: generated[{index}]")
+            for index, table in enumerate(
+                _tables(doc, "generated", source) if "generated" in doc else ()
+            )
+        )
+        repacks = tuple(
+            _repack(table, regions, kind, f"{source}: repack[{index}]")
+            for index, table in enumerate(_tables(doc, "repack", source) if "repack" in doc else ())
+        )
+        _refuse_duplicates([i.name for i in images], "image name", source)
         reserves = tuple(
             _reserve(table, regions, kind, f"{source}: reserve[{index}]")
             for index, table in enumerate(
@@ -228,6 +327,8 @@ class PatchSet:
             entries=entries,
             sha256=known_files.sha256(raw),
             sections=sections,
+            images=images,
+            repacks=repacks,
             reserves=reserves,
         )
 
@@ -241,6 +342,7 @@ class PatchSet:
         """Every distinct ``evidence`` link in the set, in file order."""
         links = [r.evidence for r in self.regions] + [e.evidence for e in self.entries]
         links += [s.evidence for s in self.sections] + [r.evidence for r in self.reserves]
+        links += [i.evidence for i in self.images] + [r.evidence for r in self.repacks]
         return tuple(dict.fromkeys(links))
 
 
@@ -273,18 +375,37 @@ def _region(table: dict[str, object], where: str) -> Region:
 def _entry(
     table: dict[str, object], regions: tuple[Region, ...], target: known_files.Kind, where: str
 ) -> Entry:
-    _check_keys(table, _ENTRY_KEYS, where)
-    address = _address(table, "address", where)
-    expected, old_asm = _value(table, "expected", address, target, where)
-    replacement, new_asm = _value(table, "replacement", address, target, where)
-    if len(expected) != len(replacement):
-        msg = f"{where}: expected is {len(expected)} bytes but replacement is {len(replacement)}"
+    _check_keys(table, _ENTRY_KEYS, where, optional=_EXPECTED_KEYS)
+    if len(_EXPECTED_KEYS & set(table)) != 1:
+        msg = f"{where}: give expected or expected_sha256 (exactly one)"
         raise PatchSetError(msg)
-    if expected == replacement:
+    address = _address(table, "address", where)
+    replacement, new_asm = _value(table, "replacement", address, target, where)
+    expected: bytes | None = None
+    old_asm = digest = None
+    if "expected" in table:
+        expected, old_asm = _value(table, "expected", address, target, where)
+        if len(expected) != len(replacement):
+            msg = (
+                f"{where}: expected is {len(expected)} bytes but replacement is {len(replacement)}"
+            )
+            raise PatchSetError(msg)
+        if len(expected) > EXPECTED_MAX:
+            msg = (
+                f"{where}: expected spells out {len(expected)} stock bytes, more than "
+                f"{EXPECTED_MAX}: give expected_sha256 (their SHA-256) instead"
+            )
+            raise PatchSetError(msg)
+    else:
+        digest = _text(table, "expected_sha256", where)
+        if not _SHA256_RE.fullmatch(digest):
+            msg = f"{where}: expected_sha256 must be a lower-case hex SHA-256, not {digest!r}"
+            raise PatchSetError(msg)
+    if (expected or b"") == replacement or digest == known_files.sha256(replacement):
         msg = f"{where}: replacement is identical to expected (a no-op)"
         raise PatchSetError(msg)
-    if not any(region.contains(address, len(expected)) for region in regions):
-        msg = f"{where}: 0x{address:X}+{len(expected)} is outside every declared region"
+    if not any(region.contains(address, len(replacement)) for region in regions):
+        msg = f"{where}: 0x{address:X}+{len(replacement)} is outside every declared region"
         raise PatchSetError(msg)
     assemblies = tuple(a for a in (old_asm, new_asm) if a is not None)
     return Entry(
@@ -294,21 +415,25 @@ def _entry(
         _text(table, "reason", where),
         _evidence(table, where),
         assemblies,
+        digest,
     )
 
 
 def _section(
     table: dict[str, object], regions: tuple[Region, ...], target: known_files.Kind, where: str
 ) -> NewSection:
-    if target is known_files.Kind.DISPLAY:
-        msg = f"{where}: display patches overwrite bytes; only DSP and MAIN images have sections"
-        raise PatchSetError(msg)
     if "extends" in table and target is not known_files.Kind.DSP:
-        msg = f"{where}: extends is DSP-only; a MAIN section always adds new records"
+        msg = f"{where}: extends is DSP-only; MAIN and display sections always add new bytes"
         raise PatchSetError(msg)
     _check_keys(table, _SECTION_KEYS, where, optional=frozenset({"extends"}))
     address = _address(table, "address", where)
     data, assembly = _value(table, "data", address, target, where)
+    if target is known_files.Kind.DISPLAY and assembly is None:
+        msg = (
+            f"{where}: display section data must be an asm value (sh2a code, or .long/.word "
+            "tables), so the Rebuild check can re-assemble every byte"
+        )
+        raise PatchSetError(msg)
     if not any(region.contains(address, len(data)) for region in regions):
         msg = f"{where}: 0x{address:X}+{len(data)} is outside every declared region"
         raise PatchSetError(msg)
@@ -324,6 +449,138 @@ def _section(
         _evidence(table, where),
         () if assembly is None else (assembly,),
     )
+
+
+def _display_only(target: known_files.Kind, what: str, where: str) -> None:
+    if target is not known_files.Kind.DISPLAY:
+        msg = f"{where}: [[{what}]] records are for the display (TFT) image only"
+        raise PatchSetError(msg)
+
+
+def _in_regions(address: int, length: int, regions: tuple[Region, ...], where: str) -> None:
+    if not any(region.contains(address, length) for region in regions):
+        msg = f"{where}: 0x{address:X}+{length} is outside every declared region"
+        raise PatchSetError(msg)
+
+
+def _index(table: dict[str, object], key: str, where: str) -> int:
+    value = _integer(table, key, where)
+    if not 1 <= value < tft_images.SLOTS:
+        msg = f"{where}: {key} {value} is not an image index (1 to {tft_images.SLOTS - 1})"
+        raise PatchSetError(msg)
+    return value
+
+
+def _image(
+    table: dict[str, object], regions: tuple[Region, ...], target: known_files.Kind, where: str
+) -> DerivedImage:
+    _display_only(target, "image", where)
+    _check_keys(table, _IMAGE_KEYS, where, optional=_IMAGE_OPTIONAL)
+    transforms = table["transforms"]
+    if not isinstance(transforms, list) or not all(isinstance(t, dict) for t in transforms):
+        msg = f"{where}: transforms must be an array of tables (it may be empty)"
+        raise PatchSetError(msg)
+    steps = tuple(
+        tft_images.parse_transform(step, f"{where}: transforms[{index}]")
+        for index, step in enumerate(transforms)
+    )
+    return _placed(table, regions, where, _index(table, "source", where), steps, None)
+
+
+def _generated(
+    table: dict[str, object], regions: tuple[Region, ...], target: known_files.Kind, where: str
+) -> DerivedImage:
+    _display_only(target, "generated", where)
+    _check_keys(table, _GENERATED_KEYS, where, optional=_IMAGE_OPTIONAL)
+    params = table["params"]
+    if not isinstance(params, dict):
+        msg = f"{where}: params must be a table"
+        raise PatchSetError(msg)
+    generator = tft_generated.parse(_text(table, "generator", where), params, where)
+    return _placed(table, regions, where, None, (), generator)
+
+
+def _placed(  # noqa: PLR0913, PLR0917 - the record's parsed parts
+    table: dict[str, object],
+    regions: tuple[Region, ...],
+    where: str,
+    source: int | None,
+    steps: tuple[tft_images.Transform, ...],
+    generator: tft_generated.Generator | None,
+) -> DerivedImage:
+    """The keys ``[[image]]`` and ``[[generated]]`` share: name, encoding, placement."""
+    name = _text(table, "name", where)
+    if not _NAME_RE.fullmatch(name):
+        msg = f"{where}: name {name!r} must be lower-case letters, digits and hyphens"
+        raise PatchSetError(msg)
+    encoding = None
+    if "encoding" in table:
+        text = _text(table, "encoding", where)
+        if text not in tft_images.ENCODINGS:
+            msg = f"{where}: encoding must be one of {', '.join(tft_images.ENCODINGS)}"
+            raise PatchSetError(msg)
+        encoding = tft_images.ENCODINGS[text]
+    key = None
+    if "key" in table:
+        key = _integer(table, "key", where)
+        if encoding is not tft_images.ImageType.KEYED_RLE or not 0 <= key <= tft_images.MAX_KEY:
+            msg = f"{where}: key is an 0x00RRGGBB colour, given only with encoding keyed-rle"
+            raise PatchSetError(msg)
+    if "slot" in table and "retarget" in table:
+        msg = f"{where}: give slot (an empty entry) or retarget (a used one), not both"
+        raise PatchSetError(msg)
+    address = _address(table, "address", where)
+    _in_regions(address, tft_images.CELL, regions, where)
+    sha256 = _text(table, "sha256", where)
+    if not _SHA256_RE.fullmatch(sha256):
+        msg = f"{where}: sha256 must be a lower-case hex SHA-256, not {sha256!r}"
+        raise PatchSetError(msg)
+    image = DerivedImage(
+        name=name,
+        source=source,
+        transforms=steps,
+        encoding=encoding,
+        key=key,
+        address=address,
+        slot=_index(table, "slot", where) if "slot" in table else None,
+        retarget=_index(table, "retarget", where) if "retarget" in table else None,
+        sha256=sha256,
+        reason=_text(table, "reason", where),
+        evidence=_evidence(table, where),
+        generator=generator,
+    )
+    if image.table_word is not None:
+        _in_regions(image.table_word, 4, regions, where)
+    return image
+
+
+def _repack(
+    table: dict[str, object], regions: tuple[Region, ...], target: known_files.Kind, where: str
+) -> Repack:
+    _display_only(target, "repack", where)
+    _check_keys(table, _REPACK_KEYS, where)
+    images = table["images"]
+    if not isinstance(images, list) or not images:
+        msg = f"{where}: images must be a non-empty array of image indices"
+        raise PatchSetError(msg)
+    indices = tuple(_index({"image": i}, "image", where) for i in images)
+    _refuse_duplicates([str(i) for i in indices], "image", where)
+    start = _address(table, "start", where)
+    size = _integer(table, "size", where)
+    if size < 1:
+        msg = f"{where}: size must be positive"
+        raise PatchSetError(msg)
+    _in_regions(start, size, regions, where)
+    for index in indices:
+        _in_regions(tft_images.TABLE + 4 * index, 4, regions, where)
+    return Repack(indices, start, size, _text(table, "reason", where), _evidence(table, where))
+
+
+def _refuse_duplicates(items: list[str], what: str, where: str) -> None:
+    repeated = sorted({item for item in items if items.count(item) > 1})
+    if repeated:
+        msg = f"{where}: {what} repeated: {', '.join(repeated)}"
+        raise PatchSetError(msg)
 
 
 def _reserve(

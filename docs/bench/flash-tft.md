@@ -121,7 +121,14 @@ The tool does not replace that go-ahead.
      range all over the code, and a NOR flash ignores plain writes
      (`analysis/tft/display_options.md` §12), so these do not block flashing. **Review each
      listed literal by hand** and record in the results log what it is (for example "palette
-     data that decodes as `mov.l`"). An unexplained literal is a stop condition.
+     data that decodes as `mov.l`"). An unexplained literal is a stop condition. `mov.l`
+     sites inside image pixel data or image headers are not listed: they are artwork, not
+     code;
+   - T7, for patch sets with `[[repack]]` or `[[image]]` records (`patches/README.md`):
+     every repacked image decodes to its stock pixels, every derived image decodes to what
+     the build derives from S-TFT and its table entry is set, and every reference into freed
+     space lands on a derived image's cell or header. Without such records T7 passes with
+     "no [[image]], [[generated]] or [[repack]] records".
 
    "New" means not in S-TFT at the same address with the same value. The checks cannot see
    addresses computed at run time, so the patch set's hand review still stands. Record who
@@ -142,7 +149,12 @@ The tool does not replace that go-ahead.
 
 5.3. Hold [F(M-LIST)], [BAND] and [MODE] and press [POWER].
    **Expect:** the TFT is not used in this mode; the front panel shows the indication the
-   official guide gives for TFT update mode.
+   official guide gives for TFT update mode (its page 7). Check it is the TFT mode and
+   not another update mode: on the bench the DSP write mode shows the VFO-A LED red and
+   the C4FM update mode shows it green. In the wrong mode TFW sits at
+   "wait for update respose..." and 0 bps with no progress, and nothing is written. Switch
+   off with DC removed and repeat 5.1–5.3. Also put `TFW.exe` and the `.bin` in the same
+   short local folder (not a cloud-synced one), as the official guide asks.
    **Record:** update mode entered yes/no.
 
 5.4. Start `TFW.exe`. On the COM Port Select screen choose the **Enhanced** COM port.

@@ -14,6 +14,7 @@ import pytest
 
 from ft991a import evidence, known_files
 from ft991a.build import apply_patch_sets
+from ft991a.errors import PatchError
 from ft991a.patchset import PatchSet
 
 pytestmark = pytest.mark.firmware
@@ -29,12 +30,16 @@ SCOPE_LAYOUT = REPO_ROOT / "patches" / "scope-layout" / "scope-layout.toml"
 WATERFALL = REPO_ROOT / "patches" / "tft-waterfall" / "tft-waterfall.toml"
 BENCH_TRACE = REPO_ROOT / "patches" / "scope-layout" / "bench-trace.toml"
 STATE_LITERAL = 0x0C001C3C  # the filter's literal for the state byte
+SETTINGS = 0x0C001800  # tft-waterfall settings: ref, k, trace mode, lock
+BENCH_OVERLAYS = [
+    REPO_ROOT / "patches" / "tft-waterfall" / f"bench-{n}.toml" for n in ("window", "averaged")
+]
 
 #: patch-set files built together -> output SHA-256
 PINS = {
     (SCOPE_LAYOUT,): "a2f825c608d7fb26c0755bddfaa7077e4ec59dd7451c5b092ef9997f64baa7db",
-    (SCOPE_LAYOUT, WATERFALL): "702aa5f05f8a0223a36f4ce8df2e11ca336f1c8eb8e26ef8ede6753427c01892",
-    (BENCH_TRACE, WATERFALL): "684496b6d96442d4bbc00d5444855373ff4dcf54cdd93374ecf599eb2871065e",
+    (SCOPE_LAYOUT, WATERFALL): "3c1cae694188379b5799e3f37056d3f72cfa7818cb3195897dfa547bdbfec440",
+    (BENCH_TRACE, WATERFALL): "ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617",
 }
 
 
@@ -123,10 +128,12 @@ def test_bench_trace_differs_only_in_the_state_address() -> None:
     """The bench overlay is S1 with the counter moved onto the tft-waterfall trace mode."""
     s1 = PatchSet.from_bytes(SCOPE_LAYOUT.read_bytes(), source=SCOPE_LAYOUT.name)
     bench = PatchSet.from_bytes(BENCH_TRACE.read_bytes(), source=BENCH_TRACE.name)
-    assert [(e.address, e.expected) for e in bench.entries] == [
+    *bench_entries, lock = bench.entries
+    assert (lock.address, lock.expected, lock.replacement) == (SETTINGS + 3, b"\x00", b"\x01")
+    assert [(e.address, e.expected) for e in bench_entries] == [
         (e.address, e.expected) for e in s1.entries
     ]
-    for old, new in zip(s1.entries, bench.entries, strict=True):
+    for old, new in zip(s1.entries, bench_entries, strict=True):
         start = STATE_LITERAL - old.address
         if 0 <= start < len(old.replacement):
             assert old.replacement[start : start + 4] == bytes.fromhex("0c001b80")
@@ -136,3 +143,19 @@ def test_bench_trace_differs_only_in_the_state_address() -> None:
             )
         else:
             assert new.replacement == old.replacement
+
+
+def test_bench_trace_locks_the_settings_and_refuses_the_bench_overlays(
+    firmware_file: Loader,
+) -> None:
+    """LT sets the lock (byte 3), so the frame-0x21 refresh never overwrites the counter."""
+    stock = firmware_file("TFT_AH067M_V02-00.bin", "V02.00")
+    bench, waterfall = (
+        PatchSet.from_bytes(p.read_bytes(), source=p.name) for p in (BENCH_TRACE, WATERFALL)
+    )
+    image = apply_patch_sets(stock, [bench, waterfall]).image
+    assert image[SETTINGS - BASE : SETTINGS - BASE + 4] == bytes([0, 0, 0, 1])
+    for path in BENCH_OVERLAYS:
+        overlay = PatchSet.from_bytes(path.read_bytes(), source=path.name)
+        with pytest.raises(PatchError, match="overlaps"):
+            apply_patch_sets(stock, [bench, waterfall, overlay])

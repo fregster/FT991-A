@@ -9,7 +9,7 @@ from ft991a import __version__, known_files, preflight, sfl, srec
 from ft991a.build import apply_patch_sets
 from ft991a.dsp_fw import L2_START, DspFirmware
 from ft991a.errors import PatchError
-from ft991a.known_files import Kind, KnownFile, Origin
+from ft991a.known_files import Kind, KnownFile, Model, Origin
 from ft991a.main_fw import MainFirmware
 from ft991a.patchset import PatchSet, Region
 from ft991a.preflight import Report, Status
@@ -20,15 +20,18 @@ TFT_REGION = (0x0C001000, 0x100)
 NOP = (0x0C001000, "0000", "0009")
 
 
-def pin(
+def pin(  # noqa: PLR0913 - keyword knobs for test data
     monkeypatch: pytest.MonkeyPatch,
     raw: bytes,
     kind: Kind,
     *,
     origin: Origin = Origin.YAESU,
     verified: bool = True,
+    model: Model = Model.FT991A,
 ) -> None:
-    known = KnownFile(known_files.sha256(raw), kind, origin, "STOCK", "V9.99", "test", verified)
+    known = KnownFile(
+        known_files.sha256(raw), kind, origin, "STOCK", "V9.99", "test", verified, model=model
+    )
     monkeypatch.setattr(known_files, "_BY_HASH", {known.sha256: known})
 
 
@@ -85,7 +88,19 @@ def test_a_clean_display_build_passes(tft: tuple[bytes, list[PatchSet], bytes]) 
     image, sets, manifest = tft
     report = preflight.run(image, TFT, sets, manifest)
     assert report.passed
-    assert list(statuses(report)) == ["G1", "G2", "G3", "G4", "T1", "T2", "T3", "T4", "T5", "T6"]
+    assert list(statuses(report)) == [
+        "G1",
+        "G2",
+        "G3",
+        "G4",
+        "T1",
+        "T2",
+        "T3",
+        "T4",
+        "T5",
+        "T6",
+        "T7",
+    ]
     assert set(statuses(report).values()) == {Status.PASS}
     assert report.target is Kind.DISPLAY
     assert report.changes == ((0x0C001001, 0x0C001002),)
@@ -102,7 +117,10 @@ def test_a_clean_display_build_passes(tft: tuple[bytes, list[PatchSet], bytes]) 
     assert detail(report, "T1") == "0x4000 bytes, the same as stock"
     assert detail(report, "T2") == "PC, SP = 0x0C000800, 0xFFF80400, as stock"
     assert detail(report, "T3") == "no byte changed in 0x0C002A84-0x0C002F33"
-    assert detail(report, "T6") == "no new mov.l literal in 0x00000000-0x03FFFFFF"
+    assert detail(report, "T6") == (
+        "no new mov.l literal in 0x00000000-0x03FFFFFF outside image data"
+    )
+    assert detail(report, "T7") == "no [[image]], [[generated]] or [[repack]] records"
 
 
 def test_markdown_report(tft: tuple[bytes, list[PatchSet], bytes]) -> None:
@@ -158,7 +176,13 @@ def test_markdown_report(tft: tuple[bytes, list[PatchSet], bytes]) -> None:
             "T6",
             "new literals into 0x00000000-0x03FFFFFF",
             tft_src,
-            "no new mov.l literal in 0x00000000-0x03FFFFFF",
+            "no new mov.l literal in 0x00000000-0x03FFFFFF outside image data",
+        ),
+        (
+            "T7",
+            "derived and repacked images",
+            "analysis/tft/images.md",
+            "no [[image]], [[generated]] or [[repack]] records",
         ),
     ]
     assert text == "\n".join(
@@ -408,6 +432,14 @@ def test_base_problems(monkeypatch: pytest.MonkeyPatch) -> None:
     pin(monkeypatch, TFT, Kind.DISPLAY)
     report = preflight.run(image, TFT, [*sets, other, third], manifest)
     assert detail(report, "G1") == "patch sets other, third name a different base"
+
+
+def test_a_stock_file_of_another_radio(monkeypatch: pytest.MonkeyPatch) -> None:
+    image, sets, manifest = built(monkeypatch, TFT, Kind.DISPLAY, [TFT_REGION], [NOP])
+    pin(monkeypatch, TFT, Kind.DISPLAY, model=Model.FTDX10)
+    report = preflight.run(image, TFT, sets, manifest)
+    assert statuses(report)["G1"] is Status.FAIL
+    assert detail(report, "G1") == f"stock STOCK V9.99 is {Model.FTDX10} firmware"
 
 
 def test_a_stock_file_of_another_kind(monkeypatch: pytest.MonkeyPatch) -> None:

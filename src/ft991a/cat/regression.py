@@ -2,7 +2,9 @@
 
 Record a read-only run on stock firmware, record another on the image under test, and
 diff them. Answers that change by themselves (meters, busy, the clock, status flags) are
-in :data:`VOLATILE` and left out of the diff unless asked for. This module returns and
+in :data:`VOLATILE` and left out of the diff unless asked for. So are the project's vendor
+reads (``YI;``, ``YX;``): they answer ``?;`` on stock and differ on every project build by
+design, so they would hide nothing but noise in a stock regression. This module returns and
 parses text; the CLI does the file I/O.
 """
 
@@ -13,6 +15,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from ft991a.cat.errors import CatError
+from ft991a.cat.vendor import VENDOR_READS
 
 if TYPE_CHECKING:
     from ft991a.cat.suite import Report
@@ -83,11 +86,19 @@ def load(text: str) -> Recording:
     return Recording(label, aborted, answers)
 
 
-def diff(old: Recording, new: Recording, *, include_volatile: bool = False) -> list[Difference]:
+def diff(
+    old: Recording,
+    new: Recording,
+    *,
+    include_volatile: bool = False,
+    include_vendor: bool = False,
+) -> list[Difference]:
     """Frames whose status or answer differ between two recordings, in frame order."""
     differences = []
     for frame in sorted(old.answers.keys() | new.answers.keys()):
         if not include_volatile and frame[:2] in VOLATILE:
+            continue
+        if not include_vendor and frame[:2] in VENDOR_READS:
             continue
         before, after = old.answers.get(frame), new.answers.get(frame)
         if before != after:

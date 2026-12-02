@@ -1,18 +1,19 @@
 # TFT waterfall and trace (`patches/tft-waterfall/`, WS8)
 
-WS8 D8.3 item 3, approved by the maintainer on 2026-12-02, with D8.4 (full 10-bit samples).
-TFT (display) only. This is the
+WS8 D8.3 item 3, approved by the maintainer on 2026-12-02, with D8.4 (full 10-bit samples)
+and the TFT side of D8.3 item 4 (settings from MAIN through frame 0x21). TFT (display) only. This is the
 first patch set for the display image, and it needs `target = "display"` support in
 `ft991a build` (D8.3 item 2).
 
 | file | what |
 |---|---|
-| `tft-waterfall.toml` | 64-step waterfall palettes for all eight menu 118 colours, a reference-level/range window on the waterfall using full 10-bit samples, and an averaged spectrum trace. The window is the full range (settings bytes zero). |
-| `bench-window.toml` | an overlay for the bench: window 32–159 counts (k = 16) and a peak-hold trace. Build it together with `tft-waterfall.toml`. |
+| `tft-waterfall.toml` | 64-step waterfall palettes for all eight menu 118 colours, a reference-level/range window on the waterfall using full 10-bit samples, and an averaged or peak-hold spectrum trace. Window and trace follow MAIN's frame 0x21 bytes 0x62–0x64; a stock MAIN sends zeros, which gives the full range and the raw (stock) trace. |
+| `bench-averaged.toml` | an overlay for the bench: full range and the averaged trace, locked against MAIN. Build it together with `tft-waterfall.toml`. |
+| `bench-window.toml` | an overlay for the bench: window 32–159 counts (k = 16) and a peak-hold trace, locked against MAIN. Build it together with `tft-waterfall.toml`. |
 | `ramps.json` | our own colour ramps (control points), the data the palettes are made from |
 
 The design and every patched address are in `analysis/tft/display_options.md` §2.5–2.7,
-§13 and §14 (verified).
+§13, §14 and §15 (verified).
 
 ## What changes
 
@@ -42,10 +43,18 @@ The design and every patched address are in `analysis/tft/display_options.md` §
     - averaged: `a += ((v << 8) − a) >> 2`;
     - peak-hold: `a = max(a − 4·256, v << 8)`.
   - Both spectrum painters draw that value. The waterfall still gets the raw sample.
-  - Settings byte 2 selects the mode: 0 averaged, 1 peak-hold, 2 or more raw (stock
-    behaviour).
-- **Settings block.** It sits in the image's zero pad, so it starts at zero. D8.3 item 4 will
-  fill it from MAIN's menu through frame 0x21; until then the values are fixed at build time.
+  - Settings byte 2 selects the mode: 0 raw (stock behaviour), 1 averaged, 2 peak-hold, 3 or
+    more raw. **This changed in item 4:** item 3 had 0 averaged, 1 peak-hold, 2+ raw, so
+    that a stock MAIN's zeros now mean the stock trace.
+- **Settings from MAIN (item 4, TFT side).** The renderer's hook literal points at a refresh
+  routine (0x0C001290). At point 0 of every sweep it copies the scope record bytes 16–18
+  (frame 0x21 bytes 0x62–0x64, at 0x0C31CFD9) into settings bytes 0–2, then runs the trace
+  hook.
+  - Settings byte 3 is a build-time lock: when it is non-zero the copy is skipped, so the
+    bench overlays keep their values with a stock MAIN.
+  - The MAIN side, which fills those frame bytes, is a separate MAIN patch set.
+- **Settings block.** It sits in the image's zero pad at 0x0C001800, so it starts at zero:
+  byte 0 `ref`, byte 1 `k`, byte 2 trace mode, byte 3 lock.
 
 **Known limitations:**
 
@@ -64,6 +73,7 @@ The design and every patched address are in `analysis/tft/display_options.md` §
   - with k = 0, every ref gives D8.3's output (the D8.4 golden gate);
   - narrow windows: from 10-bit samples a 32-count window uses all 64 colours and a 16-count
     window uses 64, against 33 and 17 from 8-bit samples;
+  - at sweep start the settings follow frame 0x21 bytes 0x62–0x64 unless locked;
   - the averaged trace rises a quarter of the way per sweep;
   - peak-hold falls 4 counts per sweep.
 - Every hand-written instruction was assembled with GNU binutils 2.43.1 (`sh-elf`,
@@ -74,8 +84,9 @@ The design and every patched address are in `analysis/tft/display_options.md` §
 
 | files | output SHA-256 | size |
 |---|---|---|
-| `tft-waterfall.toml` | `63a4883b6a2a312124250b4476b98d1883fc828c4ca88184bed22b6548f19e50` | 2 752 528 |
-| `tft-waterfall.toml` + `bench-window.toml` | `19ff061aa7db96d8404196228ca62a40f2910a4b679776a31ff5b8ea874cf830` | 2 752 528 |
+| `tft-waterfall.toml` | `363789e987ddcd6997ac68ff9a61712b1f096a4f726a1b79e4fc7ca5ff734c06` | 2 752 528 |
+| `tft-waterfall.toml` + `bench-averaged.toml` | `2d3c1b656bd15353a49abd10ab2a15f617dd2043d4bb8961263c59e301b315b6` | 2 752 528 |
+| `tft-waterfall.toml` + `bench-window.toml` | `18531014755de3e0361e88a3c3d478fec0d8b51e25b78ec196f4b04dec438573` | 2 752 528 |
 
 `tests/golden/test_tft_waterfall.py` checks the following:
 
