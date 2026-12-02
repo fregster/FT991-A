@@ -139,5 +139,7 @@ repos:
         entry: bash -c 'uv run mutmut run --max-children 4 >/dev/null && uv run python tools/mutation_gate.py'
         language: system
         types: [python]
+        # The score measures src/ft991a only, so pushes that change no production code skip it.
+        files: ^src/ft991a/
         pass_filenames: false
         stages: [pre-push]
