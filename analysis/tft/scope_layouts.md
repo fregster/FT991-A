@@ -999,11 +999,16 @@ step on the user's image (found by hash, skipped when absent).
   every stock draw, so they cannot race a blit. Whether 0x0C053AC8 fills inclusively at
   the rect's far edges is inferred. The emulation test pins it by running the stock fill
   on a one-row rect.
-- **PO in transmit.** The inner needle takes its position from one accessor, `po_step`.
-  - Stage N2: only while transmitting with METER = PO, from the same T[v]; otherwise
-    parked (hidden).
-  - A later PO source (under study) replaces that accessor alone, together with its own
-    value-to-position rule.
+- **PO in transmit.** The inner needle takes its position from one accessor, `po_step`:
+  1. MAIN's po-in-tx value (#172, `analysis/tft/po_in_tx.md`) when frame byte 2 bit 1 (TX)
+     and byte 10 bit 4 (marker) are both set: PO7 = (byte 10 bits 7–5) << 4 | byte 14
+     bits 3–0, and the position is from T[PO7 << 1]. That is the PO bar stock would show,
+     so with METER = PO both needles agree (bench check);
+  2. otherwise stage N2: METER = PO, from the same T[v];
+  3. otherwise parked (hidden).
+- **Masking.** In transmit the New layout masks byte 10 bits 7–4 and byte 14 bits 3–0 out of
+  the VFO-A frequency and the band decode (§7.9), with one helper (`vfo_a_bytes`). Those
+  are the 1 GHz and 1 Hz digits, which the New layout never shows.
 
 ### 7.9 New layout RF-P bar: what stock shows, and band/mode zones (design)
 

@@ -337,6 +337,23 @@ def test_po_accessor_stage_n2() -> None:
     assert nl.po_step(replace(tx, table=table)) == nl.needle_step(table[tx.meter])
 
 
+def test_po_in_tx_source_and_its_masking() -> None:
+    tx = nl.SAMPLES["tx"]  # METER = SWR, so stage N2 has no PO
+    frame = bytearray(tx.frame)
+    frame[10] = (frame[10] & 0x0F) | (5 << 5) | nl.PO_MARKER
+    frame[14] = (frame[14] & 0xF0) | 0x9
+    marked = replace(tx, frame=bytes(frame))
+    assert nl.po7(marked.frame) == (5 << 4) | 9
+    assert nl.po_step(marked) == nl.needle_step(nl.STAND_IN_TABLE[((5 << 4) | 9) << 1])
+    assert nl.vfo_a_bytes(marked.frame) == nl.vfo_a_bytes(tx.frame)  # nibbles masked in TX
+    assert nl.vfo_a_text(nl.vfo_a_bytes(marked.frame)) == nl.vfo_a_text(tx.frame[10:15])
+    assert nl.render(marked, ART).ink["needle:inner"]
+    frame[2] &= ~2 & 0xFF  # receive: the marker is ignored and nothing is masked
+    rx = bytes(frame)
+    assert nl.po7(rx) is None
+    assert nl.vfo_a_bytes(rx) == rx[10:15]
+
+
 def _ink(strip: object, text: str) -> tuple[int, int, int, int] | None:
     canvas = nl.Canvas()
     canvas.text(strip, text, (100, 100), nl.WHITE, "t")

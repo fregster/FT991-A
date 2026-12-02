@@ -568,7 +568,7 @@ def bar_segments(frame: bytes) -> tuple[int, ...]:
     plain bar on a 0-100 scale, as stock.
     """
     function, value, mode = frame[6], frame[7], frame[9] >> 4
-    hz = frequency(frame[10:15])
+    hz = frequency(vfo_a_bytes(frame))
     if function != RF_PWR:
         lit = lit_segments(value, 100)
         return tuple(BAR_ON if k < lit else BAR_OFF for k in range(BAR_SEGMENTS))
@@ -592,7 +592,7 @@ def bar_ticks(frame: bytes) -> tuple[int, ...]:
     """The x of each tick (5, 25 and 50 W, RF PWR only), in the gap after its segment."""
     if frame[6] != RF_PWR:
         return ()
-    scale = full_scale(frequency(frame[10:15]))
+    scale = full_scale(frequency(vfo_a_bytes(frame)))
     return tuple(BAR_X0 + BAR_PITCH * (BAR_SEGMENTS * watts // scale) - 1 for watts in (5, 25, 50))
 
 
@@ -820,14 +820,49 @@ def needle_spans(
     return tuple((y, min(xs), max(xs)) for y, xs in sorted(rows.items()))
 
 
+#: Frame byte 10 bit 4: MAIN's po-in-tx marker (#172, ``analysis/tft/po_in_tx.md``).
+PO_MARKER: Final = 0x10
+
+
+def po7(frame: bytes) -> int | None:
+    """PO in transmit from MAIN's po-in-tx patch (#172), 0-127, or None when not sent.
+
+    Valid only with the TX bit (byte 2 bit 1) and the marker (byte 10 bit 4) both set.
+    PO7 = (byte 10 bits 7-5) << 4 | byte 14 bits 3-0, equal to MAIN's PO byte 0xFF242A >> 1,
+    the value stock sends to the D/A for METER = PO.
+    """
+    if not (frame[2] & 2 and frame[10] & PO_MARKER):
+        return None
+    return ((frame[10] >> 5) & 7) << 4 | (frame[14] & 0xF)
+
+
+def vfo_a_bytes(frame: bytes) -> bytes:
+    """Frame bytes 10-14 (VFO-A BCD) for display and band decoding.
+
+    In transmit, the po-in-tx nibbles (byte 10 bits 7-4, byte 14 bits 3-0: the 1 GHz and
+    1 Hz digits, which the New layout never shows) are masked out (#172).
+    """
+    raw = bytearray(frame[10:15])
+    if frame[2] & 2:
+        raw[0] &= 0x0F
+        raw[4] &= 0xF0
+    return bytes(raw)
+
+
 def po_step(screen: Screen) -> int | None:
     """The inner (PO) needle position, or None when it is parked (hidden).
 
-    This is the single accessor for PO in transmit. Stage N2 (no MAIN change): only while
-    transmitting with METER = PO, from the same ADC value as the outer needle. A later PO
-    source (WS8, under study) replaces this body; the drawing code does not change.
+    The single accessor for PO in transmit:
+
+    1. MAIN's po-in-tx value (#172) when sent: T[PO7 << 1], the PO bar stock would show;
+    2. otherwise stage N2: while transmitting with METER = PO, the same ADC value as the
+       outer needle;
+    3. otherwise parked.
     """
     frame = screen.frame
+    value = po7(frame)
+    if value is not None:
+        return needle_step(screen.table[value << 1])
     if not frame[2] & 2 or frame[3] >> 4 != 0:
         return None
     return needle_step(screen.table[screen.meter])
@@ -943,8 +978,8 @@ def _meter(canvas: Canvas, art: Art, screen: Screen) -> None:
     selected = METERS[frame[3] >> 4] if (frame[3] >> 4) < len(METERS) else "PO"
     outer = selected if tx else "S"
     bands = [("outer", ARC_IMAGES[outer], ARC_OUTER_AT, True)]
-    # Stage N2: the PO needle only while transmitting with METER = PO (the D/A value).
-    bands.append(("inner", "nl-arc-po-inner", ARC_INNER_AT, tx and selected == "PO"))
+    # The PO needle only in transmit, where po_step has a value (#172, else stage N2).
+    bands.append(("inner", "nl-arc-po-inner", ARC_INNER_AT, tx))
     steps = {"outer": needle_step(screen.table[screen.meter]), "inner": po_step(screen)}
     for band, image, (x, y), needle_shown in bands:
         canvas.blit(art.arcs[image], (x, y), f"scale:{band}")
@@ -1009,7 +1044,7 @@ def _digits(canvas: Canvas, art: Art, frame: bytes) -> None:
     else:
         strip = art.strips["nl-digits-a"]
         pen = (box[2], box[1] + strip.baseline_row)
-        canvas.text_right(strip, vfo_a_text(frame[10:15]), pen, WHITE, "digits:vfo-a")
+        canvas.text_right(strip, vfo_a_text(vfo_a_bytes(frame)), pen, WHITE, "digits:vfo-a")
     sub, row = frame[8] & 0xF, BOXES["vfo-b"]
     digits_b = art.strips["nl-digits-b"]
     pen = (row[2], row[1] + digits_b.baseline_row)
@@ -1045,7 +1080,11 @@ def _tiles(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> None:
 
 
 def _bar(canvas: Canvas, frame: bytes) -> None:
-    red = red_zone(frame[9] >> 4, frequency(frame[10:15])) if frame[6] == RF_PWR else frozenset()
+    red = (
+        red_zone(frame[9] >> 4, frequency(vfo_a_bytes(frame)))
+        if frame[6] == RF_PWR
+        else frozenset()
+    )
     for k, rgb in enumerate(bar_segments(frame)):
         x = BAR_X0 + BAR_PITCH * k
         role = f"rfp-red:{k}" if rgb == BAR_RED and k in red else f"rfp:{k}"
