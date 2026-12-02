@@ -128,7 +128,7 @@ The tool does not replace that go-ahead.
      every repacked image decodes to its stock pixels, every derived image decodes to what
      the build derives from S-TFT and its table entry is set, and every reference into freed
      space lands on a derived image's cell or header. Without such records T7 passes with
-     "no [[image]] or [[repack]] records".
+     "no [[image]], [[generated]] or [[repack]] records".
 
    "New" means not in S-TFT at the same address with the same value. The checks cannot see
    addresses computed at run time, so the patch set's hand review still stands. Record who

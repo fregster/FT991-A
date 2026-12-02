@@ -7,20 +7,17 @@ from __future__ import annotations
 
 import json
 import struct
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
 from builders import TFT_LOOSE, make_tft, patch_set_toml
-from ft991a import build, cli, known_files, preflight
+from ft991a import build, cli, fonts, known_files, preflight, tft_generated
 from ft991a import tft_images as t
 from ft991a.errors import PatchError, PatchSetError
 from ft991a.known_files import Kind, KnownFile, Origin
 from ft991a.patchset import PatchSet
 from ft991a.preflight import Status
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 KEY = 0x00666666  # not t.DEFAULT_KEY, so a kept key is told apart from the default
 BLOCK = 0x0C020000
@@ -362,6 +359,7 @@ def test_build_repacks_and_derives() -> None:
                 "patch_set": "test-set",
                 "name": "small",
                 "source": SOURCE,
+                "generator": None,
                 "cell": f"0x{FREE:08X}",
                 "header": f"0x{derived.address:08X}",
                 "data": f"0x{FREE + 4:08X}",
@@ -722,3 +720,191 @@ def test_cli_images_refuses_other_files(tmp_path: Path, capsys: pytest.CaptureFi
         patch.setattr(known_files, "_BY_HASH", {dsp.sha256: dsp})
         other.write_bytes(b"dsp")
         assert cli.main(["images", str(other)]) == 1
+
+
+# ------------------------------------------------------------------- generated records
+
+ROOT = Path(__file__).resolve().parents[1]
+FONTS = fonts.load(ROOT, ["saira-italic", "saira-medium"])
+STRIP = '{ font = "saira-italic", size = 12, chars = "01", fg = 0xFFFFFF, bg = 0x000000 }'
+
+
+def generated_toml(  # noqa: PLR0913 - keyword knobs for test data
+    *,
+    name: str = "digits",
+    generator: str = "glyph-strip",
+    params: str = STRIP,
+    address: int = FREE,
+    sha256: str = "0" * 64,
+    more: str = "",
+) -> str:
+    return (
+        f'[[generated]]\nname = "{name}"\ngenerator = "{generator}"\nparams = {params}\n'
+        f'address = {address}\nsha256 = "{sha256}"\n{more}'
+        'reason = "VFO digits"\nevidence = "notes/N.md#verified-section"\n'
+    )
+
+
+def generated_set(more: str = "", **knobs: object) -> PatchSet:
+    probe = a_set(repack_toml() + generated_toml(more=more, **knobs))  # type: ignore[arg-type]
+    sha = build.layout(BASE, [probe], FONTS)[0][2]
+    return a_set(repack_toml() + generated_toml(more=more, sha256=sha, **knobs))  # type: ignore[arg-type]
+
+
+def test_parse_generated() -> None:
+    patch_set = a_set(repack_toml() + image_toml(address=FREE + 0x100) + generated_toml())
+    image, generated = patch_set.images
+    assert (image.name, image.source, image.generator) == ("small", SOURCE, None)
+    assert (generated.name, generated.source, generated.transforms) == ("digits", None, ())
+    assert generated.generator == tft_generated.GlyphStrip("saira-italic", 12, "01", 0xFFFFFF, 0)
+    assert "notes/N.md#verified-section" in patch_set.evidence_links()
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        (generated_toml(params="1"), r"^s.toml: generated\[0\]: params must be a table$"),
+        (
+            generated_toml(generator="spin"),
+            r"^s.toml: generated\[0\]: generator must be one of glyph-strip, arc-scale$",
+        ),
+        (
+            generated_toml(params="{}"),
+            r"^s.toml: generated\[0\]: params: unknown key\(s\) \[\], missing key\(s\)",
+        ),
+        (generated_toml(name="X"), r"^s.toml: generated\[0\]: name 'X' must be lower-case"),
+        (
+            generated_toml(more="source = 5\n"),
+            r"^s.toml: generated\[0\]: unknown key\(s\) source$",
+        ),
+        (
+            generated_toml(address=0x0C000000),
+            r"^s.toml: generated\[0\]: 0xC000000\+4 is outside every declared region$",
+        ),
+        (image_toml(name="digits") + generated_toml(), r"^s.toml: image name repeated: digits$"),
+    ],
+)
+def test_parse_generated_refuses(extra: str, message: str) -> None:
+    with pytest.raises(PatchSetError, match=message):
+        a_set(extra)
+
+
+def test_generated_is_display_only() -> None:
+    with pytest.raises(
+        PatchSetError,
+        match=r"^s.toml: generated\[0\]: \[\[generated\]\] records are for the display",
+    ):
+        a_set(generated_toml(), target="main")
+
+
+def test_build_draws_a_generated_strip() -> None:
+    patch_set = generated_set(more="slot = 901\n")
+    image, manifest = built_with_fonts(patch_set)
+    drawn = tft_generated.draw(patch_set.images[0].generator, FONTS)  # type: ignore[arg-type]
+    placed = t.stock_image(image, 901)
+    assert placed.header.type == t.ImageType.RLE
+    assert placed.pixmap() == drawn
+    record = manifest["images"]["derived"][0]  # type: ignore[index]
+    assert (record["name"], record["source"], record["generator"]) == (
+        "digits",
+        None,
+        "glyph-strip",
+    )
+    assert record["table_slot"] == 901
+
+
+def built_with_fonts(patch_set: PatchSet) -> tuple[bytes, dict[str, object]]:
+    result = build.apply_patch_sets(BASE, [patch_set], FONTS)
+    return result.image, json.loads(result.manifest)
+
+
+def test_generated_encodings_and_keys() -> None:
+    keyed, _ = built_with_fonts(generated_set(more='slot = 901\nencoding = "keyed-rle"\n'))
+    assert t.stock_image(keyed, 901).header.key == t.DEFAULT_KEY
+    own, _ = built_with_fonts(
+        generated_set(more='slot = 901\nencoding = "keyed-rle"\nkey = 0x000000\n')
+    )
+    assert t.stock_image(own, 901).header.key == 0
+    raw, _ = built_with_fonts(generated_set(more='slot = 901\nencoding = "raw"\n'))
+    assert t.stock_image(raw, 901).header.type == t.ImageType.RAW
+
+
+def test_build_refuses_what_cannot_be_drawn() -> None:
+    patch_set = a_set(repack_toml() + generated_toml())
+    with pytest.raises(PatchError, match=r"^image digits: font 'saira-italic' is not one of none"):
+        build.apply_patch_sets(BASE, [patch_set])
+    arc = (
+        "{ width = 126, height = 50, cx = 63, cy = 104, radius = 96, start = -30.0, end = 30.0,"
+        " arc = { thickness = 2, colour = 0xFFFFFF }, ticks = [], labels = [],"
+        ' label_font = "saira-medium", label_size = 11, label_radius = 80,'
+        " needle = { inner = 70, outer = 125 }, fg = 0xFFFFFF, bg = 0 }"
+    )
+    patch_set = a_set(repack_toml() + generated_toml(name="arc", generator="arc-scale", params=arc))
+    with pytest.raises(PatchError, match=r"^image arc: needle end \(0.5, -4.3\) is outside"):
+        build.layout(BASE, [patch_set], FONTS)
+    glyph = STRIP.replace('"01"', '"0\u4e00"')
+    with pytest.raises(PatchError, match=r"^image digits: the font has no glyph for '\u4e00'$"):
+        build.layout(BASE, [a_set(repack_toml() + generated_toml(params=glyph))], FONTS)
+
+
+def test_t7_covers_generated_images() -> None:
+    patch_set = generated_set(more="slot = 901\n")
+    image, manifest = built_with_fonts(patch_set)
+    report = preflight.run(image, BASE, [patch_set], json.dumps(manifest).encode(), FONTS)
+    assert t7(report)[0] is Status.PASS
+    header = t.Header.read(image, t.table_entry(image, 901))
+    last = header.data + header.size - 3  # the last row's final pixel
+    tampered = poke(image, last, b"\x12\x34")
+    report = preflight.run(tampered, BASE, [patch_set], json.dumps(manifest).encode(), FONTS)
+    assert t7(report) == (
+        Status.FAIL,
+        f"image digits at 0x{FREE:08X} does not decode as derived",
+    )
+
+
+def test_cli_with_generated_images(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    stock = tmp_path / "stock.bin"
+    stock.write_bytes(BASE)
+    (tmp_path / "notes").mkdir()
+    (tmp_path / "notes" / "N.md").write_text("# N\n\n## Verified section\n\n[verified]\n")
+    toml = tmp_path / "s.toml"
+    toml.write_bytes(
+        patch_set_toml(
+            base=known_files.sha256(BASE),
+            target="display",
+            regions=[(BLOCK, BLOCK_END - BLOCK), TABLE_REGION],
+            entries=[],
+            extra=repack_toml() + generated_toml(),
+        )
+    )
+    assert cli.main(["layout", str(stock), str(toml), "--root", str(ROOT)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[:2] == ["# digits", f"address = 0x{FREE:08X}"]
+    sha = out[2].split('"')[1]
+    strip = tft_generated.glyph_strip(
+        tft_generated.GlyphStrip("saira-italic", 12, "01", 0xFFFFFF, 0), FONTS["saira-italic"]
+    )
+    assert out[3] == (
+        f"# glyph i at x = i * {strip.cell_width}; {strip.pixmap.width} x "
+        f"{strip.pixmap.height}, baseline at row {strip.baseline}"
+    )
+    assert cli.main(["layout", str(stock), str(toml)]) == 2  # fonts resolve against --root
+    assert "Saira-Italic.ttf" in capsys.readouterr().err
+    # build and preflight read the fonts under --root too, as the evidence note is
+    fonts_dir = tmp_path / "assets" / "fonts" / "saira"
+    fonts_dir.mkdir(parents=True)
+    for name in ("Saira-Italic.ttf", "Saira-Medium.ttf"):
+        (fonts_dir / name).write_bytes((ROOT / "assets" / "fonts" / "saira" / name).read_bytes())
+    toml.write_bytes(toml.read_bytes().replace(b'"' + b"0" * 64 + b'"', f'"{sha}"'.encode()))
+    out_dir = tmp_path / "out"
+    args = ["build", str(stock), str(toml), "-o", str(out_dir), "--root", str(tmp_path)]
+    assert cli.main(args) == 0
+    capsys.readouterr()
+    built_image = next(p for p in out_dir.iterdir() if p.name != "manifest.json")
+    check = ["preflight", str(built_image), "--stock", str(stock), "--manifest"]
+    check += [str(out_dir / "manifest.json"), str(toml), "--root", str(tmp_path)]
+    assert cli.main(check) == 0
+    assert capsys.readouterr().out.startswith("## ft991a preflight: PASS\n")

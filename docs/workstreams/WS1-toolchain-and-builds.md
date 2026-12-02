@@ -101,4 +101,11 @@ Nothing.
   - A first-fit allocator (`ft991a layout`), and preflight T7.
   - Guard refusals for hex-encoded bytes and binary patch files.
   - Evidence: `analysis/tft/images.md`.
+- **Generated TFT images in review** (ADR 0009, for WS8's New layout, issue #82):
+  `[[generated]]` records draw images at build time from committed parameters.
+  - `glyph-strip` uses vendored Saira (OFL 1.1, pinned by hash in `src/ft991a/fonts.py`).
+  - `arc-scale` draws an arc-meter scale. The build enforces WS8's layout rules: labels and
+    ticks 1 px inside the art, needle ends inside, no overlapping labels.
+  - The TrueType reader and rasteriser are our own stdlib code (`src/ft991a/glyphs.py`),
+    deterministic on every platform.
 - Issue #17 (WS3): golden test pinning the stock TX-limit selection, merged in #20.
