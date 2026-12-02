@@ -90,7 +90,15 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
     windows down to 16 counts. The k encoding changed: 128 counts is now k = 16.
   - The full range (k = 0) is identical to D8.3 for every ref (model test).
   - Evidence: `display_options.md` §14. Bench: sweep count and lag in `docs/bench/tft-waterfall.md` v2.
-- Next: D8.3 item 4, MAIN control of the window through the reserved frame-0x21 bytes
-  0x62–0x64 (display and frame side first; menu items 155–157 after WS7's shared
-  menu-extension patch set; item 154 is WS7's extended TX). Open questions for WS3 are
-  listed in `display_options.md` §10.
+- **D8.3 item 4, TFT side: ready for review** (PR `ws8-scope-frame-tft`, stacked on D8.4).
+  - At each sweep start the TFT copies frame 0x21 bytes 0x62–0x64 (ref, k, trace mode) into its
+    settings block; 0 means stock behaviour. Settings byte 3 locks build-time values for the
+    bench overlays.
+  - Trace-mode encoding changed: 0 raw, 1 averaged, 2 peak-hold.
+  - Evidence: `display_options.md` §15.
+- **D8.3 item 4, MAIN side: blocked on WS7 PR #46** (MAIN `[[section]]`). Planned: replace
+  `inc.l #1,er2; inc.l #2,er2` at 0x2F936 with `jsr` to a routine at 0x3E200 that writes
+  0xFFB469–0xFFB46B into frame bytes 0x62–0x64 (covers frames 0x21 and 'p'). The RAM bytes
+  were checked: no reference; persisted with the menu block; default 0.
+- Menu items 155–157 (ref, range, trace) follow WS7's shared menu-extension patch set (item 154
+  is WS7's extended TX). Open questions for WS3 are listed in `display_options.md` §10.
