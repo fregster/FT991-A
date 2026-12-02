@@ -1,0 +1,44 @@
+# AGC, NB and DNR state in the common status block (WS7, issue #99), for WS8's New-layout
+# tiles. MAIN V02-07.
+#
+# Frame 0x20 (and every frame that carries the 81-byte common block) gains, in bits the stock
+# TFT never reads and the stock builder never writes (WS8 census, analysis/tft/status_block.md
+# section 4):
+#   byte 35 bits 2-0 = AGC as applied (RAM 0xFF2044 bits 2-0): 0 OFF, 1 FAST, 2 MID, 3 SLOW,
+#                      5 AUTO-FAST, 6 AUTO-MID, 7 AUTO-SLOW
+#   byte 37 bit 5    = 1: the patch is installed (lets a TFT tell "absent" from "all off")
+#   byte 38 bit 5    = NB on (0xFF206C bit 1); byte 38 bit 4 = DNR on (0xFF2070 bit 4)
+# Every bit is written both ways. A stock TFT shows nothing new.
+#
+# Evidence: analysis/main/rx_state.md. Bench: docs/bench/rx-state-bits.md.
+
+format = 1
+name = "rx-state-bits"
+description = "AGC, NB and DNR state in common-block bytes 35, 37 and 38 for the TFT (issue #99)."
+target = "main"
+base = "17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd"  # AH067_V0207.SFL V02.07
+
+[[region]]
+name = "common-byte-39-store"
+start = 0x2D270
+size = 4
+evidence = "analysis/main/rx_state.md#3-hook-site-frame-byte-39-at-0x2d270-verified"
+
+[[region]]
+name = "rx-state-code"
+start = 0x40600
+size = 0x100
+evidence = "analysis/main/code_placement.md#1-free-flash-verified-unless-tagged"
+
+[[patch]]
+address = 0x2D270
+expected = { arch = "h8300-sx", asm = "\tmov.b r0l,@er2\n\tinc.l #1,er2\n", symbols = {  }, bytes = "68a80b72", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+replacement = { arch = "h8300-sx", asm = "\tjsr @rx_state:24\n", symbols = { rx_state = 0x40600 }, bytes = "5e040600", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Store of frame byte 39 (clock hours), after bytes 35-38 are complete: call the routine that stores it, writes the AGC, valid, NB and DNR bits and advances er2"
+evidence = "analysis/main/rx_state.md#3-hook-site-frame-byte-39-at-0x2d270-verified"
+
+[[section]]
+address = 0x40600
+data = { arch = "h8300-sx", asm = "rx_state:\n\tmov.b\tr0l,@er2\n\tmov.b\t@(-4,er2),r0l\n\tbld\t#0,@agc:32\n\tbst\t#0,r0l\n\tbld\t#1,@agc:32\n\tbst\t#1,r0l\n\tbld\t#2,@agc:32\n\tbst\t#2,r0l\n\tmov.b\tr0l,@(-4,er2)\n\tmov.b\t@(-2,er2),r0l\n\tbset\t#5,r0l\n\tmov.b\tr0l,@(-2,er2)\n\tmov.b\t@(-1,er2),r0l\n\tbld\t#1,@nb:32\n\tbst\t#5,r0l\n\tbld\t#4,@dnr:32\n\tbst\t#4,r0l\n\tmov.b\tr0l,@(-1,er2)\n\tinc.l\t#1,er2\n\trts\n", symbols = { agc = 0xFF2044, dnr = 0xFF2070, nb = 0xFF206C }, bytes = "68a86e28fffc6a3000ff2044770067086a3000ff2044771067186a3000ff2044772067286ea8fffc6e28fffe70586ea8fffe6e28ffff6a3000ff206c771067586a3000ff2070774067486ea8ffff0b725470", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Store byte 39; copy 0xFF2044 bits 2-0 to byte 35 bits 2-0, set byte 37 bit 5, copy 0xFF206C bit 1 and 0xFF2070 bit 4 to byte 38 bits 5 and 4; inc.l er2. Uses only r0l (dead: 0x2D274 reloads it) and the flags (C is next read after 0x9858 sets it)"
+evidence = "analysis/main/rx_state.md#1-agc-0xff2044-bits-20-verified"

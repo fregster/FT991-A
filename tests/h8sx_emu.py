@@ -246,6 +246,16 @@ class Cpu:
             size = 4
         elif op == 0x01 and b1 == 0x00:  # mov.l push / pop / @(d16,ers)
             size = self._mov_l(pc)
+        elif op == 0x67 and not hi & 8:  # bst #n,rd
+            bit = 1 << hi
+            self.set_r8(lo, self.r8(lo) | bit if self.c else self.r8(lo) & ~bit)
+        elif op == 0x6E and hi & 8:  # mov.b rs,@(d16,erd)
+            disp = self.read(pc + 2, 2)
+            disp -= 0x10000 if disp & 0x8000 else 0
+            value = self.r8(lo)
+            self.write((self.er[hi & 7] + disp) & 0xFFFFFF, value, 1)
+            self._flags(zero=value == 0, neg=bool(value & 0x80))
+            size = 4
         elif op == 0x6E and not hi & 8:  # mov.b @(d16,ers),rd
             disp = self.read(pc + 2, 2)
             disp -= 0x10000 if disp & 0x8000 else 0
@@ -259,6 +269,14 @@ class Cpu:
             self._sub(self.r8(op & 0x0F), b1, 8)
         elif (op >> 4) == 0xB:  # subx #imm,rd
             self.set_r8(op & 0x0F, self._sub(self.r8(op & 0x0F), b1, 8, int(self.c)))
+        elif (op >> 4) == 0xC:  # or.b #imm,rd
+            value = self.r8(op & 0x0F) | b1
+            self.set_r8(op & 0x0F, value)
+            self._flags(zero=value == 0, neg=bool(value & 0x80))
+        elif op == 0x70 and not hi & 8:  # bset #n,rd
+            self.set_r8(lo, self.r8(lo) | 1 << hi)
+        elif op == 0x73 and not hi & 8:  # btst #n,rd (Z only)
+            self.ccr = (self.ccr & ~Z) if self.r8(lo) >> hi & 1 else (self.ccr | Z)
         elif (op >> 4) == 0xE:  # and.b #imm,rd
             value = self.r8(op & 0x0F) & b1
             self.set_r8(op & 0x0F, value)
@@ -284,8 +302,12 @@ class Cpu:
             self.write(address, value, 1)
             self._flags(zero=value == 0, neg=bool(value & 0x80))
             return 6
-        if b1 == 0x30 and b6 == 0x73 and not b7 & 0x8F:  # btst #n,@aa:32
-            self._flags(zero=not self.read8(address) >> (b7 >> 4) & 1)
+        if b1 == 0x30 and b6 in {0x73, 0x77} and not b7 & 0x8F:  # btst (Z) / bld (C) #n,@aa:32
+            value = self.read8(address) >> (b7 >> 4) & 1
+            if b6 == 0x73:
+                self._flags(zero=not value)
+            else:
+                self.ccr = (self.ccr | C) if value else (self.ccr & ~C)
             return 8
         if b1 == 0x38 and b6 == 0xA0:  # cmp.b #imm,@aa:32
             self._sub(self.read8(address), b7, 8)
