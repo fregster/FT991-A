@@ -129,6 +129,37 @@
           }
         }
       }
+    },
+    "reserve": {
+      "description": "DSP only: RAM the set's new code uses at run time (state, buffers) that the image does not load. The build refuses one that leaves L2 or overlaps any loaded byte, patched or new byte, or other reservation, in this or any other patch set built with it.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "address",
+          "size",
+          "reason",
+          "evidence"
+        ],
+        "properties": {
+          "address": {
+            "$ref": "#/$defs/address"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 4,
+            "multipleOf": 4
+          },
+          "reason": {
+            "$ref": "#/$defs/text"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          }
+        }
+      }
     }
   },
   "$defs": {
