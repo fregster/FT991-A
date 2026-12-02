@@ -4,14 +4,16 @@ It runs a GNU objdump listing (``tic6x-elf-objdump -D -EL``, addresses kept) of 
 assembled code, with:
 
 - landing-cycle semantics: an instruction reads its sources in the cycle it issues and its
-  result becomes visible after its delay slots (SPRUFE8B: LDW 4, MPYSP/ADDSP/SUBSP 3,
+  result becomes visible after its delay slots (SPRUFE8B: LDW and LDHU 4, MPYSP/ADDSP/SUBSP 3,
   single-cycle 0, address modification 0, branch target after 5);
 - compact fetch-packet headers: the PROT bit adds 4 NOP cycles after an execute packet
   that holds a load (SPRUFE8B table 3-14); binutils' `` || nop 5`` decoration is ignored;
 - the SPLOOP buffer (SPRUFE8B chapter 7): ILC written at least 4 cycles before an
   unconditional SPLOOP gives the trip count (0 runs nothing), iteration *j* starts
   ``j * ii`` cycles after the first, and post-loop code starts ``fstg * ii + fcyc`` cycles
-  into the epilog. Only post-loop code that starts after the epilog is modelled;
+  into the epilog. Only post-loop code that starts after the epilog is modelled. A branch
+  issued before the loop that lands while it runs idles the buffer and continues at the
+  target (SPRUFE8B 7.14);
 - per-cycle checks: two instructions on one functional unit, two writes to one register in
   one cycle, two loads or stores on one data path (T1/T2), a loop-buffer instruction that
   reads a register over the cross path one cycle after it was written (SPRUFE8B 7.16), a
@@ -456,6 +458,9 @@ class Machine:
         elif op == "ldw":
             address = self._address(insn, ops[0])
             self.schedule(insn, ops[1], self.load(address), LOAD_DELAY)
+        elif op == "ldhu":
+            address = self._address(insn, ops[0], scale=2)
+            self.schedule(insn, ops[1], self.load_half(insn, address), LOAD_DELAY)
         elif op == "stw":
             self.store(self._address(insn, ops[1]), self.operand(ops[0]))
         elif op in {"b", "bnop"}:
@@ -471,13 +476,21 @@ class Machine:
             msg = f"0x{insn.address:08X}: {insn.text!r} is outside the model"
             raise ModelError(msg)
 
-    def _address(self, insn: Insn, text: str) -> int:
+    def load_half(self, insn: Insn, address: int) -> int:
+        """An unsigned halfword (little-endian); the word holding it must be concrete."""
+        word = self.load(address & ~3)
+        if address % 2 or not isinstance(word, int):
+            msg = f"0x{insn.address:08X}: halfword load at 0x{address:08X} is outside the model"
+            raise ModelError(msg)
+        return (word >> (8 * (address & 2))) & 0xFFFF
+
+    def _address(self, insn: Insn, text: str, scale: int = 4) -> int:
         match = _MEM.match(text)
         if match is None:
             msg = f"0x{insn.address:08X}: addressing mode {text!r} is outside the model"
             raise ModelError(msg)
         base = match.group("base")
-        offset = int(match.group("bytes") or 0) + 4 * int(match.group("words") or 0)
+        offset = int(match.group("bytes") or 0) + scale * int(match.group("words") or 0)
         pre, post = match.group("pre"), match.group("post")
         start = self.integer(base)
         if pre in {"+", "++"}:
@@ -495,7 +508,7 @@ class Machine:
         return address & MASK32
 
     # --------------------------------------------------------------- SPLOOP
-    def sploop(self, packet: Packet) -> int:  # noqa: C901 - one rule check per branch
+    def sploop(self, packet: Packet) -> int:  # noqa: C901, PLR0912, PLR0915 - one rule check per branch
         """Run an unconditional SPLOOP; return the address of the post-loop code."""
         insn = packet.insns[0]
         if insn.pred is not None or len(packet.insns) != 1:
@@ -537,16 +550,26 @@ class Machine:
             msg = f"0x{kernel.address:08X}: post-loop code inside the epilog is not modelled"
             raise ModelError(msg)
         start = self.cycle + 1
+        end = start + trips * ii + delay if trips else start + -(-dynlen // ii) * ii
+        # SPRUFE8B 7.14: a branch taken while the buffer is active idles the buffer and
+        # execution continues at the target (example 7-16 branches around a loop this way).
+        taken = self.branch if self.branch is not None and self.branch[0] < end else None
         timeline: dict[int, list[tuple[Packet, int]]] = {}
         for iteration in range(trips):
             for part, at in body:
                 timeline.setdefault(start + iteration * ii + at, []).append((part, iteration))
         for cycle in sorted(timeline):
+            if taken is not None and cycle >= taken[0]:
+                break
             self.cycle = cycle
             self.land(cycle)
             self.execute([(part, cycle) for part, _ in timeline[cycle]], in_buffer=True)
         self.ilc = 0
-        self.cycle = start + trips * ii + delay if trips else start + -(-dynlen // ii) * ii
+        if taken is not None:
+            self.branch = None
+            self.cycle = taken[0]
+            return taken[1]
+        self.cycle = end
         return address
 
 

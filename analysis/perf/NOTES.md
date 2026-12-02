@@ -242,6 +242,29 @@ What then differs from stock:
 
 Saving: about 174k cycles per OFF block on stock code, about 27k after D10.1 [inferred].
 
+### 3.4 D10.4 result: `patches/perf-lms/perf-lms-dnroff.toml`
+
+- **Placement** [verified]. A wrapper on the `callp` at 0x1180DC90 would need code space. The
+  gap is usable only by growing the 0x1181EAC4 record from 0x1181EB24, which `dnr-v2a` and
+  `dsp-noop-hook` already do. Two sets that both grow it cannot be built together, and
+  adding a new record is unverified (`analysis/dsp/NOTES.md` §7.3). The skip therefore sits
+  inside the D10.1 routine: `ldhu *A11,A2` plus `[!A2] b ret` in place of the `nop 1`
+  before `SPLOOP`, exactly 256 bytes. It replaces `perf-lms.toml` rather than adding to it.
+- **A11 at the call** [verified]. `dnr_process` sets A11 = 0x1182F5C4 at 0x1180DA10/14.
+  Nothing between there and 0x1180DC90 writes A11, and the only callee, the biquad
+  0x11811AA8, never names A11 and calls nothing (test
+  `test_a11_holds_the_latch_address_at_the_call`).
+- **Branch around the loop** [verified: SPRUFE8B §7.14, example 7-16]. A taken branch while
+  the buffer is active idles it, and execution continues at the target. The model executes
+  the loop's first 4 cycles (one `ldw`, no store) before the branch lands.
+- **Bound** [verified on the host model]. `lab/tests/test_lab_dnr_skip_while_off.py` checks,
+  block by block, that only the OFF→ON block differs, by at most `(k·fade_step)·20`
+  (×3.1622777 for stage A's output scaling). This holds for the stock, third-party,
+  FTDX10-table and stage-A variants. The bound is reached: at level 0 the stock step
+  B[0] = 0.5 drives |w| to about 15–60 while off, so stock's own evolved y is on a clip
+  rail in that block.
+- Cycles while off: under 40 per block, against 26,795 for perf-lms and about 180k for stock.
+
 ## 4. DSP main loop, block flag and IDLE
 
 ### 4.1 Structure [verified]

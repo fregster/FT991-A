@@ -1,4 +1,9 @@
-"""Golden test for WS10 D10.1 (``patches/perf-lms/``): the rewritten ``lms()`` equals stock.
+"""Golden tests for WS10 D10.1 and D10.4 (``patches/perf-lms/``): ``lms()`` rewritten.
+
+D10.1 (``perf-lms.toml``) equals stock. D10.4 (``perf-lms-dnroff.toml``) equals D10.1
+while the latched DNR level is non-zero, and otherwise returns ``e_prev`` and writes
+nothing (the output bound that follows is checked on the host model in
+``lab/tests/test_lab_dnr_skip_while_off.py``).
 
 The proof is translation validation by symbolic execution. The C674x interpreter
 (``tests/c674x_emu.py``) runs a routine's objdump listing on symbolic inputs (``x``,
@@ -20,6 +25,7 @@ Cycle counts come from the same model (no memory or cross-path stalls inside the
 import functools
 import importlib.util
 import random
+import re
 import struct
 import subprocess
 import sys
@@ -44,12 +50,15 @@ from c674x_emu import (
 from ft991a import evidence, known_files
 from ft991a.build import apply_patch_sets
 from ft991a.dsp_fw import DspFirmware
+from ft991a.errors import PatchError
 from ft991a.patchset import PatchSet
 
 Loader = Callable[[str, str], bytes]
 REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "patches").is_dir())
 SET = REPO_ROOT / "patches" / "perf-lms" / "perf-lms.toml"
+DNROFF = REPO_ROOT / "patches" / "perf-lms" / "perf-lms-dnroff.toml"
 IMAGE = ("33a4eeec7d3e6079ea72686aa0abbb7b12ff35689f027bf2ab98b9490fe2ff29", 123_972)
+DNROFF_IMAGE = ("085a1bccefb7b8e8d59ac6b118d4bf8ee3e39f78e90a211011502b8dc43e84b6", 123_972)
 
 
 def _assembler_driver() -> ModuleType:
@@ -77,6 +86,7 @@ MU, LEAK = DP + 404, DP + 400
 SP = 0x11835000
 RETURN = 0x0BAD0000
 PLUS_10, MINUS_10 = 0x41200000, 0xC1200000
+LATCHED = 0x1182F5C4  # u16 dnr_level_latched, then u16 prev; A11 holds this at the call
 X_WORDS = TAPS + SAMPLES
 
 
@@ -85,9 +95,9 @@ def seeded(seed: int) -> random.Random:
     return random.Random(seed)  # noqa: S311
 
 
-def patch_set() -> PatchSet:
-    """The committed patch set."""
-    return PatchSet.from_bytes(SET.read_bytes(), source=SET.name)
+def patch_set(path: Path = SET) -> PatchSet:
+    """A committed patch set (D10.1 by default)."""
+    return PatchSet.from_bytes(path.read_bytes(), source=path.name)
 
 
 def listing(data: bytes, address: int) -> str:
@@ -130,12 +140,25 @@ def inputs(pool: Pool, rng: random.Random | None) -> tuple[dict[int, Value], Val
     return memory, value("beta"), value("e_prev")
 
 
-def run(packets: str, pool: Pool, taps: int, samples: int, rng: random.Random | None) -> Outcome:
-    """Call the routine in ``packets`` (a listing) as dnr_process does."""
+def run(  # noqa: PLR0913 - the call's inputs
+    packets: str,
+    pool: Pool,
+    taps: int,
+    samples: int,
+    rng: random.Random | None,
+    *,
+    latch_word: int = 0x0000_0004,
+) -> Outcome:
+    """Call the routine in ``packets`` (a listing) as dnr_process does.
+
+    ``latch_word`` is the word at 0x1182F5C4: the latched level in its low half and
+    ``prev`` in its high half (level 4, prev 0 by default: DNR on).
+    """
     memory, beta, e_prev = inputs(pool, rng)
+    memory[LATCHED] = latch_word
     regs: dict[str, Value] = {name: pool.symbol(name) for name in REGISTERS}
     regs.update(
-        a4=X, b4=W, a6=D, b6=E_OUT, a8=Y_OUT, b8=beta, a10=e_prev,
+        a4=X, b4=W, a6=D, b6=E_OUT, a8=Y_OUT, b8=beta, a10=e_prev, a11=LATCHED,
         b10=taps & MASK32, a12=samples & MASK32, b14=DP, b15=SP, b3=RETURN,
     )  # fmt: skip
     initial = dict(regs)
@@ -188,12 +211,13 @@ def reference(
 COUNTS = [(TAPS, SAMPLES), (1, 1), (2, 3), (5, 2), (4, 1), (0, 3), (-3, 2), (3, 0), (2, -1)]
 
 
-def test_evidence_resolves() -> None:
-    evidence.check(patch_set().evidence_links(), REPO_ROOT)
+@pytest.mark.parametrize("path", [SET, DNROFF], ids=["perf-lms", "perf-lms-dnroff"])
+def test_evidence_resolves(path: Path) -> None:
+    evidence.check(patch_set(path).evidence_links(), REPO_ROOT)
 
 
-def rewrite() -> str:
-    (entry,) = patch_set().entries
+def rewrite(path: Path = SET) -> str:
+    (entry,) = patch_set(path).entries
     assert entry.address == LMS
     return listing(entry.replacement, LMS)
 
@@ -281,3 +305,130 @@ def test_composes_with_the_other_dsp_sets(firmware_file: Loader, other: str) -> 
     path = REPO_ROOT / "patches" / other
     sets = [PatchSet.from_bytes(path.read_bytes(), source=path.name), patch_set()]
     apply_patch_sets(firmware_file("AH067_V0112.dat", "V01.12"), sets)
+
+
+# --------------------------------------------------------------------------- D10.4
+ON_WORDS = [0x0000_0004, 0x0003_FFFF, 0x0000_0001]  # latched != 0 (prev in the high half)
+OFF_WORDS = [0x0000_0000, 0x0007_0000]  # latched == 0, whatever prev holds
+
+
+def rows(text: str) -> list[tuple[int, str]]:
+    """(address, instruction text) for each instruction of a listing."""
+    found = re.findall(r"^([0-9a-f]{8}):\t\S+ *\t(.+)$", text, flags=re.MULTILINE)
+    return [(int(address, 16), insn) for address, insn in found]
+
+
+def instructions(text: str, sample: int, ret: int) -> list[str]:
+    """The instruction texts of an lms() listing, with its two branch targets as labels."""
+    names = {f"0x{sample:08x}": "sample", f"0x{ret:08x}": "ret"}
+    return [re.sub(r"0x[0-9a-f]{8}", lambda m: names[m[0]], i) for _, i in rows(text)]
+
+
+@needs_tic6x
+def test_dnroff_is_perf_lms_plus_the_skip() -> None:
+    old, new = (
+        instructions(rewrite(), 0x1180D940, 0x1180D9F4),
+        instructions(rewrite(DNROFF), 0x1180D944, 0x1180D9F8),
+    )
+    added = ["|| ldhu .D1T1 *+a11(0),a2", "[!a2] b .S1 ret"]
+    assert old.count("nop 1") == 2  # the packet before SPLOOP, and the final padding word
+    assert "nop 1" not in new
+    assert [i for i in new if i not in added] == [i for i in old if i != "nop 1"]
+    assert len(patch_set(DNROFF).entries[0].replacement) == 0x100
+    assert patch_set(DNROFF).entries[0].expected == patch_set().entries[0].expected
+
+
+@needs_tic6x
+@pytest.mark.parametrize("word", ON_WORDS)
+@pytest.mark.parametrize(("taps", "samples"), COUNTS)
+def test_dnroff_equals_the_reference_while_on(taps: int, samples: int, word: int) -> None:
+    pool = Pool()
+    outcome = run(rewrite(DNROFF), pool, taps, samples, None, latch_word=word)
+    result, written = reference(pool, taps, samples, None)
+    assert outcome.result is result
+    assert outcome.memory.keys() == written.keys()
+    assert all(outcome.memory[a] is written[a] for a in written)
+    assert outcome.callee_saved == {}
+
+
+@needs_tic6x
+@pytest.mark.parametrize("word", OFF_WORDS)
+@pytest.mark.parametrize(("taps", "samples"), COUNTS)
+def test_dnroff_returns_e_prev_and_writes_nothing_while_off(
+    taps: int, samples: int, word: int
+) -> None:
+    pool = Pool()
+    outcome = run(rewrite(DNROFF), pool, taps, samples, None, latch_word=word)
+    assert outcome.result is pool.symbol("e_prev")
+    assert outcome.memory == {}
+    assert outcome.callee_saved == {}
+    assert outcome.cycles < 40  # perf-lms: about 26,800; stock: about 180,000
+
+
+@needs_tic6x
+def test_dnroff_matches_perf_lms_bit_for_bit_and_cycle_for_cycle_while_on() -> None:
+    old = run(rewrite(), Pool(concrete=True), TAPS, SAMPLES, seeded(5))
+    new = run(rewrite(DNROFF), Pool(concrete=True), TAPS, SAMPLES, seeded(5))
+    assert (old.result, old.memory, old.cycles) == (new.result, new.memory, new.cycles)
+
+
+@needs_tic6x
+def test_dnroff_reads_only_the_latch() -> None:
+    pool = Pool()
+    text = rewrite(DNROFF).replace("*+a11(0),a2", "*+a11(4),a2")  # the next word is symbolic
+    with pytest.raises(ModelError, match="halfword load"):
+        run(text, pool, 4, 1, None)
+
+
+A11_WRITE = re.compile(r"(?:,|\s)(?:a11|a1[01]:a1[01]|a1[12]:a1[12])$|a11\+\+|\+\+a11|--a11|a11--")
+DNR_PROCESS, CALL = 0x1180DA0C, 0x1180DC90
+BIQUAD, BIQUAD_END = 0x11811AA8, 0x11811BD8  # returns with b a2 at 0x11811BD4
+
+
+@needs_tic6x
+@pytest.mark.firmware
+def test_a11_holds_the_latch_address_at_the_call(firmware_file: Loader) -> None:
+    """NOTES 3.3: A11 = 0x1182F5C4 from 0x1180DA14 to the call; the biquad keeps it."""
+    image = DspFirmware.from_bytes(firmware_file("AH067_V0112.dat", "V01.12"))
+    packet = DNR_PROCESS & ~0x1F  # objdump needs the whole fetch packet for its header
+    end = (CALL | 0x1F) + 1  # through the call's own fetch packet
+    text = listing(image.read(packet, end - packet), packet)
+    body = "\n".join(insn for address, insn in rows(text) if DNR_PROCESS <= address <= CALL)
+    writes = [
+        insn
+        for insn in body.splitlines()
+        if not insn.lstrip("| ").startswith("st") and A11_WRITE.search(insn)
+    ]
+    assert writes == ["mvk .S1 -2620,a11", "mvkh .S1 293732352,a11"]
+    assert LATCHED == (293732352 & 0xFFFF0000) | (-2620 & 0xFFFF)
+    calls = re.findall(r"callp \.S\d 0x([0-9a-f]+)", body)
+    assert [int(c, 16) for c in calls] == [0x11817260] + [BIQUAD] * 6 + [LMS]
+    assert body.index("callp .S1 0x11817260") < body.index("mvk .S1 -2620,a11")
+    targets = [int(t, 16) for t in re.findall(r"\bb(?:nop)? \.S\d 0x([0-9a-f]+)", body)]
+    assert all(DNR_PROCESS < t <= CALL for t in targets)  # no exit and re-entry before the call
+    helper = listing(image.read(BIQUAD, BIQUAD_END - BIQUAD), BIQUAD)
+    assert "a11" not in helper
+    assert "callp" not in helper
+
+
+@pytest.mark.firmware
+def test_dnroff_builds_to_the_pinned_image(firmware_file: Loader) -> None:
+    stock_raw = firmware_file("AH067_V0112.dat", "V01.12")
+    result = apply_patch_sets(stock_raw, [patch_set(DNROFF)])
+    assert (known_files.sha256(result.image), len(result.image)) == DNROFF_IMAGE
+
+
+@pytest.mark.firmware
+@pytest.mark.parametrize("other", ["dnr-v2a/dnr-v2a.toml", "dsp-noop-hook/dsp-noop-hook.toml"])
+def test_dnroff_composes_with_the_other_dsp_sets(firmware_file: Loader, other: str) -> None:
+    path = REPO_ROOT / "patches" / other
+    sets = [PatchSet.from_bytes(path.read_bytes(), source=path.name), patch_set(DNROFF)]
+    apply_patch_sets(firmware_file("AH067_V0112.dat", "V01.12"), sets)
+
+
+@pytest.mark.firmware
+def test_dnroff_and_perf_lms_are_alternatives(firmware_file: Loader) -> None:
+    with pytest.raises(PatchError, match="overlaps"):
+        apply_patch_sets(
+            firmware_file("AH067_V0112.dat", "V01.12"), [patch_set(), patch_set(DNROFF)]
+        )

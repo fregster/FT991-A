@@ -164,3 +164,97 @@ size is the same as stock; only the bytes of `lms()` change.
 2. Bench procedure D10.5, run by the maintainer: DNR on and off at each level, audio by
    ear and recorded, with the result compared to stock. Because the output is
    bit-identical, any audible difference is a fault.
+
+## D10.4 variant: `perf-lms-dnroff.toml` (near-identical)
+
+`perf-lms-dnroff.toml` is this routine plus a skip while DNR is off (WS10 D10.4). It
+replaces the same 256 bytes, so build it **instead of** `perf-lms.toml`, never with it.
+Leave both out to get stock. It is the only near-identical set in WS10: its output differs
+from stock in a bounded way, set out below, and must never be merged into an identical-class
+set.
+
+**Why in place, not a wrapper on the call.** The brief asked for the `callp` at
+0x1180DC90 to be retargeted to a wrapper. A wrapper needs new code space. The only
+verified-free space reachable without adding a `.dat` record is the gap at 0x1181EB24, and
+patch sets can only use it by growing the record at 0x1181EAC4 contiguously from
+0x1181EB24. `dnr-v2a` and `dsp-noop-hook` already do that, and two sets that both grow it
+cannot be built together (overlapping sections). A new record is
+unverified (`analysis/dsp/NOTES.md` §7.3). Putting the two extra instructions into the
+rewritten routine needs no new space, and the set composes with `dnr-v2a` and
+`dsp-noop-hook`. The cost is that D10.4 comes only together with D10.1.
+
+### Facts it relies on [verified]
+
+| Fact | Evidence |
+|---|---|
+| The skip condition is `*(u16*)0x1182F5C4 == 0`, the value stock's bypass tests | `analysis/perf/NOTES.md` §3.1 step 10, §3.3 rule 1 |
+| Skipping must return A4 = A10; the caller stores A4 as e_prev | NOTES §3.3 rule 2 |
+| A11 = 0x1182F5C4 at the call. `dnr_process` sets it at 0x1180DA10/14 and nothing writes A11 before 0x1180DC90. The only callee before the call is the biquad 0x11811AA8, which never names A11 and calls nothing. There are no branches out of the function and back. | `test_a11_holds_the_latch_address_at_the_call` (firmware) |
+| A branch taken while the SPLOOP buffer is active idles the buffer, and execution continues at the target (branching around a loop) | SPRUFE8B §7.14, example 7-16 |
+| No other code reads w, y, e or e_prev | NOTES §3.2 |
+
+## D10.4 variant: machine code [verified: tools/toolchain/assemble.py, GNU binutils 2.43.1 objdump]
+
+The variant is the listing above with two instructions added and the `nop 1` before
+`SPLOOP` and the final padding word removed. The 256 bytes have SHA-256
+`0b4169d9974da9c770c166c8ad284972475fcbb54d823676ff48d4c92e9776a2`. The changed packets:
+
+```
+1180d930: 7b00002b   [!b2] mvk .S2 0,b22
+1180d934: 0f000029   || mvk .S1 0,a30            ; mvkl 0x41200000
+1180d938: 012c0204   || ldhu .D1T1 *+a11(0),a2   ; a2 = latched DNR level (lands 5 cycles later)
+...
+1180d96c: 02cc36e4   ldw .D2T1 *b19++(4),a5
+1180d970: b0001310   [!a2] b .S1 0x1180d9f8      ; off: branch around the loop to ret
+1180d974: 01838000   sploop 4
+...
+1180d9f8: 008ca363   bnop .S2 b3,5               ; ret
+1180d9fc: 021c0fd8   || or .L1 0,a7,a4           ; a4 = a7 = A10 (e_prev) on the skip path
+```
+
+- **On** (`latched ≠ 0`): the branch is not taken, and the code is perf-lms
+  instruction for instruction. It takes the same number of cycles, because the branch replaces a `nop 1`.
+  A2 is not used anywhere else, so for the later samples the branch is never taken.
+  An untaken branch blocks interrupts for its 5 delay slots (§7.14), once per sample.
+- **Off** (`latched == 0`): the branch is issued in the cycle before `SPLOOP` and lands
+  4 cycles into the loop. That time covers only the first `ldw` of iteration 0, so
+  only loads and pointer updates run and nothing is stored. The routine then returns
+  A4 = a7, which is still A10. The model counts under 40 cycles.
+
+## D10.4 variant: what changes on air [verified: model and host model]
+
+NOTES §3.3 derives what changes on air. While DNR is off, w and e_prev stop evolving. The next OFF→ON block runs the LMS on the
+frozen state instead of the evolved one, and the reset after that block makes both
+versions equal again. The output differs only in the 48 samples of that block:
+`|Δout[k]| ≤ (k·fade_step)·20`, with k = 0..47 (fade_step 1e-4 on stock tables, ≤ 0.0094; stage
+A's 5e-5 and ×3.1622777 output scaling give ≤ 0.0149). `lab/tests/test_lab_dnr_skip_while_off.py` checks
+this block by block on the host model for the stock, third-party, FTDX10-table and stage-A
+variants, over three on/off patterns.
+
+The bound is reached. The stock level-0 step (B[0] = 0.5) drives the weights to
+|w| ≈ 15–60 while DNR is off, so stock's evolved `y` sits on a ±10 clip rail. That
+first block therefore already mixes a meaningless, faded `y` into the output in stock.
+D10.4 only changes which stale state is faded in.
+
+## D10.4 variant: verification and build
+
+| Check (`tests/golden/test_perf_lms.py`) | Needs |
+|---|---|
+| The listing is perf-lms plus `ldhu *+a11(0),a2` and `[!a2] b ret`, and nothing else | binutils |
+| On (three latch words): equals the reference model for all nine trip-count pairs; callee-saved kept | binutils |
+| Off (prev 0 and 7): returns `e_prev` itself, writes nothing, < 40 cycles, for all nine pairs | binutils |
+| On, random data: perf-lms and the variant agree bit for bit and cycle for cycle | binutils |
+| Reads only the latch halfword (a load from the next word is refused) | binutils |
+| A11 holds 0x1182F5C4 at the call | binutils, firmware |
+| Builds to the pinned image; composes with `dnr-v2a` and `dsp-noop-hook`; refuses to build with `perf-lms` | firmware |
+
+```
+uv run ft991a build path/to/AH067_V0112.dat patches/perf-lms/perf-lms-dnroff.toml -o build
+```
+
+Pinned output: SHA-256
+`085a1bccefb7b8e8d59ac6b118d4bf8ee3e39f78e90a211011502b8dc43e84b6`, 123,972 bytes.
+
+Release gate: the tests above, and the D10.5 bench steps for D10.4. Switch DNR off and
+on repeatedly at several levels and listen at the switch-on instant, compared with stock.
+The expected difference is at most one 4 ms block at ≤ −40 dB of the LMS output.
