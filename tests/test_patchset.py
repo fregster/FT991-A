@@ -5,7 +5,7 @@ from hypothesis import strategies as st
 from builders import SHA_A, patch_set_toml
 from ft991a import known_files
 from ft991a.errors import PatchSetError
-from ft991a.patchset import Assembly, Entry, NewSection, PatchSet, Region, find_overlap
+from ft991a.patchset import Assembly, Entry, NewSection, PatchSet, Region, Reserve, find_overlap
 
 GOOD = """
 format = 1
@@ -490,4 +490,74 @@ def test_section_errors_name_the_section(old: bytes, new: bytes, match: str) -> 
 def test_section_must_be_an_array_of_tables() -> None:
     raw = b"section = 1\n" + patch_set_toml(entries=[])
     with pytest.raises(PatchSetError, match=r"^s\.toml: section must be a non-empty array"):
+        PatchSet.from_bytes(raw, source="s.toml")
+
+
+def test_reserves_parse_and_carry_evidence() -> None:
+    raw = patch_set_toml(reserves=[(0x1008, 8)], evidence="a.md#x")
+    head, tail = raw.rsplit(b'evidence = "a.md#x"', 1)  # the reserve's own evidence
+    patch_set = PatchSet.from_bytes(head + b'evidence = "b.md#y"' + tail)
+    assert patch_set.reserves == (Reserve(0x1008, 8, "state", "b.md#y"),)
+    assert patch_set.reserves[0].end == 0x1010
+    assert patch_set.evidence_links() == ("a.md#x", "b.md#y")
+    assert PatchSet.from_bytes(patch_set_toml()).reserves == ()
+
+
+def test_a_reserve_alone_is_not_a_change() -> None:
+    with pytest.raises(
+        PatchSetError, match=r"needs at least one \[\[patch\]\] or \[\[section\]\]$"
+    ):
+        PatchSet.from_bytes(patch_set_toml(entries=[], reserves=[(0x1008, 4)]))
+
+
+@pytest.mark.parametrize(
+    ("reserve", "match"),
+    [
+        ((0x1008, 0), r"0x1008\+0x0 must be non-empty and word-aligned$"),
+        ((0x1008, -4), r"0x1008\+-0x4 must be non-empty and word-aligned$"),
+        ((0x1006, 4), r"0x1006\+0x4 must be non-empty and word-aligned$"),
+        ((0x1008, 6), r"0x1008\+0x6 must be non-empty and word-aligned$"),
+        ((0x100C, 8), r"0x100C\+0x8 is outside every declared region$"),
+        ((0x0FFC, 8), r"0xFFC\+0x8 is outside every declared region$"),
+        ((-4, 4), r"address -0x4 is not a 32-bit address$"),
+    ],
+)
+def test_refuses_bad_reserves(reserve: tuple[int, int], match: str) -> None:
+    with pytest.raises(PatchSetError, match=rf"^s\.toml: reserve\[0\]: {match}"):
+        PatchSet.from_bytes(patch_set_toml(reserves=[reserve]), source="s.toml")
+
+
+def test_reserve_keys_and_target() -> None:
+    raw = patch_set_toml(reserves=[(0x1008, 4)])
+    with pytest.raises(PatchSetError, match=r"reserve\[0\]: unknown key\(s\) colour$"):
+        PatchSet.from_bytes(raw.replace(b'reason = "state"', b'reason = "x"\ncolour = 1'))
+    with pytest.raises(PatchSetError, match=r"reserve\[0\]: missing key\(s\) reason$"):
+        PatchSet.from_bytes(raw.replace(b'reason = "state"\n', b""))
+    with pytest.raises(PatchSetError, match=r"reserve\[0\]: size must be an integer$"):
+        PatchSet.from_bytes(raw.replace(b"size = 4", b'size = "4"'))
+    for target in ("main", "display"):
+        with pytest.raises(
+            PatchSetError,
+            match=r"reserve\[0\]: reserve is DSP-only \(run-time RAM for new DSP code\)$",
+        ):
+            PatchSet.from_bytes(patch_set_toml(target=target, reserves=[(0x1008, 4)]))
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "match"),
+    [
+        (b'reason = "state"', b"reason = 3", r"reserve\[0\]: reason must be a non-empty"),
+        (b'evidence = "notes/N.md#verified-section"\n', b'evidence = ""\n', r"reserve\[0\]: "),
+    ],
+)
+def test_reserve_errors_name_the_source(old: bytes, new: bytes, match: str) -> None:
+    raw = patch_set_toml(reserves=[(0x1008, 4)])
+    head, tail = raw.rsplit(old, 1)
+    with pytest.raises(PatchSetError, match=rf"^s\.toml: {match}"):
+        PatchSet.from_bytes(head + new + tail, source="s.toml")
+
+
+def test_reserve_must_be_tables() -> None:
+    raw = b"reserve = 3\n" + patch_set_toml()
+    with pytest.raises(PatchSetError, match=r"^s\.toml: reserve must be"):
         PatchSet.from_bytes(raw, source="s.toml")
