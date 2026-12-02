@@ -120,7 +120,7 @@ def test_a_clean_display_build_passes(tft: tuple[bytes, list[PatchSet], bytes]) 
     assert detail(report, "T6") == (
         "no new mov.l literal in 0x00000000-0x03FFFFFF outside image data"
     )
-    assert detail(report, "T7") == "no [[image]] or [[repack]] records"
+    assert detail(report, "T7") == "no [[image]], [[generated]] or [[repack]] records"
 
 
 def test_markdown_report(tft: tuple[bytes, list[PatchSet], bytes]) -> None:
@@ -182,7 +182,7 @@ def test_markdown_report(tft: tuple[bytes, list[PatchSet], bytes]) -> None:
             "T7",
             "derived and repacked images",
             "analysis/tft/images.md",
-            "no [[image]] or [[repack]] records",
+            "no [[image]], [[generated]] or [[repack]] records",
         ),
     ]
     assert text == "\n".join(

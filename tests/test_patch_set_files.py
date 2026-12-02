@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from ft991a import evidence, patchset, tft_images, values
+from ft991a import evidence, patchset, tft_generated, tft_images, values
 from ft991a.patchset import PatchSet
 
 # The nearest ancestor holding patches/ (mutmut runs the tests from a copy in mutants/,
@@ -44,8 +44,18 @@ def test_schema_matches_the_parser() -> None:
         {"patch"},
         {"section"},
         {"image"},
+        {"generated"},
         {"repack"},
     ]
+    generated = SCHEMA["properties"]["generated"]["items"]
+    assert set(generated["required"]) == patchset._GENERATED_KEYS  # noqa: SLF001
+    assert set(generated["properties"]) == patchset._GENERATED_KEYS | patchset._IMAGE_OPTIONAL  # noqa: SLF001
+    assert generated["properties"]["generator"]["enum"] == list(tft_generated.GENERATORS)
+    strip = SCHEMA["$defs"]["glyph_strip"]
+    assert set(strip["required"]) == {"font", "size", "chars", "fg", "bg"}
+    assert set(strip["properties"]) == set(strip["required"]) | {"cell_width", "matte"}
+    arc = SCHEMA["$defs"]["arc_scale"]
+    assert set(arc["required"]) == set(arc["properties"]) == tft_generated._ARC_KEYS  # noqa: SLF001
     image = SCHEMA["properties"]["image"]["items"]
     assert set(image["required"]) == patchset._IMAGE_KEYS  # noqa: SLF001
     assert set(image["properties"]) == patchset._IMAGE_KEYS | patchset._IMAGE_OPTIONAL  # noqa: SLF001

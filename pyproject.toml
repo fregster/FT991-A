@@ -139,8 +139,9 @@ layers = [
     "ft991a.preflight | ft991a.release",
     "ft991a.build",
     "ft991a.main_fw | ft991a.dsp_fw | ft991a.display_fw | ft991a.patchset | ft991a.evidence",
+    "ft991a.tft_generated | ft991a.fonts",
     "ft991a.sfl2",
-    "ft991a.sfl | ft991a.srec | ft991a.known_files | ft991a.tft_images",
+    "ft991a.sfl | ft991a.srec | ft991a.known_files | ft991a.tft_images | ft991a.glyphs",
     "ft991a.errors",
 ]
 
@@ -159,6 +160,8 @@ forbidden_modules = ["numpy", "scipy"]
 # --------------------------------------------------------------------------- mutmut
 [tool.mutmut]
 source_paths = ["src/ft991a/"]
+# The vendored fonts that generated-image tests draw with (ADR 0009).
+also_copy = ["assets/"]
 # Coverage gates and random ordering would make partial test runs "fail" for the wrong reason.
 pytest_add_cli_args = ["--no-cov", "-p", "no:randomly", "-x", "-q"]
 
