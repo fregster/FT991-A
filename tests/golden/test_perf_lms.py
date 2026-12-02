@@ -49,7 +49,7 @@ from ft991a.patchset import PatchSet
 Loader = Callable[[str, str], bytes]
 REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "patches").is_dir())
 SET = REPO_ROOT / "patches" / "perf-lms" / "perf-lms.toml"
-IMAGE = ("33a4eeec7d3e6079ea72686aa0abbb7b12ff35689f027bf2ab98b9490fe2ff29", 123_972)
+IMAGE = ("bab8d0043287eced982863071c1b8e122b5ee311c53946ea601aefd34643ea88", 123_972)
 
 
 def _assembler_driver() -> ModuleType:
@@ -221,9 +221,23 @@ def test_rewrite_matches_plain_float_arithmetic() -> None:
 
 @needs_tic6x
 def test_model_refuses_a_cross_path_read_in_the_loop_buffer() -> None:
-    text = rewrite().replace("mpysp .M1 a20,a19,a21", "mpysp .M1X a20,b19,a21")
-    with pytest.raises(ModelError):
+    # x lands in b30 and is read over the cross path in its landing cycle (c5)
+    text = rewrite().replace("ldw .D1T1 *a16++(4),a17", "ldw .D1T2 *a16++(4),b30")
+    text = text.replace("mpysp .M1 a18,a17,a19", "mpysp .M1X a18,b30,a19")
+    assert "b30" in text
+    with pytest.raises(ModelError, match="fresh b30 cross-path"):
         run(text, Pool(), 4, 1, None)
+
+
+@needs_tic6x
+def test_model_refuses_two_cross_path_registers_on_one_side() -> None:
+    """The first D10.1 schedule read a6 and a8 over 2X in one packet (SPRUFE8B 2.4 allows
+    one source per side per cycle); the fix moved ``mv .d2x a8,b20`` one packet later."""
+    fixed = rewrite()
+    assert "|| or .D2X 0,a8,b20" in fixed
+    old = fixed.replace("|| or .D1X 0,b8,a9", "|| or .D2X 0,a8,b20", 1)
+    with pytest.raises(ModelError, match=r"two cross-path reads on side b \(a6 and a8\)"):
+        run(old, Pool(), 4, 1, None)
 
 
 def stock(firmware_file: Loader) -> str:

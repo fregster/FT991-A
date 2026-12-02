@@ -13,7 +13,9 @@ assembled code, with:
   ``j * ii`` cycles after the first, and post-loop code starts ``fstg * ii + fcyc`` cycles
   into the epilog. Only post-loop code that starts after the epilog is modelled;
 - per-cycle checks: two instructions on one functional unit, two writes to one register in
-  one cycle, two loads or stores on one data path (T1/T2), a loop-buffer instruction that
+  one cycle, two loads or stores on one data path (T1/T2), two registers read over one
+  side's cross path (SPRUFE8B 2.4: one source per side per cycle, which several units may
+  share), a loop-buffer instruction that
   reads a register over the cross path one cycle after it was written (SPRUFE8B 7.16), a
   branch that lands inside a multi-cycle packet, and anything still in flight at return.
 
@@ -153,7 +155,10 @@ class Insn:
 
     @property
     def side(self) -> str:
-        return self.unit[1].lower() if self.unit else ""
+        """The register file of the unit's side: ``a`` for .L1/.S1/.M1/.D1, ``b`` for side 2."""
+        if not self.unit:
+            return ""
+        return "a" if self.unit[1] == "1" else "b"
 
     @property
     def cross(self) -> bool:
@@ -379,8 +384,10 @@ class Machine:
         """Issue every instruction of ``work`` (all in the current cycle)."""
         units: set[str] = set()
         paths: set[str] = set()
+        crossings: dict[str, str] = {}
         for packet, _ in work:
             for insn in packet.insns:
+                _check_cross_path(insn, crossings)
                 if insn.unit:
                     unit = insn.unit[:2]
                     if unit in units:
@@ -548,6 +555,21 @@ class Machine:
         self.ilc = 0
         self.cycle = start + trips * ii + delay if trips else start + -(-dynlen // ii) * ii
         return address
+
+
+def _check_cross_path(insn: Insn, crossings: dict[str, str]) -> None:
+    """SPRUFE8B 2.4: each side reads at most one register from the other side per cycle;
+    several of its units may read that same register."""
+    if not insn.cross:
+        return
+    for text in insn.operands[:-1]:
+        for reg in re.findall(r"\b([ab]\d+)\b", text):
+            if reg[0] != insn.side and crossings.setdefault(insn.side, reg) != reg:
+                msg = (
+                    f"0x{insn.address:08X}: two cross-path reads on side {insn.side} "
+                    f"({crossings[insn.side]} and {reg})"
+                )
+                raise ModelError(msg)
 
 
 def _signed(value: int) -> int:

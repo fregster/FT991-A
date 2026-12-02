@@ -44,7 +44,9 @@ Hardware facts relied on, all **verified**:
 | Fact | Source |
 |---|---|
 | MPYSP, ADDSP and SUBSP have 3 delay slots; CMPGTSP, CMPLTSP and SET have 0; LDW has 4 (0 for the address update) | SPRUFE8B, instruction pages |
-| ILC is written at least 4 cycles, and outside the 3 execute packets, before an unconditional SPLOOP. ILC = 0 runs no iterations. | SPRUFE8B §7.5.1.1, §7.9.1, §7.9.7 |
+| Hardware: ILC is written at least 4 cycles before an unconditional SPLOOP (its write latency); an ILC write in the 3 cycles before one is an exception. ILC = 0 runs no iterations. | SPRUFE8B §7.5.1.1, §7.9.1, §7.9.7 |
+| Assembler only: an MVC to ILC in parallel with, or in the 3 execute packets before, an SPLOOP is an assembler error or warning, not a hardware rule. Here the MVC is 4 execute packets and 4 cycles before the SPLOOP. | SPRUFE8B §7.9.7 |
+| A side reads at most one register from the other side's file per cycle (the 1X or 2X cross path); several units on that side may read that same register. The first schedule read a6 and a8 over 2X in one packet; the fix moves `mv .d2x a8,b20` one packet later. | SPRUFE8B §2.4, §3.8.3 |
 | `SPKERNEL fstg,fcyc`: post-loop code starts `fstg·ii + fcyc` cycles into the epilog. `6,1` = 25 = dynlen 29 − ii 4, so it starts after the epilog. | SPRUFE8B §7.6, §7.9.4 |
 | MVC and register branches cannot be in a loop body | SPRUFE8B §7.18 |
 | FADCR = FMCR = 0 (round to nearest on .L1, .L2, .M1 and .M2). c_int00 sets both, and nothing else writes them. Moving operations from .L2/.M2 to .L1/.M1 keeps the rounding mode. | `analysis/perf/NOTES.md` §2.6 |
@@ -54,7 +56,7 @@ Hardware facts relied on, all **verified**:
 
 Assembled by `tools/toolchain/assemble.py` (GNU binutils 2.43.1) and disassembled with
 `tic6x-elf-objdump -D -EL`. This is our code, not Yaesu's. The 256 bytes have SHA-256
-`20f7ee04660562df28c641186fdb3531ed5b17531b8ed00dc25e9026c822a2ec`.
+`8a4cf2f2b60b4b96ebfe51e21a83bab242822eb4c300f2df28188be13fe67097`.
 
 ```
 1180d900: 00b00ad9   cmplt .L1 0,a12,a1          ; a1 = samples > 0
@@ -67,10 +69,10 @@ Assembled by `tools/toolchain/assemble.py` (GNU binutils 2.43.1) and disassemble
 1180d91c: 0a9806a3   || or .S2 0,b6,b21          ; b21 = &e_out
 1180d920: 03a80fd9   || or .L1 0,a10,a7          ; a7 = e = e_prev
 1180d924: 09981fdb   || or .L2X 0,a6,b19         ; b19 = &d
-1180d928: 0a2018f3   || or .D2X 0,a8,b20         ; b20 = &y_out
-1180d92c: 04a018f0   || or .D1X 0,b8,a9          ; a9 = beta
-1180d930: 7b00002b   [!b2] mvk .S2 0,b22         ; taps <= 0: ILC = 0 runs no taps
-1180d934: 0f000028   || mvk .S1 0,a30
+1180d928: 04a018f0   || or .D1X 0,b8,a9          ; a9 = beta
+1180d92c: 7b00002b   [!b2] mvk .S2 0,b22         ; taps <= 0: ILC = 0 runs no taps
+1180d930: 0f000029   || mvk .S1 0,a30
+1180d934: 0a2018f2   || or .D2X 0,a8,b20         ; b20 = &y_out (2X: one source per packet)
 1180d938: 0f209068   mvkh .S1 1092616192,a30     ; a30 = +10.0f
 1180d93c: 0ffbff88   set .S1 a30,31,31,a31       ; a31 = -10.0f
 1180d940: 0900656d   ldw .D2T1 *+b14(404),a18    ; sample: mu
@@ -156,7 +158,7 @@ uv run ft991a build path/to/AH067_V0112.dat patches/perf-lms/perf-lms.toml -o bu
 ```
 
 Pinned output: SHA-256
-`33a4eeec7d3e6079ea72686aa0abbb7b12ff35689f027bf2ab98b9490fe2ff29`, 123,972 bytes. The
+`bab8d0043287eced982863071c1b8e122b5ee311c53946ea601aefd34643ea88`, 123,972 bytes. The
 size is the same as stock; only the bytes of `lms()` change.
 
 ## Release gate
