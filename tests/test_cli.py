@@ -165,6 +165,7 @@ def test_help_texts(capsys: pytest.CaptureFixture[str]) -> None:
         " verify validate structure and checksums, and check byte-exact re-encoding"
         " extract write the flat memory image (MAIN: 512 KiB flash; DSP: 256 KiB L2)"
         " build apply patch sets to a pinned stock file; write the image and manifest.json"
+        " symbols check a symbol table's hashes against its stock image"
         " options:"
     ) in top
     with pytest.raises(SystemExit):
