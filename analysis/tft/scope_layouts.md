@@ -630,6 +630,90 @@ uses our 64-step palettes and the ref-level window (`patches/tft-waterfall/`).
     the stock top colour, and the cap stays within the stock maximum fraction;
   - a golden test pins the painter's H and its sprite address per layout record.
 
+### 7.7 Proposed feature: level-coloured spectrum fill (design, not built)
+
+Maintainer idea (2026-12-02). Each filled spectrum pixel is coloured by its own level, the
+level that its row represents:
+
+- **Below the noise floor:** one plain colour, the floor colour of the selected stock scope
+  colour (menu 117), for example dark blue in BLUE.
+- **Above the floor:** the same 64-step waterfall palette and the same mapping the waterfall
+  uses. A peak's top pixel then has the colour of that signal's waterfall trace.
+
+**Why it fits the stock painter at no cost per sweep [verified painter; design].**
+
+- **The stock painter already copies one pixel per row.** For a bar of level l it writes
+  `sprite[r][l]` into each row r (§7.6).
+- **The new colour depends only on the row.** A level-coloured fill colours each pixel by the
+  height of its row, not by its column, so it is again a per-row table. For row height
+  h = 0 … H − 1 above the floor, the row stands for the 8-bit sample
+  `v_h ≈ (h + 1) · 255 / H`, the inverse of `level = round(H·v/255) − 1`. Its colour is
+  `palette[clamp(((4·v_h − 4·ref) · (16 + k)) >> 8, 0, 63)]`, the waterfall formula from
+  `patches/tft-waterfall/` (`display_options.md` §13–§14), with 4·v_h in place of the 10-bit
+  sample. Index 0, which covers everything below `ref`, uses the plain floor colour.
+- **So the feature is just a different H×H sprite.** Column l holds the row colours for rows
+  0 … l, and 0xF81F above. The painter itself is unchanged.
+  - Per-sweep cost: **the same as stock**, one table read and one pixel write per filled
+    pixel.
+  - Rebuild cost: H×H pixel writes, done only when ref, k, the palette (menu 118), the scope
+    colour (menu 117), H or the fill mode changes. That is 1 600 writes at H = 40 and 3 481
+    at 59, well under a millisecond [estimate].
+  - Memory: none extra. It is the same run-time sprite buffer as §7.6, since one style and one
+    height are live at a time.
+- **A per-pixel palette lookup in a custom painter** (index = f(level of the pixel)) would
+  give the same pixels, at 299 × H lookups per sweep. It is not needed while the floor is
+  fixed.
+- **The cap.** The stock white cap (§7.6) would hide the matching colour at the top of the
+  bar, so level mode draws **no cap**. A 1 px light cap is a bench option. [proposal]
+- **Accuracy.** A spectrum row covers 255/H counts of the 8-bit sample, so the top-pixel
+  colour matches the waterfall colour of the same sample to within one row's step. At
+  H = 40 and the full range (k = 0) that is about 1.6 palette steps. In a narrow window
+  (large k) one row spans more palette steps, so the match is coarser in colour though still
+  one row in level. [design; to be judged on the bench]
+
+**The floor.**
+
+- **Proposed: the waterfall window's low edge**, `ref` (item 155; the window comes from items
+  155–157 through frame 0x21 bytes 0x62–0x64, PRs #69 and #62). The spectrum and the
+  waterfall then share one mapping, and no extra computation is needed. With `ref` = 0 and
+  `k` = 0 (the defaults) every filled pixel takes the palette, from index 0 up.
+- **Later variant: an auto floor**, the median of the current sweep. The per-row table then
+  changes every sweep. Rebuilding the H-entry table is cheap; rebuilding the whole sprite is
+  1 600 writes per sweep. Either do that, or switch to the per-pixel painter above. Not
+  proposed now.
+
+**Selecting it: an option, stock shading or level colour.** Recommended: **a new menu item
+via WS7**, "SCOPE FILL" (STOCK default, LEVEL), the next free item (160 if 158 and 159 are
+taken as planned). MAIN sends it to the TFT in **frame 0x21 byte 0x52 bit 4**.
+
+- **Why bit 4 of byte 0x52 [inferred].**
+  - Byte 0x52 already carries the other look flags: bit 0 the extended-TX indicator (#74),
+    bits 1–2 the power-on tap state (item 158), bit 3 the display style (item 159).
+  - Stock MAIN sets only bit 6 [verified, §7.4].
+  - No TFT code reads bits 0–5 or 7 [inferred, §7.4].
+  - The same census as for bit 3 is needed before the patch relies on it.
+- **Why not a value on item 157 (trace mode).** Fill style and trace mode are independent, so
+  folding them together means six combined values. The trace hook in `tft-waterfall` treats
+  any value other than 0 and 1 as raw, so a stock-unaware build would misread them. A
+  separate item is clearer and costs WS7 one EEPROM bit. Fallback if WS7 cannot add an item:
+  item 157 values 3–5 = averaged / peak-hold / raw with level fill, masked by our TFT code.
+- **Default STOCK.** A stock MAIN sends 0, so the fill stays stock.
+
+**Both looks.** The option applies wherever the engine draws a spectrum: Classic states 1–4
+(H = 59, 29, 20, 71, 51 and 104; §6) and the New layout (H = 40), in both scope modes.
+
+- In STOCK mode, H = 59 and H = 29 use the stock sprites and other heights use the §7.6
+  builder.
+- In LEVEL mode, every height uses the level builder above.
+- The waterfall is unchanged in both: our 64-step palettes and ref/range window.
+
+**Bench plan (later).**
+
+- Check the colour match with a steady carrier at several levels, comparing the peak top
+  pixel with its waterfall trace in a photo.
+- Check that changing items 155/156 or the menu 117/118 colours rebuilds the fill at once,
+  with no sweep-rate change (the WS8 sweep-count check in `tft-waterfall`).
+
 ## 8. Requests to other workstreams
 
 - **WS7 (menu and frame bits, issue #81):** menu item 158, "SCOPE LAYOUT", values 1–4, default 1. It
