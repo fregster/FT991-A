@@ -1,10 +1,10 @@
-# DNR v2 stage A, part 1 of 2: the FTDX10 DNR parameters on the FT-991A DSP V01.12.
+# DNR v2 stage A, parameters only (diagnostic): the FTDX10 DNR parameters on DSP V01.12.
 #
 # NOT FOR RELEASE ON ITS OWN. This is the "table-only" half. The FTDX10 tables assume the
 # fixed -10 dB input / +10 dB output scaling around the DNR; without it levels 1-4 adapt
 # up to about 10x more aggressively than in the FTDX10 (analysis/dsp/NOTES.md section 4).
-# The scaling is our own wrapper (wrapper.s), which `ft991a build` cannot place yet
-# (issue #24, WS4->WS1). See README.md for the release gate.
+# The complete set, with our own scaling wrapper, is dnr-v2a.toml. This file is only the
+# bench's diagnostic image P. See README.md for the release gate.
 #
 # Specification: analysis/dsp/dnr_v2a.md (rows 1-15). Every expected/replacement word is
 # checked against both firmware images by analysis/dsp/scripts/dnr_v2a_check.py; the
@@ -14,7 +14,7 @@
 
 format = 1
 name = "dnr-v2a-params-not-for-release"
-description = "NOT FOR RELEASE ALONE: FTDX10 DNR tables (levels 1-8), 15000-sample fast-start and 5e-5 fade-in. Needs the -10/+10 dB scaling wrapper (issue #24) before any release."
+description = "NEVER RELEASE (diagnostic bench image P): FTDX10 DNR tables (levels 1-8), 15000-sample fast-start and 5e-5 fade-in, without the -10/+10 dB scaling wrapper (see dnr-v2a.toml)."
 target = "dsp"
 base = "56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5"  # AH067_V0112.dat V01.12
 
