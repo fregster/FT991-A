@@ -145,10 +145,12 @@ def test_calls_decode_to_stock_and_reach_the_pinned_symbols(img: Image) -> None:
     entries = {e.address: e for e in img.patch_set().entries}
     assert set(entries) == set(CALLS)
     for address, (stock, symbol) in CALLS.items():
-        assert callp_target(address, entries[address].expected) == stock
+        expected = entries[address].expected
+        assert expected is not None  # one call instruction: spelled out, not hashed
+        assert callp_target(address, expected) == stock
         assert callp_target(address, entries[address].replacement) == symbols[symbol][0]
         # the parallel bit is the stock instruction's
-        assert entries[address].replacement[0] & 1 == entries[address].expected[0] & 1
+        assert entries[address].replacement[0] & 1 == expected[0] & 1
     assert symbols["dnr_v2b"][0] == CODE_ADDRESS
 
 
