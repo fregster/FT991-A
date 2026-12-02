@@ -248,7 +248,7 @@ class Cpu:
         self.pc = pc + size
 
     def _absolute(self, pc: int, b1: int) -> int:
-        """The @aa:32 forms: mov.b load and store, btst #n and cmp.b #imm (6A xx)."""
+        """The @aa:32 forms: mov.b load and store, btst #n, bclr #n and cmp.b #imm (6A xx)."""
         address = self.read(pc + 2, 4) & 0xFFFFFF
         b6, b7 = self.read8(pc + 6), self.read8(pc + 7)
         if b1 in {0x28, 0x29}:  # mov.b @aa:32,rnl
@@ -266,6 +266,9 @@ class Cpu:
             return 8
         if b1 == 0x38 and b6 == 0xA0:  # cmp.b #imm,@aa:32
             self._sub(self.read8(address), b7, 8)
+            return 8
+        if b1 == 0x38 and b6 == 0x72 and not b7 & 0x8F:  # bclr #n,@aa:32
+            self.write(address, self.read8(address) & ~(1 << (b7 >> 4)) & 0xFF, 1)
             return 8
         self._unknown()
         return 0

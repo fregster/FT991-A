@@ -279,7 +279,7 @@ Code in free flash (`code_placement.md` §1):
 | 0x3E200–0x3EFFF | WS8 |
 | 0x3F000–0x3F7FF | `menu-ext` core (uses 0x3F000–0x3F22F) |
 | 0x3F800–0x3F83F | slot table (one longword per item 154–169) |
-| 0x3F840–0x3F9FF | `ext-tx` menu item: item 154 descriptor, cases and the indicator helper (uses 0x3F840–0x3F961) |
+| 0x3F840–0x3F9FF | `ext-tx` menu item: item 154 descriptor, cases, indicator helper and disarm hooks (uses 0x3F840–0x3F993) |
 
 A new menu item claims a row here and a slot in its patch set's README before it is
 written.

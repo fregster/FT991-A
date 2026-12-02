@@ -10,9 +10,9 @@ yet.** Two patch sets, built together with the shared `patches/menu-ext/`:
 
 Build: see [Build](#build-local-only-never-commit-the-output).
 
-A release also needs WS8's TFT image that draws the label (issue #53), and a passed
-`docs/bench/ext-tx.md`. Without the TFT label the bit is sent but nothing is shown, which
-does not meet `SAFETY.md`.
+**Release condition (maintainer, 2026-12-02): no release without WS8's TFT label**
+(issue #53), and a passed `docs/bench/ext-tx.md`. Without the TFT label the bit is sent
+but nothing is shown, which does not meet `SAFETY.md`.
 
 What this is and is not:
 
@@ -122,8 +122,8 @@ CAT can never change the setting.
 - Turning it on takes two deliberate steps in opposite directions on this one item:
   `+` arms it, `-` confirms. Any step from ON turns it off.
 - The armed value 0x01 is still off for the transmit selector, which tests for exactly
-  0xA5 (§Flag byte). It is stored like any menu value, so if the operator leaves the menu
-  while armed, item 154 still shows `SURE? TURN -` next time.
+  0xA5 (§Flag byte). It **never persists**: leaving edit mode, closing the menu and the
+  start-up load all turn it OFF (next section, maintainer decision 2026-12-02).
 - Default: OFF. "Is default" is true for every value but 0xA5 and 0x01, so the menu
   marks the item while it is armed or on. Set-default writes 0x00. The menu reset and the
   full reset write 0x00 from the ROM default image (0x74FE).
@@ -137,6 +137,35 @@ CAT can never change the setting.
 `tests/golden/test_ext_tx_menu.py` runs the real bytes from each menu switch for all 256
 starting values of the flag. It checks that only `-` from 0x01 gives 0xA5, that only `+`
 from an off value gives 0x01, and that CAT can never change the byte.
+
+The two-step confirmation (`+` then `-`) is the accepted level of deliberateness
+(maintainer decision 2026-12-02); no stronger action is planned.
+
+## Armed state does not persist [verified]
+
+`SURE? TURN -` (0x01) lasts only while the operator stays in edit mode on item 154. Three
+hooks call one helper (0x3F932) that turns exactly 0x01 into 0x00 and leaves every other
+value alone (it changes only CCR):
+
+| Site | Stock | Event (`menu.md` §1, entry points) | Hook |
+|---|---|---|---|
+| 0xA76E | `btst #4,@0xFF201D:32` | the menu key leaves edit mode (bit 5 of 0xFF201D toggled clear at 0xA73C, then `jsr 0xA76E`); also called from 0x132E2 | disarm, then the stock `btst`. Its Z flag reaches the stock `beq` at 0xA776 across `rts`, so the save of the menu block (0x8420) that follows runs exactly as before, and writes 0x00 |
+| 0xA6E0 | `bclr #6,@0xFF201D:32` | menu close: the only instruction that clears bit 6 of 0xFF201D (menu open; set at 0xA7AC) | the stock `bclr`, then disarm. Only CCR can differ; the next instruction is `jsr 0x8544`, whose first instruction (`mov.w`) sets the flags afresh |
+| 0x8442 | `jsr 0x94B4` in 0x8434 | the start-up load of the menu block from EEPROM. 0x8434 has one static caller, in the start-up code (0x6E3A) | the stock read, then disarm |
+
+- **Power cycle.** Even if 0x01 reached EEPROM (for example a CAT `EX` set of another
+  item saves the block while item 154 is armed), the start-up load turns it into 0x00
+  before anything reads it. Start-up paths that do not load the block leave the default
+  0x00 (RAM is zeroed at 0x98A and the defaults come from ROM).
+- **Leaving the item.** The dial moves the cursor only outside edit mode (`menu.md` §1,
+  0x16966), and the value of item 154 changes only in edit mode, so leaving item 154
+  means leaving edit mode first.
+- No branch lands inside the three hooked ranges [verified, branch-target scan].
+- The hooks are verified code; which operator actions reach them is from `menu.md` §1
+  (edit mode bit 5, menu key 0xA722). The bench procedure checks each one (step 5.4).
+
+`tests/golden/test_ext_tx_menu.py` runs each hook for every flag value and every value
+of 0xFF201D against stock: same state byte, same Z flag, same registers, and 0x01 → 0x00.
 
 ## Indicator bit [verified]
 

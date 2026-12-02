@@ -67,8 +67,9 @@ radio automatically.
   in #55.
 - D7.5 part 2: `patches/ext-tx/ext-tx-menu.toml`, menu item 154 `EXT TX` on `menu-ext`.
   OFF → `+` → `SURE? TURN -` → `-` → ON; any step from ON turns it off; `EX154` reads
-  0/1 and refuses every set. While on, MAIN sets bit 0 of frame 0x21 byte 0x52 for WS8's
+  0/1 and refuses every set. The armed state never persists (edit exit, menu close and
+  the start-up load clear it). While on, MAIN sets bit 0 of frame 0x21 byte 0x52 for WS8's
   label (issue #53). Bench procedure `docs/bench/ext-tx.md` (dummy load only, clone
   note). Golden test over all 256 flag values. Waiting for WS8's TFT label and the bench
-  run; no release without both.
+  run; no release without WS8's TFT label (maintainer's release condition).
 - Next: D7.3 (YN/YL/YP) and D7.4.

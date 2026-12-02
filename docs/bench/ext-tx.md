@@ -3,7 +3,7 @@
 | field | value |
 |---|---|
 | ID | ext-tx |
-| Version | 1 |
+| Version | 2 |
 | Owner | WS7 D7.5 |
 | Targets | MAIN |
 | Radio activity | flash, transmit into a dummy load |
@@ -58,14 +58,17 @@ requires. It closes the MAIN part of the D7.5 gate:
 - **On is exactly the firmware's own wide tables.** With item 154 ON, it transmits on the
   frequencies of wide table A (1.8–30 and 50–54 MHz) and, on 2 m and 70 cm, wide table B
   (137–164 and 420–470 MHz). Nothing else changes.
-- **Turning it on is deliberate.** It takes the two-step confirmation. CAT can read the
-  setting but never set it, and a menu reset turns it off.
+- **Turning it on is deliberate.** It takes the two-step confirmation (accepted by the
+  maintainer as sufficient, 2026-12-02). The armed state `SURE? TURN -` never survives
+  leaving edit mode, closing the menu or a power cycle. CAT can read the setting but never
+  set it, and a menu reset turns it off.
 - **The menu extension is clean.** The menu now ends at 154, wraps correctly, and CAT
   `EX` is unchanged for items 001–153.
 
 **Not covered here: the on-screen indicator.** MAIN sets the bit, but the label is drawn
 by WS8's TFT image (issue #53). That image is tested in its own session, because only
-one CPU changes per session. **No release without both.** Here, with the stock TFT, the
+one CPU changes per session. **Release condition (maintainer, 2026-12-02): no release
+without WS8's TFT label.** Here, with the stock TFT, the
 only check is that nothing on the display changes when item 154 is ON (step 5.6).
 
 ## 2. Images under test
@@ -78,7 +81,7 @@ official `AH067_V0207.SFL`.
 | label | what | how to get it | expected SHA-256 |
 |---|---|---|---|
 | **S** | stock MAIN V02-07 | official download | `17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd` |
-| **X** | menu-ext + ext-tx core + item 154 | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml -o build-X` | `1f2c49837e5fac836058160424c7b24ac6df9f88ace58fdbf6aea39b81433167` |
+| **X** | menu-ext + ext-tx core + item 154 | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml -o build-X` | `c2cea514b4eaeee6530f2d14dedab64dcb56fba7aa5c658c24da1899c2d6c836` |
 
 Updater: the official `YFSW024.exe`, SHA-256
 `039f6b51e2ea71465a0e6be5346b867fa057450fed440a85110bc4b1075bbb24`, on your own Windows PC.
@@ -194,7 +197,16 @@ Do this in the menu, on item 154. Photograph the value after each turn.
 6. CAT `EX154;` and `YX;`. **Expect:** `EX1541;` and `YX1;`.
 7. CAT `EX1540;`. **Expect:** `?;`, and the value stays `ON`: CAT cannot turn it off
    either. Then turn one step either way. **Expect:** `OFF`.
-8. Turn it ON again (clockwise, then anticlockwise). Exit the menu, power-cycle, and open
+8. **The armed state does not persist.** Each time, start from `OFF` and turn one step
+   clockwise so that it shows `SURE? TURN -`, then:
+   1. leave edit mode with the menu key (the item stays selected), enter edit mode
+      again. **Expect:** `OFF`. Turn one step anticlockwise. **Expect:** `OFF`;
+   2. close the menu, open it again, go to item 154. **Expect:** `OFF`;
+   3. switch the radio off and on with POWER, open item 154. **Expect:** `OFF`;
+   4. arm it and stay in edit mode. From the PC, read item 001 with `EX001;` and send the
+      same value back (`EX001` + that value + `;`). This saves the menu block while item
+      154 is armed. Power-cycle and open item 154. **Expect:** `OFF`.
+9. Turn it ON again (clockwise, then anticlockwise). Exit the menu, power-cycle, and open
    item 154. **Expect:** `ON` (it is kept). Leave it ON for 5.5.
    **Record:** each value and answer.
 
@@ -239,8 +251,10 @@ Stop, do not continue, and roll back (section 7) if any of these happens:
 - the radio does not boot, the display stays blank, or it restarts by itself;
 - any menu item 001–153 shows a different name or value than on S, or the menu does not
   end at 154 and wrap to 001;
-- item 154 becomes `ON` by any route except clockwise then anticlockwise. That includes
-  a single step, CAT, a power-cycle or a reset;
+- item 154 becomes `ON` by any route except clockwise then anticlockwise in one edit
+  session. That includes a single step, CAT, a power-cycle or a reset;
+- `SURE? TURN -` is still shown after leaving edit mode, closing the menu or a
+  power-cycle (5.4 step 8);
 - any CAT answer differs from the tables in 5.3 and 5.4;
 - with item 154 OFF, any test point behaves differently from S (5.5 step 2);
 - with item 154 ON, the radio transmits on any frequency outside wide tables A and B,
@@ -272,6 +286,7 @@ Copy into `docs/bench/logs/ext-tx-<YYYY-MM-DD>.md`.
 | 5.1 stock menu wrap and CAT | |
 | 5.3 menu extension (photo names, scroll check, CAT answers) | |
 | 5.4 confirmation sequence (values and answers per step) | |
+| 5.4 step 8 armed state cleared (edit exit, menu close, power-cycle, save then power-cycle) | |
 | 5.6 display with item 154 ON | |
 | 5.7 reset, tx-sanity on X | |
 | stop conditions hit | |

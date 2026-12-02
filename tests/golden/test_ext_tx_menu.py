@@ -9,6 +9,8 @@ the safety properties of ``SAFETY.md``:
   and the armed state is reached only by ``+`` from OFF, so no single step turns it on;
 - every step from ON turns it off; default, set-default and every reset value are OFF;
 - CAT ``EX154`` set is refused for any value, and ``EX154`` read reports 1 only for ON;
+- the armed state never persists: leaving edit mode, closing the menu and the start-up
+  load turn 0x01 into OFF and otherwise behave exactly as stock;
 - the indicator bit is set exactly while the flag is ON, without disturbing menu 115's bit.
 """
 
@@ -31,7 +33,7 @@ SETS = [
     REPO_ROOT / "patches" / "ext-tx" / "ext-tx-core.toml",
     REPO_ROOT / "patches" / "ext-tx" / "ext-tx-menu.toml",
 ]
-PIN = ("1f2c49837e5fac836058160424c7b24ac6df9f88ace58fdbf6aea39b81433167", 719_296)
+PIN = ("c2cea514b4eaeee6530f2d14dedab64dcb56fba7aa5c658c24da1899c2d6c836", 719_438)
 
 FLAG, ON, ARMED, OFF = 0xFFB468, 0xA5, 0x01, 0x00
 MENU_115 = 0xFFB445  # bit 7: the stock flag behind frame 0x21 byte 0x52 bit 6
@@ -44,6 +46,13 @@ FRAME_52 = 0x2F8C2
 CALLER = 0xABCDE0
 STACK = 0xFFC000
 BUFFER = 0xFF2800
+MENU_STATE = 0xFF201D  # bit 6 menu open, bit 5 edit mode, bit 4 changed (menu.md §1)
+EDIT_EXIT, MENU_CLOSE, BLOCK_LOAD, EEPROM_READ = 0xA76E, 0xA6E0, 0x8434, 0x94B4
+
+
+@pytest.fixture(scope="module")
+def stock(firmware_file: Loader) -> bytes:
+    return MainFirmware.from_bytes(firmware_file("AH067_V0207.SFL", "V02.07")).image()
 
 
 @pytest.fixture(scope="module")
@@ -153,3 +162,56 @@ def test_indicator_bit(image: bytes) -> None:
             assert cpu.read8(BUFFER) == expected, (flag, menu_115)
             assert cpu.er[:7] == [0x1111, 0x2222, BUFFER, 0, 0, 0, 0]
             assert cpu.er[7] == STACK - 4
+
+
+def disarmed(flag: int) -> int:
+    return OFF if flag == ARMED else flag
+
+
+def run_hook(image: bytes, site: int, flag: int, state: int) -> Cpu:
+    regs = [0x10101010 * k for k in range(7)]
+    cpu = Cpu(image, site, ram={FLAG: flag, MENU_STATE: state}, er=[*regs, STACK])
+    cpu.run_until({site + 8})
+    return cpu
+
+
+@pytest.mark.parametrize("site", [EDIT_EXIT, MENU_CLOSE])
+def test_leaving_edit_or_menu_disarms_and_is_otherwise_stock(
+    stock: bytes, image: bytes, site: int
+) -> None:
+    cases = [(f, s) for f in range(256) for s in (0x00, 0x10, 0x30, 0x40, 0x70, 0xFF)]
+    cases += [(f, s) for f in (OFF, ARMED, ON, 0x02, 0xFF) for s in range(256)]
+    for flag, state in cases:
+        before = run_hook(stock, site, flag, state)
+        after = run_hook(image, site, flag, state)
+        assert after.read8(MENU_STATE) == before.read8(MENU_STATE), (flag, state)
+        if site == EDIT_EXIT:  # the stock beq at 0xA776 reads Z; after 0xA6E0 comes a jsr
+            assert after.z == before.z, (flag, state)  # to 0x8544, which sets the flags
+        assert after.er == before.er
+        assert after.read8(FLAG) == disarmed(flag), (flag, state)
+
+
+def test_start_up_load_disarms(stock: bytes, image: bytes) -> None:
+    for flag in range(256):
+        runs = []
+        for firmware in (stock, image):
+            cpu = Cpu(firmware, BLOCK_LOAD, er=[0, 0, 0, 0, 0, 0, 0, STACK])
+            cpu.push(CALLER)
+            cpu.run_until({EEPROM_READ})
+            arguments = cpu.er[:7]
+            cpu.write(FLAG, flag, 1)  # what the EEPROM read delivered
+            cpu.pc = cpu.pop()  # return from the read
+            cpu.run_until({CALLER})
+            runs.append((arguments, cpu.read8(FLAG)))
+        assert runs[1][0] == runs[0][0]  # same read of the same block
+        assert runs[0][1] == flag
+        assert runs[1][1] == disarmed(flag)
+
+
+def test_armed_then_leaving_edit_cannot_turn_it_on(image: bytes) -> None:
+    armed = step(image, INC, OFF)
+    assert armed == ARMED
+    for site in (EDIT_EXIT, MENU_CLOSE):
+        left = run_hook(image, site, armed, 0x70).read8(FLAG)
+        assert left == OFF
+        assert step(image, DEC, left) == OFF  # a later - alone does nothing
