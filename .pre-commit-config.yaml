@@ -48,6 +48,13 @@ repos:
         types_or: [toml]
         files: ^(patches|tests/golden/patchsets)/.*\.toml$
 
+  # ------------------------------------------------------------------ shell scripts
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1
+    hooks:
+      - id: shellcheck
+        exclude: ^analysis/ # the lab notebook is outside the gates (CLAUDE.md)
+
   # ------------------------------------------------------------------ project rules
   - repo: https://github.com/semgrep/pre-commit
     rev: v1.187.0
@@ -69,6 +76,13 @@ repos:
 
   - repo: local
     hooks:
+      # check-merge-conflict only runs during a merge; this catches markers committed any other
+      # way (for example by a cherry-pick that was continued without resolving a file).
+      - id: forbid-conflict-markers
+        name: forbid committed conflict markers
+        language: pygrep
+        entry: '^(<{7}|>{7})( |$)'
+        types: [text]
       - id: forbid-firmware
         name: forbid firmware, flashers and decoded images
         entry: uv run ft991a-guard
@@ -132,5 +146,7 @@ repos:
         entry: bash -c 'uv run mutmut run --max-children 4 >/dev/null && uv run python tools/mutation_gate.py'
         language: system
         types: [python]
+        # The score measures src/ft991a only, so pushes that change no production code skip it.
+        files: ^src/ft991a/
         pass_filenames: false
         stages: [pre-push]

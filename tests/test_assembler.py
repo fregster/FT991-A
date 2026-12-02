@@ -6,6 +6,7 @@ toolchain always run.
 """
 
 import importlib.util
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -165,3 +166,16 @@ def test_check_covers_section_values(tmp_path: Path) -> None:
     flipped = bytes([section.data[0] ^ 1]) + section.data[1:]
     path.write_bytes(raw.replace(section.data.hex().encode(), flipped.hex().encode()))
     assert asm.check([path]) == 1
+
+
+def test_the_build_script_pins_what_the_assembler_uses() -> None:
+    script = (SCRIPT.parent / "build-binutils.sh").read_text(encoding="utf-8")
+    readme = (SCRIPT.parent / "README.md").read_text(encoding="utf-8")
+    pins = dict(re.findall(r"^(BINUTILS_VERSION|BINUTILS_SHA256)=(\S+)$", script, re.MULTILINE))
+    assert pins["BINUTILS_VERSION"] == asm.BINUTILS_VERSION
+    assert f"`{pins['BINUTILS_SHA256']}`" in readme
+    targets = re.search(r"^ALL_TARGETS=\((.*)\)$", script, re.MULTILINE)
+    assert targets is not None
+    built = set(targets[1].split())
+    assert {a.triple for a in asm.ARCH_TOOLS.values()} <= built
+    assert built == {"tic6x-elf", "h8300-elf", "sh-elf", "rx-elf", "arm-none-eabi", "xtensa-elf"}
