@@ -302,3 +302,35 @@ def test_every_halfword_and_word_of_a_long_patch_is_checked() -> None:
     loads_odd = raw_patch(BASE.patch(FREE, mov_l(FREE, odd - 1)), odd - 1, b"\x20")
     with pytest.raises(PatchError, match=rf"literal at 0x{odd - 1:X}"):
         loads_odd.patch(odd, b"\x00")
+
+
+def test_data_patches_do_not_read_their_own_halfwords_as_instructions() -> None:
+    pool = FREE + 0x40
+    flash = raw_patch(BASE, pool, (0x20000000).to_bytes(4, "big"))
+    load = mov_l(FREE, pool)
+    with pytest.raises(PatchError, match=rf"literal at 0x{pool:X}"):
+        flash.patch(FREE, load)
+    assert flash.patch(FREE, load, code=False).read(FREE, 2) == load
+    at = DRIVER - 0x80
+    word = branch(0xA000, at, DRIVER, 12).to_bytes(2, "big")
+    with pytest.raises(PatchError, match="branches to"):
+        BASE.patch(at, word)
+    assert BASE.patch(at, word, code=False).read(at, 2) == word
+    assert BASE.patch(at + 1, word, code=False).read(at + 1, 2) == word  # odd start
+
+
+def test_data_patches_keep_the_word_check_and_the_check_of_existing_loads() -> None:
+    with pytest.raises(PatchError, match=rf"^the word at 0x{FREE:X} points to 0x{DRIVER:08X}"):
+        BASE.patch(FREE, DRIVER.to_bytes(4, "big"), code=False)
+    pool = FREE + 0x400
+    loaded = BASE.patch(FREE, mov_l(FREE, pool))
+    with pytest.raises(PatchError, match=rf"^the literal at 0x{pool:X} points to 0x20000000"):
+        loaded.patch(pool, b"\x20", code=False)
+    loaded_late = BASE.patch(pool - 2, mov_l(pool - 2, pool))  # the nearest load before it
+    with pytest.raises(PatchError, match="literal at"):
+        loaded_late.patch(pool, b"\x20", code=False)
+    # The halfword just before the data is still code: its load of a data word is checked.
+    pool = FREE + 8
+    edge = BASE.patch(FREE + 6, mov_l(FREE + 6, pool))
+    with pytest.raises(PatchError, match=rf"^the literal at 0x{pool:X}"):
+        edge.patch(FREE + 8, (0x20000000).to_bytes(4, "big"), code=False)

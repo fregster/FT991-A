@@ -1,0 +1,350 @@
+# Scope layouts, stage S2 (WS8), images: on stock TFT V02-00, built with scope-layout.toml.
+#
+# Piece S2a-images. It frees the frame-image block and derives the state-2 (Compact) artwork
+# from the user's own stock file at build time. Nothing draws the derived images yet: the
+# layout engine (next pieces) draws them through their cells. The visible screen is stock,
+# because the repacked frames 825-832 decode to their stock pixels.
+#
+# - [[repack]]: frames 825-832 (raw, 308 576 bytes) re-encoded as opaque row-RLE, same
+#   pixels; about 284 KB of the block becomes free space.
+# - [[image]]: the state-2 art, all as row maps (and crops) of stock images, with our own
+#   parameters. The row maps are ours (analysis/tft/layout_state2.md §5); the layout they
+#   produce is M0OAI's Patch C ("Lite", FT991A-Waterfall-Envy, MIT). No image bytes are
+#   committed: only the recipe and the SHA-256 of each result.
+# - The frames are derived at 73 rows as whole images instead of being composed at run time
+#   from their seven row patterns: the same pixels, checked at build time (preflight T7),
+#   and no composition code. States 3 and 4 (S3) add their own heights the same way.
+#
+# Design: analysis/tft/scope_layouts.md §7; sites and geometry: analysis/tft/layout_state2.md.
+
+format = 1
+name = "scope-layout-s2"
+description = "Scope layouts S2 images: frees the frame-image block and derives the state-2 (Compact) meter, box, centre-line and frame art from the stock file; nothing draws it yet."
+target = "display"
+base = "7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4"
+
+[[region]]
+name = "frame-block"
+start = 0x0C098A20
+size = 0x4B560
+evidence = "analysis/tft/images.md#5-frame-image-block-0x0c098a20-to-0x0c0e3f80-verified"
+
+[[region]]
+name = "image-table-825-832"
+start = 0x0C0F41DC
+size = 32
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[repack]]
+images = [825, 826, 827, 828, 829, 830, 831, 832]
+start = 0x0C098A20
+size = 0x4B560
+reason = "Spectrum frames 825-832 re-encoded from raw to opaque row-RLE: the same pixels, about 284 KB freed for the state-2 art."
+evidence = "analysis/tft/images.md#5-frame-image-block-0x0c098a20-to-0x0c0e3f80-verified"
+
+[[image]]
+name = "meter-bg-136-30"
+source = 136
+transforms = [
+  { op = "row-map", rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 27, 29, 30, 31, 32, 33, 34, 35, 36], bands = [{ start = 0, end = 40, rows = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34] }] },
+]
+address = 0x0C09E9DC
+sha256 = "df2826ebfccca6bcc5d693fe7a36bd34da9ca5fa3f6ce4d9da97163e5c047a23"
+reason = "State 2 meter background (ALC variant): 38 -> 30 rows; scale area x 40..313 and label column x 0..39 drop their own 8 rows (our row maps)."
+evidence = "analysis/tft/layout_state2.md#5-how-patch-c-builds-its-30-row-meter-the-row-maps"
+
+[[image]]
+name = "meter-bg-137-30"
+source = 137
+transforms = [
+  { op = "row-map", rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 27, 29, 30, 31, 32, 33, 34, 35, 36], bands = [{ start = 0, end = 40, rows = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34] }] },
+]
+address = 0x0C09F528
+sha256 = "3bf9b732b703bd049e342d09fcf93b1a596d957ecb2b61500e9d73600959540d"
+reason = "State 2 meter background (COMP variant): 38 -> 30 rows; scale area x 40..313 and label column x 0..39 drop their own 8 rows (our row maps)."
+evidence = "analysis/tft/layout_state2.md#5-how-patch-c-builds-its-30-row-meter-the-row-maps"
+
+[[image]]
+name = "meter-bg-138-30"
+source = 138
+transforms = [
+  { op = "row-map", rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 27, 29, 30, 31, 32, 33, 34, 35, 36], bands = [{ start = 0, end = 40, rows = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34] }] },
+]
+address = 0x0C0A05DC
+sha256 = "159131bf5121ba897563f7d5a3667d87d6be5284b878a404d722e29241900dd2"
+reason = "State 2 meter background (ID variant): 38 -> 30 rows; scale area x 40..313 and label column x 0..39 drop their own 8 rows (our row maps)."
+evidence = "analysis/tft/layout_state2.md#5-how-patch-c-builds-its-30-row-meter-the-row-maps"
+
+[[image]]
+name = "meter-bg-139-30"
+source = 139
+transforms = [
+  { op = "row-map", rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 27, 29, 30, 31, 32, 33, 34, 35, 36], bands = [{ start = 0, end = 40, rows = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34] }] },
+]
+address = 0x0C0A15D4
+sha256 = "31fd281c25c9cf6747246b94480c76e7d34ff173398383e8b12475a904b141ee"
+reason = "State 2 meter background (PO variant): 38 -> 30 rows; scale area x 40..313 and label column x 0..39 drop their own 8 rows (our row maps)."
+evidence = "analysis/tft/layout_state2.md#5-how-patch-c-builds-its-30-row-meter-the-row-maps"
+
+[[image]]
+name = "meter-bg-140-30"
+source = 140
+transforms = [
+  { op = "row-map", rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 27, 29, 30, 31, 32, 33, 34, 35, 36], bands = [{ start = 0, end = 40, rows = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34] }] },
+]
+address = 0x0C0A2724
+sha256 = "2acb80232c42925bcc5414d2d27adf7ed54d4665ffe538d1984e2a06e9e3cb3b"
+reason = "State 2 meter background (SWR variant): 38 -> 30 rows; scale area x 40..313 and label column x 0..39 drop their own 8 rows (our row maps)."
+evidence = "analysis/tft/layout_state2.md#5-how-patch-c-builds-its-30-row-meter-the-row-maps"
+
+[[image]]
+name = "meter-bg-141-30"
+source = 141
+transforms = [
+  { op = "row-map", rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 27, 29, 30, 31, 32, 33, 34, 35, 36], bands = [{ start = 0, end = 40, rows = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34] }] },
+]
+address = 0x0C0A3924
+sha256 = "c50a0a8dabb48821564baa45d1334cba0251fc07523c988135df8fb7011ca687"
+reason = "State 2 meter background (VDD variant): 38 -> 30 rows; scale area x 40..313 and label column x 0..39 drop their own 8 rows (our row maps)."
+evidence = "analysis/tft/layout_state2.md#5-how-patch-c-builds-its-30-row-meter-the-row-maps"
+
+[[image]]
+name = "meter-bar-126-30"
+source = 126
+transforms = [
+  { op = "row-map", rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 27, 29, 30, 31, 32, 33, 34, 35, 36], bands = [{ start = 0, end = 40, rows = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34] }] },
+]
+address = 0x0C0A4790
+sha256 = "5d10b9b2768837ec04ddfc653eecdc0da6e06a04a8a93be45fdaf5a5f767dc34"
+reason = "State 2 meter bar: 38 -> 30 rows with the same row maps as the backgrounds."
+evidence = "analysis/tft/layout_state2.md#5-how-patch-c-builds-its-30-row-meter-the-row-maps"
+
+[[image]]
+name = "meter-bar-129-30"
+source = 129
+transforms = [
+  { op = "row-map", rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 27, 29, 30, 31, 32, 33, 34, 35, 36], bands = [{ start = 0, end = 40, rows = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34] }] },
+]
+address = 0x0C0A4934
+sha256 = "7a9d2a732a37e0c41512ce26b2a19979d106ae9d2bc134756a880903d524e58a"
+reason = "State 2 meter bar: 38 -> 30 rows with the same row maps as the backgrounds."
+evidence = "analysis/tft/layout_state2.md#5-how-patch-c-builds-its-30-row-meter-the-row-maps"
+
+[[image]]
+name = "meter-bar-134-30"
+source = 134
+transforms = [
+  { op = "row-map", rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 27, 29, 30, 31, 32, 33, 34, 35, 36], bands = [{ start = 0, end = 40, rows = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34] }] },
+]
+address = 0x0C0A5400
+sha256 = "1198ec44262100c419f1aea395e51abbd7dbfd4df7ce38a91b8064221fbde353"
+reason = "State 2 meter bar: 38 -> 30 rows with the same row maps as the backgrounds."
+evidence = "analysis/tft/layout_state2.md#5-how-patch-c-builds-its-30-row-meter-the-row-maps"
+
+[[image]]
+name = "meter-bar-135-30"
+source = 135
+transforms = [
+  { op = "row-map", rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 27, 29, 30, 31, 32, 33, 34, 35, 36], bands = [{ start = 0, end = 40, rows = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34] }] },
+]
+address = 0x0C0A55A4
+sha256 = "38480259d31d4d03d0c1c84554ffd456fac8bdd50cefe745364e428eee509fdd"
+reason = "State 2 meter bar: 38 -> 30 rows with the same row maps as the backgrounds."
+evidence = "analysis/tft/layout_state2.md#5-how-patch-c-builds-its-30-row-meter-the-row-maps"
+
+[[image]]
+name = "meter-bar-142-30"
+source = 142
+transforms = [
+  { op = "row-map", rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 27, 29, 30, 31, 32, 33, 34, 35, 36], bands = [{ start = 0, end = 40, rows = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34] }] },
+]
+address = 0x0C0A6070
+sha256 = "a39dd32bbbdd79d31e05d5c945845259e68dbde947ae75cc732ca85910898b37"
+reason = "State 2 meter bar: 38 -> 30 rows with the same row maps as the backgrounds."
+evidence = "analysis/tft/layout_state2.md#5-how-patch-c-builds-its-30-row-meter-the-row-maps"
+
+[[image]]
+name = "meter-bar-143-30"
+source = 143
+transforms = [
+  { op = "row-map", rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 27, 29, 30, 31, 32, 33, 34, 35, 36], bands = [{ start = 0, end = 40, rows = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34] }] },
+]
+address = 0x0C0A6214
+sha256 = "8850f62de9300b657c25d69fd4ce2438219952c96a99daef1ec40f0b3fad30bc"
+reason = "State 2 meter bar: 38 -> 30 rows with the same row maps as the backgrounds."
+evidence = "analysis/tft/layout_state2.md#5-how-patch-c-builds-its-30-row-meter-the-row-maps"
+
+[[image]]
+name = "overlay-144-13"
+source = 144
+transforms = [
+  { op = "row-map", rows = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
+  { op = "crop", x = 0, y = 0, width = 35, height = 13 },
+]
+address = 0x0C0A6CE0
+sha256 = "4f15ecaa12a388fc992f4e6e532a932f779cabdf074ac0d4b29a43435f246b33"
+reason = "State 2 upper scale-label overlay: meter row 17 (its last row, blank) dropped, column 35 (blank) cropped."
+evidence = "analysis/tft/layout_state2.md#5-how-patch-c-builds-its-30-row-meter-the-row-maps"
+
+[[image]]
+name = "overlay-131-13"
+source = 131
+transforms = [
+  { op = "row-map", rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] },
+  { op = "crop", x = 0, y = 0, width = 35, height = 13 },
+]
+address = 0x0C0A6E08
+sha256 = "68d5fce8099090e02cab9fab8f73f4fd0c54ee53c9630d8b9a453a20aecc4f2e"
+reason = "State 2 lower scale-label overlay: meter row 20 (its first row, blank) dropped, column 35 (blank) cropped."
+evidence = "analysis/tft/layout_state2.md#5-how-patch-c-builds-its-30-row-meter-the-row-maps"
+
+[[image]]
+name = "box-124-118"
+source = 124
+transforms = [
+  { op = "row-map", rows = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 100, 100, 100, 110, 111, 112, 113, 114] },
+]
+address = 0x0C0A6FB4
+sha256 = "0297395fada907fa6fc587577961bb03dfa5ccb46e084f9498dee5a1ca5e02b4"
+reason = "State 2 scope-screen box: 115 -> 118 rows by repeating plain interior row 100 (rows 100..109 are identical)."
+evidence = "analysis/tft/layout_state2.md#4-state-2-geometry-derived-from-6-and-checked"
+
+[[image]]
+name = "box-145-36"
+source = 145
+transforms = [
+  { op = "row-map", rows = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43] },
+]
+address = 0x0C0A7928
+sha256 = "6e82b680c580b28b8deb8460f23ed7114cab679630df59e534f417d79227ae54"
+reason = "Meter-strip box at 36 rows (interior rows 4..39 are identical); for a compact meter strip, unused while other pages stay stock."
+evidence = "analysis/tft/layout_state2.md#4-state-2-geometry-derived-from-6-and-checked"
+
+[[image]]
+name = "centre-line-152-71"
+source = 152
+transforms = [
+  { op = "row-map", rows = [0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 58] },
+]
+address = 0x0C0A7BFC
+sha256 = "d3e1e30c984a6e0c151d54c7c957179187de9389fccfb3a77165b92ccb3d2694"
+reason = "State 2 centre marker line at 71 rows: the period-6 dash pattern continued, then the solid end row."
+evidence = "analysis/tft/layout_state2.md#4-state-2-geometry-derived-from-6-and-checked"
+
+[[image]]
+name = "centre-line-167-71"
+source = 167
+transforms = [
+  { op = "row-map", rows = [0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 58] },
+]
+address = 0x0C0A7DC4
+sha256 = "c3c889afd4faa048b6c9587f5869cb12621a6e3c7c1ded37e5d5279d42b66cc3"
+reason = "State 2 centre marker line at 71 rows: the period-6 dash pattern continued, then the solid end row."
+evidence = "analysis/tft/layout_state2.md#4-state-2-geometry-derived-from-6-and-checked"
+
+[[image]]
+name = "frame-825-73"
+source = 825
+transforms = [
+  { op = "row-map", rows = [0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 15, 2, 2, 2, 2, 2, 2, 2, 2, 2, 30, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 59, 0] },
+]
+encoding = "rle"
+address = 0x0C0A7F8C
+sha256 = "7d9a0bc46c9e7cce7c09f58580f36d07ac0a874d06eccc7dc1529e1aa60567b4"
+reason = "State 2 WATER FALL frame at 73 rows: border, 20 spectrum rows with the quarter line, divider, 50 waterfall rows, border."
+evidence = "analysis/tft/layout_state2.md#4-state-2-geometry-derived-from-6-and-checked"
+
+[[image]]
+name = "frame-826-73"
+source = 826
+transforms = [
+  { op = "row-map", rows = [0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 15, 2, 2, 2, 2, 2, 2, 2, 2, 2, 30, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 59, 0] },
+]
+encoding = "rle"
+address = 0x0C0A8B74
+sha256 = "24aef4da835fa566071a96b92cdf6ba51b3e34889441b6528e6e6138932f5eff"
+reason = "State 2 WATER FALL frame at 73 rows: border, 20 spectrum rows with the quarter line, divider, 50 waterfall rows, border."
+evidence = "analysis/tft/layout_state2.md#4-state-2-geometry-derived-from-6-and-checked"
+
+[[image]]
+name = "frame-827-73"
+source = 827
+transforms = [
+  { op = "row-map", rows = [0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 15, 2, 2, 2, 2, 2, 2, 2, 2, 2, 30, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 59, 0] },
+]
+encoding = "rle"
+address = 0x0C0A975C
+sha256 = "ef96f5146ade378447da6ee55037a7058cc1009678a5d62fa74e08e467979975"
+reason = "State 2 WATER FALL frame at 73 rows: border, 20 spectrum rows with the quarter line, divider, 50 waterfall rows, border."
+evidence = "analysis/tft/layout_state2.md#4-state-2-geometry-derived-from-6-and-checked"
+
+[[image]]
+name = "frame-828-73"
+source = 828
+transforms = [
+  { op = "row-map", rows = [0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 15, 2, 2, 2, 2, 2, 2, 2, 2, 2, 30, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 59, 0] },
+]
+encoding = "rle"
+address = 0x0C0AA340
+sha256 = "c80977b9c2f33895a195e4287e4bee98be6af692e0b06968df300f9a2a2ab4c4"
+reason = "State 2 WATER FALL frame at 73 rows: border, 20 spectrum rows with the quarter line, divider, 50 waterfall rows, border."
+evidence = "analysis/tft/layout_state2.md#4-state-2-geometry-derived-from-6-and-checked"
+
+[[image]]
+name = "frame-829-73"
+source = 829
+transforms = [
+  { op = "row-map", rows = [0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 15, 2, 2, 2, 2, 2, 2, 2, 2, 2, 30, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 59, 0] },
+]
+encoding = "rle"
+address = 0x0C0AAF28
+sha256 = "1957fa925b73f3484f988eb1d875dd757ecede788e1dbe164b6a95b37ac0a740"
+reason = "State 2 WATER FALL frame at 73 rows: border, 20 spectrum rows with the quarter line, divider, 50 waterfall rows, border."
+evidence = "analysis/tft/layout_state2.md#4-state-2-geometry-derived-from-6-and-checked"
+
+[[image]]
+name = "frame-830-73"
+source = 830
+transforms = [
+  { op = "row-map", rows = [0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 15, 2, 2, 2, 2, 2, 2, 2, 2, 2, 30, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 59, 0] },
+]
+encoding = "rle"
+address = 0x0C0ABB10
+sha256 = "2488642bb39c6400d49b83956132d27f45661c748df2f16f72697a0e7cf24dd7"
+reason = "State 2 WATER FALL frame at 73 rows: border, 20 spectrum rows with the quarter line, divider, 50 waterfall rows, border."
+evidence = "analysis/tft/layout_state2.md#4-state-2-geometry-derived-from-6-and-checked"
+
+[[image]]
+name = "frame-831-73"
+source = 831
+transforms = [
+  { op = "row-map", rows = [0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 15, 2, 2, 2, 2, 2, 2, 2, 2, 2, 30, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 59, 0] },
+]
+encoding = "rle"
+address = 0x0C0AC6F8
+sha256 = "248078736d1d22cebb25e630a1b9de6cf0f824953e8f86df05261b4d7308d8b5"
+reason = "State 2 WATER FALL frame at 73 rows: border, 20 spectrum rows with the quarter line, divider, 50 waterfall rows, border."
+evidence = "analysis/tft/layout_state2.md#4-state-2-geometry-derived-from-6-and-checked"
+
+[[image]]
+name = "frame-832-73"
+source = 832
+transforms = [
+  { op = "row-map", rows = [0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 15, 2, 2, 2, 2, 2, 2, 2, 2, 2, 30, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 59, 0] },
+]
+encoding = "rle"
+address = 0x0C0AD2E0
+sha256 = "f7574dc91e991d364194faa111d5cfafa25cd2881fedb43c809780c370519cdc"
+reason = "State 2 WATER FALL frame at 73 rows: border, 20 spectrum rows with the quarter line, divider, 50 waterfall rows, border."
+evidence = "analysis/tft/layout_state2.md#4-state-2-geometry-derived-from-6-and-checked"
+
+[[image]]
+name = "frame-159-73"
+source = 159
+transforms = [
+  { op = "row-map", rows = [0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 15, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 30, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 15, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 59, 60] },
+]
+address = 0x0C0ADEC8
+sha256 = "98b58348f746b1081c226c5fadc57ce5a1cb3c03cc1c65bace0f3966ce220387"
+reason = "State 2 SPECTRUM frame at 73 rows: quarter lines at rows 18 and 54, centre line at 36."
+evidence = "analysis/tft/layout_state2.md#4-state-2-geometry-derived-from-6-and-checked"

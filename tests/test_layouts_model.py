@@ -281,3 +281,34 @@ def test_stock_image_holds_every_state_1_value(
     )
     for address, register in registers.items():
         assert word(address) == 0xE000 | register << 8 | values[address], hex(address)
+
+
+def test_state_2_image_row_maps_follow_from_the_record() -> None:
+    """Every row map in scope-layout-s2.toml is what the model derives from state 2."""
+    from ft991a.patchset import PatchSet  # noqa: PLC0415 - the model itself needs no package
+    from ft991a.tft_images import RowMap  # noqa: PLC0415
+
+    path = REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml"
+    images = {i.name: i for i in PatchSet.from_bytes(path.read_bytes(), source=path.name).images}
+
+    def rows(name: str) -> tuple[RowMap, ...]:
+        return tuple(t for t in images[name].transforms if isinstance(t, RowMap))
+
+    scale, label = lm.meter_rows(lm.COMPACT_LABEL_DROP, lm.COMPACT_SCALE_DROP)
+    assert len(scale) == len(label) == STATE_2.meter_h
+    meters = [n for n in images if n.startswith(("meter-bg-", "meter-bar-"))]
+    assert len(meters) == 12
+    for name in meters:
+        (row_map,) = rows(name)
+        assert list(row_map.rows) == scale
+        ((start, end, band),) = ((b.start, b.end, b.rows) for b in row_map.bands)
+        assert (start, end, list(band)) == (0, lm.LABEL_COLUMNS, label)
+    frames = [n for n in images if n.startswith("frame-8")]
+    assert len(frames) == 8
+    for name in frames:
+        assert list(rows(name)[0].rows) == lm.waterfall_frame_rows(STATE_2)
+    assert list(rows("frame-159-73")[0].rows) == lm.spectrum_frame_rows(STATE_2)
+    for name in ("centre-line-152-71", "centre-line-167-71"):
+        assert list(rows(name)[0].rows) == lm.centre_line_rows(STATE_2)
+    assert len(rows("box-124-118")[0].rows) == STATE_2.box_h
+    assert len(rows("box-145-36")[0].rows) == lm.BOX_145_ROWS

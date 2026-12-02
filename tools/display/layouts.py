@@ -257,6 +257,60 @@ def meter_style_sites(label_drop: frozenset[int], scale_drop: frozenset[int]) ->
     return dict(zip(OVERLAY_SITES + BAR_CLEAR_SITES, values, strict=True))
 
 
+#: State 2's meter row maps (our parameters; layout_state2.md §5): rows the label column
+#: (x 0..39) and the scale area (x 40..313) drop. Overlays and bar zone follow from them.
+COMPACT_LABEL_DROP: Final = frozenset({0, 1, 2, 17, 20, 35, 36, 37})
+COMPACT_SCALE_DROP: Final = frozenset({0, 11, 13, 17, 20, 26, 28, 37})
+#: Column where the label band ends (columns 38..41 are blank in every meter image).
+LABEL_COLUMNS: Final = 40
+#: Stock frame images: rows of the WATER FALL frames 825-832 and the SPECTRUM frame 159.
+BORDER, SECOND, INTERIOR, QUARTER, DIVIDER, WF_INTERIOR, WF_LAST = 0, 1, 2, 15, 30, 31, 59
+SPECTRUM_LAST_TWO: Final = (59, 60)
+#: Box 145 (the other screens' box) in state 2: 36 rows (WS8 decision on S2a).
+BOX_145_ROWS: Final = 36
+#: Centre marker lines 152/167: a dash pattern of period 6, then a solid end row (58).
+LINE_PERIOD, LINE_END = 6, 58
+
+
+def meter_rows(
+    label_drop: frozenset[int], scale_drop: frozenset[int]
+) -> tuple[list[int], list[int]]:
+    """``(scale rows, label rows)``: the source row of each output row of a compact meter."""
+    keep = [r for r in range(METER_ROWS) if r not in scale_drop]
+    return keep, [r for r in range(METER_ROWS) if r not in label_drop]
+
+
+def waterfall_frame_rows(layout: Layout) -> list[int]:
+    """Source rows (of a stock 61-row WATER FALL frame) that make the record's frame.
+
+    Border, second row, interior with one quarter line in the middle of the spectrum,
+    divider, waterfall interior, waterfall last row, border.
+    """
+    s, h = layout.spec_h, layout.frame_h
+    spectrum = [QUARTER if r == 1 + s // 2 else INTERIOR for r in range(2, s + 1)]
+    waterfall = [WF_INTERIOR] * (h - s - 4)
+    return [BORDER, SECOND, *spectrum, DIVIDER, *waterfall, WF_LAST, BORDER]
+
+
+def spectrum_frame_rows(layout: Layout) -> list[int]:
+    """Source rows (of stock frame 159) for the record's SPECTRUM frame.
+
+    Quarter lines at a quarter and three quarters of the height, the centre line at a half.
+    """
+    h = layout.frame_h
+    quarters = {round((h - 1) / 4), round(3 * (h - 1) / 4)}
+    middle = [
+        QUARTER if r in quarters else DIVIDER if r == round((h - 1) / 2) else INTERIOR
+        for r in range(2, h - 2)
+    ]
+    return [BORDER, SECOND, *middle, *SPECTRUM_LAST_TWO]
+
+
+def centre_line_rows(layout: Layout) -> list[int]:
+    """Source rows of a centre marker line for the record's SPECTRUM height N."""
+    return [i % LINE_PERIOD for i in range(layout.full_h - 1)] + [LINE_END]
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Command-line entry point: print the four records."""
     del argv

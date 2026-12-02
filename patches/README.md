@@ -306,8 +306,10 @@ region, and then checks the image against stock for its target: the `.SFL` struc
 preamble, records and vectors for MAIN; the container, entry point and sections for the
 DSP; and, for the TFT, the size, the vectors, the flash driver and a census of new
 pointers, branches and `mov.l` literals (`docs/bench/flash-tft.md` section 4 step 3). The
-low-window literal census (T6) skips `mov.l`-shaped halfwords inside image pixel data and
-headers, which are not code. T7 covers derived images: every repacked image must decode to
+flash-window and low-window literal censuses (T5, T6) skip `mov.l`-shaped halfwords inside
+image pixel data and headers, including derived images' cells, data and headers, which are
+not code. `ft991a build` likewise writes repacked and derived image bytes as data: their own
+halfwords are not read as instructions, while the pointer-word check still applies. T7 covers derived images: every repacked image must decode to
 its stock pixels, every `[[image]]` must decode to what it derives to, its table entry
 must be set, and every reference into freed space must land on a derived image's cell or
 header.
