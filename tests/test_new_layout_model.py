@@ -275,9 +275,12 @@ def test_dsp_state_is_hidden_when_agc_is_0() -> None:
     state = nl.dsp_state(frame_with(f35=0xF9, f38=0x20))  # bits 7-3 are stock's
     assert state == nl.DspState("FAST", nb=True, dnr=False)
     assert nl.dsp_badges(state) == ("AGC-F", "NB")
-    assert nl.dsp_badges(nl.dsp_state(frame_with(f35=7, f38=0x10))) == ("DNR",)
+    assert nl.dsp_badges(nl.dsp_state(frame_with(f35=7, f38=0x10))) == ("AGC-AS", "DNR")
+    assert nl.dsp_badges(nl.dsp_state(frame_with(f35=4, f38=0))) == ("AGC-OFF",)
     assert nl.dsp_badges(None) == ()
-    assert len(nl.AGC_CODES) == len(nl.AGC_TEXT) + 1 == 7
+    # WS7 rx-state-bits: 1 FAST, 2 MID, 3 SLOW, 4 OFF, 5-7 AUTO-FAST/MID/SLOW.
+    texts = [nl.AGC_TEXT[name] for name in nl.AGC_CODES]
+    assert texts == ["AGC-F", "AGC-M", "AGC-S", "AGC-OFF", "AGC-AF", "AGC-AM", "AGC-AS"]
 
 
 def test_ext_tx_badge_replaces_the_clock_in_rx_and_tx() -> None:

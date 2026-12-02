@@ -532,23 +532,26 @@ def tiles(frame: bytes) -> tuple[Tile, ...]:
     )
 
 
-#: AGC codes in frame byte 35 bits 2-0 (#99; PROVISIONAL and UNVERIFIED until WS7 checks
-#: them against CAT GT). Code 0 means "no data" (no patch, or nothing sent), so the whole
-#: AGC/NB/DNR group is hidden; code 7 is unassigned.
-AGC_CODES: Final = (None, "FAST", "MID", "SLOW", "AUTO-F", "AUTO-M", "AUTO-S")
-AGC_TEXT: Final = {"FAST": "AGC-F", "MID": "AGC-M", "SLOW": "AGC-S", "AUTO-F": "AGC-AF",
-                   "AUTO-M": "AGC-AM", "AUTO-S": "AGC-AS"}  # fmt: skip
-#: Frame byte 37 bit 5: the extended-TX indicator (provisional, #53/#99,
-#: ``analysis/tft/ext_tx_label.md``). Safety: shown whenever set, in receive and transmit.
+#: AGC codes in frame byte 35 bits 2-0: "AGC as applied" from MAIN RAM 0xFF2044, per WS7
+#: rx-state-bits (pending merge); MAIN side verified by WS7. Code 0 means "no data" (stock
+#: MAIN), so the whole AGC/NB/DNR group is hidden; codes 1-7 index this tuple from 1.
+#: AUTO-x shows as "AGC-A" + the speed.
+AGC_CODES: Final = ("FAST", "MID", "SLOW", "OFF", "AUTO-FAST", "AUTO-MID", "AUTO-SLOW")
+AGC_TEXT: Final = {"FAST": "AGC-F", "MID": "AGC-M", "SLOW": "AGC-S", "OFF": "AGC-OFF",
+                   "AUTO-FAST": "AGC-AF", "AUTO-MID": "AGC-AM",
+                   "AUTO-SLOW": "AGC-AS"}  # fmt: skip
+#: Frame byte 37 bit 5: the extended-TX indicator, (0xFFB468 == 0xA5) written both ways,
+#: per WS7 ws7-ext-tx-label (agreed, pending merge; ``analysis/tft/ext_tx_label.md``).
+#: Safety: shown whenever set, in receive and transmit.
 EXT_TX_BIT: Final = 0x20
 EXT_TX_RGB: Final = 0xFF00FF
 
 
 @dataclass(frozen=True)
 class DspState:
-    """AGC, NB and DNR as WS7's MAIN patch sends them (#99); ``agc`` None for an unknown code."""
+    """AGC, NB and DNR as WS7's MAIN patch sends them (rx-state-bits, #99)."""
 
-    agc: str | None
+    agc: str
     nb: bool
     dnr: bool
 
@@ -556,23 +559,22 @@ class DspState:
 def dsp_state(frame: bytes) -> DspState | None:
     """AGC/NB/DNR from frame 0x20, or None when AGC is 0 ("no data").
 
-    Bits (#99, verified free in the stock TFT): AGC byte 35 bits 2-0, NB byte 38 bit 5,
-    DNR byte 38 bit 4. One decode for the status-line badges now and tiles later; the
-    gate lives only here, so a WS7 change touches this function alone.
+    Bits (per WS7 rx-state-bits, pending merge; MAIN side verified by WS7; free in the
+    stock TFT, verified): AGC byte 35 bits 2-0, NB byte 38 bit 5, DNR byte 38 bit 4.
+    One decode for the status-line badges now and tiles later; the gate lives only here,
+    so a WS7 change touches this function alone.
     """
     code = frame[35] & 7
     if code == 0:
         return None
-    agc = AGC_CODES[code] if code < len(AGC_CODES) else None
-    return DspState(agc, nb=bool(frame[38] & 0x20), dnr=bool(frame[38] & 0x10))
+    return DspState(AGC_CODES[code - 1], nb=bool(frame[38] & 0x20), dnr=bool(frame[38] & 0x10))
 
 
 def dsp_badges(state: DspState | None) -> tuple[str, ...]:
-    """The badge texts, left to right: AGC (when known), then NB and DNR when on."""
+    """The badge texts, left to right: AGC, then NB and DNR when on."""
     if state is None:
         return ()
-    texts = [AGC_TEXT[state.agc]] if state.agc else []
-    return (*texts, *(["NB"] if state.nb else []), *(["DNR"] if state.dnr else []))
+    return (AGC_TEXT[state.agc], *(["NB"] if state.nb else []), *(["DNR"] if state.dnr else []))
 
 
 @dataclass(frozen=True)
