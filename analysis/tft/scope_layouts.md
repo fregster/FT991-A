@@ -928,8 +928,82 @@ on the bench. [design]
     - Rate limiting (only resend when PO moves by more than one step, or at most every
       100 ms) keeps the load small. [design]
 - **Split needles are drawn by code.** Each band has its own needle: a line from the inner
-  to the outer radius of its band, drawn over a copy of the scale art. Sweep angles come from
-  the band's own scale. There is one sin/cos table for both bands (§7.4 budget). [design]
+  to the outer radius of its band, drawn over a fresh blit of the scale art. [design] How
+  it is drawn and where its positions come from are below.
+
+#### Needle calibration: the stock bar meter's own table and scales
+
+Read statically from stock TFT V02-00; `tests/golden/test_meter_calibration.py` checks every
+step on the user's image (found by hash, skipped when absent).
+
+- **The value [verified].** The meter routine 0x0C014EBE reads ADC channel 0 through
+  0x0C0024F0(0) and keeps the byte v at 0x0C31CEA4.
+- **The table T [verified].**
+  - T is 256 u32 words at RAM 0x0C37D3C0, in .data. The start-up section-copy entry at
+    0x0C260914 copies ROM 0x0C260920–0x0C2A0010 to RAM 0x0C3747E0. The init routine refers
+    to that entry by literal (0x0C01DE24/28), so T's initial image is ROM 0x0C269500.
+  - T rises from 1 at v = 0 to 75 at v = 255.
+  - The only words in the image equal to 0x0C37D3C0 are two literal-pool entries,
+    0x0C015010 and 0x0C01532C. Both are loads inside 0x0C014EBE, so no stock code writes T
+    by literal. A computed write is not excluded, but none is known [inferred none]. Our
+    code reads T at run time, as stock does, so it follows T whatever happens.
+- **The bar [verified].**
+  - The routine blits the bar art (images 129, 135, 143) at (3, 90), 38 rows high, clipped
+    to 3 (T[v] − 1) + 49 columns (0x0C014FAA and 0x0C0150B6: −1, ×3, +49).
+  - The art is 75 segments, 2 px wide on a 3 px pitch from column 46. So exactly T[v]
+    segments light, and the bar ends at column 46 + 3 (T[v] − 1).
+- **The printed scales [verified: measured on images 136–141; values read from the art].**
+  - Each scale image carries the S scale on top and one TX scale below.
+  - S: S1, S3, S5, S7, S9 at columns 58, 82, 106, 130, 154 (12 px, 4 segments, per two S
+    units), and +20, +40, +60 at 190, 226, 262.
+  - PO: 0, 10, 50, 100, 150 W at 46, 100, 172, 217, 262.
+  - SWR: 1.0, 1.5, 2.0, 3.0, 5.0 at 46, 91, 115, 154, 190 (∞ is a label only).
+  - COMP: 0, 5, 10, 15, 20 dB at 46, 91, 133, 175, 217.
+  - ID: 0, 5, 10, 15, 20 A at 46, 96, 146, 196, 246.
+  - VDD: 0 and 10 V at 46 and 172; the 13.8 V wedge is centred on 229.5.
+  - ALC: a wedge from 44 whose top row ends at 164 (the ALC zone).
+  - The table is `STOCK_SCALES` in `tools/display/new_layout.py`.
+- **The rule [verified chain].** Every arc puts its ticks and labels at the fraction
+  (column − 46) / 216 of the stock column for the same value. The S arc already did; the
+  TX arcs were regenerated for this. The needle sits at
+
+  `at = min(T[v] − 1, 72) / 72`
+
+  73 positions, the last two segments staying at the scale's end. So the needle points
+  wherever the stock bar would end on the same printed scale, for every meter, with no
+  calibration constant of our own.
+  - The golden test checks it end to end: for each label on a segment, the stock bar can
+    end there, and the needle's fraction then equals the label's fraction.
+  - ID ticks (10 px pitch) and the VDD marker do not fall on segments, so the needle shows
+    them to within one segment (3 columns of 216), as the stock bar does.
+- **Final visual check** at the single bench round: steady signals and the PO, SWR and
+  VDD meters against the stock bar meter (Classic look).
+
+#### Needle drawing (design for PR 2)
+
+- **Positions are data.** For each band, the build computes the needle's two end points at
+  each of the 73 positions from the band's own arc geometry, then rasterises the 1 px line
+  into row spans (y, first x, last x), at most one per row. The host model
+  (`needle_spans`) and the TFT code use the same table.
+- **Drawing uses the stock fill path, the one the meter routine uses** to clear the bar
+  zone (0x0C015128–0x0C015182) [verified call sequence, roles inferred from the code]:
+  - 0x0C0287BC(ctx, rect) sets the clip: the rect intersected with the surface, or the
+    whole surface for rect = 0;
+  - 0x0C0288B0(ctx, colour) sets the fill colour, 0x00RRGGBB;
+  - 0x0C025B1C(ctx, rect) fills the rect intersected with the clip;
+  - ctx is the word at 0x0C31CEA0, as for every meter blit.
+- **Per update:** blit the band's arc art, set the clip to the band's box, set the needle
+  colour, fill one rect per span, then reset the clip with rect = 0. Stock leaves the clip
+  on its bar-zone rect, so our routine always sets its own clip first.
+- **Why not plot pixels directly:** the fills go through the same path and ordering as
+  every stock draw, so they cannot race a blit. Whether 0x0C053AC8 fills inclusively at
+  the rect's far edges is inferred. The emulation test pins it by running the stock fill
+  on a one-row rect.
+- **PO in transmit.** The inner needle takes its position from one accessor, `po_step`.
+  - Stage N2: only while transmitting with METER = PO, from the same T[v]; otherwise
+    parked (hidden).
+  - A later PO source (under study) replaces that accessor alone, together with its own
+    value-to-position rule.
 
 ### 7.9 New layout RF-P bar: what stock shows, and band/mode zones (design)
 
@@ -1235,7 +1309,7 @@ rows still to resolve.
 | ENC / DEC / DCS | fb37 b4–3 [inferred] | (64,74) | status line badge (228,77) (§7.5) |
 | REC (blinks) / PLAY | fb38 b7–6 [inferred] | (88,74) | status line badge (248,77) (§7.5) |
 | BUSY, LOCK | not in any frame builder (0xFF2011 b1, 0xFFB312 b5) [verified absence] | not on screen (front-panel LEDs) | nothing needed |
-| NB, DNR, DNF, NAR, CONTOUR, APF, AGC | no dedicated bits [verified] | SWAP keys and the MULTI label | unchanged soft keys and the MULTI label; AGC/NB/DNR tiles are backlog |
+| NB, DNR, DNF, NAR, CONTOUR, APF, AGC | no dedicated bits in stock [verified]; WS7 adds AGC byte 35 bits 2–0, NB byte 38 bit 5, DNR byte 38 bit 4, valid byte 37 bit 5 (#99) | SWAP keys and the MULTI label | **Provisional (coordinator to confirm):** AGC/NB/DNR badges on the status line, right-aligned in x 128–205, only when the valid bit is set (nothing otherwise, as stock). In memory states the VFO-B text keeps that space and the badges are not shown. The AGC code table is #99's proposal, **unverified** until WS7 checks it against CAT `GT`. One decode (`dsp_state`) feeds tiles later; no touch codes beyond 5–9 |
 | **Sub display** | | | |
 | VFO-B (split) | fb8 = 0; fb9 b3–0; fb15–19 (0xFF23A2) [verified] | (110,62)–(304,84) | grey VFO-B row, digits to x 318; mode badge (§7.5) |
 | CLAR (default sub display) | fb8 = 1; fb2 b3/b2; `±dddd` [verified] | CLAR, RX/TX, offset | badges plus offset in the VFO-B row (§7.5) |

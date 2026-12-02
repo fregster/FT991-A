@@ -11,6 +11,7 @@ import functools
 import importlib.util
 import itertools
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
 
@@ -201,6 +202,7 @@ def test_every_element_is_inside_its_box(sample: str) -> None:
         "tx-cue:tx": "arc-art",
         "spectrum": "spectrum",
         "spectrum:full": "spectrum-only",
+        "dsp-badge": "dsp-badges",
         "waterfall": "waterfall",
         "stock": "soft-keys",
     }
@@ -229,7 +231,8 @@ def test_every_element_is_inside_its_box(sample: str) -> None:
 def test_status_line_items_sit_in_rows_77_to_86() -> None:
     for sample in nl.SAMPLES:
         for role, box in rendered(sample, 0).ink.items():
-            if nl.kind(role) in ("rfp", "rfp-red", "hi-swr", "gps", "clock", "status-text"):
+            kinds = ("rfp", "rfp-red", "hi-swr", "gps", "clock", "status-text", "dsp-badge")
+            if nl.kind(role) in kinds:
                 assert box[1] >= 77, role
                 assert box[3] <= 86, role
 
@@ -250,18 +253,88 @@ def test_arc_rules_and_needles_at_every_value(name: str) -> None:
     spec = ART.specs[name]
     arc = tft_generated.arc_scale(spec, fonts.load(REPO_ROOT, ["saira-medium"])["saira-medium"])
     assert tft_generated.arc_problems(arc, spec.width, spec.height) == []
-    for value in range(256):
-        for x, y in nl.needle(spec, value):
-            assert 0 <= x < spec.width, (value, x)
-            assert 0 <= y < spec.height, (value, y)
+    for step in range(nl.NEEDLE_STEPS):
+        for x, y in nl.needle(spec, step):
+            assert 0 <= x < spec.width, (step, x)
+            assert 0 <= y < spec.height, (step, y)
 
 
-def test_needle_follows_the_value() -> None:
+def test_needle_follows_the_step() -> None:
     spec = ART.specs["nl-arc-s"]
-    xs = [nl.needle(spec, v)[1][0] for v in range(256)]
+    xs = [nl.needle(spec, step)[1][0] for step in range(nl.NEEDLE_STEPS)]
     assert xs == sorted(xs)
     assert nl.needle(spec, -5) == nl.needle(spec, 0)
-    assert nl.needle(spec, 300) == nl.needle(spec, 255)
+    assert nl.needle(spec, 300) == nl.needle(spec, nl.NEEDLE_STEPS - 1)
+
+
+# ------------------------------------------------------------------- AGC / NB / DNR (#99)
+
+
+def test_dsp_state_needs_the_valid_bit() -> None:
+    assert nl.dsp_state(frame_with(f35=0x01, f38=0x30)) is None  # valid bit clear: stock look
+    state = nl.dsp_state(frame_with(f35=0xF9, f37=0x20, f38=0x20))  # bits 7-3 are stock's
+    assert state == nl.DspState("FAST", nb=True, dnr=False)
+    assert nl.dsp_badges(state) == ("AGC-F", "NB")
+    assert nl.dsp_badges(nl.dsp_state(frame_with(f35=7, f37=0x20, f38=0x10))) == ("DNR",)
+    assert nl.dsp_badges(None) == ()
+    assert len(nl.AGC_CODES) == len(nl.AGC_TEXT) == 7
+
+
+def test_dsp_badges_fit_and_give_way_to_vfo_b_in_memory_states() -> None:
+    strip = ART.strips["nl-text-9"]
+    box = nl.BOXES["dsp-badges"]
+    widest = max(strip.width(t) for t in nl.AGC_TEXT.values())
+    assert widest + 4 + strip.width("NB") + 4 + strip.width("DNR") <= box[2] - box[0] + 1
+    assert "dsp-badge" in rendered("rx", 0).ink
+    memory = nl.with_accent(nl.SAMPLES["memory"], 0)
+    frame = bytearray(memory.frame)
+    frame[37] |= 0x20
+    canvas = nl.render(replace(memory, frame=bytes(frame)), ART)
+    assert "dsp-badge" not in canvas.ink
+
+
+# ------------------------------------------------------------------- calibration (§7.8)
+
+
+def test_needle_steps_follow_the_stock_bar() -> None:
+    assert nl.NEEDLE_STEPS == 73
+    assert [nl.needle_step(n) for n in (0, 1, 2, 73, 74, 75)] == [0, 0, 1, 72, 72, 72]
+    assert nl.STAND_IN_TABLE[0] == 1
+    assert nl.STAND_IN_TABLE[255] == nl.METER_SEGMENTS
+    assert list(nl.STAND_IN_TABLE) == sorted(nl.STAND_IN_TABLE)
+
+
+@pytest.mark.parametrize("name", ["nl-arc-s", *nl.ARC_IMAGES.values(), "nl-arc-po-inner"])
+def test_every_arc_tick_sits_at_a_stock_column(name: str) -> None:
+    scale = next((k for k, v in nl.ARC_IMAGES.items() if v == name), "PO")
+    # Every stock scale starts at column 46 (S0, 0 W, SWR 1.0, ...): the bar's first segment.
+    columns = [nl.METER_X0, *(c for _, c in nl.STOCK_SCALES[scale])]
+    stock = {round(nl.fraction(c), 4) for c in columns}
+    ticks = {round(t.at, 4) for t in ART.specs[name].ticks}
+    labels = {round(lab.at, 4) for lab in ART.specs[name].labels}
+    assert ticks <= stock | {1.0}, (name, ticks - stock)
+    assert labels <= stock, (name, labels - stock)
+    assert nl.fraction(nl.METER_X0 + nl.SCALE_COLUMNS) == 1.0
+
+
+def test_needle_spans_cover_the_line_once_per_row() -> None:
+    spec = ART.specs["nl-arc-s"]
+    for step in range(nl.NEEDLE_STEPS):
+        ends = nl.needle(spec, step)
+        spans = nl.needle_spans(ends)
+        pixels = set(nl.line_pixels(ends))
+        assert {(x, y) for y, a, b in spans for x in range(a, b + 1)} == pixels
+        assert [y for y, *_ in spans] == sorted({y for _, y in pixels})
+    assert nl.line_pixels(((3, 3), (3, 3))) == ((3, 3),)
+
+
+def test_po_accessor_stage_n2() -> None:
+    rx, tx = nl.SAMPLES["rx"], nl.SAMPLES["tx-po"]
+    assert nl.po_step(rx) is None
+    assert nl.po_step(tx) == nl.needle_step(nl.STAND_IN_TABLE[tx.meter])
+    assert nl.po_step(nl.SAMPLES["tx"]) is None  # METER = SWR: no PO value in N2
+    table = tuple(range(1, 257))
+    assert nl.po_step(replace(tx, table=table)) == nl.needle_step(table[tx.meter])
 
 
 def _ink(strip: object, text: str) -> tuple[int, int, int, int] | None:

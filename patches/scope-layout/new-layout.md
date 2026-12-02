@@ -14,7 +14,7 @@ layout engine (PR #141) has merged.
   (`scope-layout-s2.toml`, PR #134).
 - **13 `[[generated]]` images**, drawn at build time from our own parameters and the vendored
   Saira fonts (SIL OFL 1.1, ADR 0009). They are packed down from the top of the freed block,
-  0x0C0DB838–0x0C0E3F80 (34 632 bytes), so its bottom stays free for the S2/S3 art and code.
+  0x0C0DBADC–0x0C0E3F80 (33 956 bytes), so its bottom stays free for the S2/S3 art and code.
   No table slot is used: code draws each image through its cell (`images.md` §1, verified).
 
 | image | what | size |
@@ -41,6 +41,13 @@ layout engine (PR #141) has merged.
   has its own needle (§7.8), drawn by code between the `needle` radii, which the generator
   checks at both ends of the sweep. The S scale drops `+40`, as §7.5 allows, because `+20`,
   `+40` and `+60` overlap at this size.
+- **Every scale sits at the stock positions.** Each tick and label is at the fraction
+  (column − 46) / 216 of where the stock bar meter prints the same value (images 136–141).
+  So the needle rule at = (T[v] − 1) / 72, with T the stock meter table, reads the same
+  value as the stock bar (`analysis/tft/scope_layouts.md` §7.8, calibration). PO reads
+  0/10/50/100/150, SWR 1/1.5/2/3/5, COMP 0–20, ID 0–20 and VDD 0/10/13.8, as stock. ALC
+  has only the stock ALC-zone end tick. The inner PO band labels only 0 and 100, so its
+  labels do not overlap.
 
 ## Host model and previews
 
@@ -81,8 +88,8 @@ seven accent colours. The soft keys show as placeholders: the stock routine draw
 
 | build | SHA-256 |
 |---|---|
-| `new-layout.toml` | `91e8bc8f47106d3e39df35b36e65fcf9a220736946858d8282030879f18f05d6` |
-| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `fa01fdee14f4fd98b7c940144a9837df07ee578698b5ddf6d09623213bd39352` |
+| `new-layout.toml` | `1a3a93d60ecb61d8ded1a2b26887f3f6685faabdc6d00f6b678686e1aa20ba01` |
+| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `e1a7f70d23fc39d2f4d0606d6fbb73d9723864d44522907492c2d2abbbfe4250` |
 
 Preflight T6 warns on about 20 `mov.l`-shaped halfwords inside the generated pixel data
 (T6 skips the pixel data of images in the table, and these images have no table slot).

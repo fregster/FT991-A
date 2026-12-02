@@ -125,6 +125,8 @@ BOXES: Final[dict[str, Box]] = {
     "bar": (BAR_X0, BAR_Y0, BAR_X0 + BAR_PITCH * (BAR_SEGMENTS - 1) + BAR_W - 1, BAR_Y1),
     "vfo-b-text": (128, 77, 225, 86),
     "vox-badge": (208, 77, 225, 86),
+    #: AGC/NB/DNR (#99), provisional: right-aligned here outside memory states.
+    "dsp-badges": (128, 77, 205, 86),
     "hi-swr": (228, 77, 265, 86),
     "tone-badge": (228, 77, 245, 86),
     "rec-badge": (248, 77, 270, 86),  # widened from 18 px for PLAY (coordinator)
@@ -264,6 +266,9 @@ class Screen:
     k: int = 0
     palette: str = "blue"
     scope: str = SPLIT
+    #: The meter table T (segments per ADC value); the host stand-in unless a test passes
+    #: the stock one.
+    table: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         """Refuse a frame of the wrong size or an unknown scope sub-state."""
@@ -273,6 +278,8 @@ class Screen:
         if self.scope not in (SPLIT, SPECTRUM_ONLY):
             msg = f"unknown scope sub-state {self.scope!r}"
             raise ValueError(msg)
+        if not self.table:
+            object.__setattr__(self, "table", STAND_IN_TABLE)
 
 
 # ------------------------------------------------------------------------- scope sub-states (§7.13)
@@ -447,6 +454,43 @@ def tiles(frame: bytes) -> tuple[Tile, ...]:
         Tile("TUNER", ("OFF", "ON", "ATAS", "OFF")[tuner], active=tuner in (1, 2), code=TUNER_CODE),
         fourth,
     )
+
+
+#: AGC codes in frame byte 35 bits 2-0 (#99's proposal; UNVERIFIED until WS7 checks them
+#: against CAT GT), and the short text each shows.
+AGC_CODES: Final = ("OFF", "FAST", "MID", "SLOW", "AUTO-F", "AUTO-M", "AUTO-S")
+AGC_TEXT: Final = {"OFF": "AGC-OFF", "FAST": "AGC-F", "MID": "AGC-M", "SLOW": "AGC-S",
+                   "AUTO-F": "AGC-AF", "AUTO-M": "AGC-AM", "AUTO-S": "AGC-AS"}  # fmt: skip
+
+
+@dataclass(frozen=True)
+class DspState:
+    """AGC, NB and DNR as WS7's MAIN patch sends them (#99); ``agc`` None for an unknown code."""
+
+    agc: str | None
+    nb: bool
+    dnr: bool
+
+
+def dsp_state(frame: bytes) -> DspState | None:
+    """AGC/NB/DNR from frame 0x20, or None when the valid bit (byte 37 bit 5) is clear.
+
+    Bits (#99, verified free in the stock TFT): AGC byte 35 bits 2-0, NB byte 38 bit 5,
+    DNR byte 38 bit 4. One decode for the status-line badges now and tiles later.
+    """
+    if not frame[37] & 0x20:
+        return None
+    code = frame[35] & 7
+    agc = AGC_CODES[code] if code < len(AGC_CODES) else None
+    return DspState(agc, nb=bool(frame[38] & 0x20), dnr=bool(frame[38] & 0x10))
+
+
+def dsp_badges(state: DspState | None) -> tuple[str, ...]:
+    """The badge texts, left to right: AGC (when known), then NB and DNR when on."""
+    if state is None:
+        return ()
+    texts = [AGC_TEXT[state.agc]] if state.agc else []
+    return (*texts, *(["NB"] if state.nb else []), *(["DNR"] if state.dnr else []))
 
 
 @dataclass(frozen=True)
@@ -691,15 +735,102 @@ def load_art(root: Path = ROOT, path: Path = PATCH_SET) -> Art:
     return Art(strips, arcs, specs)
 
 
-def needle(spec: tft_generated.ArcScale, value: int) -> tuple[tuple[int, int], tuple[int, int]]:
-    """The needle's two end points in the art for meter value 0-255 (linear placeholder).
+# ------------------------------------------------------------------------- meter calibration (§7.8)
 
-    The sweep position is value / 255. The mapping from the ADC value to the scale is
-    unverified until PR 2 calibrates it against the stock bar meter.
+#: The stock meter table T (RAM, .data; ``analysis/tft/scope_layouts.md`` §7.8): the bar
+#: meter routine 0x0C014EBE lights T[v] of its 75 segments for the ADC channel 0 byte v.
+METER_TABLE: Final = 0x0C37D3C0
+#: T's initial image in ROM, copied to RAM at start-up by the section entry at 0x0C260914.
+METER_TABLE_ROM: Final = 0x0C269500
+#: The stock bar: 75 segments, 2 px wide on a 3 px pitch from art column 46 (images 129,
+#: 135, 143), clipped to 3 (T[v] - 1) + 49 columns.
+METER_SEGMENTS, METER_X0, METER_PITCH = 75, 46, 3
+#: Columns from the scale's start (46) to its last labelled tick (262): 72 pitches.
+SCALE_COLUMNS: Final = 216
+#: Needle positions: segments 1..73 map to 0..72; the last two segments (past the scale's
+#: end tick) stay at the end.
+NEEDLE_STEPS: Final = SCALE_COLUMNS // METER_PITCH + 1
+#: The labelled ticks of the stock scales (label, art column), measured on images 136-141:
+#: the S scale on every image, the lower scale on its own image.
+STOCK_SCALES: Final[dict[str, tuple[tuple[str, float], ...]]] = {
+    "S": (("1", 58), ("3", 82), ("5", 106), ("7", 130), ("9", 154), ("+20", 190), ("+40", 226),
+          ("+60", 262)),
+    "PO": (("0", 46), ("10", 100), ("50", 172), ("100", 217), ("150", 262)),
+    "SWR": (("1.0", 46), ("1.5", 91), ("2.0", 115), ("3.0", 154), ("5.0", 190)),
+    "COMP": (("0", 46), ("5", 91), ("10", 133), ("15", 175), ("20", 217)),
+    "ID": (("0", 46), ("5", 96), ("10", 146), ("15", 196), ("20", 246)),
+    "VDD": (("0", 46), ("10", 172), ("13.8", 229.5)),
+    "ALC": (("zone end", 164),),
+}  # fmt: skip
+#: The stock image that carries each lower scale (the S scale is on all six).
+STOCK_SCALE_IMAGES: Final = {"ALC": 136, "COMP": 137, "ID": 138, "PO": 139, "SWR": 140, "VDD": 141}
+#: A host stand-in for T, linear over 1..75. NOT the stock table: the previews use it when no
+#: firmware is at hand; the golden tests use the real T from the user's image.
+STAND_IN_TABLE: Final = tuple(1 + (74 * v + 127) // 255 for v in range(256))
+
+
+def fraction(column: float) -> float:
+    """Where a stock scale column sits on our arc: (column - 46) / 216."""
+    return (column - METER_X0) / SCALE_COLUMNS
+
+
+def needle_step(segments: int) -> int:
+    """The needle position 0..72 for a bar of ``segments`` lit segments (T[v])."""
+    return min(max(segments - 1, 0), NEEDLE_STEPS - 1)
+
+
+def needle(spec: tft_generated.ArcScale, step: int) -> tuple[tuple[int, int], tuple[int, int]]:
+    """The needle's two end points in the art at position ``step`` (0..72).
+
+    The sweep fraction is step / 72, so the needle points where the stock bar would end on
+    the same printed scale (every arc places its ticks at :func:`fraction` of the stock
+    columns).
     """
-    at = min(max(value, 0), 255) / 255
+    at = needle_step(step + 1) / (NEEDLE_STEPS - 1)
     (x0, y0), (x1, y1) = spec.point(spec.needle_inner, at), spec.point(spec.needle_outer, at)
     return (round(x0), round(y0)), (round(x1), round(y1))
+
+
+def line_pixels(ends: tuple[tuple[int, int], tuple[int, int]]) -> tuple[tuple[int, int], ...]:
+    """The pixels of a 1 px Bresenham line between two end points, both included."""
+    (x0, y0), (x1, y1) = ends
+    dx, dy = abs(x1 - x0), -abs(y1 - y0)
+    sx, sy = (1 if x0 < x1 else -1), (1 if y0 < y1 else -1)
+    error, out = dx + dy, [(x0, y0)]
+    while (x0, y0) != (x1, y1):
+        twice = 2 * error
+        if twice >= dy:
+            error, x0 = error + dy, x0 + sx
+        if twice <= dx:
+            error, y0 = error + dx, y0 + sy
+        out.append((x0, y0))
+    return tuple(out)
+
+
+def needle_spans(
+    ends: tuple[tuple[int, int], tuple[int, int]],
+) -> tuple[tuple[int, int, int], ...]:
+    """The needle as row spans (y, x first, x last), top row first: what the TFT code fills.
+
+    A line's pixels in one row are contiguous, so each row is one filled rectangle.
+    """
+    rows: dict[int, list[int]] = {}
+    for x, y in line_pixels(ends):
+        rows.setdefault(y, []).append(x)
+    return tuple((y, min(xs), max(xs)) for y, xs in sorted(rows.items()))
+
+
+def po_step(screen: Screen) -> int | None:
+    """The inner (PO) needle position, or None when it is parked (hidden).
+
+    This is the single accessor for PO in transmit. Stage N2 (no MAIN change): only while
+    transmitting with METER = PO, from the same ADC value as the outer needle. A later PO
+    source (WS8, under study) replaces this body; the drawing code does not change.
+    """
+    frame = screen.frame
+    if not frame[2] & 2 or frame[3] >> 4 != 0:
+        return None
+    return needle_step(screen.table[screen.meter])
 
 
 # ------------------------------------------------------------------------- canvas
@@ -711,7 +842,7 @@ RED_ROLES: Final = frozenset({"tx-cue", "hi-swr", "rfp-red", "accent-outline"})
 #: Roles that never take their colour from the accent (§7.12 "never" list, and the scope).
 NEVER_ACCENT_ROLES: Final = frozenset(
     {"tx-cue", "hi-swr", "tile-value", "channel-badge", "tag", "spectrum", "waterfall", "rfp",
-     "rfp-red", "needle", "scale", "digits"}
+     "rfp-red", "needle", "scale", "digits", "dsp-badge"}
 )  # fmt: skip
 
 
@@ -759,22 +890,6 @@ class Canvas:
         for y, row in enumerate(pixmap.rows):
             for x, word in enumerate(row):
                 self.put(at[0] + x, at[1] + y, word, role)
-
-    def line(self, ends: tuple[tuple[int, int], tuple[int, int]], rgb: int, role: str) -> None:
-        """A 1 px line (Bresenham) between two end points, both included."""
-        (x0, y0), (x1, y1) = ends
-        dx, dy = abs(x1 - x0), -abs(y1 - y0)
-        sx, sy = (1 if x0 < x1 else -1), (1 if y0 < y1 else -1)
-        error, word = dx + dy, tft_images.rgb565(rgb)
-        while True:
-            self.put(x0, y0, word, role)
-            if (x0, y0) == (x1, y1):
-                return
-            twice = 2 * error
-            if twice >= dy:
-                error, x0 = error + dy, x0 + sx
-            if twice <= dx:
-                error, y0 = error + dx, y0 + sy
 
     def text(self, strip: Strip, text: str, pen: tuple[int, int], rgb: int, role: str) -> None:
         """Draw ``text`` from ``strip`` in ``rgb`` with the pen at (x, baseline)."""
@@ -830,11 +945,13 @@ def _meter(canvas: Canvas, art: Art, screen: Screen) -> None:
     bands = [("outer", ARC_IMAGES[outer], ARC_OUTER_AT, True)]
     # Stage N2: the PO needle only while transmitting with METER = PO (the D/A value).
     bands.append(("inner", "nl-arc-po-inner", ARC_INNER_AT, tx and selected == "PO"))
+    steps = {"outer": needle_step(screen.table[screen.meter]), "inner": po_step(screen)}
     for band, image, (x, y), needle_shown in bands:
         canvas.blit(art.arcs[image], (x, y), f"scale:{band}")
-        if needle_shown:
-            (a, b) = needle(art.specs[image], screen.meter)
-            canvas.line(((a[0] + x, a[1] + y), (b[0] + x, b[1] + y)), NEEDLE, f"needle:{band}")
+        step = steps[band]
+        if needle_shown and step is not None:
+            for row, first, last in needle_spans(needle(art.specs[image], step)):
+                canvas.fill((first + x, row + y, last + x, row + y), NEEDLE, f"needle:{band}")
     strip = art.strips["nl-text-9"]
     canvas.text(strip, outer, (4, 10), SCALE_NAME, "scale-name:outer")
     if tx:
@@ -947,6 +1064,11 @@ def _status_line(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> Non
     if frame[8] & 0xF == SUB_MEMORY:
         pen = (BOXES["vfo-b-text"][2] - 20, STATUS_BASELINE)
         canvas.text_right(strip, f"B {vfo_a_text(frame[15:20])}", pen, GREY_DIGITS, "status-text")
+    else:  # provisional (#99): memory states keep the VFO-B text here
+        x = BOXES["dsp-badges"][2]
+        for text in reversed(dsp_badges(dsp_state(frame))):
+            canvas.text_right(strip, text, (x, STATUS_BASELINE), MODE_B_TEXT, "dsp-badge")
+            x -= strip.width(text) + 4
     c, d, e = frame[36], frame[37], frame[38]
     secondary = (-1, MODE_B_TEXT, None)
     if c & 0x80:
@@ -1018,7 +1140,8 @@ def render(screen: Screen, art: Art | None = None) -> Canvas:
 
 RX: Final = make_frame({
     3: 0x00, 5: 1, 6: RF_PWR, 7: 100, 8: SUB_SPLIT, 9: 0x11, 10: bcd(14_074_000),
-    15: bcd(14_200_000), 36: 0x28 | 0x08, 37: 0x01, 38: 0x08, 39: 0x12, 40: 0x34,
+    15: bcd(14_200_000), 35: 0x01, 36: 0x28 | 0x08, 37: 0x01 | 0x20, 38: 0x08 | 0x30, 39: 0x12,
+    40: 0x34,
 })  # fmt: skip
 TX: Final = make_frame({
     2: 0x02, 3: 0x20, 5: 1, 6: RF_PWR, 7: 95, 8: SUB_CLAR, 9: 0x44, 10: bcd(7_150_000),
