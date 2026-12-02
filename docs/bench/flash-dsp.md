@@ -3,7 +3,7 @@
 | field | value |
 |---|---|
 | ID | flash-dsp |
-| Version | 1 |
+| Version | 2 |
 | Owner | WS9 D9.1 |
 | Targets | DSP |
 | Radio activity | flash |
@@ -83,6 +83,15 @@ Keep stock and built images in **different folders**; both are named `AH067_V011
 2. **Hash checks.** Check the SHA-256 of `FW-DSP.exe`, S-DSP and (if used) X-DSP against
    section 2. Run `uv run ft991a verify <file>` on S-DSP and X-DSP; both must pass.
    Record the hashes.
+   **X-DSP pre-flight:** run `uv run ft991a preflight build-X/AH067_V0112.dat --stock
+   <S-DSP> --manifest build-X/manifest.json <patch sets…>` with the patch sets X-DSP was
+   built from, and paste its report into the results log. Any `FAIL` (exit status 1), or a
+   run that did not finish, means X-DSP is not flashed. It checks that S-DSP is the pinned
+   Yaesu file, that X-DSP is the byte-for-byte rebuild named in the manifest, that every
+   changed byte is inside a declared region, that the container is valid (size, checksum,
+   sections inside L2 without overlaps, at most 256 KiB), that the entry point is
+   unchanged, and that every stock section is kept in order (growing only into declared
+   regions).
 3. **Prove the rollback with stock first.** If this PC, cable and radio have not yet done
    a stock-to-stock DSP reflash in this session, do section 5 with **S-DSP** now, then
    run `smoke-test`. Only after that passes may X-DSP be flashed.
@@ -124,8 +133,8 @@ Keep stock and built images in **different folders**; both are named `AH067_V011
 
 Stop and go to section 7 if any of these happen:
 
-- A hash does not match section 2, or `ft991a verify` fails. (Do not flash; no rollback
-  needed.)
+- A hash does not match section 2, `ft991a verify` fails, or (X image) `ft991a preflight`
+  fails or was not run. (Do not flash; no rollback needed.)
 - The radio does not enter DSP write mode (no LED indication). Switch off and repeat 5.1–5.3
   once; if it still fails, stop. Nothing was written. A MAIN that does not enter DSP write
   mode is a MAIN problem: check MAIN is stock.
@@ -168,4 +177,5 @@ and add:
 
 FW-DSP messages (as shown):
 Duration of each write:
+Pre-flight report (X-DSP): paste the `ft991a preflight` output, and who ran it
 ```

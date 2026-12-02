@@ -1,4 +1,4 @@
-"""Command-line interface: ``ft991a identify | verify | extract | build``."""
+"""Command-line interface: ``ft991a identify | verify | extract | build | symbols | preflight``."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ft991a import __version__, build, dsp_fw, evidence, known_files, main_fw, symbols
+from ft991a import __version__, build, dsp_fw, evidence, known_files, main_fw, preflight, symbols
 from ft991a.errors import Ft991aError
 from ft991a.patchset import PatchSet
 
@@ -93,6 +93,15 @@ def _symbols(table_path: Path, firmware_path: Path) -> int:
     return 1 if problems else 0
 
 
+def _preflight(image: Path, stock: Path, patch_set_paths: Sequence[Path], manifest: Path) -> int:
+    patch_sets = [PatchSet.from_bytes(p.read_bytes(), source=str(p)) for p in patch_set_paths]
+    report = preflight.run(
+        image.read_bytes(), stock.read_bytes(), patch_sets, manifest.read_bytes()
+    )
+    print(report.to_markdown(image.name, stock.name), end="")
+    return 0 if report.passed else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser (exposed for testing and documentation)."""
     parser = argparse.ArgumentParser(prog="ft991a", description=__doc__)
@@ -133,6 +142,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     symbols_cmd.add_argument("table", type=Path, help="re/symbols/<target>.toml")
     symbols_cmd.add_argument("firmware", type=Path, help="the stock file the table names")
+
+    preflight_cmd = commands.add_parser(
+        "preflight",
+        help="check a built image before it is flashed; print a Markdown report for the bench log",
+        description="Exit status: 0 every check passed (warnings allowed), 1 a check failed, "
+        "2 the inputs could not be read.",
+    )
+    preflight_cmd.add_argument("image", type=Path, help="the built image to be flashed")
+    preflight_cmd.add_argument(
+        "--stock", type=Path, required=True, help="the stock file the patch sets name"
+    )
+    preflight_cmd.add_argument(
+        "--manifest", type=Path, required=True, help="the manifest.json written with the image"
+    )
+    preflight_cmd.add_argument("patch_sets", nargs="+", type=Path, metavar="patch_set")
     return parser
 
 
@@ -144,6 +168,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _extract(args.file, args.out)
         if args.command == "build":
             return _build(args.base, args.patch_sets, args.out, args.root)
+        if args.command == "preflight":
+            return _preflight(args.image, args.stock, args.patch_sets, args.manifest)
         if args.command == "symbols":
             return _symbols(args.table, args.firmware)
         handler = _identify if args.command == "identify" else _verify
