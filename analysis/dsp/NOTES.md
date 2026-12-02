@@ -633,6 +633,115 @@ which affects interrupt latency.
 These numbers are static. WS9 should confirm them on the bench, for example by timing
 the GPIO 0x01E26018 bit 17 pulse that 0x11804A84 toggles each block (§10.1).
 
+## 12. MAIN parameter link, DSP side (issue #8)
+
+The MAIN side is `analysis/main/dsp_link.md` (WS3). This section is the DSP side: the
+receive state machine, the gate table, query replies and start-up defaults.
+`scripts/param_link_check.py` regenerates the gate set and the defaults from the image
+and checks the facts below that §12.5 relies on (result: ALL OK).
+
+### 12.1 Layout [verified]
+
+| address | size | content |
+|---|---|---|
+| 0x11832008 | 4 B | receiver state byte, then id, lo, hi |
+| 0x1183200C + 2·id | 128 × s16 | **parameter array**, id 0x00–0x7F (`field(id)`; NOTES "+0xNNN" = 0xC + 2·id) |
+| 0x1183210C + 2·id | 128 × s16 | **gate table**: a write to id is stored only if gate[id] ≠ 0 |
+| 0x1183220C | s16 | link-up flag |
+| 0x1183220E–0x11832221 | | flags for unsolicited messages (§12.4) |
+
+### 12.2 Receive state machine 0x1180EB20 [verified]
+
+Called once per main-loop pass (0x11815040). It takes at most one byte from the UART0
+driver (0x1180F3F4; nothing to do if it returns ≤ 0) and then:
+
+- **State 0** stores the byte as the id. Until the link-up flag is set, every byte other
+  than 0xF0 is dropped here. The flag is set by an 0xF0 byte, or by the Timer64P2 handler
+  INT4 when its DP+300 countdown reaches zero (0x11812CC8–0x11812CE0).
+- **Id with bit 7 clear (write):** state 1 stores lo, state 2 stores hi, then
+  `if (gate[id & 0x7F]) field(id & 0x7F) = (hi << 8) | lo` (0x1180EB98–0x1180EBD4) and
+  **0x06 is sent whether or not the value was stored** (0x1180EBE0). State returns to 0.
+  The store index is masked to 7 bits, so a write can never reach the gate table.
+- **Id with bit 7 set (query):** handled at once, no further bytes.
+  - 0xA1 first calls 0x118080A8, which recomputes field 0x21 from a level through
+    `log10f` (0x11815380) and also depends on 0x1180E08C, the id 0x70 flag of §7.4
+    [verified calls; meaning unverified]. 0xA5 first calls 0x11809F80, which recomputes
+    field 0x25.
+  - 0xF0 replies **0x0C, 0x01** (0x1180EC90/0x1180EC98) [verified]: the version 1.12 of
+    this image [inferred]. MAIN stores this pair in 0xFFB1F0/1 for CAT `VE`.
+  - Every other query, including 0xA1, 0xA2 and 0xA5, replies **lo, hi of
+    field(id & 0x7F)** (0x1180EC68–0x1180EC98). So 0xA2 returns field 0x22 = 0x11832050,
+    the CW zero-in result (§10.2).
+- No send site in the handler passes 0x15 [verified: 16 send sites in the handler, plus
+  the uncalled buffer sender 0x1180F3C0]. Where the 0x15 that makes MAIN restart (WS3)
+  comes from is open; the boot loader is one candidate [unverified].
+
+### 12.3 Start-up: what clears and enables the gate table [verified]
+
+`main` calls the initialiser **0x1180EF84** once (0x11814FC0, before GIE and the main
+loop). It:
+
+1. `memset(0x11832008, 0, 538)`: clears the state, all 128 parameters, the whole gate
+   table, the link-up flag and the message flags;
+2. writes the defaults below;
+3. sets gate[id] = 1 for exactly these 53 ids:
+   **0x10, 0x21, 0x22, 0x25, 0x31–0x38, 0x3B–0x3E, 0x40–0x47, 0x4A–0x4C, 0x51, 0x52,
+   0x55–0x69, 0x70–0x72.**
+
+Nothing else writes the gate table. The only addresses formed inside it are the
+handler's base 0x1183210C (a load) and 0x1183212C in 0x1180EEB4–0x1180EF83, a copy of the
+same gate-setting code with no direct caller, no code pointer and no data pointer to it;
+it writes the same 53 ids. No other code forms an address in 0x1183210C–0x1183220B.
+Indexed writes from other bases into the table were not modelled [inferred: none].
+
+Defaults written before MAIN's first message (s16 values; names from §10 where known):
+
+| id | field | default | | id | field | default |
+|---|---|---|---|---|---|---|
+| 0x21 | +0x04E | 255 | | 0x41 | +0x08E | −150 |
+| 0x31 | +0x06E (mode) | 1 | | 0x42 | +0x090 (CW pitch) | 0x8050 |
+| 0x32 | +0x070 | 20 | | 0x51 | +0x0AE | 1 |
+| 0x33 | +0x072 | 12 | | 0x52 | +0x0B0 | 50 |
+| 0x34 | +0x074 | 9 | | 0x55 | +0x0B6 (TX BPF) | 3 |
+| 0x37 | +0x07A | 3 | | 0x65 | +0x0D6 (high-cut, ×50 Hz) | 60 (3000 Hz) |
+| 0x3C | +0x084 (AGC on) | 1 | | 0x67 | +0x0DA (low-cut, ×50 Hz) | 2 (100 Hz) |
+| 0x3D | +0x086 (AGC P1) | 254 | | 0x72 | +0x0F0 | 0x1005 |
+| 0x3E | +0x088 (AGC P2) | 120 | | 0x40 | +0x08C (AGC P3) | 3000 |
+
+Every other field starts at 0, including DNR (0x45), DNF (0x46), contour (0x4A–0x4C)
+and the band-pass (0x69).
+
+### 12.4 Unsolicited messages [verified bytes; meaning unverified]
+
+When no byte is waiting, 0x1180ECC4–0x1180EEAC checks flags in 0x1183220E–0x11832221.
+For each non-zero flag it sends two bytes to MAIN, 0xC7 and then 0x10, 0x20, 0x30 or 0x40
+plus ((flag − 1) & 15), and clears the flag. The
+flags are set by the NOR-flash code 0x1180A804–0x1180AE6C (§9.3), so these are probably
+recorder status reports.
+
+### 12.5 Consequences
+
+- **The stock DSP ignores ids 0x7A–0x7D** [verified]. Their gate entries are cleared at
+  start-up and never set, so writes are dropped (and still acknowledged with 0x06). No
+  code forms an address in 0x11832100–0x11832107, and the only indexed parameter readers
+  (the query path and 0x118110B0, which reads ids 0x5C–0x64 in threes) do not reach them.
+  A query 0xFA–0xFD to a stock DSP returns 0x00 0x00.
+- **Ids MAIN sends that the stock DSP drops:** 0x39, 0x3A, 0x3F and 0x49 (gate 0) [verified
+  DSP side; MAIN list from WS3].
+- **Free ids** for new controls (gate 0, not sent by MAIN, no address formed in code):
+  0x01–0x0F, 0x11–0x20, 0x24, 0x26–0x30, 0x48, 0x4D–0x50, 0x53, 0x54, 0x6A–0x6F and
+  0x73–0x7F [verified for direct addresses]. Ids inside the dense ranges could still be
+  read through a base plus offset (several functions form the base 0x1183206E, id 0x31)
+  [not modelled]. 0x73–0x7F is the safest block: the highest base
+  formed, 0x118320EE (id 0x71), is read at offset 0 only [inferred]. Id 0x23 (+0x052) is
+  read at 0x1180FF74 but never stored, so it always reads 0.
+- **A patched DSP must set its gates itself**, after 0x1180EF84 has run, because that
+  routine clears the table. The DNR hook runs only once the first audio block arrives, so
+  writes MAIN sends before then would be dropped [inferred]. Retargeting the `callp
+  0x1180EF84` at 0x11814FC0 to a wrapper that calls it and then sets gate[0x7A..0x7D] avoids
+  that window. Writing gates from a patch also makes 0xFA–0xFD read back the stored values,
+  which MAIN can use to detect a patched DSP.
+
 ## Files
 
 - `scripts/dnr_hook_check.py`: checks the DNR symbols, stage A patch sites and chain call
@@ -640,6 +749,7 @@ the GPIO 0x01E26018 bit 17 pulse that 0x11804A84 toggles each block (§10.1).
 - `scripts/parse_dat.py`: parses the container, verifies the checksum, and dumps sections plus a flat L2 image.
 - `scripts/parse_cinit.py`, `scripts/classify_cinit.py`: decode the .cinit records.
 - `scripts/dump_words.py`: word/float dump of the flat image.
+- `scripts/param_link_check.py`: gate table, defaults and link facts of §12 (issue #8).
 - `scripts/dnr_tables.py`: DNR tables, stock vs custom, with derived τ and μβ.
 - `scripts/README_build_disassembler.txt`: how the tic6x objdump was built and used.
 - `out/`: section dumps (`stock/`, `custom/`), full disassembly, excerpts, and table dumps.
