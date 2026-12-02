@@ -1,0 +1,96 @@
+# Tap-to-toggle tiles for the New scope layout (WS8, scope_layouts.md §7.5) on stock MAIN V02-07.
+#
+# A TFT touch frame [0xE0, 1, code] becomes MAIN key 48 + code. Touch codes 5-9 (keys 53-57)
+# are a bare rts (0x15442) in all six key tables, and the stock TFT never sends them. This
+# set points their press slots, and the short-release slots of TUNER and SPLIT, at existing
+# handlers. Every long, held, multi and release slot of keys 53-57 stays rts, so a hold on
+# the TUNER tile can never start a tune (0xAA64) and a hold on SPLIT never quick-splits
+# (0xB990).
+#
+#   code 5 ATT    press -> stub 0x3E240 -> 0xEC64
+#   code 6 IPO    press -> stub 0x3E24E -> 0xECF4
+#   code 7 TUNER  press 0xA856, short release 0xA938 (on/off, as a panel tap)
+#   code 8 SPLIT  press 0xB8DC, short release 0xB954 (as a panel tap)
+#   code 9 VOX    press -> stub 0x3E25C -> 0xFBC8
+#
+# Evidence: analysis/tft/tile_codes.md §9. Code is locked GNU binutils 2.43.1 output
+# (assemble.py check). Bench procedure: docs/bench/tile-keys.md.
+
+format = 1
+name = "tile-keys"
+description = "Touch codes 5-9 (MAIN keys 53-57) toggle ATT, IPO, TUNER on/off, SPLIT and VOX on a tap; every hold slot stays rts, so no tune and no quick split."
+target = "main"
+base = "17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd"  # AH067_V0207.SFL V02.07
+
+[[region]]
+name = "press-keys-53-57"
+start = 0x157FE  # press table 0x1572A + 4*53 .. + 4*57
+size = 0x14
+evidence = "analysis/tft/tile_codes.md#91-key-tables-and-dispatch-verified"
+
+[[region]]
+name = "short-release-keys-55-56"
+start = 0x15B12  # short-release table 0x15A36 + 4*55 .. + 4*56
+size = 8
+evidence = "analysis/tft/tile_codes.md#91-key-tables-and-dispatch-verified"
+
+[[region]]
+name = "ws8-main-code-tile-keys"
+start = 0x3E240  # WS8's block 0x3E200-0x3E2FF; scope-frame and tx-status-bit use 0x3E200-0x3E23F
+size = 0x40
+evidence = "analysis/main/code_placement.md#1-free-flash-verified-unless-tagged"
+
+[[patch]]
+address = 0x157FE
+expected = "00015442"  # key 53 press: rts
+replacement = "0003e240"
+reason = "Touch code 5 (ATT tile) press: the gate stub at 0x3E240, which runs the ATT function handler 0xEC64 (bnot #0,@0xFF206D) unless 0xFF2048 bit 7 refuses keys."
+evidence = "analysis/tft/tile_codes.md#92-calling-the-att-ipo-and-vox-handlers-directly-verified"
+
+[[patch]]
+address = 0x15802
+expected = "00015442"  # key 54 press: rts
+replacement = "0003e24e"
+reason = "Touch code 6 (IPO tile) press: the gate stub at 0x3E24E, which runs the IPO function handler 0xECF4 (IPO -> AMP1 -> AMP2)."
+evidence = "analysis/tft/tile_codes.md#92-calling-the-att-ipo-and-vox-handlers-directly-verified"
+
+[[patch]]
+address = 0x15806
+expected = "00015442"  # key 55 press: rts
+replacement = "0000a856"
+reason = "Touch code 7 (TUNER tile) press: the panel TUNER press handler 0xA856 (checks only; tests 0xFF2048 bit 7 itself)."
+evidence = "analysis/tft/tile_codes.md#94-tune-and-quick-split-stay-out-of-reach-verified"
+
+[[patch]]
+address = 0x1580A
+expected = "00015442"  # key 56 press: rts
+replacement = "0000b8dc"
+reason = "Touch code 8 (SPLIT tile) press: the panel SPLIT press handler 0xB8DC (checks only)."
+evidence = "analysis/tft/tile_codes.md#94-tune-and-quick-split-stay-out-of-reach-verified"
+
+[[patch]]
+address = 0x1580E
+expected = "00015442"  # key 57 press: rts
+replacement = "0003e25c"
+reason = "Touch code 9 (VOX tile) press: the gate stub at 0x3E25C, which runs the VOX function handler 0xFBC8 (bnot #7,@0xFFB314)."
+evidence = "analysis/tft/tile_codes.md#92-calling-the-att-ipo-and-vox-handlers-directly-verified"
+
+[[patch]]
+address = 0x15B12
+expected = "00015442"  # key 55 short release: rts
+replacement = "0000a938"
+reason = "Touch code 7 (TUNER tile) short release: tuner on/off 0xA938, as a panel TUNER tap and CAT AC0/AC1. Its long slot stays rts, so a hold never reaches the tune entry 0xAA64."
+evidence = "analysis/tft/tile_codes.md#94-tune-and-quick-split-stay-out-of-reach-verified"
+
+[[patch]]
+address = 0x15B16
+expected = "00015442"  # key 56 short release: rts
+replacement = "0000b954"
+reason = "Touch code 8 (SPLIT tile) short release: split on/off 0xB954, as a panel SPLIT tap. Its long slot stays rts, so a hold never reaches quick split 0xB990."
+evidence = "analysis/tft/tile_codes.md#94-tune-and-quick-split-stay-out-of-reach-verified"
+
+[[section]]
+address = 0x3E240
+data = { arch = "h8300-sx", asm = "\tbtst #7,@0xFF2048:32\n\tbne .+0x22\n\tjmp @0xEC64:24\n\tbtst #7,@0xFF2048:32\n\tbne .+0x14\n\tjmp @0xECF4:24\n\tbtst #7,@0xFF2048:32\n\tbne .+0x06\n\tjmp @0xFBC8:24\n\tbset #0,@0xFF2009:32\n\trts\n", bytes = "6a3000ff2048737046205a00ec646a3000ff2048737046125a00ecf46a3000ff2048737046045a00fbc86a3800ff200970005470", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Three entry points (ATT 0x3E240, IPO 0x3E24E, VOX 0x3E25C) that refuse like the F-menu path 0xE544 when 0xFF2048 bit 7 is set (set consumed, rts at 0x3E26A) and otherwise jmp to the function handler with the key-dispatch stack untouched."
+evidence = "analysis/tft/tile_codes.md#93-lock-and-gates-on-the-touch-path-verified"
