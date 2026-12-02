@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ft991a import __version__, build, dsp_fw, evidence, known_files, main_fw
+from ft991a import __version__, build, dsp_fw, evidence, known_files, main_fw, symbols
 from ft991a.errors import Ft991aError
 from ft991a.patchset import PatchSet
 
@@ -74,6 +74,25 @@ def _build(base: Path, patch_set_paths: Sequence[Path], out: Path, root: Path) -
     return 0
 
 
+def _symbols(table_path: Path, firmware_path: Path) -> int:
+    table = symbols.SymbolTable.from_bytes(table_path.read_bytes(), source=str(table_path))
+    raw = firmware_path.read_bytes()
+    if known_files.sha256(raw) != table.base:
+        print(f"{firmware_path}: not the base this table describes ({table.base})")
+        return 1
+    firmware: main_fw.MainFirmware | dsp_fw.DspFirmware = (
+        main_fw.MainFirmware.from_bytes(raw)
+        if table.target is known_files.Kind.MAIN
+        else dsp_fw.DspFirmware.from_bytes(raw)
+    )
+    problems = table.drift(firmware.read)
+    for problem in problems:
+        print(f"{table_path}: {problem}")
+    hashed = sum(s.sha256 is not None for s in table.symbols)
+    print(f"{table_path}: {hashed - len(problems)}/{hashed} hashed symbols match")
+    return 1 if problems else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser (exposed for testing and documentation)."""
     parser = argparse.ArgumentParser(prog="ft991a", description=__doc__)
@@ -108,6 +127,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path(),
         help="repository root that evidence links resolve against (default: .)",
     )
+
+    symbols_cmd = commands.add_parser(
+        "symbols", help="check a symbol table's hashes against its stock image"
+    )
+    symbols_cmd.add_argument("table", type=Path, help="re/symbols/<target>.toml")
+    symbols_cmd.add_argument("firmware", type=Path, help="the stock file the table names")
     return parser
 
 
@@ -119,6 +144,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _extract(args.file, args.out)
         if args.command == "build":
             return _build(args.base, args.patch_sets, args.out, args.root)
+        if args.command == "symbols":
+            return _symbols(args.table, args.firmware)
         handler = _identify if args.command == "identify" else _verify
         return max(handler(path) for path in args.files)
     except (Ft991aError, OSError) as exc:
