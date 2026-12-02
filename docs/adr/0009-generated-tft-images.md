@@ -1,6 +1,6 @@
 # ADR 0009: Generated TFT images: a vendored OFL font and a stdlib rasteriser
 
-- Status: Proposed (not yet accepted by the maintainer)
+- Status: accepted (2026-12-02, maintainer)
 - Date: 2026-12-02
 
 ## Context
@@ -78,7 +78,8 @@ and `transforms`. There are two generators:
 
 - `glyph-strip`:
   - `params`: font, pixel height, characters, foreground and background colours,
-    optional cell width;
+    optional cell width; the background may be `"key"` (transparent, keyed-rle, with
+    optional `matte` for anti-aliased edges), as WS8 asked for text on tiles and badges;
   - output: one image of fixed-width cells, left to right, so code finds glyph i at x =
     i × cell width.
 - `arc-scale`:
