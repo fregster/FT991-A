@@ -518,15 +518,31 @@ def _tft_driver(inputs: _Inputs) -> tuple[Status, str]:
 
 
 def _tft_flash_window(inputs: _Inputs) -> tuple[Status, str]:
-    new = _new(inputs, _literals, display_fw.LITERAL_TARGETS)
+    new = _new_code_literals(inputs, display_fw.LITERAL_TARGETS)
     if new:
         return Status.FAIL, "new: " + _listed(new)
     return Status.PASS, "no new mov.l literal in 0x20000000-0x23FFFFFF or the driver"
 
 
-def _code_literals(raw: bytes, targets: Sequence[display_fw.Range]) -> set[str]:
-    """:func:`_literals`, without ``mov.l`` sites in image pixel data or headers (not code)."""
+def _data_spans(raw: bytes, derived: Sequence[DerivedImage]) -> list[tuple[int, int]]:
+    """Image pixel data and headers in ``raw`` (not code): table images and derived cells."""
     spans = tft_images.pixel_spans(raw) + tft_images.header_spans(raw)
+    for item in derived:
+        address = _word(raw, item.address)
+        header = tft_images.Header.read(raw, address)
+        spans += [
+            (item.address, item.address + 4),
+            (header.data, header.data + header.size),
+            (address, address + header.length),
+        ]
+    return spans
+
+
+def _code_literals(
+    raw: bytes, targets: Sequence[display_fw.Range], derived: Sequence[DerivedImage]
+) -> set[str]:
+    """:func:`_literals`, without ``mov.l`` sites in image pixel data or headers (not code)."""
+    spans = _data_spans(raw, derived)
     return {
         site
         for site in _literals(raw, targets)
@@ -534,8 +550,15 @@ def _code_literals(raw: bytes, targets: Sequence[display_fw.Range]) -> set[str]:
     }
 
 
+def _new_code_literals(inputs: _Inputs, targets: Sequence[display_fw.Range]) -> list[str]:
+    """New :func:`_code_literals` sites; the image's derived cells exist only in the image."""
+    derived = [item for p in inputs.patch_sets for item in p.images]
+    image = _code_literals(inputs.image, targets, derived)
+    return sorted(image - _code_literals(inputs.stock, targets, ()))
+
+
 def _tft_low_window(inputs: _Inputs) -> tuple[Status, str]:
-    new = _new(inputs, _code_literals, (LOW_WINDOW,))
+    new = _new_code_literals(inputs, (LOW_WINDOW,))
     if new:
         return LOW_WINDOW_SEVERITY, f"{len(new)} new, review each: " + ", ".join(new)
     return Status.PASS, "no new mov.l literal in 0x00000000-0x03FFFFFF outside image data"

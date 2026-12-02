@@ -1,0 +1,2 @@
+- Done: census of status-block bits the stock TFT never reads, PR #129. Six free flag bits verified (frame byte 35 bits 2–0, byte 38 bits 5–4, byte 37 bit 5); recommended to WS7 for AGC/NB/DNR on issue #99.
+- Next: WS7 confirms the allocation on #99; the MAIN patch writes each bit both ways.

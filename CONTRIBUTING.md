@@ -12,9 +12,10 @@ uv run pre-commit install --install-hooks   # pre-commit and pre-push hooks
 - [ ] `uv run pre-commit run --all-files` passes: ruff (all rules), ruff format, mypy
       `--strict`, import-linter, Semgrep rules, pytest with 100 % branch coverage,
       gitleaks, zizmor, actionlint and the firmware guard.
-- [ ] The mutation score has not fallen (`uv run mutmut run && uv run python
-      tools/mutation_gate.py`; runs automatically on `git push`). If you add tests that
-      raise it, raise `min_score` in `pyproject.toml`.
+- [ ] The mutation score has not fallen. CI enforces it on every batch into `main`; run it
+      yourself with `uv run pre-commit run --hook-stage manual mutation` when you change
+      `src/ft991a/` heavily. If you add tests that raise it, raise `min_score` in
+      `pyproject.toml`.
 - [ ] New behaviour has tests. Parsers and encoders also have Hypothesis round-trip
       properties. Bug fixes come with a regression test that failed before the fix.
 - [ ] Golden tests pass locally against the real stock files
@@ -36,8 +37,17 @@ uv run pre-commit install --install-hooks   # pre-commit and pre-push hooks
   every gate, including the mutation score and CodeQL, on the combined code. Batches
   are merge commits, so the two branches keep a shared history. `main` refuses force
   pushes and direct commits; a local hook also refuses direct commits to it.
-- The local mutation gate (pre-push) runs only when a push changes `src/ft991a/`, the
-  code it measures.
+- Integration pull requests merge automatically (GitHub auto-merge) as soon as their
+  required checks pass. Unresolved review threads block only batches into `main`.
+- The mutation gate is not a push hook: it runs in CI on batches into `main`, and by hand
+  with `uv run pre-commit run --hook-stage manual mutation`.
+- **No stacked pull requests.** Branch every PR from `origin/integration`. If work depends
+  on an unmerged PR, wait for it to merge (they merge within minutes of going green) or
+  fold the two into one PR.
+- **No edits to shared status docs.** PRs do not edit the `## Status` section of a brief,
+  `docs/bench/README.md` tables or `docs/bench/PLAN.md` "Waiting for a merge". Add a
+  status note to `docs/status/` instead (see its README); the coordinator folds the notes
+  into those files once per batch.
 - Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`,
   `docs:`, `test:`, `chore:`, `re:` for reverse-engineering notes).
 - One logical change per commit.

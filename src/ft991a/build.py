@@ -149,15 +149,22 @@ def _apply_entries(firmware: _Image, entries: Sequence[tuple[Entry, str]]) -> _I
     """Check each entry's ``expected`` bytes against the base, then write its replacement."""
     for entry, name in entries:
         try:
-            actual = firmware.read(entry.address, len(entry.expected))
+            actual = firmware.read(entry.address, len(entry.replacement))
         except ValueError as exc:
             msg = f"{name}: cannot read the base at 0x{entry.address:X}: {exc}"
             raise PatchError(msg) from exc
-        if actual != entry.expected:
-            msg = (
-                f"{name}: the base holds {actual.hex()} at 0x{entry.address:X}, "
-                f"not the expected {entry.expected.hex()}"
-            )
+        if not entry.holds(actual):
+            if entry.expected is None:
+                msg = (
+                    f"{name}: the base's {len(actual)} bytes at 0x{entry.address:X} have "
+                    f"SHA-256 {known_files.sha256(actual)}, not the expected_sha256 "
+                    f"{entry.expected_sha256}"
+                )
+            else:
+                msg = (
+                    f"{name}: the base holds {actual.hex()} at 0x{entry.address:X}, "
+                    f"not the expected {entry.expected.hex()}"
+                )
             raise PatchError(msg)
         firmware = firmware.patch(entry.address, entry.replacement)
     return firmware
@@ -210,10 +217,15 @@ class _TftPlan:
         repacked = [result for _, _, result in self.repacks]
         for image, patch_set, placed in self.derived:
             _check_derived(base, image, patch_set, placed, repacked)
-        for result in repacked:
-            firmware = firmware.patch(result.start, result.block)
+        # Each derived image lies in a repack's freed space (checked above), so every block is
+        # written once, with its images spliced in: image data is never read as code.
+        blocks = {result.start: bytearray(result.block) for result in repacked}
         for _, _, placed in self.derived:
-            firmware = firmware.patch(placed.cell, placed.block)
+            home = next(r for r in repacked if r.start <= placed.cell < r.end)
+            offset = placed.cell - home.start
+            blocks[home.start][offset : offset + len(placed.block)] = placed.block
+        for result in repacked:
+            firmware = firmware.patch(result.start, bytes(blocks[result.start]), code=False)
         for word, header, _ in sorted(self.table_writes):
             firmware = firmware.patch(word, header.to_bytes(4, "big"))
         for section, name in self.sections:
@@ -370,13 +382,21 @@ def derive(
         raise PatchError(msg) from exc
 
 
+def drawn_key(image: DerivedImage) -> int | None:
+    """The colour key a ``[[generated]]`` image is encoded with: ``None`` unless keyed-rle.
+
+    Keyed-rle without a ``key`` uses :data:`~ft991a.tft_images.DEFAULT_KEY`.
+    """
+    if image.encoding is not tft_images.ImageType.KEYED_RLE:
+        return None
+    return tft_images.DEFAULT_KEY if image.key is None else image.key
+
+
 def _drawn(image: DerivedImage, fonts: Mapping[str, glyphs.Font]) -> tft_images.Encoded:
     assert image.generator is not None  # noqa: S101 - the caller checks
     kind = image.encoding or tft_images.ImageType.RLE
-    key = image.key
-    if kind is tft_images.ImageType.KEYED_RLE and key is None:
-        key = tft_images.DEFAULT_KEY
-    return tft_images.encode(tft_generated.draw(image.generator, fonts), kind, key)
+    key = drawn_key(image)
+    return tft_images.encode(tft_generated.draw(image.generator, fonts, key), kind, key)
 
 
 def _derived(

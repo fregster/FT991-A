@@ -32,15 +32,19 @@ Box = tuple[int, int, int, int]  # inclusive x0, y0, x1, y1
 class GlyphStrip:
     """Characters of ``font`` at ``size`` pixels per em, in cells of ``cell_width``.
 
-    ``cell_width`` 0 means the narrowest width that holds every glyph's ink.
+    ``cell_width`` 0 means the narrowest width that holds every glyph's ink. ``background``
+    ``None`` (``bg = "key"``) leaves the background transparent: the record's colour key.
+    Edge pixels then blend over ``matte`` if given, or else take the foreground when at least
+    half covered and the key otherwise, so the strip draws cleanly over any colour.
     """
 
     font: str
     size: int
     chars: str
     foreground: int
-    background: int
+    background: int | None
     cell_width: int = 0
+    matte: int | None = None
 
 
 @dataclass(frozen=True)
@@ -154,18 +158,23 @@ def parse(generator: str, params: dict[str, object], where: str) -> Generator:
 
 
 def _glyph_strip(params: dict[str, object], where: str) -> GlyphStrip:
-    _keys(params, {"font", "size", "chars", "fg", "bg"}, {"cell_width"}, where)
+    _keys(params, {"font", "size", "chars", "fg", "bg"}, {"cell_width", "matte"}, where)
     chars = _text(params, "chars", where)
     if len(set(chars)) != len(chars):
         msg = f"{where}: chars repeats a character"
+        raise PatchSetError(msg)
+    keyed = params["bg"] == "key"
+    if "matte" in params and not keyed:
+        msg = f'{where}: matte is only for bg = "key"'
         raise PatchSetError(msg)
     return GlyphStrip(
         _text(params, "font", where),
         _int(params, "size", where, 1, MAX_SIZE),
         chars,
         _int(params, "fg", where, 0, tft_images.MAX_KEY),
-        _int(params, "bg", where, 0, tft_images.MAX_KEY),
+        None if keyed else _int(params, "bg", where, 0, tft_images.MAX_KEY),
         _int(params, "cell_width", where, 1, MAX_SIZE) if "cell_width" in params else 0,
+        _int(params, "matte", where, 0, tft_images.MAX_KEY) if "matte" in params else None,
     )
 
 
@@ -300,14 +309,17 @@ def fonts_used(generator: Generator) -> tuple[str, ...]:
     return (generator.label_font,)
 
 
-def glyph_strip(spec: GlyphStrip, font: glyphs.Font) -> Strip:
-    """Draw ``spec``.
+def glyph_strip(spec: GlyphStrip, font: glyphs.Font, key: int | None = None) -> Strip:
+    """Draw ``spec``; a keyed strip (``bg = "key"``) needs the record's colour ``key``.
 
     Raises:
         FormatError: the font has no glyph for a character.
-        PatchSetError: the strip is empty or too large, or a glyph does not fit the
-            requested cell width.
+        PatchSetError: the strip is empty or too large, a glyph does not fit the requested
+            cell width, or a keyed strip has no key or draws a pixel in the key colour.
     """
+    if spec.background is None and key is None:
+        msg = 'bg = "key" needs encoding = "keyed-rle"'
+        raise PatchSetError(msg)
     shapes = [glyphs.outline(font, char, spec.size, 0, 0) for char in spec.chars]
     points = [p for shape in shapes for polygon in shape for p in polygon]
     if not points:
@@ -335,7 +347,35 @@ def glyph_strip(spec: GlyphStrip, font: glyphs.Font) -> Strip:
         for polygon in glyphs.outline(font, char, spec.size, k * cell - left, -top)
     ]
     grid = glyphs.coverage(polygons, width, height)
+    if spec.background is None:
+        assert key is not None  # noqa: S101 - checked above
+        return Strip(_keyed(spec, grid, key, width, height), cell, -top)
     return Strip(_paint(spec.background, [(grid, spec.foreground)], width, height), cell, -top)
+
+
+def _keyed(
+    spec: GlyphStrip, grid: list[list[int]], key: int, width: int, height: int
+) -> tft_images.Pixmap:
+    """Paint ``grid`` over a transparent background (the colour ``key``)."""
+    transparent = tft_images.rgb565(key)
+    rows = []
+    for y in range(height):
+        row = []
+        for x in range(width):
+            amount = grid[y][x]
+            if spec.matte is not None and amount:
+                pixel = tft_images.rgb565(glyphs.blend(spec.matte, spec.foreground, amount))
+            elif 2 * amount >= glyphs.FULL:
+                pixel = tft_images.rgb565(spec.foreground)
+            else:
+                row.append(transparent)
+                continue
+            if pixel == transparent:
+                msg = f"pixel ({x}, {y}) is 0x{pixel:04X}, the key colour, so it would not draw"
+                raise PatchSetError(msg)
+            row.append(pixel)
+        rows.append(tuple(row))
+    return tft_images.Pixmap(width, height, tuple(rows))
 
 
 def arc_scale(spec: ArcScale, font: glyphs.Font) -> Arc:
@@ -441,11 +481,16 @@ def arc_problems(arc: Arc, width: int, height: int) -> list[str]:
     return problems
 
 
-def draw(generator: Generator, fonts: Mapping[str, glyphs.Font]) -> tft_images.Pixmap:
+def draw(
+    generator: Generator, fonts: Mapping[str, glyphs.Font], key: int | None = None
+) -> tft_images.Pixmap:
     """Draw ``generator`` with ``fonts`` (by name) and enforce its rules.
 
+    ``key`` is the record's colour key (keyed-rle only), which a ``bg = "key"`` strip needs.
+
     Raises:
-        PatchSetError: a font is not available, or an arc scale breaks a layout rule.
+        PatchSetError: a font is not available, a keyed strip has no key or hits it, or an
+            arc scale breaks a layout rule.
         FormatError: a font has no glyph for a character.
     """
     for name in fonts_used(generator):
@@ -453,7 +498,7 @@ def draw(generator: Generator, fonts: Mapping[str, glyphs.Font]) -> tft_images.P
             msg = f"font {name!r} is not one of {', '.join(sorted(fonts)) or 'none loaded'}"
             raise PatchSetError(msg)
     if isinstance(generator, GlyphStrip):
-        return glyph_strip(generator, fonts[generator.font]).pixmap
+        return glyph_strip(generator, fonts[generator.font], key).pixmap
     arc = arc_scale(generator, fonts[generator.label_font])
     problems = arc_problems(arc, generator.width, generator.height)
     if problems:

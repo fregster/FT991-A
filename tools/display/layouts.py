@@ -1,0 +1,887 @@
+r"""Host model of WS8's scope layout records (``analysis/tft/scope_layouts.md`` §6, §7.1).
+
+The SH-2A layout engine (stage S2b) draws the main screen from a 20-byte **layout record**,
+never from per-state code. This module holds the four tap states as Python data, encodes
+them to the exact bytes the engine reads, and checks the geometric rules every record must
+keep:
+
+* :data:`STATES` are the four records of §6, in state-byte order (state byte 0 = state 1);
+* :func:`encode` / :func:`decode` convert one record to and from its 20 bytes (§7.1 table);
+* :func:`violations` lists every rule a record breaks (an empty list means it is valid);
+* :func:`site_values` gives, for a record, the value of every stock geometry immediate that
+  M0OAI's Waterfall-Envy "Patch C" (their "Lite") edits. For state 1 these are the stock
+  values, for state 2 Patch C's; ``analysis/tft/layout_state2.md`` has the evidence.
+
+Usage::
+
+    # print the four records as hex, one per line, with their field values
+    uv run python tools/display/layouts.py
+"""
+
+from __future__ import annotations
+
+import sys
+from dataclasses import astuple, dataclass, fields
+from typing import TYPE_CHECKING, Final
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+#: Record size in bytes: 19 one-byte fields and one pad byte, a multiple of 4.
+RECORD_SIZE: Final = 20
+#: Meter styles (§7.1). 3 (arc) is reserved for the New layout.
+STOCK_BAR, COMPACT_BAR, HIDDEN = 0, 1, 2
+#: Fixed for every record: the frame is 316 wide at x = 2; the buffers 299 wide at x = 10.
+FRAME_X, FRAME_W = 2, 316
+#: Screen limits: 320 x 240; the soft-key bar starts at y 206; the info row ends at y 86.
+SCREEN_H, SOFT_KEYS_Y, INFO_ROW_END = 240, 206, 86
+#: The R/T markers are 9 x 7 images (153-158, 168).
+MARKER_H: Final = 7
+#: The span labels are 29 x 10 images.
+LABEL_H: Final = 10
+
+
+@dataclass(frozen=True, slots=True)
+class Layout:
+    """One layout record. Field order is the byte order of the encoded record."""
+
+    meter_style: int
+    meter_y: int
+    meter_h: int
+    box_y: int
+    box_h: int
+    rt_y: int
+    frame_y: int
+    frame_h: int
+    spec_y: int
+    spec_h: int
+    wf_y: int
+    wf_h: int
+    full_y: int
+    full_h: int
+    label_y: int
+    touch_y: int
+    touch_h: int
+    tx_layout: int
+    digits_style: int
+
+
+FIELDS: Final = tuple(f.name for f in fields(Layout))
+
+#: The four tap states of §6. ``tx_layout`` is a record index (state - 1): states 3 and 4
+#: show states 1 and 2 while transmitting.
+STATES: Final = (
+    # 1 Original (stock): every value read in the stock image.
+    Layout(STOCK_BAR, 90, 38, 87, 115, 129, 137, 61, 138, 29, 168, 29, 138, 59, 187, 137, 60, 0, 0),
+    # 2 Compact (M0OAI's Patch C geometry): meter 30 rows, spectrum 20, waterfall 50.
+    Layout(
+        COMPACT_BAR, 90, 30, 87, 118, 121, 129, 73, 130, 20, 151, 50, 130, 71, 191, 129, 72, 1, 0
+    ),
+    # 3 Full screen, original proportions (design, S3).
+    Layout(HIDDEN, 0, 0, 87, 118, 88, 96, 106, 97, 51, 149, 52, 97, 104, 191, 96, 105, 0, 0),
+    # 4 Full screen, compact proportions (design, S3).
+    Layout(HIDDEN, 0, 0, 87, 118, 88, 96, 106, 97, 29, 127, 74, 97, 104, 191, 96, 105, 1, 0),
+)
+
+
+def encode(layout: Layout) -> bytes:
+    """The record's 20 bytes: one byte per field in :data:`FIELDS` order, then a zero pad.
+
+    Raises:
+        ValueError: a field does not fit one unsigned byte.
+    """
+    values = astuple(layout)
+    for name, value in zip(FIELDS, values, strict=True):
+        if not 0 <= value <= 0xFF:  # noqa: PLR2004 - one unsigned byte
+            msg = f"{name} = {value} does not fit one byte"
+            raise ValueError(msg)
+    return bytes(values) + bytes(RECORD_SIZE - len(values))
+
+
+def decode(raw: bytes) -> Layout:
+    """The record encoded in ``raw`` (exactly :data:`RECORD_SIZE` bytes, zero pad).
+
+    Raises:
+        ValueError: wrong length, or a non-zero pad byte.
+    """
+    if len(raw) != RECORD_SIZE or any(raw[len(FIELDS) :]):
+        msg = f"a layout record is {RECORD_SIZE} bytes with a zero pad"
+        raise ValueError(msg)
+    return Layout(*raw[: len(FIELDS)])
+
+
+def encode_table(layouts: Sequence[Layout] = STATES) -> bytes:
+    """The records back to back, as the engine indexes them by the state byte."""
+    return b"".join(encode(layout) for layout in layouts)
+
+
+def violations(layout: Layout, count: int = len(STATES)) -> list[str]:
+    """Every geometric rule of §6 that ``layout`` breaks; ``count`` records exist."""
+    lay = layout
+    hidden = lay.meter_style == HIDDEN
+    frame_end, box_end = lay.frame_y + lay.frame_h, lay.box_y + lay.box_h
+    rules = (
+        (lay.frame_h == lay.spec_h + lay.wf_h + 3, "WATER FALL mode: H != S + W + 3"),
+        (lay.full_h == lay.frame_h - 2, "SPECTRUM mode: N != H - 2"),
+        (lay.spec_y == lay.full_y == lay.frame_y + 1, "spectrum y != frame y + 1"),
+        (lay.wf_y == lay.spec_y + lay.spec_h + 1, "waterfall y != spectrum y + S + 1"),
+        (lay.label_y == frame_end - 11, "label y != frame y + H - 11"),
+        # The hit test is inclusive (y <= ty <= y + h), so the frame's entry has h = H - 1.
+        ((lay.touch_y, lay.touch_h) == (lay.frame_y, lay.frame_h - 1), "touch rectangle != frame"),
+        (max(frame_end, box_end) <= SOFT_KEYS_Y, "reaches the soft keys at y 206"),
+        (min(lay.box_y, lay.rt_y) > INFO_ROW_END, "overlaps the info row (y 59-86)"),
+        (lay.box_y <= lay.frame_y and frame_end <= box_end, "frame outside its background box"),
+        (lay.rt_y + MARKER_H <= lay.frame_y, "R/T markers overlap the frame"),
+        (not hidden or lay.meter_y == lay.meter_h == 0, "a hidden meter has y and h = 0"),
+        (
+            hidden or lay.box_y <= lay.meter_y <= lay.meter_y + lay.meter_h <= lay.rt_y,
+            "meter does not fit between the box top and the R/T markers",
+        ),
+        (0 <= lay.tx_layout < count, "tx_layout is not a record index"),
+        (lay.digits_style == 0, "digits_style other than 0 (stock) is reserved"),
+    )
+    return [message for holds, message in rules if not holds]
+
+
+#: A Patch C site: address, ``mov`` (8-bit immediate) or ``movi20``, the register, what it
+#: sets, and how the value follows from a record (``field`` + ``delta``).
+Site = tuple[int, str, int, str, str, int]
+
+#: The 46 record-driven sites, in the order of ``layout_state2.md`` §2.
+GEOMETRY_SITES: Final[tuple[Site, ...]] = (
+    # WATER FALL mode spectrum painter 0x0C015C54: levels, clamp, row loops, sprite stride.
+    (0x0C015D02, "mov", 4, "levels = rows", "spec_h", 0),
+    (0x0C015D2E, "mov", 7, "level clamp", "spec_h", -1),
+    (0x0C015D88, "mov", 7, "row loop", "spec_h", 0),
+    (0x0C015D92, "mov", 7, "sprite stride", "spec_h", 0),
+    (0x0C015DF6, "mov", 7, "row loop", "spec_h", 0),
+    (0x0C015E14, "mov", 7, "row loop", "spec_h", 0),
+    (0x0C015E1E, "mov", 7, "sprite stride", "spec_h", 0),
+    (0x0C015E7E, "mov", 7, "row loop", "spec_h", 0),
+    # Waterfall line painter 0x0C015E98, its scroll loop: rows - 1.
+    (0x0C015F46, "mov", 7, "scroll loop", "wf_h", -1),
+    (0x0C015F4E, "mov", 2, "scroll source row", "wf_h", -1),
+    (0x0C015F62, "mov", 2, "scroll target row", "wf_h", -1),
+    (0x0C015F82, "mov", 7, "scroll loop", "wf_h", -1),
+    # SPECTRUM mode painter 0x0C015A12.
+    (0x0C015AFE, "mov", 4, "levels = rows", "full_h", 0),
+    (0x0C015B2A, "mov", 7, "level clamp", "full_h", -1),
+    (0x0C015B44, "mov", 7, "row loop", "full_h", 0),
+    (0x0C015B4E, "mov", 7, "sprite stride", "full_h", 0),
+    (0x0C015BB2, "mov", 7, "row loop", "full_h", 0),
+    (0x0C015BD0, "mov", 7, "row loop", "full_h", 0),
+    (0x0C015BDA, "mov", 7, "sprite stride", "full_h", 0),
+    (0x0C015C3A, "mov", 7, "row loop", "full_h", 0),
+    # Frame and buffer blits in 0x0C01584C.
+    (0x0C015902, "mov", 13, "frame h (WATER FALL)", "frame_h", 0),
+    (0x0C015914, "movi20", 13, "frame y (WATER FALL)", "frame_y", 0),
+    (0x0C01592A, "mov", 13, "spectrum buffer h", "spec_h", 0),
+    (0x0C01593C, "movi20", 13, "spectrum buffer y", "spec_y", 0),
+    (0x0C015952, "mov", 13, "waterfall buffer h", "wf_h", 0),
+    (0x0C015964, "movi20", 13, "waterfall buffer y", "wf_y", 0),
+    (0x0C01598C, "mov", 13, "frame h (SPECTRUM)", "frame_h", 0),
+    (0x0C01599E, "movi20", 13, "frame y (SPECTRUM)", "frame_y", 0),
+    (0x0C0159B4, "mov", 13, "SPECTRUM buffer h", "full_h", 0),
+    (0x0C0159C8, "movi20", 13, "SPECTRUM buffer y", "full_y", 0),
+    # Labels, off-span arrows, centre marker lines and R/T markers in 0x0C01518A.
+    (0x0C01539E, "movi20", 9, "span label y (x 280)", "label_y", 0),
+    (0x0C0153DA, "movi20", 9, "span label y (x 10)", "label_y", 0),
+    (0x0C01551C, "movi20", 1, "off-span arrow y (x 295)", "frame_y", 3),
+    (0x0C01555E, "movi20", 9, "off-span arrow y (x 12)", "frame_y", 3),
+    (0x0C0155F0, "mov", 9, "TX centre line h (image 167)", "full_h", 0),
+    (0x0C015600, "movi20", 9, "TX centre line y", "full_y", 0),
+    (0x0C015636, "mov", 9, "RX centre line h (image 152)", "full_h", 0),
+    (0x0C015646, "movi20", 9, "RX centre line y", "full_y", 0),
+    (0x0C015742, "movi20", 9, "R/T marker y", "rt_y", 0),
+    (0x0C01577E, "movi20", 9, "R/T marker y", "rt_y", 0),
+    (0x0C0157C0, "movi20", 9, "R/T marker y", "rt_y", 0),
+    (0x0C015806, "movi20", 9, "R/T marker y", "rt_y", 0),
+    # Main screen 0x0C00AC28: meter background h, box 124 h; meter routine 0x0C014EBE.
+    (0x0C00AD82, "mov", 11, "meter background h", "meter_h", 0),
+    (0x0C00AC96, "mov", 11, "box 124 h", "box_h", 0),
+    (0x0C014FD0, "mov", 12, "meter bar h", "meter_h", 0),
+    (0x0C0150DC, "mov", 12, "meter bar h", "meter_h", 0),
+)
+
+
+def site_values(layout: Layout) -> dict[int, int]:
+    """The value each record-driven Patch C site takes under ``layout``."""
+    return {
+        address: getattr(layout, field) + delta for address, _, _, _, field, delta in GEOMETRY_SITES
+    }
+
+
+#: The meter routine 0x0C014EBE's per-style sites: scale-label overlays 144 and 131 (h, w, y)
+#: and the bar-zone clear (top, bottom). They follow the meter art, not the record.
+OVERLAY_SITES: Final = (0x0C014EF8, 0x0C014EFC, 0x0C014F08, 0x0C014F4C, 0x0C014F50, 0x0C014F5C)
+BAR_CLEAR_SITES: Final = (0x0C015144, 0x0C01513C)
+#: Stock meter art: 38 rows at y 90; overlays 36 x 14 from source rows 4 and 20; the bar
+#: zone is rows 16-21 (cleared as y 106 up to 112).
+METER_ROWS, METER_Y = 38, 90
+OVERLAY_SOURCES: Final = (4, 20)
+OVERLAY_H, OVERLAY_W = 14, 36
+BAR_ROWS: Final = (16, 22)
+
+
+def meter_style_sites(label_drop: frozenset[int], scale_drop: frozenset[int]) -> dict[int, int]:
+    """Overlay and bar-clear values for a compact meter that drops these rows.
+
+    The label column (x < 40) drops ``label_drop`` and the scale area ``scale_drop``; both
+    must drop the same number of rows. An overlay keeps its source rows that the label column
+    keeps and is cropped to 35 px; the bar zone keeps the rows the scale area keeps. Kept rows
+    of a contiguous span stay contiguous, so only an emptied part is an error. Empty sets give
+    the stock values. Whether a dropped row is blank is a pixel fact, checked at build time.
+
+    Raises:
+        ValueError: the two maps keep different row counts, or an overlay or the bar zone
+            loses all its rows.
+    """
+    if len(label_drop) != len(scale_drop):
+        msg = "label column and scale area must drop the same number of rows"
+        raise ValueError(msg)
+    keep_label = [r for r in range(METER_ROWS) if r not in label_drop]
+    keep_scale = [r for r in range(METER_ROWS) if r not in scale_drop]
+    width = OVERLAY_W - 1 if label_drop else OVERLAY_W
+    values: list[int] = []
+    for source in OVERLAY_SOURCES:
+        kept = [keep_label.index(r) for r in range(source, source + OVERLAY_H) if r in keep_label]
+        if not kept:
+            msg = f"the overlay from row {source} loses all its rows"
+            raise ValueError(msg)
+        values += [len(kept), width, METER_Y + kept[0]]
+    bar = [keep_scale.index(r) for r in range(*BAR_ROWS) if r in keep_scale]
+    if not bar:
+        msg = "the bar zone loses all its rows"
+        raise ValueError(msg)
+    values += [METER_Y + bar[0], METER_Y + bar[-1] + 1]
+    return dict(zip(OVERLAY_SITES + BAR_CLEAR_SITES, values, strict=True))
+
+
+#: State 2's meter row maps (our parameters; layout_state2.md §5): rows the label column
+#: (x 0..39) and the scale area (x 40..313) drop. Overlays and bar zone follow from them.
+COMPACT_LABEL_DROP: Final = frozenset({0, 1, 2, 17, 20, 35, 36, 37})
+COMPACT_SCALE_DROP: Final = frozenset({0, 11, 13, 17, 20, 26, 28, 37})
+#: Column where the label band ends (columns 38..41 are blank in every meter image).
+LABEL_COLUMNS: Final = 40
+#: Stock frame images: rows of the WATER FALL frames 825-832 and the SPECTRUM frame 159.
+BORDER, SECOND, INTERIOR, QUARTER, DIVIDER, WF_INTERIOR, WF_LAST = 0, 1, 2, 15, 30, 31, 59
+SPECTRUM_LAST_TWO: Final = (59, 60)
+#: Box 145 (the other screens' box) in state 2: 36 rows (WS8 decision on S2a).
+BOX_145_ROWS: Final = 36
+#: Centre marker lines 152/167: a dash pattern of period 6, then a solid end row (58).
+LINE_PERIOD, LINE_END = 6, 58
+
+
+def meter_rows(
+    label_drop: frozenset[int], scale_drop: frozenset[int]
+) -> tuple[list[int], list[int]]:
+    """``(scale rows, label rows)``: the source row of each output row of a compact meter."""
+    keep = [r for r in range(METER_ROWS) if r not in scale_drop]
+    return keep, [r for r in range(METER_ROWS) if r not in label_drop]
+
+
+def waterfall_frame_rows(layout: Layout) -> list[int]:
+    """Source rows (of a stock 61-row WATER FALL frame) that make the record's frame.
+
+    Border, second row, interior with one quarter line in the middle of the spectrum,
+    divider, waterfall interior, waterfall last row, border.
+    """
+    s, h = layout.spec_h, layout.frame_h
+    spectrum = [QUARTER if r == 1 + s // 2 else INTERIOR for r in range(2, s + 1)]
+    waterfall = [WF_INTERIOR] * (h - s - 4)
+    return [BORDER, SECOND, *spectrum, DIVIDER, *waterfall, WF_LAST, BORDER]
+
+
+def spectrum_frame_rows(layout: Layout) -> list[int]:
+    """Source rows (of stock frame 159) for the record's SPECTRUM frame.
+
+    Quarter lines at a quarter and three quarters of the height, the centre line at a half.
+    """
+    h = layout.frame_h
+    quarters = {round((h - 1) / 4), round(3 * (h - 1) / 4)}
+    middle = [
+        QUARTER if r in quarters else DIVIDER if r == round((h - 1) / 2) else INTERIOR
+        for r in range(2, h - 2)
+    ]
+    return [BORDER, SECOND, *middle, *SPECTRUM_LAST_TWO]
+
+
+def centre_line_rows(layout: Layout) -> list[int]:
+    """Source rows of a centre marker line for the record's SPECTRUM height N."""
+    return [i % LINE_PERIOD for i in range(layout.full_h - 1)] + [LINE_END]
+
+
+# --- The engine's blit hook (S2b piece b1) ---------------------------------------------
+#
+# Every record-driven frame, buffer, label, marker, meter and box site of §7.2 is an
+# argument of the stock blit 0x0C025A00 (r7 = y, stack @r15 = w, @(4,r15) = h), called
+# through one of seven literal-pool words. The engine points those words at its own hook,
+# which finds the call by its return address and, for the current state, replaces y, w or
+# h with the value the record gives, then jumps to the blit. Calls not in the table pass
+# through untouched.
+
+#: Load address of the TFT image; the stock blit, the engine's hook in the pad, and the
+#: state byte S1 cycles.
+BASE: Final = 0x0C000000
+BLIT: Final = 0x0C025A00
+HOOK: Final = 0x0C001C40
+STATE_BYTE: Final = 0x0C001B80
+#: The literal-pool words that hold the blit's address in the routines of §7.2. Every load
+#: from them is followed by ``jsr/n`` through the loaded register (checked on firmware).
+HOOK_LITERALS: Final = (
+    0x0C00AD28,  # main screen 0x0C00AC28: box 124
+    0x0C00AF24,  # main screen 0x0C00AC28: meter background
+    0x0C015004,  # meter routine 0x0C014EBE: overlays 144/131, meter bar
+    0x0C015340,  # meter routine 0x0C014EBE: meter bar (second path)
+    0x0C0154DC,  # labels 0x0C01518A: span labels
+    0x0C015828,  # markers 0x0C01518A: off-span arrows, centre lines, R/T markers
+    0x0C015AB0,  # frames and buffers 0x0C01584C
+)
+#: Blit parameters a hook entry can replace.
+PARAMS: Final = ("y", "w", "h")
+KEEP: Final = 0xFFFF
+#: Each hooked call: its return address (``jsr/n`` + 2) and the site that sets each
+#: parameter. Derived from the firmware by :func:`trace_call` (the test re-derives it).
+BLIT_CALLS: Final[tuple[tuple[int, dict[str, int]], ...]] = (
+    (0x0C015924, {"h": 0x0C015902, "y": 0x0C015914}),  # frame (WATER FALL)
+    (0x0C01594C, {"h": 0x0C01592A, "y": 0x0C01593C}),  # spectrum buffer
+    (0x0C015974, {"h": 0x0C015952, "y": 0x0C015964}),  # waterfall buffer
+    (0x0C0159AE, {"h": 0x0C01598C, "y": 0x0C01599E}),  # frame (SPECTRUM)
+    (0x0C0159D8, {"h": 0x0C0159B4, "y": 0x0C0159C8}),  # SPECTRUM buffer
+    (0x0C0153B2, {"y": 0x0C01539E}),  # span label, x 280
+    (0x0C0153EA, {"y": 0x0C0153DA}),  # span label, x 10
+    (0x0C015530, {"y": 0x0C01551C}),  # off-span arrow, x 295
+    (0x0C01556E, {"y": 0x0C01555E}),  # off-span arrow, x 12
+    (0x0C01560E, {"h": 0x0C0155F0, "y": 0x0C015600}),  # TX centre line
+    (0x0C015654, {"h": 0x0C015636, "y": 0x0C015646}),  # RX centre line
+    (0x0C015750, {"y": 0x0C015742}),  # R/T marker
+    (0x0C01578C, {"y": 0x0C01577E}),  # R/T marker
+    (0x0C0157CE, {"y": 0x0C0157C0}),  # R/T marker
+    (0x0C015814, {"y": 0x0C015806}),  # R/T marker
+    (0x0C00ADA0, {"h": 0x0C00AD82}),  # meter background
+    (0x0C00ACB2, {"h": 0x0C00AC96}),  # box 124
+    (0x0C014FEC, {"h": 0x0C014FD0}),  # meter bar
+    (0x0C0150F8, {"h": 0x0C0150DC}),  # meter bar
+    (0x0C014F14, {"h": 0x0C014EF8, "w": 0x0C014EFC, "y": 0x0C014F08}),  # overlay 144
+    (0x0C014F68, {"h": 0x0C014F4C, "w": 0x0C014F50, "y": 0x0C014F5C}),  # overlay 131
+)
+#: Meter row maps per meter style: (label column drops, scale area drops).
+STYLE_DROPS: Final = {
+    STOCK_BAR: (frozenset[int](), frozenset[int]()),
+    COMPACT_BAR: (COMPACT_LABEL_DROP, COMPACT_SCALE_DROP),
+}
+
+
+def all_site_values(layout: Layout) -> dict[int, int]:
+    """Every hooked site's value under ``layout``: record sites and meter-style sites.
+
+    Raises:
+        ValueError: the layout's meter style has no row maps (a hidden meter, S3).
+    """
+    if layout.meter_style not in STYLE_DROPS:
+        msg = f"meter style {layout.meter_style} has no row maps"
+        raise ValueError(msg)
+    return {**site_values(layout), **meter_style_sites(*STYLE_DROPS[layout.meter_style])}
+
+
+def hook_entry_size(states: int) -> int:
+    """Bytes per hook entry: the return address, then y, w, h and a pad per state."""
+    return 4 + 8 * states
+
+
+def hook_table(layouts: Sequence[Layout]) -> bytes:
+    """The hook's table: one entry per :data:`BLIT_CALLS` call, then a zero word.
+
+    An entry is the return address (u32), then for each layout in state order y, w, h
+    (u16 each, :data:`KEEP` = leave the stock argument) and a zero u16.
+    """
+    values = [all_site_values(layout) for layout in layouts]
+    out = bytearray()
+    for ret, params in BLIT_CALLS:
+        out += ret.to_bytes(4, "big")
+        for by_site in values:
+            for param in PARAMS:
+                site = params.get(param)
+                out += (KEEP if site is None else by_site[site]).to_bytes(2, "big")
+            out += bytes(2)
+    return bytes(out + bytes(4))
+
+
+def hook_asm(table: int, states: int) -> str:
+    """SH-2A source of the hook (our own code), linked at :data:`HOOK`.
+
+    It uses only r1-r3 and leaves r3 = the blit address, r0, PR, MACL and r4-r6 as the
+    caller set them, so a call it does not know is exactly the stock call. It reads the
+    state byte; a value not below ``states`` selects the first record.
+    """
+    entry = hook_entry_size(states)
+    return "\n".join(
+        (
+            "\tsts pr,r3",
+            "\tmov.l 7f,r1",
+            "1:\tmov.l @r1,r2",
+            "\ttst r2,r2",
+            "\tbt 6f",
+            "\tcmp/eq r2,r3",
+            "\tbf/s 1b",
+            f"\tadd #{entry},r1",
+            "\tmov.l 8f,r2",
+            "\tmov.b @r2,r2",
+            "\textu.b r2,r2",
+            f"\tmov #{states},r3",
+            "\tcmp/hs r3,r2",
+            "\tbf 2f",
+            "\tmov #0,r2",
+            "2:\tshll2 r2",
+            "\tshll r2",
+            "\tadd r2,r1",
+            f"\tadd #{4 - entry},r1",
+            "\tmov.w @r1+,r2",
+            "\tcmp/pz r2",
+            "\tbf 3f",
+            "\tmov r2,r7",
+            "3:\tmov.w @r1+,r2",
+            "\tcmp/pz r2",
+            "\tbf 4f",
+            "\tmov.l r2,@r15",
+            "4:\tmov.w @r1,r2",
+            "\tcmp/pz r2",
+            "\tbf 6f",
+            "\tmov.l r2,@(4,r15)",
+            "6:\tmov.l 9f,r3",
+            "\tjmp @r3",
+            "\tnop",
+            "\t.align 2",
+            f"7:\t.long 0x{table:08X}",
+            f"8:\t.long 0x{STATE_BYTE:08X}",
+            f"9:\t.long 0x{BLIT:08X}",
+            "",
+        )
+    )
+
+
+#: How far :func:`trace_call` looks for the call, in bytes.
+_REACH: Final = 64
+#: (mask, value, kind) of the instructions :func:`trace_call` models, in match order.
+_OPS: Final = (
+    (0xF0FF, 0x404B, "call"),  # jsr/n @Rn
+    (0xF000, 0xE000, "imm"),  # mov #imm,Rn
+    (0xF00F, 0x0000, "imm20"),  # movi20 #imm,Rn (4 bytes)
+    (0xF00F, 0x6003, "copy"),  # mov Rm,Rn
+    (0xF00F, 0x600F, "copy"),  # exts.w Rm,Rn (small positive values pass unchanged)
+    (0xFF0F, 0x2F06, "push"),  # mov.l Rm,@-r15
+    (0xF000, 0xD000, "clobber"),  # mov.l @(disp,PC),Rn
+    (0xF00F, 0x6002, "clobber"),  # mov.l @Rm,Rn
+    (0xF0FF, 0x006A, "clobber"),  # sts fpscr,Rn
+    (0xF00F, 0x2009, "clobber"),  # and Rm,Rn
+    (0xF0FF, 0x406A, "none"),  # lds Rm,fpscr
+)
+
+
+def trace_call(image: bytes, start: int, sites: Sequence[int]) -> tuple[int, dict[str, int]]:
+    """Follow ``sites`` from ``start`` to the next ``jsr/n`` and say where each value lands.
+
+    A tiny forward model of the stock code between the sites and the call: immediate
+    moves, register moves and sign extensions carry a site's value; ``mov.l Rm,@-r15``
+    pushes it. At the call, r7 is the blit's y, the last push its w and the one before its
+    h. Any instruction outside the small set seen at these call sites stops the model.
+
+    Returns:
+        The return address (``jsr/n`` + 2) and parameter -> site for every site that
+        reaches y, w or h.
+
+    Raises:
+        ValueError: an instruction the model does not know, or no call within 64 bytes.
+    """
+    regs: dict[int, int | None] = {}
+    pushes: list[int | None] = []
+    address = start
+    while address < start + _REACH:
+        op = int.from_bytes(image[address - BASE : address - BASE + 2], "big")
+        kind = next((k for mask, value, k in _OPS if op & mask == value), None)
+        n, m = (op >> 8) & 15, (op >> 4) & 15
+        if kind == "call":
+            found = {"y": regs.get(7)}
+            if len(pushes) >= len(("w", "h")):
+                found |= {"w": pushes[-1], "h": pushes[-2]}
+            return address + 2, {k: v for k, v in found.items() if v is not None}
+        if kind is None:
+            msg = f"0x{op:04X} at 0x{address:08X} is outside the model"
+            raise ValueError(msg)
+        if kind in {"imm", "imm20"}:
+            regs[n] = address if address in sites else None
+        elif kind == "copy":
+            regs[n] = regs.get(m)
+        elif kind == "push":
+            pushes.append(regs.get(m))
+        elif kind == "clobber":
+            regs[n] = None
+        address += 4 if kind == "imm20" else 2
+    msg = f"no call within 64 bytes of 0x{start:08X}"
+    raise ValueError(msg)
+
+
+# --- The engine's painters (S2b piece b2a) ----------------------------------------------
+#
+# The two stock scope painters (SPECTRUM 0x0C015A12, WATER FALL 0x0C015C54) differ only in
+# constants: rows, buffer, column and level variables, and sprites (layout_state2.md §8).
+# The engine replaces both with one routine of our own, :func:`paint_asm`, that takes those
+# constants from a per-painter, per-state parameter block. Each stock entry becomes a jump
+# to it with r1 = that painter's block for state 1, so every caller, including
+# tft-waterfall's ISR hook, reaches it unchanged.
+
+#: Our painter and its two parameter tables, in the pad after the hook table.
+PAINT: Final = 0x0C001D90
+#: Bytes per parameter block: N, S (u16), buffer, &X, &L, default sprite, six sprites,
+#: column map (u32 each).
+PARAMS_SIZE: Final = 48
+#: The column limit both painters wrap at.
+COLUMNS: Final = 299
+
+
+@dataclass(frozen=True, slots=True)
+class Painter:
+    """One stock scope painter's constants (``layout_state2.md`` §8)."""
+
+    name: str
+    entry: int
+    rows: int
+    buffer: int
+    column: int
+    level: int
+    default: int
+    sprites: tuple[int, ...]
+
+
+PAINTERS: Final = (
+    Painter(
+        "SPECTRUM",
+        0x0C015A12,
+        59,
+        0x0C374888,
+        0x0C31CE6C,
+        0x0C31CE68,
+        0x0C08B4B4,
+        (0x0C08D000, 0x0C08EB4C, 0x0C090698, 0x0C0921E4, 0x0C093D30, 0x0C09587C),
+    ),
+    Painter(
+        "WATER FALL",
+        0x0C015C54,
+        29,
+        0x0C318A76,
+        0x0C31CE74,
+        0x0C31CE70,
+        0x0C0E3F80,
+        (0x0C0E4874, 0x0C0E4F1C, 0x0C0E55C4, 0x0C0E5C6C, 0x0C0E6314, 0x0C0E69BC),
+    ),
+)
+
+
+def painter_params(painter: Painter, layout: Layout) -> bytes:
+    """The parameter block of ``painter`` under ``layout`` (state 1 only in piece b2a).
+
+    Raises:
+        ValueError: a layout other than state 1 (state 2 comes with piece c).
+    """
+    if layout != STATES[0]:
+        msg = "only state 1 has painter parameters so far"
+        raise ValueError(msg)
+    rows = painter.rows
+    words = (
+        painter.buffer,
+        painter.column,
+        painter.level,
+        painter.default,
+        *painter.sprites,
+        0,  # no column map: the level is the sprite column
+    )
+    return (
+        rows.to_bytes(2, "big")
+        + rows.to_bytes(2, "big")
+        + b"".join(w.to_bytes(4, "big") for w in words)
+    )
+
+
+def params_table(painter: Painter, layouts: Sequence[Layout]) -> bytes:
+    """The painter's blocks in state order."""
+    return b"".join(painter_params(painter, layout) for layout in layouts)
+
+
+def entry_asm(params: int) -> str:
+    """SH-2A source that replaces a stock painter's entry: r1 = its blocks, then jump.
+
+    It must start on a 4-byte boundary (the assembler places the literals assuming so); an
+    entry at 2 mod 4 gets a ``nop`` first, as its own patch.
+    """
+    return "\n".join(
+        (
+            "\tmov.l 1f,r1",
+            "\tmov.l 2f,r0",
+            "\tjmp @r0",
+            "\tnop",
+            f"1:\t.long 0x{params:08X}",
+            f"2:\t.long 0x{PAINT:08X}",
+            "",
+        )
+    )
+
+
+def paint_asm(states: int) -> str:
+    """SH-2A source of our painter (our own code), linked at :data:`PAINT`.
+
+    Called with r1 = the painter's state-1 block, r4 = the level bytes and r5 = the
+    column index. It reads the level, asks 0x0C019D02 for frame 0x21 to pick the sprite
+    (menu 117 colour), resets the column variable when the index is not positive or the
+    column has reached 299, sets the level variable to floor(N v / 255) - 1 clamped to
+    0..N-1, paints one column of N rows (the colour key 0xF81F becomes 0), and paints a
+    second column when the index is odd and the column has not reached 299.
+    """
+    return "\n".join(
+        (
+            "\tmovmu.l r8,@-r15",
+            "\tsts.l macl,@-r15",
+            "\tsts.l mach,@-r15",
+            "\tmov r1,r14",
+            "\tmov r5,r13",
+            "\tmov r5,r0",
+            "\tmov.b @(r0,r4),r8",
+            "\textu.b r8,r8",
+            "\tmov.l 91f,r1",
+            "\tmov.b @r1,r1",
+            "\textu.b r1,r1",
+            f"\tmov #{states},r2",
+            "\tcmp/hs r2,r1",
+            "\tbf 1f",
+            "\tmov #0,r1",
+            f"1:\tmov #{PARAMS_SIZE},r0",
+            "\tmulr r0,r1",
+            "\tadd r1,r14",
+            "\tmov #33,r4",
+            "\tmov.l 92f,r3",
+            "\tjsr/n @r3",
+            "\tsts fpscr,r2",
+            "\tmov.l 93f,r1",
+            "\tand r1,r2",
+            "\tlds r2,fpscr",
+            "\tmov.l @(16,r14),r12",
+            "\ttst r0,r0",
+            "\tbt 2f",
+            "\tmov.b @(15,r0),r0",
+            "\textu.b r0,r0",
+            "\tshlr2 r0",
+            "\tshlr2 r0",
+            "\tadd #-1,r0",
+            "\tmov #6,r1",
+            "\tcmp/hs r1,r0",
+            "\tbt 2f",
+            "\tshll2 r0",
+            "\tadd #20,r0",
+            "\tmov.l @(r0,r14),r12",
+            "2:\tmov.l @(8,r14),r9",
+            "\tcmp/pl r13",
+            "\tbf 3f",
+            "\tmov.l @r9,r1",
+            f"\tmovi20 #{COLUMNS},r2",
+            "\tcmp/ge r2,r1",
+            "\tbf 4f",
+            "3:\tmov #0,r1",
+            "\tmov.l r1,@r9",
+            "4:\tmov.w @r14,r10",
+            "\tmov r10,r0",
+            "\tmov r8,r2",
+            "\tmulr r0,r2",
+            "\tmov.l 94f,r6",
+            "\tdmuls.l r2,r6",
+            "\tsts mach,r6",
+            "\tadd r2,r6",
+            "\tmov #-7,r7",
+            "\tshad r7,r6",
+            "\tadd #-1,r6",
+            "\tcmp/ge r10,r6",
+            "\tbf 5f",
+            "\tmov r10,r6",
+            "\tadd #-1,r6",
+            "5:\tcmp/pz r6",
+            "\tbt 6f",
+            "\tmov #0,r6",
+            "6:\tmov.l @(12,r14),r1",
+            "\tmov.l r6,@r1",
+            "\tmov.l @(44,r14),r0",
+            "\ttst r0,r0",
+            "\tbt 7f",
+            "\tmov.b @(r0,r6),r6",
+            "\textu.b r6,r6",
+            "7:\tshll r6",
+            "\tadd r6,r12",
+            "\tmov.w @(2,r14),r0",
+            "\tshll r0",
+            "\tmov r0,r11",
+            "\tmov.l @(4,r14),r8",
+            "\tbsr 8f",
+            "\tnop",
+            "\tmov.l @r9,r1",
+            f"\tmovi20 #{COLUMNS},r2",
+            "\tcmp/ge r2,r1",
+            "\tbt 9f",
+            "\tmov r13,r0",
+            "\ttst #1,r0",
+            "\tbt 9f",
+            "\tbsr 8f",
+            "\tnop",
+            "9:\tlds.l @r15+,mach",
+            "\tlds.l @r15+,macl",
+            "\tmovmu.l @r15+,r8",
+            "\trts/n",
+            "8:\tmov.l @r9,r1",
+            "\tshll r1",
+            "\tadd r8,r1",
+            "\tmov r12,r2",
+            "\tmov r10,r3",
+            "\tmovi20 #0xF81F,r4",
+            "\tmovi20 #598,r5",
+            "10:\tmov.w @r2,r0",
+            "\textu.w r0,r0",
+            "\tcmp/eq r4,r0",
+            "\tbf 11f",
+            "\tmov #0,r0",
+            "11:\tmov.w r0,@r1",
+            "\tadd r11,r2",
+            "\tdt r3",
+            "\tbf/s 10b",
+            "\tadd r5,r1",
+            "\tmov.l @r9,r1",
+            "\tadd #1,r1",
+            "\trts",
+            "\tmov.l r1,@r9",
+            "\t.align 2",
+            f"91:\t.long 0x{STATE_BYTE:08X}",
+            "92:\t.long 0x0C019D02",
+            "93:\t.long 0xFFE7FFFF",
+            "94:\t.long 0x80808081",
+            "",
+        )
+    )
+
+
+# --- The engine's waterfall scroll (S2b piece b2b) --------------------------------------
+#
+# The waterfall line painter 0x0C015E98 scrolls the waterfall buffer down one row (when its
+# index is not positive) by calling the copy routine 0x0C01DEFC once per row, bottom-up,
+# for wf_h - 1 = 28 rows, through the literal-pool word 0x0C016004. tft-waterfall patches
+# this routine's level code and palette literals, so the engine does not replace it: it
+# points that one word at :func:`scroll_asm`, which passes every call through for the stock
+# height and, for another height, does the whole scroll on the first call and skips the
+# rest (layout_state2.md §9).
+
+SCROLL: Final = 0x0C001EF0
+COPY: Final = 0x0C01DEFC
+COPY_LITERAL: Final = 0x0C016004
+LINE_PAINTER: Final = 0x0C015E98
+#: Return address of the line painter's only copy call (``jsr/n`` at 0x0C015F76).
+COPY_RETURN: Final = 0x0C015F78
+WATERFALL_BUFFER: Final = 0x0C3146B8
+ROW_BYTES: Final = 598
+STOCK_WATERFALL_ROWS: Final = 29
+
+
+def scroll_rows(layouts: Sequence[Layout]) -> bytes:
+    """The scroll hook's table: each state's waterfall rows, as u32, in state order."""
+    return b"".join(layout.wf_h.to_bytes(4, "big") for layout in layouts)
+
+
+def scroll_asm(states: int, rows_table: int) -> str:
+    """SH-2A source of the scroll hook (our own code), linked at :data:`SCROLL`.
+
+    Entered instead of the copy routine with r4 = dst, r5 = src, r6 = length. For the
+    stock height it uses only r3 and r7 (r3 = the copy routine, as the caller left it; the
+    copy routine writes r7 before reading it) and jumps to the copy routine. For another
+    height it recognises the line painter's call (PR, length 598, src = dst - 598, dst a
+    row of the buffer): on the first, bottom call (dst = row 28) it copies rows N-2 down to
+    0 one row down, bottom-up like stock; later calls return at once. Anything else goes to
+    the copy routine.
+    """
+    first = (STOCK_WATERFALL_ROWS - 1) * ROW_BYTES
+    return "\n".join(
+        (
+            "\tmov.l 91f,r3",
+            "\tmov.b @r3,r3",
+            "\textu.b r3,r3",
+            f"\tmov #{states},r7",
+            "\tcmp/hs r7,r3",
+            "\tbf 1f",
+            "\tmov #0,r3",
+            "1:\tshll2 r3",
+            "\tmov.l 92f,r7",
+            "\tadd r7,r3",
+            "\tmov.l @r3,r3",
+            f"\tmov #{STOCK_WATERFALL_ROWS},r7",
+            "\tcmp/eq r7,r3",
+            "\tbf 2f",
+            "9:\tmov.l 94f,r3",
+            "\tjmp @r3",
+            "\tnop",
+            "2:\tsts pr,r7",
+            "\tmov.l 95f,r0",
+            "\tcmp/eq r0,r7",
+            "\tbf 9b",
+            f"\tmovi20 #{ROW_BYTES},r0",
+            "\tcmp/eq r0,r6",
+            "\tbf 9b",
+            "\tmov r4,r7",
+            "\tsub r5,r7",
+            "\tcmp/eq r0,r7",
+            "\tbf 9b",
+            "\tmov.l 93f,r1",
+            "\tmov r4,r2",
+            "\tsub r1,r2",
+            f"\tmovi20 #{first},r0",
+            "\tcmp/eq r0,r2",
+            "\tbt 3f",
+            "\tcmp/hs r0,r2",
+            "\tbt 9b",
+            "\ttst r2,r2",
+            "\tbt 9b",
+            "\trts",
+            "\tnop",
+            "3:\tmovmu.l r12,@-r15",
+            "\tmov r3,r14",
+            "\tadd #-2,r14",
+            "\tmov r1,r13",
+            f"4:\tmovi20 #{ROW_BYTES},r0",
+            "\tmov r14,r12",
+            "\tmulr r0,r12",
+            "\tadd r13,r12",
+            "\tmov r12,r5",
+            "\tmov r12,r4",
+            "\tadd r0,r4",
+            "\tmov r0,r6",
+            "\tmov.l 94f,r3",
+            "\tjsr/n @r3",
+            "\tadd #-1,r14",
+            "\tcmp/pz r14",
+            "\tbt 4b",
+            "\tmovmu.l @r15+,r12",
+            "\trts/n",
+            "\t.align 2",
+            f"91:\t.long 0x{STATE_BYTE:08X}",
+            f"92:\t.long 0x{rows_table:08X}",
+            f"93:\t.long 0x{WATERFALL_BUFFER:08X}",
+            f"94:\t.long 0x{COPY:08X}",
+            f"95:\t.long 0x{COPY_RETURN:08X}",
+            "",
+        )
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Command-line entry point: print the four records."""
+    del argv
+    print("state  bytes                                     " + " ".join(FIELDS))
+    for state, layout in enumerate(STATES, start=1):
+        values = " ".join(str(v) for v in astuple(layout))
+        print(f"{state}      {encode(layout).hex(' ')}  {values}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
