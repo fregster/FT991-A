@@ -1,0 +1,39 @@
+# Menu items 155 WF REF LEVEL, 156 WF RANGE and 157 WF TRACE (WS7, for WS8's waterfall;
+# issue #167). Build together with patches/menu-ext/menu-ext.toml; alone the slots are
+# never read. With patches/scope-frame/ the values reach the TFT in frame 0x21 bytes
+# 0x62-0x64.
+#
+# The items edit the three menu-block bytes scope-frame sends: RAM 0xFFB469-0xFFB46B /
+# EEPROM 0x27E-0x280, ROM default 0x00 each, and 0 everywhere is the stock waterfall.
+# 155 and 156 take 0-255 (CAT EX: three digits); 157 takes 0 RAW, 1 AVERAGE, 2 PEAK HOLD.
+# Details: patches/menu-waterfall/README.md.
+
+format = 1
+name = "menu-waterfall"
+description = "Menu items 155 WF REF LEVEL, 156 WF RANGE and 157 WF TRACE (needs menu-ext) for the bytes scope-frame sends."
+target = "main"
+base = "17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd"  # AH067_V0207.SFL V02.07
+
+[[region]]
+name = "menu-ext-slots-1-3"
+start = 0x3F804
+size = 12
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[region]]
+name = "menu-waterfall-code"
+start = 0x40200
+size = 0x400
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[section]]
+address = 0x3F804
+data = { u32_be = [0x40200, 0x40246, 0x4028C] }
+reason = "menu-ext slots 1-3 (items 155-157) -> the descriptors below"
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[section]]
+address = 0x40200
+data = { arch = "h8300-sx", asm = "d155:\n\t.ascii\t\"155 SCOPE       WF REF LEVEL            \"\n\t.long\tref_inc, ref_dec, ref_isdef, ref_setdef, ref_fmt, ref_exset, ref_exread\n\t.byte\t3\n\t.align\t1\nd156:\n\t.ascii\t\"156 SCOPE       WF RANGE                \"\n\t.long\trng_inc, rng_dec, rng_isdef, rng_setdef, rng_fmt, rng_exset, rng_exread\n\t.byte\t3\n\t.align\t1\nd157:\n\t.ascii\t\"157 SCOPE       WF TRACE                \"\n\t.long\ttr_inc, tr_dec, tr_isdef, tr_setdef, tr_fmt, tr_exset, tr_exread\n\t.byte\t1\n\t.align\t1\n\t.macro\tNUMBER p, byte\n\\p\\()_inc:\n\tmov.b\t@\\byte:32,r0l\n\tcmp.b\t#0xff,r0l\n\tbeq\t1f\n\tinc.b\tr0l\n\tmov.b\tr0l,@\\byte:32\n1:\trts\n\\p\\()_dec:\n\tmov.b\t@\\byte:32,r0l\n\tbeq\t2f\n\tdec.b\tr0l\n\tmov.b\tr0l,@\\byte:32\n2:\trts\n\\p\\()_isdef:\n\tmov.b\t@\\byte:32,r0l\n\tbne\t3f\n\torc\t#1,ccr\n\trts\n3:\tandc\t#0xfe,ccr\n\trts\n\\p\\()_setdef:\n\tmov.b\t#0,r0l\n\tmov.b\tr0l,@\\byte:32\n\trts\n\\p\\()_fmt:\n\tmov.l\t#\\byte,er1\n\tjmp\t@number_text:24\n\\p\\()_exset:\n\tmov.l\t#\\byte,er5\n\tjsr\t@ex_number3:24\n\tbcc\t4f\n\tcmp.w\t#0x100,r3\n\tbcc\t4f\n\tmov.b\tr3l,@er5\n\tjmp\t@ex_ok:24\n4:\tjmp\t@ex_refuse:24\n\\p\\()_exread:\n\tmov.l\t#\\byte,er5\n\tjmp\t@ex_read3:24\n\t.endm\n\tNUMBER\tref, wf_ref\n\tNUMBER\trng, wf_range\ntr_get:\n\tmov.b\t@wf_trace:32,r0l\n\tcmp.b\t#3,r0l\n\tbcs\t5f\n\tmov.b\t#0,r0l\n5:\trts\ntr_inc:\n\tjsr\t@tr_get:24\n\tcmp.b\t#2,r0l\n\tbeq\t6f\n\tinc.b\tr0l\n\tmov.b\tr0l,@wf_trace:32\n6:\trts\ntr_dec:\n\tjsr\t@tr_get:24\n\tcmp.b\t#0,r0l\n\tbeq\t7f\n\tdec.b\tr0l\n\tmov.b\tr0l,@wf_trace:32\n7:\trts\ntr_isdef:\n\tjsr\t@tr_get:24\n\tcmp.b\t#0,r0l\n\tbne\t8f\n\torc\t#1,ccr\n\trts\n8:\tandc\t#0xfe,ccr\n\trts\ntr_setdef:\n\tmov.b\t#0,r0l\n\tmov.b\tr0l,@wf_trace:32\n\trts\ntr_fmt:\n\tjsr\t@tr_get:24\n\textu.w\tr0\n\textu.l\ter0\n\tshll.l\t#2,er0\n\tshll.l\t#2,er0\n\tmov.l\t#t_trace,er1\n\tadd.l\ter0,er1\n\tjmp\t@value_copy:24\ntr_exset:\n\tmov.b\t@param:32,r0l\n\tadd.b\t#-0x30,r0l\n\tcmp.b\t#3,r0l\n\tbcc\t9f\n\tmov.b\tr0l,@wf_trace:32\n\tjmp\t@ex_ok:24\n9:\tjmp\t@ex_refuse:24\ntr_exread:\n\tjsr\t@tr_get:24\n\tjmp\t@ex_digit:24\nt_trace:\n\t.ascii\t\"RAW             \"\n\t.ascii\t\"AVERAGE         \"\n\t.ascii\t\"PEAK HOLD       \"\n", symbols = { ex_digit = 0x1E37A, ex_number3 = 0x1CE4C, ex_ok = 0x1C95C, ex_read3 = 0x1E3E8, ex_refuse = 0x1C958, number_text = 0x19B08, param = 0xFF8FF9, value_copy = 0x19936, wf_range = 0xFFB46A, wf_ref = 0xFFB469, wf_trace = 0xFFB46B }, bytes = "3135352053434f504520202020202020574620524546204c4556454c202020202020202020202020000402d2000402e6000402f800040308000403120004031c0004033803003135362053434f50452020202020202057462052414e47452020202020202020202020202020202000040342000403560004036800040378000403820004038c000403a803003135372053434f504520202020202020574620545241434520202020202020202020202020202020000403c0000403d2000403e4000403f4000403fe000404160004043001006a2800ffb469a8ff47080a086aa800ffb46954706a2800ffb46947081a086aa800ffb46954706a2800ffb46946040401547006fe5470f8006aa800ffb46954707a0100ffb4695a019b087a0500ffb4695e01ce4c440c79230100440668db5a01c95c5a01c9587a0500ffb4695a01e3e86a2800ffb46aa8ff47080a086aa800ffb46a54706a2800ffb46a47081a086aa800ffb46a54706a2800ffb46a46040401547006fe5470f8006aa800ffb46a54707a0100ffb46a5a019b087a0500ffb46a5e01ce4c440c79230100440668db5a01c95c5a01c9587a0500ffb46a5a01e3e86a2800ffb46ba8034502f80054705e0403b2a80247080a086aa800ffb46b54705e0403b2a80047081a086aa800ffb46b54705e0403b2a80046040401547006fe5470f8006aa800ffb46b54705e0403b217501770107010707a01000404380a815a0199366a2800ff8ff988d0a803440a6aa800ffb46b5a01c95c5a01c9585e0403b25a01e37a52415720202020202020202020202020415645524147452020202020202020205045414b20484f4c4420202020202020", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Items 155 WF REF LEVEL, 156 WF RANGE and 157 WF TRACE: descriptors, cases and value texts"
+evidence = "patches/menu-waterfall/README.md#how-it-works-verified"

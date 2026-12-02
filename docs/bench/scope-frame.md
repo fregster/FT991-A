@@ -64,6 +64,7 @@ flashing. Never commit images.
 | **S** | stock MAIN V02-07 | official download | `17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd` |
 | **F** | scope-frame, values 0 | `uv run ft991a build <stock> patches/scope-frame/scope-frame.toml -o build-F` | `eaa6fb05333452c2e867c9adb8fcb9409ec46e9c947b7a08a0b373cf0451886d` |
 | **D** | F with bench defaults (ref 32, k 16, peak-hold) | `uv run ft991a build <stock> patches/scope-frame/scope-frame.toml patches/scope-frame/bench-defaults.toml -o build-D` | `94c62790f862d76c1ce7492b318c20a9d9f3ea55589bb89b0413fd85aab51083` |
+| **N** | F with menu items 155–157 (`menu-ext` + `scope-frame` + `menu-waterfall`), values 0 | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/scope-frame/scope-frame.toml patches/menu-waterfall/menu-waterfall.toml -o build-N` | `ff5383d8f3e3463127da0c7e1c309308cf98bf92be9ea6668ddf3d1df9527dac` |
 | **W** | patched TFT | `docs/bench/tft-waterfall.md` section 2 (image W, at the pin in that procedure) | see there |
 
 Updater: the official `YFSW024.exe`, SHA-256
@@ -104,6 +105,7 @@ stage.
 | F1 | MAIN S, TFT S | MAIN to **F** | 5.1 | `cat-build-id` passed (new MAIN records are programmed); section 4 done |
 | F2 | MAIN F, TFT S | TFT to **W** | 5.2 | F1 passed; `tft-waterfall` passed with W on stock MAIN |
 | F3 | MAIN F, TFT W | MAIN to **D**, then back to **F** | 5.3, 5.4 | F2 passed |
+| F4 | MAIN F, TFT W | MAIN to **N** | 5.5 | F3 passed |
 
 ### 5.1 Stage F1: F with a stock TFT
 
@@ -142,6 +144,26 @@ Starts from MAIN F, TFT W (end of F2). Changes only MAIN.
 
 Ends at MAIN F, TFT W. To leave the radio stock, follow section 7.
 
+### 5.5 Stage F4: N, the values set from the menu (WS7 `menu-waterfall`)
+
+Starts from MAIN F, TFT W (end of F3). Changes only MAIN.
+
+1. Flash **N** (MAIN), then do the reset from the guide.
+   **Expect:** menu items 155 `WF REF LEVEL` = 0, 156 `WF RANGE` = 0, 157 `WF TRACE` =
+   `RAW`; the waterfall looks as in 5.2.
+2. Set 155 = 32, 156 = 16, 157 = `PEAK HOLD` with the dial, leave the menu, and repeat steps
+   2–4 of 5.3. **Expect:** the same results as with D in 5.3.
+3. Turn each item past its ends. **Expect:** 155 and 156 stop at 0 and 255, 157 at `RAW` and
+   `PEAK HOLD`; no wrap.
+4. With the PC (CAT, 38400 bd as in `cat-build-id`), send `EX155;`, `EX156;`, `EX157;`.
+   **Expect:** `EX155032;`, `EX156016;`, `EX1572;`. Send `EX155256;` and `EX1573;`.
+   **Expect:** `?;` for both, and the values unchanged. Send `EX155000;`, `EX156000;`,
+   `EX1570;`. **Expect:** the 5.2 look again.
+5. Set the three items again as in step 2 and power-cycle. **Expect:** the values are kept.
+6. Menu reset (as in the guide). **Expect:** all three back to 0 / `RAW`.
+
+Ends at MAIN N, TFT W.
+
 ## 6. Stop conditions
 
 Stop and go to section 7 if any of these happens:
@@ -172,12 +194,13 @@ Copy into `docs/bench/logs/scope-frame-<YYYY-MM-DD>.md`.
 | date | |
 | radio serial (last 3 digits only) | |
 | firmware versions before / after (MAIN, DSP, TFT) | |
-| SHA-256 of S, F, D and W as flashed | |
+| SHA-256 of S, F, D, N and W as flashed | |
 | 4.2 stock-to-stock reflash | |
 | F1 (5.1) F + stock TFT: boots; identical to stock? | |
 | F2 (5.2) F + W: full range, stock-like trace? | |
 | F3 (5.3) D + W: floor colour; colours at −110/−90/−73/−53 dBm; peak-hold; kept after power-cycle; sweeps / 30 s | |
 | F3 (5.4) back to F: stock look again? | |
+| F4 (5.5) N + W: defaults; menu values act as D; ends stop; `EX` answers and refusals; kept after power-cycle; reset to 0 | |
 | stop conditions hit | |
 | rollback done and checked | |
 | notes | |
