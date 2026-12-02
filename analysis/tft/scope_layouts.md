@@ -1259,6 +1259,9 @@ So the accent can never hide a state.
 - The TX cue keeps both its red colour and the word "TX", so it is still distinct.
 - The maintainer confirmed the outline-only RED accent (2026-12-02). Red text and filled
   red shapes appear only for the TX and HI-SWR cues.
+- **One documented exception** (maintainer, 2026-12-02): the RF-P bar's red zone segments
+  (§7.9) may be red in receive. That covers 90–100 W on HF/50 MHz, and above 25 W in AM.
+  They concern transmit power, so the red keeps its meaning.
 
 **Tile labels take the accent (maintainer, 2026-12-02)** [design].
 
@@ -1309,7 +1312,8 @@ So the accent can never hide a state.
   - tile values (white, #96969E) vs #2D2D34 ≥ 4.5:1;
   - mode-badge text vs fill ≥ 4.5:1.
 - Assert that no filled red shape and no red text is produced outside the TX and HI-SWR
-  cues, for every accent.
+  cues, for every accent. The only whitelisted exception is the RF-P zone segments of
+  §7.9, and only for the red-zone segment indices. Any other red pixel fails.
 - Assert that no element in the "never" list takes its colour from the accent table.
 - Assert that nibble values 7–15 fall back to BLUE, as stock does.
 
