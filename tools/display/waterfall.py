@@ -34,9 +34,8 @@ STEPS: Final = 64
 PALETTE_BASE: Final = 0x0C001400
 #: Menu 118 order (also the order of ``ramps.json``).
 MENU_ORDER: Final = ("blue", "gray", "green", "orange", "purple", "red", "sky-blue", "multi")
-#: Settings block: byte 0 ref, byte 1 k, byte 2 trace mode, byte 3 reserved.
-SETTINGS: Final = 0x0C001800
-#: Trace modes (settings byte 2).
+#: Trace modes (byte 2 of the settings block at 0x0C001800: byte 0 ref, byte 1 k, byte 2
+#: trace mode, byte 3 reserved).
 AVERAGED, PEAK_HOLD = 0, 1
 #: Peak-hold decay per sweep, 8.8 fixed point (4 detector counts).
 PEAK_DECAY: Final = 0x400
