@@ -536,3 +536,40 @@ For WS8 / WS9:
 9. What the stock TFT does with the HI-SWR bit (frame offset 0x24 bit 7).
 10. The meaning of the backdrop images 825–832 (frame or colour legend?) for a 64-step palette
     legend.
+
+## 11. Span unlock patch sites, MAIN V02-07 [verified]
+
+Read from the decoded stock image (`ft991a` `MainFirmware`) and the h8sx disassembly (GNU
+objdump, binutils 2.43.1). This complements `analysis/main/menu.md` §3, which lists the
+sites; this section records the exact instructions the patch set `patches/scope-spans/`
+changes and why the decrement needs more than a new immediate. [verified]
+
+- **Storage:** the span index is the low nibble of 0xFFB448; every writer keeps the high
+  nibble. Only eight absolute references to 0xFFB448 exist: 0x173B8 (increment), 0x17F6E
+  (decrement), 0x18A14 (is-default), 0x19468 (default), 0x1A282 (formatter), 0x1DD1E (EX set),
+  0x1EA84 (EX read) and 0x2C2FE (scope tables). [verified]
+- **Decrement 0x17F6E** (`68 18 0c 80 e0 f0 e8 0f 06 fe b8 01 a8 03 44 02 f8 03 14 08 68 98
+  54 70`): `andc #0xFE,ccr; subx #1,r0l` computes n − 1, then `cmp.b #3,r0l` (0x17F80),
+  `bcc +2` (0x17F82) and `mov.b #3,r0l` (0x17F84) clamp to ≥ 3. [verified]
+  - Changing only the immediates to 0 would **not** work: from n = 0, `subx` gives 0xFF, which
+    passes an unsigned `≥ 0` test and would be OR-ed into the high nibble (menu 115's byte).
+    [verified by reading the instruction sequence]
+  - The patch replaces the 6 bytes at 0x17F80 with `cmp.b #0x10,r0l; bcs +2; mov.b #0,r0l`
+    (`a8 10 45 02 f8 00`): any result ≥ 0x10 (the wrap from 0) becomes 0, so the dial stops at
+    index 0 (5 kHz). Results 0–6 pass unchanged. [verified: assembled and disassembled with
+    binutils 2.43.1; the stored value can only be 0–7 because the increment clamps to ≤ 7]
+- **Increment 0x173B8:** `add.b #1; and.b #0xF; cmp.b #8; bcs; mov.b #7` clamps to ≤ 7. Not
+  changed. [verified]
+- **EX set 0x1DD1E:** `cmp.w #3,r3` at 0x1DD2C (`79 23 00 03`) then `bcs` to the `?;` path, and
+  `cmp.w #8,r3` / `bcc` for the upper bound. The patch makes the lower bound `cmp.w #0,r3`
+  (`79 23 00 00`), so `EX11600;`–`EX11607;` are accepted; the upper bound stays. [verified]
+- **Formatter:** the 16-byte strings at 0x1C858 are `5kHz`, `10kHz`, `20kHz`, … for indices
+  0–7, so the menu shows the new values without change. [verified bytes]
+- **Scope tables:** 0x2C2FE indexes three 8-entry tables at 0x2C328/0x2C338/0x2C348 that
+  already hold entries for indices 0–2 (span 5/10/20 kHz). [verified, `analysis/main/menu.md`
+  §3]
+- **TFT:** frame 0x21 carries the span in kHz (§4.1); the TFT draws no span labels for 5/10/20
+  but positions markers correctly (§4.4). [verified]
+- **Not known statically:** whether the swept detector's bandwidth and the synthesiser settle
+  well enough for a useful trace at 5–20 kHz. That is the bench procedure's job
+  (`docs/bench/scope-spans.md`). [unverified]

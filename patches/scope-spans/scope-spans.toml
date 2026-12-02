@@ -1,0 +1,41 @@
+# Scope spans 5/10/20 kHz (WS8 D8.3 item 2): let menu 116 SCP SPAN FREQ and CAT EX116 reach
+# the three narrow spans that stock MAIN V02-07 already has strings and scope tables for.
+#
+# Evidence: analysis/tft/display_options.md section 11 (exact instructions) and
+# analysis/main/menu.md section 3 (item 116 traced end to end). The replacement words are
+# locked assembler output (GNU binutils 2.43.1, h8300-sx); `assemble.py check` re-assembles them.
+#
+# MAIN only. The TFT draws the new spans with blank span labels (display_options.md 4.4).
+# Bench procedure: docs/bench/scope-spans.md.
+
+format = 1
+name = "scope-spans"
+description = "Unlock the 5, 10 and 20 kHz scope spans: menu 116 decrement clamp (>= 3 -> >= 0, wrap-safe) and the EX116 lower bound."
+target = "main"
+base = "17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd"  # AH067_V0207.SFL V02.07
+
+[[region]]
+name = "menu116-decrement-clamp"
+start = 0x17F80  # cmp.b #3,r0l / bcc / mov.b #3,r0l in the decrement case 0x17F6E
+size = 6
+evidence = "analysis/tft/display_options.md#11-span-unlock-patch-sites-main-v02-07-verified"
+
+[[region]]
+name = "ex116-lower-bound"
+start = 0x1DD2C  # cmp.w #3,r3 in the EX116 set case 0x1DD1E
+size = 4
+evidence = "analysis/main/menu.md#3-item-116-scp-span-freq-fully-traced-verified"
+
+[[patch]]
+address = 0x17F80
+expected = "a803 4402 f803"  # cmp.b #3,r0l; bcc .+2; mov.b #3,r0l
+replacement = { arch = "h8300-sx", asm = "\tcmp.b #0x10,r0l\n\tbcs 1f\n\tmov.b #0,r0l\n\t1:\n", bytes = "a8104502f800", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Menu 116 decrement: clamp at index 0 (5 kHz) instead of 3 (50 kHz). A wrap from 0 (subx gives 0xFF) is caught by the unsigned >= 0x10 test, so the high nibble is never corrupted."
+evidence = "analysis/tft/display_options.md#11-span-unlock-patch-sites-main-v02-07-verified"
+
+[[patch]]
+address = 0x1DD2C
+expected = "79230003"  # cmp.w #3,r3
+replacement = { arch = "h8300-sx", asm = "\tcmp.w #0,r3\n", bytes = "79230000", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "CAT EX116 set: accept 00-02 (5/10/20 kHz) as well as 03-07; the upper bound (< 8) is unchanged."
+evidence = "analysis/tft/display_options.md#11-span-unlock-patch-sites-main-v02-07-verified"
