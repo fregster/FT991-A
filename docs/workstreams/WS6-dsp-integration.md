@@ -52,7 +52,7 @@ will use.
 
 ## Status
 
-- **D6.1 done, in review** (PR link below): GCC 16.2.0 `tic6x-elf` chosen over TI CGT
+- **D6.1 done, in review** ([#54](https://github.com/fregster/FT991-A/pull/54)): GCC 16.2.0 `tic6x-elf` chosen over TI CGT
   (ADR 0007, status proposed; TI CGT evaluated on paper only, its licence facts are in
   the ADR for the maintainer). `tools/toolchain/build-gcc-tic6x.sh` builds the compiler
   from pinned sources. `dsp/target/build.sh spike` compiles a C version of the v2a wrapper
