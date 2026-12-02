@@ -54,4 +54,24 @@ scaling. Without that scaling the larger step sizes risk instability.
 
 ## Status
 
-- Not started. Next: D4.1.
+- **D4.1 done:** merged in #26. `analysis/dsp/dnr_v2a.md` is checked by
+  `analysis/dsp/scripts/dnr_v2a_check.py` against both images (ALL OK). It lists 17
+  differences: 12 table words, 3 instruction immediates, and the −10/+10 dB scaling. The
+  scaling is a wrapper at 0x1181EB40 reached from the call site 0x11809294. Levels 9–15
+  are confirmed identical in both radios.
+- **D4.2 partial, not for release:** merged in #28.
+  - `patches/dnr-v2a/dnr-v2a-params.toml` holds spec rows 1–15 as 15 guarded entries. It
+    builds reproducibly and differs from stock only at the declared words.
+  - `wrapper.s` is the −10/+10 dB scaling, our own code.
+  - **Blocked:** the wrapper cannot be built until `ft991a build` supports new DSP
+    sections ([#24](https://github.com/fregster/FT991-A/issues/24), WS4→WS1).
+  - **Pending:** the WS5 full-scale divergence model, and a golden test (asked for in #24).
+- **D4.3 procedure done:** merged in #29.
+  - `docs/bench/dnr-v2a.md` compares stock, third-party and v2a (plus a diagnostic
+    params-only image) with DNR off and at levels 1–15. It covers full-scale stability,
+    timing, stop conditions, generator protection and rollback with FW-DSP.exe.
+  - It adds an interim `docs/bench/TEMPLATE.md` for WS9 to replace.
+  - The gate (a human run and a committed log) waits for the complete v2a image (#24).
+    Stock, third-party and params-only can be run earlier.
+- Next: once #24 lands, add the wrapper and call-site retarget to the patch set, drop the
+  not-for-release name and pin a golden test.

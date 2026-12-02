@@ -15,7 +15,7 @@ import tomllib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
-from ft991a import known_files
+from ft991a import known_files, values
 from ft991a.errors import PatchSetError
 
 if TYPE_CHECKING:
@@ -35,6 +35,10 @@ _EVIDENCE_RE: Final = re.compile(r"([\w.-]+(?:/[\w.-]+)*\.md)#[\w-]+")
 _TOP_KEYS: Final = frozenset({"format", "name", "description", "target", "base", "region", "patch"})
 _REGION_KEYS: Final = frozenset({"name", "start", "size", "evidence"})
 _ENTRY_KEYS: Final = frozenset({"address", "expected", "replacement", "reason", "evidence"})
+_SYMBOL_RE: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_ASM_KEYS: Final = frozenset({"asm", "arch", "bytes", "assembler"})
+#: GNU assembler targets, and the firmware each one may patch.
+ARCHES: Final = {"tic6x": known_files.Kind.DSP, "h8300-sx": known_files.Kind.MAIN}
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +61,23 @@ class Region:
 
 
 @dataclass(frozen=True, slots=True)
+class Assembly:
+    """Instructions assembled by GNU ``as``, locked into the patch set as ``data``.
+
+    The build uses ``data`` and never runs an assembler; ``tools/toolchain/assemble.py``
+    produces and re-checks it, linked at ``address`` with each of ``symbols`` (absolute
+    addresses the code refers to, such as branch targets) defined for the linker.
+    """
+
+    address: int
+    arch: str
+    source: str
+    data: bytes
+    assembler: str
+    symbols: tuple[tuple[str, int], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class Entry:
     """One guarded change: ``expected`` must be at ``address`` before ``replacement`` is written."""
 
@@ -65,6 +86,7 @@ class Entry:
     replacement: bytes
     reason: str
     evidence: str
+    assemblies: tuple[Assembly, ...] = ()
 
     @property
     def end(self) -> int:
@@ -122,7 +144,7 @@ class PatchSet:
         )
         _refuse_overlaps(((r.start, r.end, f"region {r.name!r}") for r in regions), source)
         entries = tuple(
-            _entry(table, regions, f"{source}: patch[{index}]")
+            _entry(table, regions, known_files.Kind(target), f"{source}: patch[{index}]")
             for index, table in enumerate(_tables(doc, "patch", source))
         )
         return cls(
@@ -134,6 +156,10 @@ class PatchSet:
             entries=entries,
             sha256=known_files.sha256(raw),
         )
+
+    def assemblers(self) -> tuple[str, ...]:
+        """Every distinct assembler version the set's instruction bytes came from, sorted."""
+        return tuple(sorted({a.assembler for e in self.entries for a in e.assemblies}))
 
     def evidence_links(self) -> tuple[str, ...]:
         """Every distinct ``evidence`` link in the set, in file order."""
@@ -167,11 +193,13 @@ def _region(table: dict[str, object], where: str) -> Region:
     return Region(_text(table, "name", where), start, size, _evidence(table, where))
 
 
-def _entry(table: dict[str, object], regions: tuple[Region, ...], where: str) -> Entry:
+def _entry(
+    table: dict[str, object], regions: tuple[Region, ...], target: known_files.Kind, where: str
+) -> Entry:
     _check_keys(table, _ENTRY_KEYS, where)
     address = _address(table, "address", where)
-    expected = _hex(table, "expected", where)
-    replacement = _hex(table, "replacement", where)
+    expected, old_asm = _value(table, "expected", address, target, where)
+    replacement, new_asm = _value(table, "replacement", address, target, where)
     if len(expected) != len(replacement):
         msg = f"{where}: expected is {len(expected)} bytes but replacement is {len(replacement)}"
         raise PatchSetError(msg)
@@ -181,17 +209,75 @@ def _entry(table: dict[str, object], regions: tuple[Region, ...], where: str) ->
     if not any(region.contains(address, len(expected)) for region in regions):
         msg = f"{where}: 0x{address:X}+{len(expected)} is outside every declared region"
         raise PatchSetError(msg)
+    assemblies = tuple(a for a in (old_asm, new_asm) if a is not None)
     return Entry(
-        address, expected, replacement, _text(table, "reason", where), _evidence(table, where)
+        address,
+        expected,
+        replacement,
+        _text(table, "reason", where),
+        _evidence(table, where),
+        assemblies,
     )
 
 
-def _check_keys(table: dict[str, object], allowed: frozenset[str], where: str) -> None:
-    unknown = sorted(set(table) - allowed)
+def _value(
+    table: dict[str, object], key: str, address: int, target: known_files.Kind, where: str
+) -> tuple[bytes, Assembly | None]:
+    """Bytes from hex text, a typed value (``{f32_le = [...]}``) or an ``asm`` table."""
+    value = table[key]
+    if not isinstance(value, dict):
+        return _hex(table, key, where), None
+    where = f"{where}: {key}"
+    if "asm" in value:
+        return _assembly(value, address, target, where)
+    if len(value) != 1:
+        msg = f"{where}: a typed value has exactly one type key, not {', '.join(sorted(value))}"
+        raise PatchSetError(msg)
+    ((type_name, items),) = value.items()
+    numbers = items if isinstance(items, list) else [items]
+    try:
+        return values.encode(type_name, numbers), None
+    except PatchSetError as exc:
+        msg = f"{where}: {exc}"
+        raise PatchSetError(msg) from exc
+
+
+def _assembly(
+    table: dict[str, object], address: int, target: known_files.Kind, where: str
+) -> tuple[bytes, Assembly]:
+    _check_keys(table, _ASM_KEYS, where, optional=frozenset({"symbols"}))
+    arch = _text(table, "arch", where)
+    if ARCHES.get(arch) is not target:
+        allowed = [name for name, kind in ARCHES.items() if kind is target]
+        msg = f"{where}: arch {arch!r} cannot patch {target} firmware (use {', '.join(allowed)})"
+        raise PatchSetError(msg)
+    assembler = _text(table, "assembler", where)
+    if not assembler.startswith("GNU assembler "):
+        msg = f"{where}: assembler {assembler!r} must be the first line of 'as --version'"
+        raise PatchSetError(msg)
+    data = _hex(table, "bytes", where)
+    symbols = table.get("symbols", {})
+    if not isinstance(symbols, dict) or not all(_SYMBOL_RE.fullmatch(k) for k in symbols):
+        msg = f"{where}: symbols must be a table of NAME = address"
+        raise PatchSetError(msg)
+    resolved = tuple(
+        sorted((name, _address(symbols, name, f"{where}: symbols")) for name in symbols)
+    )
+    source = _text(table, "asm", where)
+    return data, Assembly(address, arch, source, data, assembler, resolved)
+
+
+def _check_keys(
+    table: dict[str, object],
+    required: frozenset[str],
+    where: str,
+    optional: frozenset[str] = frozenset(),
+) -> None:
+    unknown = sorted(set(table) - required - optional)
     if unknown:
         msg = f"{where}: unknown key(s) {', '.join(unknown)}"
         raise PatchSetError(msg)
-    missing = sorted(allowed - set(table))
+    missing = sorted(required - set(table))
     if missing:
         msg = f"{where}: missing key(s) {', '.join(missing)}"
         raise PatchSetError(msg)
