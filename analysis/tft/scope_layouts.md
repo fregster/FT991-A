@@ -1234,7 +1234,7 @@ rows still to resolve.
 | Stale bit fb2 b0 | never set by stock [verified] | dead "S" style | never used |
 | **Scope** | | | |
 | Spectrum/waterfall, colours, fill | 0x21 bytes 0x52, 0x61 [verified] | 59 or 29+29 rows | SPLIT: 40 + 71 rows, level-coloured fill (§7.5–§7.7); SPECTRUM ONLY: 113-row level-coloured fill (§7.13) |
-| SPECTRUM / WATER FALL mode | 0x21 byte 0 bit 6 [verified] | frame 159 + 59 rows, or frames 825–832 + 29 + 29 rows | **Approved deviation candidate (coordinator to confirm):** the New layout ignores bit 6. Its sub-state comes from a scope tap and, at power-on, menu 158 (§7.13) |
+| SPECTRUM / WATER FALL mode | 0x21 byte 0 bit 6 [verified] | frame 159 + 59 rows, or frames 825–832 + 29 + 29 rows | **Approved deviation (coordinator, 2026-12-02):** the New layout ignores bit 6. Its sub-state comes from a scope tap and, at power-on, menu 158 (§7.13) |
 | Scope tap | TFT-local, the S1 catch [verified §5] | Classic: the four (five) tap states | toggles SPLIT / SPECTRUM ONLY in receive; a no-op in transmit (§7.13) |
 | Span labels | 0x21 bytes 0x53–54 [verified] | (10,187), (280,187) | status line from x 128 outside memory states (§7.5), and at the frame corners |
 | RX / TX markers and off-span arrows | 0x21 frequencies [verified / TX inferred] | R/T at y 129, lines, edge arrows | markers at y 92; the **off-span arrows are kept** at the frame edges |
@@ -1498,6 +1498,14 @@ The §15 table's two New rows are corrected in PR 2. SPLIT uses A+B rows 0–57,
 waterfall's newest line is row 0. SPECTRUM ONLY uses C rows 0–55, and rows 56–58 hold the
 colour tables.
 
+- **How PR 2 proves it.** Until the maintainer rules on running stock routines in the test
+  emulator (hard rule 2), PR 2 adds no test that executes stock code. It uses:
+  - static checks of the stock bytes and immediates it relies on;
+  - emulation of **our code only**, against a hand-written host model of the stock
+    behaviour, with each modelled fact tagged;
+  - build diffs confined to the declared regions.
+
+  The descriptor reuse stays **inferred** until those checks and the bench confirm it.
 - **Rejected:** painting the fill per column with no stored rows. It would need writes to
   the compose surface or the display RAM, which are not verified.
 

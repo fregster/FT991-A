@@ -7,5 +7,6 @@
   per-sub-state scroll hook, the extra blits and descriptor rewrites, the record and painter
   blocks, and the bench procedure.
 - Blocked: PR 2 waits for #155, #141 (layout engine) and #151 (freed-tail tooling). Reusing
-  descriptor/cell 0x0C37D2A4 is inferred until differential emulation proves it. The
-  coordinator still has to confirm that bit 6 is ignored.
+  descriptor/cell 0x0C37D2A4 is inferred until PR 2's static checks, our-code-only
+  emulation and the bench confirm it. No test here runs stock code (emulator limit,
+  pending the maintainer). Ignoring bit 6 is approved by the coordinator.
