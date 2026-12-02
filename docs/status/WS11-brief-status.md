@@ -1,19 +1,16 @@
-- Done: D11.1b NLMS refinement, PR #174.
+- Done: D11.1b NLMS refinement, PR #174 (merged).
   - Method: the gate and search ranges were frozen and pushed before any run (3234d84). Tuned on a separate signal set; the gate is reported on the held-out D5.2 set.
   - Result: gate failures fall from 63 to 32. Full-scale stability, headroom (≥ +8.9 dBFS RMS) and level independence are all kept.
-  - The gate is still not met. What remains is mostly low-level steady carriers (−3 to −5 dB) and kurtosis-only cells on loud tones.
-  - Energy-pass cost: an estimated +100 cycles per block.
-- Done: D11.6 second pass (robustness of the BOTH tonal-bin protection), PR #175. The gate was frozen before the run.
-  - No detector setting passes: the Wiener's −15 dB gain floor caps the carrier gain, and release time conflicts with protecting several carriers.
-  - Verdict: not worth building. D11.7 does not start.
+  - **Decision (maintainer, 2026-12-02):** `nlms-refined` is the D11.2 specification. The 32 remaining held-out cells are accepted: mostly low-level steady carriers (−3 to −5 dB) and kurtosis-only cells on loud tones. The step bound is not relaxed.
+- Done: D11.6 second pass (robustness of the BOTH tonal-bin protection), PR #175 (merged). The gate was frozen before the run; no detector setting passes it.
+  - **Decision (maintainer, 2026-12-02):** BOTH is not worth building. D11.6 and D11.7 are closed, and no redesign is funded. WS10's Wiener optimisation (D10.9) goes ahead on its own merits.
 - Done (brief rows lost when #121 was squash-merged, restored here):
   - D11.5 is closed for selectivity (#137);
   - D11.11, APF re-centring, is conditional on bench #143;
-  - D11.6 and D11.7 are limited to tonal-bin protection;
-  - a D11.1b row is added.
-- Next, after the maintainer's decision: update the D11.2 kernel (#149) against the D11.1b specification, with WS10's optimisation pass (fold the energy into the tap loop; the Newton form), and rebase it onto the upstream emulator (#152). That rebase drops WS11's ILC rule of 3 execute packets: the hardware rule is 3 cycles, and the packet rule is only a TI-assembler diagnostic.
+  - a D11.1b row is added;
+  - the D11.1, D11.6 and D11.7 rows record the decisions above.
+- Next: update the D11.2 kernel (#149, draft) to `nlms-refined` and prove it again (translation validation and differential emulation). Then WS10's optimisation pass: fold the energy into the tap loop and use the Newton form r + r(1 − P·r). Rebase onto the upstream emulator: the ILC rule is the hardware one (SPRUFE8B §7.9.7, 3 cycles); the 3-execute-packet rule is only a TI-assembler diagnostic and is dropped. Measured cycles go on #149.
 - Blocked:
-  - The choice of D11.2 specification (maintainer): adopt `nlms-refined` with its 32 remaining cells, relax the frozen step bound and re-run, or keep `nlms-ftdx10`. See `lab/reports/d11.1b-nlms-refine.md` §6.
-  - #149 must not land before WS10's #115.
+  - #149 stays draft until WS10's #115 (with the cross-path fix) is in integration and merged into `ws11-nlms-kernel`.
   - D11.11 waits on WS9's bench check #143.
 - Bench: none.
