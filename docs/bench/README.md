@@ -15,6 +15,7 @@ scheduled there too (`tests/test_bench_plan.py`).
 | [`flash-tft`](flash-tft.md) | Flash the TFT display with TFW and roll back to stock V02.00 | flash |
 | [`smoke-test`](smoke-test.md) | Ten-minute check after any flash: boot, versions, receive, display, menus, CAT | receive only |
 | [`tx-sanity`](tx-sanity.md) | Power, ALC and spectral purity unchanged from stock, into a dummy load | transmit into a dummy load |
+| [`cat-conformance`](cat-conformance.md) | CAT conformance suite: the stock regression recording, an image's recording, and the diff | receive only |
 
 ## Feature procedures
 

@@ -40,12 +40,12 @@ sitting then starts with the drill again.
 
 | Session | Chip | Procedures | After | Decides | Estimate |
 |---|---|---|---|---|---|
-| M1 | MAIN | `flash-main`, `smoke-test`, `cat-build-id`, `scope-spans` | none | New MAIN code in unused flash is programmed and runs; the 5/10/20 kHz spans can be released | 4.5 h |
+| M1 | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `cat-build-id`, `scope-spans` | none | New MAIN code in unused flash is programmed and runs; the 5/10/20 kHz spans can be released | 4.5 h |
 | D1 | DSP | `flash-dsp`, `smoke-test`, `dsp-noop-hook` | none | Our compiled C runs in the DSP audio chain identically to stock; a grown `.dat` record boots | 3.5 h |
 | D2 | DSP | `flash-dsp`, `smoke-test`, `dnr-v2a` | D1 | DNR v2 stage A can be released | 6–7 h |
 | T1 | TFT | `flash-tft`, `smoke-test`, `tft-waterfall` | none | The TFT update path is safe for our images; the waterfall and trace can be released | 5 h |
 | T2 | TFT | `flash-tft`, `smoke-test`, `scope-layout` | T1 | Catching scope taps inside the TFT is harmless | 3 h |
-| M2 | MAIN | `flash-main`, `smoke-test`, `tx-sanity`, `ext-tx`, `tx-status-bit` | M1 | Extended TX (MAIN side) behaves as `SAFETY.md` requires; the TX flag in the status frames is harmless | 6.5 h |
+| M2 | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `ext-tx`, `tx-status-bit` | M1 | Extended TX (MAIN side) behaves as `SAFETY.md` requires; the TX flag in the status frames is harmless | 6.5 h |
 | F1 | MAIN | `flash-main`, `smoke-test`, `scope-frame` | M1, T1 | Stage a of `scope-frame`: image F with the stock TFT | 1.5 h |
 | F2 | TFT | `flash-tft`, `smoke-test`, `scope-frame` | F1 | Stage b of `scope-frame`: the patched TFT W under F | 1 h |
 | F3 | MAIN | `flash-main`, `smoke-test`, `scope-frame` | F2 | Stage c of `scope-frame`: scope settings from MAIN reach the TFT; `scope-frame` can be released | 2 h |
@@ -100,10 +100,15 @@ uv run ft991a build <stock-main> patches/scope-spans/scope-spans.toml -o build/s
 **Order.**
 
 1. Drill: `flash-main` with stock S as a stock-to-stock reflash, then `smoke-test`.
-2. `cat-build-id` (from its step 4.4, the stock CAT baseline, onwards). It ends on stock
-   (its step 5.8).
-3. `scope-spans` from its step 5.1 (the drill already covers its step 4.3). It ends on
-   stock (section 7).
+2. `cat-conformance` sections 4 and 5.1 on stock: the stock regression recording
+   (`stock.json`). It is also `cat-build-id`'s stock baseline (its step 4.4), so that
+   suite run is not repeated.
+3. `cat-build-id` from its step 4.4 (the `YI;` and `BG;` checks in the terminal)
+   onwards. Its step 5.5 is `cat-conformance` 5.2–5.3 on image B. It ends on stock (its
+   step 5.8).
+4. `scope-spans` from its step 5.1 (the drill already covers its step 4.3), with
+   `cat-conformance` 5.2–5.3 on image N after its step 5.2. It ends on stock
+   (section 7).
 
 **Decides.** `cat-build-id` decides whether the official updater programs MAIN records
 beyond the stock end. Every later MAIN image with new code depends on that: `ext-tx`,
@@ -247,7 +252,9 @@ Both procedures call their image X. Keep the two build folders apart, as above.
 1. Drill: `flash-main` with stock S, then `smoke-test`.
 2. `tx-sanity` on S. This is the same-day stock baseline that both `ext-tx` (its step
    4.3) and `tx-status-bit` need.
-3. `ext-tx` from its step 5.1, including `tx-sanity` on X (its step 5.7.3). It ends on
+3. `ext-tx` from its step 5.1, including `tx-sanity` on X (its step 5.7.3). After its
+   step 5.3, run `cat-conformance` 5.2–5.3 on X (it checks `YX;` and that no stock answer
+   changed; the stock recording from M1 holds if the settings are the same). It ends on
    stock.
 4. `tx-status-bit` from its step 5.1 (if #85 has merged). It ends on stock.
 

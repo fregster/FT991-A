@@ -63,8 +63,12 @@ Nothing for D9.1–D9.3.
   `tests/test_bench_plan.py` checks that every procedure is scheduled, every scheduled
   procedure exists or names its open PR, sessions follow what they need, and every build
   command matches its procedure. No session has been run yet.
-- **Issue #51, in review** (#107): vendor reads `YI`/`YX` in the CAT client and suite,
-  and the `docs/bench/cat-conformance.md` procedure.
+- **Issue #51, in review** (#107): the client may send the plain reads `YI;` and `YX;` of
+  registered vendor commands
+  (`src/ft991a/cat/vendor.py`, kept in step with `docs/cat/vendor-commands.md` by a test);
+  every other vendor form stays refused. The suite probes each vendor read after the
+  documented reads (`?;` = not in this build, skipped), and `diff` leaves them out unless
+  `--include-vendor`. New procedure `docs/bench/cat-conformance.md`, scheduled in M1 and M2.
 - **D9.4 part 1, in review** (#106): ADR 0008 (accepted by the maintainer, 2026-12-02) designs the
   release bundle. `src/ft991a/release.py` and `ft991a release check | bundle | build` add
   the tooling, `release/products.toml` lists three candidate products (dnr-v2a,
