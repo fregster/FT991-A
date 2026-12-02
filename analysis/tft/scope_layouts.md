@@ -77,7 +77,8 @@ sends content, not geometry. This comes from a census of all 309 calls to the bl
   RAM image) sit in ROM .data at 0x0C26939C (SPECTRUM mode, h = 59), 0x0C2693B4 (waterfall,
   h = 29) and 0x0C2693CC (WATER FALL mode spectrum, h = 29). They are copied to RAM at
   0x0C37D25C.
-  - The waterfall scrolls in 0x0C015E98 with a loop of 28 = rows − 1.
+  - The waterfall line painter 0x0C015E98 scrolls with a loop of 28 = rows − 1
+    (`layout_state2.md` §9).
   - The painters use the row counts as immediates: 29 in 0x0C015C54, 59 and 58 in
     0x0C015A12.
 
@@ -356,6 +357,13 @@ The four records (§6):
 
 ### 7.2 How the engine draws
 
+- **Blit arguments go through one hook (S2b piece b1).** The frame, buffer, label, marker,
+  meter, box and overlay sites are all arguments of the stock blit 0x0C025A00. The engine
+  points the seven literal-pool words that call it at a hook of our own, which writes the
+  record's y, w and h for the call it finds by return address
+  (`layout_state2.md` §7). The routines that set these sites are therefore not rewritten.
+  Only the painters and the waterfall line painter's scroll, whose row counts are loop
+  bounds, need our own code (`layout_state2.md` §8-§9).
 - **Our own routines take over the scope drawing.** They replace frame/buffer drawing,
   labels and markers, and the three painters. They take every y and h from the record.
   - They are re-implementations of what the stock routines do (§1, §3), written by us. The
@@ -367,8 +375,9 @@ The four records (§6):
       `tft-waterfall` and the engine meet in one place.
 - **The descriptors at 0x0C37D25C are RAM.** On a switch the engine rewrites their height,
   size and buffer pointer.
-- **The frame image is composed at run time.** Each stock frame (825–832, 159) is made of
-  seven distinct row patterns:
+- **The frames are derived whole at build time (S2b, accepted by WS8).** Each stock frame
+  (825–832, 159) is made of a few distinct row patterns [verified, counted on all eight
+  825–832; 159 checked by decoding]:
   - top border;
   - second row;
   - interior;
@@ -377,17 +386,15 @@ The four records (§6):
   - waterfall interior;
   - bottom border.
 
-  On a switch the engine writes a frame of the record's height into one RAM image
-  (type 12) and blits that. This holds for frames 825–832 and is **inferred** for 159;
-  Patch C's assertions encode it.
-- **The row patterns are derived at build time.** The derived-image transform (§8)
-  extracts the seven row patterns per frame from the user's stock file, so nothing of
-  Yaesu's is committed. The same transform builds the compact meter (Patch C's row maps,
-  done our way).
+  Instead of composing a frame in RAM on a switch, `scope-layout-s2.toml` derives each
+  frame at the record's height as an `[[image]]` row map of the user's stock file, and the
+  engine blits it like any other image. Preflight T7 checks the pixels. Nothing of Yaesu's
+  is committed. The same transform builds the compact meter (Patch C's row maps, done our
+  way). This replaces the earlier plan to compose frames at run time: there is no
+  composition code and no frame buffer.
 - **TX fallback (S3)** uses the MAIN bit from §4.
 - **Redraw on switch.** The next main-screen draw uses the new record. Before it, the
-  engine clears the waterfall buffer, resets our trace accumulators (0x0C001804), and
-  marks the frame for recomposition.
+  engine clears the waterfall buffer, and resets our trace accumulators (0x0C001804).
   - **No flag is needed [verified, `layout_state2.md` §6].** The dispatcher 0x0C007778 calls
     the whole-screen routine 0x0C008A04 on every tick of the periodic timer 0x1234 (period
     40, armed at 0x0C007F6C) while the screen frame is 0x20 or 0x21. There is no "changed"
@@ -402,7 +409,7 @@ The buffer plan and the space budget for both looks are in §7.4. In short:
   switch.
 - The fill sprites are rebuilt at run time for the current height and colour from two
   pieces of data: a per-row colour gradient and a white cap that grows with the bar (§7.6).
-- The frame is composed at run time from its 7 row patterns.
+- The frames are derived whole at build time (§7.2); no frame buffer is needed.
 
 ### 7.4 One image: Classic and New layout, with a space budget
 
@@ -427,8 +434,8 @@ line.
 | Pad 0x0C001B80–0x0C001FFF (`scope-layout`'s share) | 1 152 | verified zeros, inferred free (`display_options.md` §5) |
 | SDRAM above 0x0C3B3ED0 | unknown | unverified: no references, size unknown; not counted |
 
-Each stock frame has exactly 7 distinct rows [verified, counted on all eight], so the engine
-composes any height from them.
+Each stock frame has exactly 7 distinct rows [verified, counted on all eight], so any
+height can be derived from them (S2b derives the frames whole at build time, §7.2).
 
 #### Classic needs
 
@@ -760,6 +767,15 @@ uses our 64-step palettes and the ref-level window (`patches/tft-waterfall/`).
   - for H = 40 and the Classic heights, the gradient is monotonic from floor to top, ends at
     the stock top colour, and the cap stays within the stock maximum fraction;
   - a golden test pins the painter's H and its sprite address per layout record.
+
+**S2b decision (WS8, 2026-12-02): row-mapped sprites, no run-time builder for now.**
+State 2's sprites are build-time `[[image]]` row maps of the stock sprites: 71 rows × 59
+columns for SPECTRUM, and 20 × 29 for WATER FALL. The painter picks a column at run time,
+nearest-neighbour, through a column map in its parameter block (`layout_state2.md` §8).
+The reason is that a run-time builder needs a writable sprite buffer. The pad and the freed
+block are only inferred writable, and the stock-written RAM is already used for the scope
+buffers. The cost is the same nearest-neighbour look as Patch C. The gradient-plus-cap
+builder above stays the design for the New layout, once writable space is verified.
 
 ### 7.7 New layout: level-coloured spectrum fill (design, not built)
 

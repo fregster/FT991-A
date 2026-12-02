@@ -212,10 +212,15 @@ class _TftPlan:
         repacked = [result for _, _, result in self.repacks]
         for image, patch_set, placed in self.derived:
             _check_derived(base, image, patch_set, placed, repacked)
-        for result in repacked:
-            firmware = firmware.patch(result.start, result.block)
+        # Each derived image lies in a repack's freed space (checked above), so every block is
+        # written once, with its images spliced in: image data is never read as code.
+        blocks = {result.start: bytearray(result.block) for result in repacked}
         for _, _, placed in self.derived:
-            firmware = firmware.patch(placed.cell, placed.block)
+            home = next(r for r in repacked if r.start <= placed.cell < r.end)
+            offset = placed.cell - home.start
+            blocks[home.start][offset : offset + len(placed.block)] = placed.block
+        for result in repacked:
+            firmware = firmware.patch(result.start, bytes(blocks[result.start]), code=False)
         for word, header, _ in sorted(self.table_writes):
             firmware = firmware.patch(word, header.to_bytes(4, "big"))
         return firmware

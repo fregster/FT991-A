@@ -668,13 +668,33 @@ def test_t6_skips_mov_l_sites_in_image_data() -> None:
     data = t.stock_image(BASE, SOURCE).header.data
     struct.pack_into(">H", raw, data - t.LOAD_ADDRESS, 0xD000)  # mov.l @(0,PC),r0 in pixels
     struct.pack_into(">H", raw, 0x200, 0xD000)  # the same in code
-    found = preflight._code_literals(bytes(raw), (preflight.LOW_WINDOW,))  # noqa: SLF001
+    found = preflight._code_literals(bytes(raw), (preflight.LOW_WINDOW,), ())  # noqa: SLF001
     assert any("0x0C000200" in site for site in found)
     assert not any(f"0x{data:08X}" in site for site in found)
     header = t.table_entry(BASE, SOURCE)
     struct.pack_into(">H", raw, header - t.LOAD_ADDRESS + 10, 0xD000)
-    found = preflight._code_literals(bytes(raw), (preflight.LOW_WINDOW,))  # noqa: SLF001
+    found = preflight._code_literals(bytes(raw), (preflight.LOW_WINDOW,), ())  # noqa: SLF001
     assert not any(f"0x{header + 10:08X}" in site for site in found)
+
+
+def test_t5_and_t6_skip_mov_l_sites_in_derived_cells_headers_and_data() -> None:
+    patch_set = good_set()
+    image, _ = built(patch_set)
+    header = int.from_bytes(image[FREE - t.LOAD_ADDRESS :][:4], "big")
+    data = t.Header.read(image, header).data
+    window = (preflight.LOW_WINDOW,)
+    for site in (data, header + 10):  # a mov.l-shaped halfword in the data, and in the header
+        poked = poke(image, site, b"\xd0\x00")
+        found = preflight._code_literals(poked, window, patch_set.images)  # noqa: SLF001
+        assert not any(f"0x{site:08X}" in s for s in found)
+        found = preflight._code_literals(poked, window, ())  # noqa: SLF001
+        assert any(f"0x{site:08X}" in s for s in found)
+    spans = preflight._data_spans(image, patch_set.images)  # noqa: SLF001
+    assert (FREE, FREE + 4) in spans
+    assert (header, header + t.Header.read(image, header).length) in spans
+    flash = poke(poke(image, data, b"\xd0\x00"), (data & ~3) + 4, b"\x20\x00\x00\x00")
+    result = report(flash, patch_set)
+    assert {c.ident: c.status for c in result.checks}["T5"] is Status.PASS
 
 
 # ------------------------------------------------------------------------------------ CLI

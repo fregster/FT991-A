@@ -119,7 +119,8 @@ How each group was confirmed [verified]:
   pointers change too (§3).
 - **SPECTRUM mode painter 0x0C015A12.** The same pattern with 59 and 58 (clamp stored to
   0x0C31CE68).
-- **Waterfall scroll 0x0C015E98.** 0x0C015F46/F82 bound the loop of rows − 1. 0x0C015F4E and
+- **Waterfall line painter 0x0C015E98 (its scroll loop).** It is not only a scroll: it
+  also draws the new waterfall row (§9). 0x0C015F46/F82 bound its scroll loop of rows − 1. 0x0C015F4E and
   0x0C015F62 compute source and target rows (`28 − i`, × 598 bytes) from the buffer at
   0x0C3146B8 (pool 0x0C016000).
   - The `mov #29,r4` at 0x0C015F8E, just after the loop, is the **palette quantisation**, not a
@@ -341,7 +342,331 @@ delay.
 sweeps keeps a painter and a blit from using different heights. [design; the ISR path is
 verified in `display_options.md` §13]
 
-## 7. Open items
+## 7. The engine's blit hook (S2b piece b1) [verified]
+
+Every frame, buffer, label, marker, meter and box site of §2 that is not a painter or scroll
+loop count (26 sites), and the six overlay sites of §3.1, is an **argument of one stock blit**.
+This lets the engine change them without rewriting the routines that set them. All facts
+below are from static reading of the stock TFT V02-00 image.
+
+- **The blit 0x0C025A00** takes r4 = context, r5 = a pointer to an image cell, r6 = x,
+  r7 = y and three stacked words: @r15 = w, @(4,r15) = h, @(8,r15) = a flag. It reads
+  them at @(36,r15), @(40,r15), @(44,r15), after saving r10-r14, PR (`movmu.l`) and MACL.
+  [verified]
+- **It does not read r0-r3 as inputs.** It writes r1 (0x0C025A12) and r2 (0x0C025A18)
+  before its first exit (0x0C025A2E), and r7 at 0x0C025A0C. r3 is not written on its
+  early exits, and r0 is not written before the first call inside it. So a caller sees r0
+  and r3 as it left them. [verified]
+- **21 calls carry the sites.** They go through seven literal-pool words, all holding
+  0x0C025A00: 0x0C00AD28, 0x0C00AF24, 0x0C015004, 0x0C015340, 0x0C0154DC, 0x0C015828 and
+  0x0C015AB0. Every one of the 31 loads from those words is followed by `jsr/n` through
+  the loaded register, so changing a word redirects only calls to the blit. [verified]
+- **Where each site lands.** A forward model of the instructions between each site and its
+  call (`tools/display/layouts.py`, `trace_call`) shows which argument each site sets:
+  r7 (y), the last push (w) or the push before it (h). For example, frame h 0x0C015902
+  is h and frame y 0x0C015914 is y. The table `BLIT_CALLS` lists all 21 calls. The model
+  stops on any instruction it does not know. [verified on firmware by
+  `tests/test_layouts_model.py`]
+- **`jsr/n` has no delay slot.** PR is the call's address + 2, so the return address
+  identifies the call site. [verified: SH-2A instruction set; the 21 return addresses are
+  distinct]
+
+**The hook.** The engine points the seven words at its own routine at 0x0C001C40. It is our
+own code (`hook_asm`).
+
+1. It finds the call by PR in a table of 21 entries.
+2. For the current state it writes y into r7, and w and h into @r15 and @(4,r15). The value
+   0xFFFF leaves the stock argument.
+3. It then jumps to 0x0C025A00. It uses only r1-r3, and loads r3 with the blit address
+   before the jump, as the stock caller did. It leaves r0, PR, MACL and r4-r6 alone.
+
+A call that is not in the table goes to the blit with every register and stack word as stock
+left it, except r1, r2 and T, which the blit overwrites before any exit. The table holds, for
+each state, the values of `all_site_values(record)`. For state 1 these are the stock
+immediates: the test reads each one from the image. **So with state 1 every argument is the
+stock value, and the blit draws exactly what stock draws.**
+
+- **Only the seven words lead in, and the PR match is exact.** In the image built with S1 and
+  `tft-waterfall`, the only words equal to 0x0C001C40 are the seven literal-pool words, and no
+  `bra`/`bsr` lands in the hook. Every way in is a `jsr/n` after a load from one of them,
+  so PR is one of 31 exact return addresses. The table matches PR with `cmp/eq` against 21
+  of them, and the other 10 differ from all 21. No other code, including `tft-waterfall`'s
+  ISR hook, can reach the hook. [verified, `test_layouts_model.py`] The hook keeps no
+  state, so an interrupt that arrives while it runs leaves it correct, provided the ISR
+  restores the registers it uses, as any ISR must for the stock code too. [inferred]
+- **The stack depth never changes.** The hook writes only @r15 and @(4,r15), and only for an
+  argument `trace_call` found the call itself pushing, as its last or second-to-last push,
+  with no other r15 change before the `jsr/n`. The hook never pushes, pops or adjusts r15.
+  [verified, `test_layouts_model.py`]
+- **The state byte 0x0C001B80 is inferred writable.** It lies in the pad inside the image
+  span, and no static route confirms that the span is RAM. The loader that copies the image
+  is not in our files, no stock variable lies in the span (`_INITSCT` places .data and BSS
+  from 0x0C2A0010 up), and the application never sets up the memory controller. If the byte
+  cannot be written, a tap changes nothing and the radio stays stock: a safe failure. The S2
+  bench procedure makes this an early gate. [inferred]
+
+The painters' and the waterfall line painter's scroll row counts (§2, 20 sites) and the bar-zone clear
+(§3.1, two sites, arguments of 0x0C03740C) are not blit arguments. They come in a later
+piece.
+
+## 8. The engine's painters (S2b piece b2a) [verified]
+
+**What the two stock painters do.** This is read statically from stock TFT V02-00, and the
+differential test below checks it.
+
+- **SPECTRUM 0x0C015A12 and WATER FALL 0x0C015C54 are the same routine with different
+  constants.** [verified] Each is entered with r4 = the level bytes and r5 = the column
+  index, and does the following:
+  1. It reads v = r4[r5].
+  2. It calls 0x0C019D02(0x21) for the frame-0x21 record. Byte 15's high nibble (menu 117
+     colour) picks one of six sprites when it is 1-6. Otherwise, or with no record, it uses
+     the default sprite.
+  3. It sets the column variable X to 0 when r5 ≤ 0 or X ≥ 299.
+  4. It sets the level variable to L = floor(N·v/255) − 1, clamped to 0..N−1. The division
+     is the magic multiply 0x80808081 with `shad` −7.
+  5. It paints column X. Row r takes sprite pixel (r·N + L), and the key 0xF81F becomes 0,
+     into buffer + r·598 + 2X.
+  6. It increments X. If X < 299 and r5 is odd, it paints a second column with the same L
+     and increments X again.
+
+| constant | SPECTRUM | WATER FALL |
+|---|---|---|
+| rows N (also the sprite stride) | 59 | 29 |
+| buffer | 0x0C374888 | 0x0C318A76 |
+| column variable X | 0x0C31CE6C | 0x0C31CE74 |
+| level variable L | 0x0C31CE68 | 0x0C31CE70 |
+| default sprite | 0x0C08B4B4 | 0x0C0E3F80 |
+| sprites 1-6 | pool 0x0C015AC4-0x0C015AD8 | pool 0x0C015D54-0x0C015D68 |
+
+**Our painter.** It replaces both, at 0x0C001D90, and is our own code (`paint_asm` in
+`tools/display/layouts.py`).
+
+- Each stock entry is overwritten by `r1 = that painter's parameter blocks; jump`. The
+  SPECTRUM entry is 2 mod 4, so it gets a `nop` first. Every caller therefore reaches the
+  new painter unchanged, including `tft-waterfall`'s ISR hook at 0x0C001180 and its
+  0x0C0159E4 patch, with none of `tft-waterfall`'s bytes touched.
+- It selects the block for the state byte. A value not below the state count selects
+  state 1.
+- A **parameter block** is 48 bytes:
+  - N and the sprite stride S (two u16);
+  - buffer, &X, &L and the default sprite;
+  - six sprites;
+  - a column map (u32 each; 0 means the level is the sprite column).
+- Only state 1 exists in this piece. Its blocks hold the stock constants above.
+- **The stock arithmetic is kept exactly.** The level formula, the clamps, the X reset and
+  wrap at 299, the key test, and the FPSCR mask after the frame lookup (`and` 0xFFE7FFFF,
+  as stock does) are all the same. The painter saves r8-r14, PR, MACH and MACL, as stock
+  saves r12-r14, PR, MACH and MACL.
+
+**Proof: differential emulation** (`tests/golden/test_scope_painters.py`, using our
+interpreter `tests/sh2a_emu.py`). This is the `docs/PROGRAM.md` phase 3d gate. The stock
+image and the image built with S1, S2 and `tft-waterfall` run from each painter's entry
+on the same inputs:
+
+- every level 0-255;
+- column indices −1, 0, 1, 2 and 7;
+- X at 0, 150, 297, 298, 299 and 400;
+- no frame record, and styles 0-15.
+
+The frame lookup is a stub that both runs share. Each run must leave every byte outside
+the stack, r8-r15, MACH, MACL and FPSCR identical. [verified]
+
+**For WS10 (faster painters).** The painters now live at one entry, 0x0C001D90, and take
+every constant from a parameter block. A faster painter should replace that routine and
+keep the r1 block interface, not patch the stock bodies, which are no longer reached. The
+stock entries 0x0C015A12 (18 bytes) and 0x0C015C54 (16 bytes) belong to this set. The
+differential test above compares any replacement with stock.
+
+## 9. The waterfall line painter and the engine's scroll (S2b piece b2b) [verified]
+
+**The stock routine 0x0C015E98** is the waterfall **line painter**. It is entered with
+r4 = level bytes and r5 = index, like the two scope painters. I read it statically; the
+differential test below checks it. [verified]
+
+1. It reads v = r4[r5] and calls 0x0C019D02(0x21). The **low** nibble of frame byte 15
+   picks one of seven palettes (pool 0x0C015FD8-0x0C015FF0: 0x0C0E4628 … 0x0C0E4820),
+   otherwise the default 0x0C0989CC.
+2. **When r5 ≤ 0 it scrolls the waterfall down one row.** It zeroes 0x0C37D2C4 and
+   0x0C37D2C8. Then, for i = 0..27, it calls the copy routine 0x0C01DEFC with
+   dst = 0x0C3146B8 + (28 − i)·598, src = dst − 598 and length 598. That is bottom-up:
+   row 27 → 28 first, row 0 → 1 last. The call is `jsr/n` through the literal at
+   0x0C016004, and its return address is 0x0C015F78. These are the four scroll sites of
+   §2 (28 = wf_h − 1).
+3. It then quantises v to 29 palette levels (0x0C015F8E onwards; `tft-waterfall` replaces
+   this stretch, 0x0C015F88 + 12) and draws row 0 from the palette.
+
+`tft-waterfall` patches this routine: its level code at 0x0C015F88 and its palette literals
+at 0x0C015FD8 + 32. **So the engine does not replace the routine.** It changes only the
+copy call.
+
+- **The copy routine 0x0C01DEFC** is a memmove (r4 = dst, r5 = src, r6 = length; it returns
+  dst). Its first instruction writes r2, and its first branch's delay slot writes r7 from
+  r4. On the paths a 598-byte copy takes, r0 and r1 are written before they are read.
+  [verified, static]
+- **The literal 0x0C016004 is loaded once**, at 0x0C015F74, by the `mov.l` before the
+  `jsr/n @r3` at 0x0C015F76. In the built images, the only word equal to the hook address is
+  that literal. [verified, `test_scope_scroll.py`]
+
+**Our scroll hook** at 0x0C001EF0 is our own code (`scroll_asm`, 144 bytes plus a 4-byte-per-
+state table of waterfall rows). The literal now points at it.
+
+- **For the stock height (29, state 1)** it uses only r3 and r7, then jumps to the copy
+  routine with r3 = 0x0C01DEFC, exactly as the stock caller left r3. So state 1 is the stock
+  call by construction.
+- **For another height (state 2, piece c)** it recognises the line painter's call by all of
+  these together:
+  - PR = 0x0C015F78;
+  - length 598;
+  - src = dst − 598;
+  - dst a row of the buffer.
+
+  On the first, bottom call (dst = row 28) it copies rows N − 2 down to 0, one row down,
+  bottom-up like stock. The 27 later calls return at once with no side effect. Any call it
+  does not recognise goes to the copy routine.
+
+**Proof** (`tests/golden/test_scope_scroll.py`, our interpreter `tests/sh2a_emu.py`): the
+`docs/PROGRAM.md` phase 3d gate.
+
+- **The differential runs.** Two pairings are compared: stock against S2 alone, and
+  `tft-waterfall` alone against S1 + S2 + `tft-waterfall`. Each pair runs the line painter
+  on the same inputs:
+  - levels 0, 1, 9, 100, 200 and 255;
+  - index −1, 0, 1 and 2 (both the scroll and the plain branch);
+  - no frame record, and all 16 palette nibbles.
+
+  The waterfall buffer is pre-filled with a pattern. The frame lookup and the copy routine
+  (as memmove) are stubs shared by both sides. Each pair must write the same bytes and leave
+  r8-r15, MACH, MACL and FPSCR the same.
+- **The state-2 path**, with a test-only 50-row table entry:
+  - it makes exactly 49 copy calls, bottom-up, so rows 1-49 take rows 0-48 and row 50 is
+    untouched;
+  - later stock calls return with no write;
+  - calls that are not recognised (another PR, src, length, row 0 or a row below 28) reach
+    the copy routine. [verified]
+
+## 10. Piece (c) brief (for the next agent)
+
+This section is self-contained. Read §6-§9 and `scope_layouts.md` §6-§7 first.
+
+**Where things stand.** The PRs stack in this order:
+
+| PR | piece | content |
+|---|---|---|
+| #128 | S2a | the site table, the record format and the host model |
+| #134 | (a) | the repack of frames 825-832 and 27 derived state-2 images |
+| #136 | (b1) | the blit hook at 0x0C001C40 and its table at 0x0C001C90 |
+| #139 | (b2a) | one painter at 0x0C001D90 with parameter blocks at 0x0C001E90 and 0x0C001EC0 |
+| this PR | (b2b) | the scroll hook at 0x0C001EF0 and its rows table at 0x0C001F80 |
+
+Branch (c) from the b2b branch; never rebase or force-push. Pad space left:
+0x0C001F84-0x0C001FFF (124 bytes). Code may also go in the freed block, which is only read,
+but **buffers may not** (rule below).
+
+**What (c) must do.** Every table generator in `tools/display/layouts.py` takes a list of
+layouts. Change `STATES[:1]` to `STATES[:2]` in the patch set and add the state-2 values.
+
+1. **State-2 records and values.**
+   - `hook_table(STATES[:2])`: the values come from `all_site_values(STATE_2)`, which already
+     exists and is tested.
+   - `painter_params` for state 2: rows 71 (SPECTRUM) and 20 (WATER FALL), and a sprite
+     stride of 59 or 29, because the sprites stay 59 or 29 columns wide.
+   - The sprites become the derived row-map images. Their data pointers are the derived
+     headers' data addresses, so add 14 `[[image]]` row maps of the 14 sprite images:
+     - 71 × 59 for SPECTRUM, and 20 × 29 for WATER FALL;
+     - first check that the 14 stock sprites are image-table images (find them by data
+       address) [unverified]. If they are not, a derived image needs another source form.
+   - Add a column map (one byte per level, `round(L·(cols−1)/(N−1))`) in the pad or the
+     freed block.
+   - `scroll_rows(STATES[:2])` gives 29 and 50.
+   - Change `mov #1` (the state count) in each asm generator to 2.
+2. **Image substitution.** In state 2 the blit hook must also swap r5, the image cell, for
+   the derived cell:
+   - frames 825-832 and 159 → the 73-row frames;
+   - meter images → the 30-row ones;
+   - overlays 144 and 131;
+   - box 124;
+   - centre lines 152 and 167.
+
+   The cells are the `[[image]]` addresses in `scope-layout-s2.toml`. Extend the hook entry
+   with a per-state "cell map" pointer, or add a separate (stock cell → derived cell) table
+   that is searched only when the state is not 1. Keep state 1 a pure pass-through and prove
+   it again with the b1 tests. Box 145 (36 rows in state 2) is not among the b1 calls, so
+   first find where the main screen blits it [unverified]. The other screens' meter and
+   boxes stay stock (WS8 decision).
+3. **The descriptor rewrites at 0x0C37D25C.** These are three RAM descriptors (SPECTRUM,
+   WATER FALL, WF-mode spectrum: type 12, 299 wide) holding h, size and buffer.
+   - On a state change, rewrite h (71, 50, 20), size = h·598 (§3.3; Patch C writes h·598,
+     and whether the blitter reads the size is **unverified**) and the buffer pointers.
+   - Where to do it: in the painter entry or the blit hook, when the state differs from a
+     "last state" byte. That byte needs writable memory. Use a byte in stock-written RAM, or,
+     to avoid needing one, recompute and write the three descriptors on every frame blit in
+     0x0C01584C. They are idempotent writes into verified RAM.
+4. **The buffer map, in stock-written RAM only** (verified writable; the pad and the freed
+   block are only inferred). The stock buffers are:
+   - A = 0x0C3146B8, 29 rows (17 342 bytes): the waterfall;
+   - B = 0x0C318A76, 29 rows: the WF-mode spectrum, contiguous with A (0x0C3146B8 + 29·598 =
+     0x0C318A76) and running to 0x0C31CE34;
+   - C = 0x0C374888, 59 rows (35 282 bytes): the SPECTRUM buffer.
+
+   A + B together are 58 rows (34 684 bytes). State 2 needs a 50-row waterfall plus a
+   20-row spectrum (70 rows, 41 860 bytes) in WATER FALL mode, and a 71-row SPECTRUM
+   (42 458 bytes) in SPECTRUM mode. **Neither fits in its stock area alone:** 70 > 58, and
+   71 > 59.
+   - The two modes are never shown together. If the WATER FALL buffers A + B (58 rows) and
+     the SPECTRUM buffer C (59 rows) are free in the other mode, a mode change could share
+     them. But A + B and C are not contiguous, so neither 70 nor 71 rows fits in one
+     stretch.
+   - **Open question with numbers:**
+     - (i) What lies between 0x0C31CE34 and 0x0C374888 (0x57A54 bytes)? Is any of it
+       provably unused?
+     - (ii) Can the painters write a buffer in two pieces? The blitter reads a type-12
+       descriptor as one image, so no.
+     - (iii) Can the blitter's descriptor point at a buffer whose rows wrap? No.
+   - So **state 2 as designed does not fit in verified-writable RAM** unless (i) finds space.
+     Report this to WS8 before writing (c)'s buffer code. A fallback is a smaller state 2
+     (for example 58-row WATER FALL: a 20-row spectrum plus a 38-row waterfall), or waiting
+     for the bench to verify that the freed block is writable.
+5. **A 2-state cycle in S1.** The filter at 0x0C001C00 (`scope-layout.toml`) advances the
+   state with `and #3`. For S2 it must be modulo 2.
+   - Add a patch in `scope-layout-s2.toml` that changes that byte (`c9 03` → `c9 01`). The
+     two sets would then overlap at that byte, which the build refuses.
+   - So either move the change into `scope-layout.toml` (S1, still in review), or have the
+     engine treat state byte values ≥ 2 as state 1, which every generator already does
+     (`cmp/hs` → 0). The second option needs no change: taps then cycle 1, 2, 1, 1, ….
+     State 3 and 4 slots look like state 1 until S3. Decide with WS8.
+6. **A redraw on switch.** The next periodic tick of timer 0x1234 redraws the screen (§6,
+   verified). On a switch, clear the waterfall buffer and reset tft-waterfall's trace
+   accumulators at 0x0C001804. That memory is the pad, so its writability is inferred; the
+   failure is cosmetic.
+7. **A bench procedure** (`docs/bench/scope-layout.md`, S2 section, with explicit "Needs
+   first" items for WS9's PLAN.md):
+   - Needs first: S1's tap-cycle step.
+   - **Early gate:** "tap cycles layouts; if nothing changes, stop: the pad is not
+     writable; report". The state byte 0x0C001B80 is inferred writable, as in §7.
+   - Then check: state 1 looks identical to stock (compare photos); state 2 geometry
+     matches §4; the switch takes effect within one redraw period (the timer unit is
+     unverified, so measure it); both scope modes work; menu 117 colours work; TX is
+     unchanged; the bar-zone clear is right.
+   - Note the known cosmetic loss in rows 11, 26 and 28 of the meter backgrounds.
+8. **The bar-zone clear (two sites, arguments of 0x0C03740C at 0x0C015144/0x0C01513C)**
+   still needs a hook for state 2's meter (`meter_style_sites`, §3.1). Use the same pattern
+   as b1: find the literal word that calls 0x0C03740C there, check that it is used only by
+   jsr/n calls, and write r6 and the stacked value by PR.
+9. **Pins and tests.** Update the golden pins (README and
+   `tests/golden/test_scope_layout_s2.py`) and the T7 image count. Extend the differential
+   tests so that state 1 still matches stock with two states present (set the state byte to
+   0 and to ≥ 2). Add state-2 tests against host models (`site_values`, row maps, a 50-row
+   scroll).
+
+**Unverified items (as of b2b).**
+- The pad and the freed block are writable at run time (inferred). This affects the state
+  byte, tft-waterfall's settings and 0x0C001804.
+- Whether the blitter reads a type-12 descriptor's size.
+- The timer 0x1234's time unit.
+- Whether 0x0C31CE34-0x0C374888 holds any unused space (item 4).
+- How the state-2 meter and frame look on the panel (bench).
+
+## 11. Open items
 
 - The timer unit, and therefore the redraw period: unverified (bench: time to the new layout
   after a tap).
