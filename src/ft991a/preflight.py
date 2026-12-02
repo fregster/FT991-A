@@ -565,12 +565,15 @@ def _tft_images(inputs: _Inputs) -> tuple[Status, str]:
             problems.append(f"image {item.name}: table entry 0x{item.table_word:08X} is not set")
         targets |= {item.address, header}
         allowed |= {item.address, header + 16} | {w for w in (item.table_word,) if w is not None}
-    sections = [
-        (s.address, s.end)
-        for p in inputs.patch_sets
-        if p.target is known_files.Kind.DISPLAY
-        for s in p.sections
+    declared = [
+        s for p in inputs.patch_sets if p.target is known_files.Kind.DISPLAY for s in p.sections
     ]
+    problems += [
+        f"section 0x{s.address:08X} does not hold its {len(s.data)} declared bytes"
+        for s in declared
+        if image[s.address - tft_images.LOAD_ADDRESS : s.end - tft_images.LOAD_ADDRESS] != s.data
+    ]
+    sections = [(s.address, s.end) for s in declared]
     for r in repacks:
         free = tft_images.repack(stock, r.images, r.start, r.end).free_start
         stray = [

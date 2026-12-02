@@ -913,9 +913,19 @@ def test_cli_with_generated_images(
 # ------------------------------------------------------------------- display sections
 
 
-def section_toml(address: int, data: str) -> str:
+def asm_value(data: str) -> str:
+    """A locked sh2a ``asm`` value whose source is the bytes as ``.byte`` data."""
+    source = ", ".join(f"0x{b:02x}" for b in bytes.fromhex(data))
     return (
-        f'[[section]]\naddress = {address}\ndata = "{data}"\n'
+        f'{{ arch = "sh2a", asm = "\\t.byte {source}\\n", bytes = "{data}", '
+        'assembler = "GNU assembler (GNU Binutils) 2.43.1" }'
+    )
+
+
+def section_toml(address: int, data: str, *, raw: bool = False) -> str:
+    value = f'"{data}"' if raw else asm_value(data)
+    return (
+        f"[[section]]\naddress = {address}\ndata = {value}\n"
         'reason = "our table"\nevidence = "notes/N.md#verified-section"\n'
     )
 
@@ -941,6 +951,11 @@ def test_a_display_section_lands_in_freed_space_after_the_repack() -> None:
     status, detail = t7_of(poked, patch_set)
     assert status is Status.PASS
     assert detail.endswith("land only on derived cells and headers or 1 declared section(s)")
+    clobbered = poke(image, table + 4, bytes(4))
+    assert t7_of(clobbered, patch_set) == (
+        Status.FAIL,
+        f"section 0x{table:08X} does not hold its 8 declared bytes",
+    )
     stray = poke(image, 0x0C000100, (table + 8).to_bytes(4, "big"))
     assert t7_of(stray, patch_set) == (
         Status.FAIL,
@@ -979,6 +994,8 @@ def test_display_sections_are_refused_outside_freed_space() -> None:
         ),
     ):
         build.apply_patch_sets(BASE, [beyond])
+    with pytest.raises(PatchSetError, match=r"display section data must be an asm value"):
+        a_set(repack_toml() + section_toml(FREE, "0009", raw=True))
     alone = a_set(section_toml(BLOCK, "0009"), regions=[(BLOCK, 4)])
     with pytest.raises(PatchError, match="is not inside space freed by a"):
         build.apply_patch_sets(BASE, [alone])

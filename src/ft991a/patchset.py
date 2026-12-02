@@ -384,6 +384,12 @@ def _section(
     _check_keys(table, _SECTION_KEYS, where, optional=frozenset({"extends"}))
     address = _address(table, "address", where)
     data, assembly = _value(table, "data", address, target, where)
+    if target is known_files.Kind.DISPLAY and assembly is None:
+        msg = (
+            f"{where}: display section data must be an asm value (sh2a code, or .long/.word "
+            "tables), so the Rebuild check can re-assemble every byte"
+        )
+        raise PatchSetError(msg)
     if not any(region.contains(address, len(data)) for region in regions):
         msg = f"{where}: 0x{address:X}+{len(data)} is outside every declared region"
         raise PatchSetError(msg)

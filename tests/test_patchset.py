@@ -453,7 +453,12 @@ def test_refuses_unknown_section_keys() -> None:
     with pytest.raises(PatchSetError, match=r"section\[0\]: missing key\(s\) reason$"):
         PatchSet.from_bytes(raw.replace(b'reason = "new code"\n', b""))
     display = patch_set_toml(target="display", entries=[], sections=[(0x1004, "00", None)])
-    (section,) = PatchSet.from_bytes(display).sections
+    asm = '{ arch = "sh2a", asm = "\\t.byte 0\\n", bytes = "00", assembler = "GNU assembler x" }'
+    with pytest.raises(PatchSetError, match=r"section\[0\]: display section data must be an asm"):
+        PatchSet.from_bytes(display)
+    (section,) = PatchSet.from_bytes(
+        display.replace(b'data = "00"', f"data = {asm}".encode())
+    ).sections
     assert (section.address, section.data, section.extends) == (0x1004, b"\x00", None)
     extends = patch_set_toml(target="display", entries=[], sections=[(0x1004, "00", 0x1000)])
     with pytest.raises(PatchSetError, match=r"extends is DSP-only; MAIN and display sections"):
