@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ft991a import __version__, build, dsp_fw, evidence, known_files, main_fw, symbols
+from ft991a import __version__, build, dsp_fw, evidence, known_files, main_fw, sfl2, symbols
 from ft991a.errors import Ft991aError
 from ft991a.patchset import PatchSet
 
@@ -24,13 +24,25 @@ def _identify(path: Path) -> int:
     if known is None:
         print(f"{path}: unknown (not a pinned file)")
         return 1
-    print(f"{path}: {known.origin} {known.kind} {known.name} {known.version} - {known.note}")
+    print(
+        f"{path}: {known.origin} {known.model} {known.kind} {known.name} {known.version}"
+        f" - {known.note}"
+    )
     return 0
 
 
 def _verify(path: Path) -> int:
     raw = path.read_bytes()
-    if _is_sfl(raw):
+    if raw.startswith(b"*"):
+        salt = sfl2.salt_for(raw)
+        newer = sfl2.decode(raw, salt)
+        roundtrip = sfl2.encode(newer, salt) == raw
+        _, _, value = sfl2.parse_id_line(raw)
+        print(
+            f"{path}: {salt.model} {newer.tag} ok (newer .SFL), CRC {value:08X}, "
+            f"{len(newer.body)} payload bytes, roundtrip {roundtrip}"
+        )
+    elif _is_sfl(raw):
         main = main_fw.MainFirmware.from_bytes(raw)
         roundtrip = main.to_bytes() == raw
         print(f"{path}: MAIN ok, CHECK SUM {main.computed_checksum():08X}, roundtrip {roundtrip}")
