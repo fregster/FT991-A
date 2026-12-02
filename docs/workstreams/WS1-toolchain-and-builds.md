@@ -58,10 +58,18 @@ Nothing.
 
 ## Status
 
-- **D1.1 in review** (branch `ws1-patch-format`): patch-set format (`patches/README.md`,
-  `patches/schema/`), `src/ft991a/{patchset,evidence,build}.py`, `ft991a build` with
-  `manifest.json`. Every refusal has a test; builds are reproducible; the golden test
-  rebuilds the third-party DNR file from `tests/golden/patchsets/third-party-dnr-retune.toml`.
-  Evidence links are resolved (file, heading, section tagged verified) by the build and by
-  a test over every committed patch set.
-- Next: D1.2 (typed values and assembled instructions), then D1.3, D1.4.
+- **D1.1 done:** merged in #15, with #11's commit squashed in. That covers the patch-set
+  format, `ft991a build`, the manifest, the evidence resolver, the golden rebuild of the
+  third-party DNR file, the import layers, the schema hook and the mutation ratchet to
+  96. The mutation-gate fix is #13 (merged).
+- **D1.2 in review:** PR #23 (typed values, locked `asm` values via
+  `tools/toolchain/assemble.py`, assembler versions in the manifest).
+- **D1.3 in review** (branch `ws1-dsp-add-section`):
+  - `DspFirmware.add_section()` keeps the L2, overlap and 256 KiB checks, and adds word
+    alignment, matching every stock section.
+  - New `file_size` property.
+  - Golden test: stock plus a section in the inferred-free gap at 0x1181EB24 re-parses.
+  - Patch-set support for new sections (a `[[section]]` table) is not yet built; WS6
+    will need it.
+- Issue #17 (WS3): golden test pinning the stock TX-limit selection is PR #20.
+- Next: D1.4 (symbol database and drift tests).
