@@ -13,6 +13,10 @@ classifiers = [
 ]
 dependencies = []
 
+[project.optional-dependencies]
+# The host CAT client's serial adapter (ADR 0005). Firmware tooling never needs it.
+cat = ["pyserial>=3.5"]
+
 [project.scripts]
 ft991a = "ft991a.cli:main"
 ft991a-guard = "ft991a.guard:main"
@@ -112,8 +116,10 @@ include_external_packages = true
 [[tool.importlinter.contracts]]
 name = "Layered architecture"
 type = "layers"
+# ft991a.cat (the host CAT client, ADR 0005) is an independent top-layer sibling: nothing in
+# the firmware-building layers, nor cli or guard, may import it.
 layers = [
-    "ft991a.cli | ft991a.guard",
+    "ft991a.cli | ft991a.guard | ft991a.cat",
     "ft991a.build",
     "ft991a.main_fw | ft991a.dsp_fw | ft991a.patchset | ft991a.evidence",
     "ft991a.sfl | ft991a.srec | ft991a.known_files",
