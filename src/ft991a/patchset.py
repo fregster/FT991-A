@@ -15,7 +15,7 @@ import tomllib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
-from ft991a import known_files, values
+from ft991a import known_files, tft_images, values
 from ft991a.errors import PatchSetError
 
 if TYPE_CHECKING:
@@ -33,8 +33,13 @@ _SHA256_RE: Final = re.compile(r"[0-9a-f]{64}")
 #: ``<repo-relative path>.md#<anchor>``: no absolute paths, no parent directories.
 _EVIDENCE_RE: Final = re.compile(r"([\w.-]+(?:/[\w.-]+)*\.md)#[\w-]+")
 _TOP_KEYS: Final = frozenset({"format", "name", "description", "target", "base", "region"})
-#: At least one of these must be present: guarded changes, or bytes loaded into new L2.
-_CHANGE_KEYS: Final = frozenset({"patch", "section"})
+#: At least one of these must be present: guarded changes, new bytes, or derived TFT images.
+_CHANGE_KEYS: Final = frozenset({"patch", "section", "image", "repack"})
+_IMAGE_KEYS: Final = frozenset(
+    {"name", "source", "transforms", "address", "sha256", "reason", "evidence"}
+)
+_IMAGE_OPTIONAL: Final = frozenset({"encoding", "key", "slot", "retarget"})
+_REPACK_KEYS: Final = frozenset({"images", "start", "size", "reason", "evidence"})
 _SECTION_KEYS: Final = frozenset({"address", "data", "reason", "evidence"})
 _REGION_KEYS: Final = frozenset({"name", "start", "size", "evidence"})
 _ENTRY_KEYS: Final = frozenset({"address", "expected", "replacement", "reason", "evidence"})
@@ -125,6 +130,52 @@ class NewSection:
 
 
 @dataclass(frozen=True, slots=True)
+class DerivedImage:
+    """A TFT image the build re-derives from the stock file (no image bytes are committed).
+
+    Stock image ``source`` is decoded, ``transforms`` are applied in order and the result is
+    encoded as ``encoding`` (with colour ``key`` for keyed row-RLE), then laid out at
+    ``address`` as a pointer cell, the data and the header (:func:`ft991a.tft_images.place`).
+    ``sha256`` pins the encoded data. With ``slot`` the header also fills that empty table
+    entry; with ``retarget`` it replaces a used one. The stock image itself is left in place.
+    """
+
+    name: str
+    source: int
+    transforms: tuple[tft_images.Transform, ...]
+    encoding: tft_images.ImageType | None
+    key: int | None
+    address: int
+    slot: int | None
+    retarget: int | None
+    sha256: str
+    reason: str
+    evidence: str
+
+    @property
+    def table_word(self) -> int | None:
+        """The table entry this image writes, if any."""
+        index = self.slot if self.slot is not None else self.retarget
+        return None if index is None else tft_images.TABLE + 4 * index
+
+
+@dataclass(frozen=True, slots=True)
+class Repack:
+    """Stock TFT images that tile ``start``..``end``, re-encoded as row-RLE to free space."""
+
+    images: tuple[int, ...]
+    start: int
+    size: int
+    reason: str
+    evidence: str
+
+    @property
+    def end(self) -> int:
+        """One past the last byte of the block."""
+        return self.start + self.size
+
+
+@dataclass(frozen=True, slots=True)
 class PatchSet:
     """A parsed, internally consistent patch set. ``sha256`` is the hash of the TOML file."""
 
@@ -136,6 +187,8 @@ class PatchSet:
     entries: tuple[Entry, ...]
     sha256: str
     sections: tuple[NewSection, ...] = ()
+    images: tuple[DerivedImage, ...] = ()
+    repacks: tuple[Repack, ...] = ()
 
     @classmethod
     def from_bytes(cls, raw: bytes, source: str = "<patch set>") -> PatchSet:
@@ -155,7 +208,7 @@ class PatchSet:
             raise PatchSetError(msg) from exc
         _check_keys(doc, _TOP_KEYS, source, optional=_CHANGE_KEYS)
         if not _CHANGE_KEYS & set(doc):
-            msg = f"{source}: needs at least one [[patch]] or [[section]]"
+            msg = f"{source}: needs at least one [[patch]], [[section]], [[image]] or [[repack]]"
             raise PatchSetError(msg)
         if doc["format"] != FORMAT_VERSION or isinstance(doc["format"], bool):
             msg = f"{source}: format must be {FORMAT_VERSION}, not {doc['format']!r}"
@@ -188,6 +241,15 @@ class PatchSet:
                 _tables(doc, "section", source) if "section" in doc else ()
             )
         )
+        images = tuple(
+            _image(table, regions, kind, f"{source}: image[{index}]")
+            for index, table in enumerate(_tables(doc, "image", source) if "image" in doc else ())
+        )
+        repacks = tuple(
+            _repack(table, regions, kind, f"{source}: repack[{index}]")
+            for index, table in enumerate(_tables(doc, "repack", source) if "repack" in doc else ())
+        )
+        _refuse_duplicates([i.name for i in images], "image name", source)
         return cls(
             name=name,
             description=_text(doc, "description", source),
@@ -197,6 +259,8 @@ class PatchSet:
             entries=entries,
             sha256=known_files.sha256(raw),
             sections=sections,
+            images=images,
+            repacks=repacks,
         )
 
     def assemblers(self) -> tuple[str, ...]:
@@ -209,6 +273,7 @@ class PatchSet:
         """Every distinct ``evidence`` link in the set, in file order."""
         links = [r.evidence for r in self.regions] + [e.evidence for e in self.entries]
         links += [s.evidence for s in self.sections]
+        links += [i.evidence for i in self.images] + [r.evidence for r in self.repacks]
         return tuple(dict.fromkeys(links))
 
 
@@ -292,6 +357,112 @@ def _section(
         _evidence(table, where),
         () if assembly is None else (assembly,),
     )
+
+
+def _display_only(target: known_files.Kind, what: str, where: str) -> None:
+    if target is not known_files.Kind.DISPLAY:
+        msg = f"{where}: [[{what}]] records are for the display (TFT) image only"
+        raise PatchSetError(msg)
+
+
+def _in_regions(address: int, length: int, regions: tuple[Region, ...], where: str) -> None:
+    if not any(region.contains(address, length) for region in regions):
+        msg = f"{where}: 0x{address:X}+{length} is outside every declared region"
+        raise PatchSetError(msg)
+
+
+def _index(table: dict[str, object], key: str, where: str) -> int:
+    value = _integer(table, key, where)
+    if not 1 <= value < tft_images.SLOTS:
+        msg = f"{where}: {key} {value} is not an image index (1 to {tft_images.SLOTS - 1})"
+        raise PatchSetError(msg)
+    return value
+
+
+def _image(
+    table: dict[str, object], regions: tuple[Region, ...], target: known_files.Kind, where: str
+) -> DerivedImage:
+    _display_only(target, "image", where)
+    _check_keys(table, _IMAGE_KEYS, where, optional=_IMAGE_OPTIONAL)
+    name = _text(table, "name", where)
+    if not _NAME_RE.fullmatch(name):
+        msg = f"{where}: name {name!r} must be lower-case letters, digits and hyphens"
+        raise PatchSetError(msg)
+    transforms = table["transforms"]
+    if not isinstance(transforms, list) or not all(isinstance(t, dict) for t in transforms):
+        msg = f"{where}: transforms must be an array of tables (it may be empty)"
+        raise PatchSetError(msg)
+    steps = tuple(
+        tft_images.parse_transform(step, f"{where}: transforms[{index}]")
+        for index, step in enumerate(transforms)
+    )
+    encoding = None
+    if "encoding" in table:
+        text = _text(table, "encoding", where)
+        if text not in tft_images.ENCODINGS:
+            msg = f"{where}: encoding must be one of {', '.join(tft_images.ENCODINGS)}"
+            raise PatchSetError(msg)
+        encoding = tft_images.ENCODINGS[text]
+    key = None
+    if "key" in table:
+        key = _integer(table, "key", where)
+        if encoding is not tft_images.ImageType.KEYED_RLE or not 0 <= key <= tft_images.MAX_KEY:
+            msg = f"{where}: key is an 0x00RRGGBB colour, given only with encoding keyed-rle"
+            raise PatchSetError(msg)
+    if "slot" in table and "retarget" in table:
+        msg = f"{where}: give slot (an empty entry) or retarget (a used one), not both"
+        raise PatchSetError(msg)
+    address = _address(table, "address", where)
+    _in_regions(address, tft_images.CELL, regions, where)
+    sha256 = _text(table, "sha256", where)
+    if not _SHA256_RE.fullmatch(sha256):
+        msg = f"{where}: sha256 must be a lower-case hex SHA-256, not {sha256!r}"
+        raise PatchSetError(msg)
+    image = DerivedImage(
+        name=name,
+        source=_index(table, "source", where),
+        transforms=steps,
+        encoding=encoding,
+        key=key,
+        address=address,
+        slot=_index(table, "slot", where) if "slot" in table else None,
+        retarget=_index(table, "retarget", where) if "retarget" in table else None,
+        sha256=sha256,
+        reason=_text(table, "reason", where),
+        evidence=_evidence(table, where),
+    )
+    if image.table_word is not None:
+        _in_regions(image.table_word, 4, regions, where)
+    return image
+
+
+def _repack(
+    table: dict[str, object], regions: tuple[Region, ...], target: known_files.Kind, where: str
+) -> Repack:
+    _display_only(target, "repack", where)
+    _check_keys(table, _REPACK_KEYS, where)
+    images = table["images"]
+    if not isinstance(images, list) or not images:
+        msg = f"{where}: images must be a non-empty array of image indices"
+        raise PatchSetError(msg)
+    indices = tuple(_index({"image": i}, "image", where) for i in images)
+    _refuse_duplicates([str(i) for i in indices], "image", where)
+    start = _address(table, "start", where)
+    size = _integer(table, "size", where)
+    if size < 1:
+        msg = f"{where}: size must be positive"
+        raise PatchSetError(msg)
+    _in_regions(start, size, regions, where)
+    for index in indices:
+        _in_regions(tft_images.TABLE + 4 * index, 4, regions, where)
+    return Repack(indices, start, size, _text(table, "reason", where), _evidence(table, where))
+
+
+def _refuse_duplicates(items: list[str], what: str, where: str) -> None:
+    repeated = sorted({item for item in items if items.count(item) > 1})
+    if repeated:
+        msg = f"{where}: {what} repeated: {', '.join(repeated)}"
+        raise PatchSetError(msg)
 
 
 def _value(

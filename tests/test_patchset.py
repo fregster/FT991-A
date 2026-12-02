@@ -421,7 +421,11 @@ def test_section_evidence_is_collected() -> None:
 
 def test_needs_a_patch_or_a_section() -> None:
     with pytest.raises(
-        PatchSetError, match=r"^s\.toml: needs at least one \[\[patch\]\] or \[\[section\]\]$"
+        PatchSetError,
+        match=(
+            r"^s\.toml: needs at least one \[\[patch\]\], \[\[section\]\], "
+            r"\[\[image\]\] or \[\[repack\]\]$"
+        ),
     ):
         PatchSet.from_bytes(patch_set_toml(entries=[]), source="s.toml")
 

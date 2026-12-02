@@ -45,8 +45,10 @@ evidence = "analysis/dsp/NOTES.md#4-patch-assessment"
 
 `[[patch]]` changes bytes the stock file already has. If code or data must go where the
 stock file has nothing (L2 memory the DSP `.dat` does not load, or MAIN flash no S-record
-covers), use `[[section]]` instead. A patch set needs at least one `[[patch]]` or
-`[[section]]`. DSP sections are described first; [MAIN sections](#main-sections) follow.
+covers), use `[[section]]` instead. A patch set needs at least one `[[patch]]`,
+`[[section]]`, `[[image]]` or `[[repack]]` (the last two are for the TFT; see
+[Derived TFT images](#derived-tft-images)). DSP sections are described first;
+[MAIN sections](#main-sections) follow.
 
 ```toml
 [[section]]
@@ -96,6 +98,84 @@ evidence = "analysis/main/code_placement.md#1-free-flash-verified-unless-tagged"
   first MAIN section is bench-tested.
 - In the manifest, a MAIN section's `record` is its own address and `record_size` is
   `[0, size]`.
+
+## Derived TFT images
+
+Compacted or recoloured Yaesu artwork is derived from Yaesu files, so it must never be
+committed (hard rule 1). A TFT patch set therefore commits a **recipe**: a stock image
+index, named transforms with our own parameters, and the SHA-256 of the result. `ft991a
+build` re-derives the bytes from the user's stock file every time. The facts behind this
+(image table, header, row-RLE format, frame block) are in `analysis/tft/images.md`.
+
+```toml
+[[repack]]                       # free space first
+images = [825, 826, 827, 828, 829, 830, 831, 832]
+start = 0x0C098A20               # the frame block, analysis/tft/images.md §5
+size = 0x4B560
+reason = "raw spectrum frames re-encoded as row-RLE: same pixels, about 284 KB freed"
+evidence = "analysis/tft/images.md#5-frame-image-block-0x0c098a20-to-0x0c0e3f80-verified"
+
+[[image]]
+name = "meter-30"
+source = 136                     # stock image index; the original stays in place
+transforms = [
+  { op = "row-map", rows = [0, 1, 2, 3, 37], bands = [{ start = 0, end = 40, rows = [0, 1, 2, 4, 37] }] },
+  { op = "crop", x = 0, y = 0, width = 314, height = 5 },
+  { op = "recolour", pairs = [[0x0000, 0x0841]] },
+]
+encoding = "rle"                 # optional: rle, keyed-rle or raw (default: the source's)
+address = 0x0C09E9DC             # from `ft991a layout`
+slot = 1019                      # optional: an empty table entry; or retarget = <used entry>
+sha256 = "…"                     # of the encoded data, from `ft991a layout`
+reason = "…"
+evidence = "analysis/tft/images.md#1-image-table-verified"
+```
+
+- **`[[repack]]`** re-encodes stock images that tile `start`..`start+size` exactly as
+  row-RLE and packs them from `start`. Raw (type 3) and type-1 images become opaque row-RLE
+  (type 1), type-10 images stay keyed; every image keeps its pixels and its table index. The
+  build refuses if the images do not tile the block, do not shrink enough to fit, or if any
+  aligned word outside image pixel data, other than their table entries and data pointers,
+  points into the block. The rest of the block is zeroed and becomes free space.
+- **`[[image]]`** decodes stock image `source`, applies `transforms` in order and encodes
+  the result. Transforms:
+  - `row-map`: output row *i* is source row `rows[i]` (drop, repeat or reorder rows).
+    Optional `bands` give a column range `start`..`end` its own `rows` (same count), for
+    example a label column that keeps different rows from the scale beside it;
+  - `crop`: the `width` x `height` rectangle at (`x`, `y`);
+  - `recolour`: `pairs` of `[old, new]` RGB565 values, applied at once (so swaps work).
+
+  `encoding = "raw"` stores plain RGB565 rows (type 3, flags 0, as 8 stock type-3 images
+  have), for rows that code copies at run time; what the type-3 flags mean is unverified.
+- The derived image is laid out at `address` as a 4-byte **cell** holding its header
+  address, then the data, padding and header. The draw routine 0x0C025A00 takes a pointer to
+  such a cell, so code can draw the image through `address` without using a table slot.
+  `slot` also fills an empty table entry (1019 to 1023 are empty in V02-00); `retarget`
+  points a used entry at it instead. The stock original is never overwritten, so a layout
+  can switch between the stock and derived images at run time.
+- Every derived image must lie inside a declared region **and** inside space a `[[repack]]`
+  in the same build freed. The regions must also cover the table entries the records write.
+- `sha256` pins the encoded data, so a different stock file or a changed transform is
+  caught at build time. Image hashes are fine to commit; image bytes are not, and the
+  `ft991a-guard` hook refuses 512 or more bytes written as hex, and `.ips`/`.bps`/`.ups`
+  files.
+
+To fill in `address` and `sha256`, write the records with placeholders (any address inside
+a region, 64 zeros) and run:
+
+```sh
+uv run ft991a images path/to/<stock TFT file>          # index, type, size, data sha256
+uv run ft991a layout path/to/<stock TFT file> patches/<feature>/<set>.toml
+```
+
+`layout` fits the images first-fit, in file order, into the freed space and prints the
+`address` and `sha256` for each. The manifest lists every repack (block and freed range) and
+every derived image (cell, header, data, hash, table slot).
+
+The image format notes were mapped with the help of M0OAI's
+[FT991A-Waterfall-Envy](https://github.com/M0OAI/FT991A-Waterfall-Envy) (MIT), used as a
+reference only: every fact was re-derived from our own disassembly, and none of its code or
+patches is used.
 
 ## Values
 
@@ -198,7 +278,12 @@ it byte for byte, checks the manifest, checks that every changed byte is inside 
 region, and then checks the image against stock for its target: the `.SFL` structure,
 preamble, records and vectors for MAIN; the container, entry point and sections for the
 DSP; and, for the TFT, the size, the vectors, the flash driver and a census of new
-pointers, branches and `mov.l` literals (`docs/bench/flash-tft.md` section 4 step 3).
+pointers, branches and `mov.l` literals (`docs/bench/flash-tft.md` section 4 step 3). The
+low-window literal census (T6) skips `mov.l`-shaped halfwords inside image pixel data and
+headers, which are not code. T7 covers derived images: every repacked image must decode to
+its stock pixels, every `[[image]]` must decode to what it derives to, its table entry
+must be set, and every reference into freed space must land on a derived image's cell or
+header.
 
 ## Where patch sets live
 

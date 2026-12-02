@@ -168,6 +168,9 @@ def test_help_texts(capsys: pytest.CaptureFixture[str]) -> None:
         " symbols check a symbol table's hashes against its stock image"
         " preflight check a built image before it is flashed; print a Markdown report for the"
         " bench log"
+        " images list the TFT image table: index, type, size and the data's SHA-256"
+        " layout print the address and sha256 each [[image]] record needs (first fit in freed"
+        " space)"
         " options:"
     ) in top
     with pytest.raises(SystemExit):

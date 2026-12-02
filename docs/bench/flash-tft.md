@@ -121,7 +121,14 @@ The tool does not replace that go-ahead.
      range all over the code, and a NOR flash ignores plain writes
      (`analysis/tft/display_options.md` §12), so these do not block flashing. **Review each
      listed literal by hand** and record in the results log what it is (for example "palette
-     data that decodes as `mov.l`"). An unexplained literal is a stop condition.
+     data that decodes as `mov.l`"). An unexplained literal is a stop condition. `mov.l`
+     sites inside image pixel data or image headers are not listed: they are artwork, not
+     code;
+   - T7, for patch sets with `[[repack]]` or `[[image]]` records (`patches/README.md`):
+     every repacked image decodes to its stock pixels, every derived image decodes to what
+     the build derives from S-TFT and its table entry is set, and every reference into freed
+     space lands on a derived image's cell or header. Without such records T7 passes with
+     "no [[image]] or [[repack]] records".
 
    "New" means not in S-TFT at the same address with the same value. The checks cannot see
    addresses computed at run time, so the patch set's hand review still stands. Record who

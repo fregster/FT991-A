@@ -129,6 +129,128 @@
           }
         }
       }
+    },
+    "image": {
+      "description": "Display only. A TFT image the build re-derives from the stock file: decode stock image `source`, apply `transforms` in order, encode, and lay it out at `address` as a pointer cell, the data and the header. No image bytes are committed: `sha256` pins the encoded data. `address` must lie in space a [[repack]] frees. See patches/README.md.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "source",
+          "transforms",
+          "address",
+          "sha256",
+          "reason",
+          "evidence"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
+          "source": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1023,
+            "description": "Image table index of the stock image to derive from."
+          },
+          "transforms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/transform"
+            }
+          },
+          "encoding": {
+            "enum": [
+              "rle",
+              "keyed-rle",
+              "raw"
+            ],
+            "description": "Default: the source's row-RLE type (raw sources become rle). raw is type 3 with flags 0, for rows that code copies at run time."
+          },
+          "key": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 16777215,
+            "description": "Colour key 0x00RRGGBB, keyed-rle only. Default: the source's key, else 0x00FF00FF."
+          },
+          "address": {
+            "$ref": "#/$defs/address"
+          },
+          "slot": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1023,
+            "description": "An empty table entry to point at the new header."
+          },
+          "retarget": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1023,
+            "description": "A used table entry to point at the new header instead."
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "reason": {
+            "$ref": "#/$defs/text"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          }
+        },
+        "not": {
+          "required": [
+            "slot",
+            "retarget"
+          ]
+        }
+      }
+    },
+    "repack": {
+      "description": "Display only. Stock images that tile start..start+size exactly, re-encoded as row-RLE (keeping their pixels) and packed from start; the rest of the block becomes free space for [[image]] records. Refused if anything else points into the block.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "images",
+          "start",
+          "size",
+          "reason",
+          "evidence"
+        ],
+        "properties": {
+          "images": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1023
+            }
+          },
+          "start": {
+            "$ref": "#/$defs/address"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "reason": {
+            "$ref": "#/$defs/text"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          }
+        }
+      }
     }
   },
   "$defs": {
@@ -312,6 +434,128 @@
           "pattern": "^GNU assembler "
         }
       }
+    },
+    "transform": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "rows"
+          ],
+          "properties": {
+            "op": {
+              "const": "row-map"
+            },
+            "rows": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              }
+            },
+            "bands": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "start",
+                  "end",
+                  "rows"
+                ],
+                "properties": {
+                  "start": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "end": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "rows": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 65535
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "x",
+            "y",
+            "width",
+            "height"
+          ],
+          "properties": {
+            "op": {
+              "const": "crop"
+            },
+            "x": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "y": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "pairs"
+          ],
+          "properties": {
+            "op": {
+              "const": "recolour"
+            },
+            "pairs": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 65535
+                }
+              }
+            }
+          }
+        }
+      ]
     }
   },
   "anyOf": [
@@ -323,6 +567,16 @@
     {
       "required": [
         "section"
+      ]
+    },
+    {
+      "required": [
+        "image"
+      ]
+    },
+    {
+      "required": [
+        "repack"
       ]
     }
   ]

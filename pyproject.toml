@@ -139,7 +139,7 @@ layers = [
     "ft991a.preflight",
     "ft991a.build",
     "ft991a.main_fw | ft991a.dsp_fw | ft991a.display_fw | ft991a.patchset | ft991a.evidence",
-    "ft991a.sfl | ft991a.srec | ft991a.known_files",
+    "ft991a.sfl | ft991a.srec | ft991a.known_files | ft991a.tft_images",
     "ft991a.errors",
 ]
 

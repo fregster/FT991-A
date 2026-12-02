@@ -5,7 +5,7 @@ from __future__ import annotations
 import struct
 from typing import TYPE_CHECKING
 
-from ft991a import sfl, srec
+from ft991a import sfl, srec, tft_images
 from ft991a.main_fw import MainFirmware
 
 if TYPE_CHECKING:
@@ -55,6 +55,7 @@ def patch_set_toml(  # noqa: PLR0913 - keyword-only knobs for test data
     entries: list[tuple[int, str, str]] | None = None,
     evidence: str = "notes/N.md#verified-section",
     sections: Sequence[tuple[int, str, int | None]] = (),
+    extra: str = "",
 ) -> bytes:
     """Build patch-set TOML.
 
@@ -89,4 +90,44 @@ def patch_set_toml(  # noqa: PLR0913 - keyword-only knobs for test data
         lines += ["[[section]]", f"address = {address}", f'data = "{data}"']
         lines += [] if extends is None else [f"extends = {extends}"]
         lines += ['reason = "new code"', f'evidence = "{evidence}"']
-    return ("\n".join(lines) + "\n").encode()
+    return ("\n".join(lines) + "\n" + extra).encode()
+
+
+#: A synthetic TFT file just long enough to hold the image table.
+TFT_SIZE = tft_images.TABLE + 4 * tft_images.SLOTS - tft_images.LOAD_ADDRESS + 0x100
+#: Where :func:`make_tft` puts images that are not in a block.
+TFT_LOOSE = 0x0C010000
+
+
+def tft_header(  # noqa: PLR0913, PLR0917 - one argument per header field
+    kind: int, width: int, height: int, size: int, data: int, key: int | None = None, flags: int = 1
+) -> bytes:
+    """A TFT image header (20 bytes, or 24 with a key)."""
+    head = struct.pack(">6HII", kind, width, height, 16, flags, 0, size, data)
+    return head if key is None else head + struct.pack(">I", key)
+
+
+def make_tft(
+    blocks: Sequence[tuple[int, Sequence[tuple[int, tft_images.Encoded]]]],
+) -> bytes:
+    """A TFT file with reset vectors and the given images, each laid out as stock does.
+
+    ``blocks`` are ``(start, [(index, encoded), ...])``: each block's images are packed from
+    ``start`` as data, zero padding to 4 bytes, then the header, and entered in the table.
+    """
+    raw = bytearray(TFT_SIZE)
+    raw[:8] = struct.pack(">II", 0x0C000800, 0xFFF80400)
+    for start, images in blocks:
+        cursor = start
+        for index, encoded in images:
+            offset = cursor - tft_images.LOAD_ADDRESS
+            raw[offset : offset + len(encoded.data)] = encoded.data
+            header = (cursor + len(encoded.data) + 3) & ~3
+            data = encoded.header(cursor).to_bytes()
+            raw[header - tft_images.LOAD_ADDRESS : header - tft_images.LOAD_ADDRESS + len(data)] = (
+                data
+            )
+            table = tft_images.TABLE - tft_images.LOAD_ADDRESS + 4 * index
+            raw[table : table + 4] = struct.pack(">I", header)
+            cursor = header + len(data)
+    return bytes(raw)

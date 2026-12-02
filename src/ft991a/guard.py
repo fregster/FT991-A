@@ -6,6 +6,7 @@ checks content as well as names. See ``docs/adr/0001-no-vendor-binaries.md``.
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -17,7 +18,14 @@ if TYPE_CHECKING:
 
 FORBIDDEN_SUFFIXES: Final = frozenset(
     {".sfl", ".dat", ".exe", ".dll", ".mot", ".srec", ".s19", ".s28", ".s37", ".bin", ".hex"}
+    | {".ips", ".bps", ".ups"}
 )
+#: Binary patch formats: a patch for Yaesu firmware carries Yaesu bytes.
+_PATCH_MAGIC: Final = (b"PATCH", b"BPS1", b"UPS1")
+#: 512 or more bytes written as hex: firmware or image bytes, not a reviewable change. Image
+#: hashes (64 hex digits) and short instruction patches stay well below this.
+HEX_RUN_BYTES: Final = 512
+_HEX_RUN: Final = re.compile(rb"(?:[0-9A-Fa-f]{2}[ \t]?){%d}" % HEX_RUN_BYTES)
 MAX_BYTES: Final = 256 * 1024
 #: Generated text files that may legitimately exceed MAX_BYTES (content checks still apply).
 SIZE_EXEMPT_NAMES: Final = frozenset({"uv.lock"})
@@ -41,6 +49,12 @@ def reasons(path: Path) -> list[str]:
         found.append("looks like a Yaesu .SFL firmware file")
     if _looks_like_dsp_container(raw):
         found.append("looks like a DSP .dat container")
+    if head.startswith(_PATCH_MAGIC):
+        found.append("looks like an IPS, BPS or UPS binary patch")
+    if _HEX_RUN.search(raw):
+        found.append(
+            f"holds {HEX_RUN_BYTES} or more bytes written as hex (commit image hashes, not bytes)"
+        )
     return found
 
 

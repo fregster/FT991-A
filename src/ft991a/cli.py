@@ -1,4 +1,7 @@
-"""Command-line interface: ``ft991a identify | verify | extract | build | symbols | preflight``."""
+"""Command-line interface.
+
+``ft991a identify | verify | extract | build | symbols | preflight | images | layout``.
+"""
 
 from __future__ import annotations
 
@@ -7,12 +10,22 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ft991a import __version__, build, dsp_fw, evidence, known_files, main_fw, preflight, symbols
+from ft991a import (
+    __version__,
+    build,
+    dsp_fw,
+    evidence,
+    known_files,
+    main_fw,
+    preflight,
+    symbols,
+    tft_images,
+)
 from ft991a.errors import Ft991aError
 from ft991a.patchset import PatchSet
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
 
 def _is_sfl(raw: bytes) -> bool:
@@ -102,6 +115,30 @@ def _preflight(image: Path, stock: Path, patch_set_paths: Sequence[Path], manife
     return 0 if report.passed else 1
 
 
+def _images(stock: Path) -> int:
+    raw = stock.read_bytes()
+    known = known_files.identify(raw)
+    if known is None or known.kind is not known_files.Kind.DISPLAY:
+        print(f"{stock}: not a pinned TFT (display) image", file=sys.stderr)
+        return 1
+    print("index  type  width x height  bytes  data sha256")
+    for index, address in tft_images.entries(raw):
+        image = tft_images.read_image(raw, address)
+        header = image.header
+        print(
+            f"{index:5}  {header.type:4}  {header.width:5} x {header.height:<6}  "
+            f"{header.size:6}  {image.sha256}"
+        )
+    return 0
+
+
+def _layout(base: Path, patch_set_paths: Sequence[Path]) -> int:
+    patch_sets = [PatchSet.from_bytes(p.read_bytes(), source=str(p)) for p in patch_set_paths]
+    for name, address, sha256 in build.layout(base.read_bytes(), patch_sets):
+        print(f'# {name}\naddress = 0x{address:08X}\nsha256 = "{sha256}"')
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser (exposed for testing and documentation)."""
     parser = argparse.ArgumentParser(prog="ft991a", description=__doc__)
@@ -157,23 +194,36 @@ def build_parser() -> argparse.ArgumentParser:
         "--manifest", type=Path, required=True, help="the manifest.json written with the image"
     )
     preflight_cmd.add_argument("patch_sets", nargs="+", type=Path, metavar="patch_set")
+
+    images_cmd = commands.add_parser(
+        "images", help="list the TFT image table: index, type, size and the data's SHA-256"
+    )
+    images_cmd.add_argument("stock", type=Path, help="the stock TFT file")
+
+    layout_cmd = commands.add_parser(
+        "layout",
+        help="print the address and sha256 each [[image]] record needs (first fit in freed space)",
+    )
+    layout_cmd.add_argument("base", type=Path, help="the stock file the patch sets name")
+    layout_cmd.add_argument("patch_sets", nargs="+", type=Path, metavar="patch_set")
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Entry point. Returns the process exit status."""
     args = build_parser().parse_args(argv)
+    commands: dict[str, Callable[[], int]] = {
+        "extract": lambda: _extract(args.file, args.out),
+        "build": lambda: _build(args.base, args.patch_sets, args.out, args.root),
+        "preflight": lambda: _preflight(args.image, args.stock, args.patch_sets, args.manifest),
+        "symbols": lambda: _symbols(args.table, args.firmware),
+        "images": lambda: _images(args.stock),
+        "layout": lambda: _layout(args.base, args.patch_sets),
+        "identify": lambda: max(_identify(path) for path in args.files),
+        "verify": lambda: max(_verify(path) for path in args.files),
+    }
     try:
-        if args.command == "extract":
-            return _extract(args.file, args.out)
-        if args.command == "build":
-            return _build(args.base, args.patch_sets, args.out, args.root)
-        if args.command == "preflight":
-            return _preflight(args.image, args.stock, args.patch_sets, args.manifest)
-        if args.command == "symbols":
-            return _symbols(args.table, args.firmware)
-        handler = _identify if args.command == "identify" else _verify
-        return max(handler(path) for path in args.files)
+        return commands[args.command]()
     except (Ft991aError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

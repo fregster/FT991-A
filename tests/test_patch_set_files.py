@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from ft991a import evidence, patchset, values
+from ft991a import evidence, patchset, tft_images, values
 from ft991a.patchset import PatchSet
 
 # The nearest ancestor holding patches/ (mutmut runs the tests from a copy in mutants/,
@@ -40,7 +40,20 @@ def test_schema_matches_the_parser() -> None:
     entry = SCHEMA["properties"]["patch"]["items"]
     assert set(SCHEMA["required"]) == patchset._TOP_KEYS  # noqa: SLF001
     assert set(SCHEMA["properties"]) == patchset._TOP_KEYS | patchset._CHANGE_KEYS  # noqa: SLF001
-    assert [set(a["required"]) for a in SCHEMA["anyOf"]] == [{"patch"}, {"section"}]
+    assert [set(a["required"]) for a in SCHEMA["anyOf"]] == [
+        {"patch"},
+        {"section"},
+        {"image"},
+        {"repack"},
+    ]
+    image = SCHEMA["properties"]["image"]["items"]
+    assert set(image["required"]) == patchset._IMAGE_KEYS  # noqa: SLF001
+    assert set(image["properties"]) == patchset._IMAGE_KEYS | patchset._IMAGE_OPTIONAL  # noqa: SLF001
+    assert image["properties"]["encoding"]["enum"] == list(tft_images.ENCODINGS)
+    repack = SCHEMA["properties"]["repack"]["items"]
+    assert set(repack["required"]) == set(repack["properties"]) == patchset._REPACK_KEYS  # noqa: SLF001
+    ops = [t["properties"]["op"]["const"] for t in SCHEMA["$defs"]["transform"]["oneOf"]]
+    assert ops == ["row-map", "crop", "recolour"]
     section = SCHEMA["properties"]["section"]["items"]
     assert set(section["required"]) == patchset._SECTION_KEYS  # noqa: SLF001
     assert set(section["properties"]) == patchset._SECTION_KEYS | {"extends"}  # noqa: SLF001

@@ -87,3 +87,45 @@ def test_lockfile_is_exempt_from_size_but_not_content_checks(tmp_path: Path) -> 
     assert guard.reasons(lock) == []
     lock.write_bytes(b"MZ" + b"\x00" * guard.MAX_BYTES)
     assert guard.reasons(lock) == ["looks like a Windows executable"]
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "reason"),
+    [
+        ("meter.ips", b"x", "forbidden file type '.ips'"),
+        ("meter.BPS", b"x", "forbidden file type '.BPS'"),
+        ("meter.ups", b"x", "forbidden file type '.ups'"),
+        (
+            "p.txt",
+            b"PATCH\x00\x00\x10\x00\x01\xffEOF",
+            "looks like an IPS, BPS or UPS binary patch",
+        ),
+        ("p.txt", b"BPS1rest", "looks like an IPS, BPS or UPS binary patch"),
+        ("p.txt", b"UPS1rest", "looks like an IPS, BPS or UPS binary patch"),
+        (
+            "set.toml",
+            b'data = "' + b"ab" * guard.HEX_RUN_BYTES + b'"\n',
+            "holds 512 or more bytes written as hex (commit image hashes, not bytes)",
+        ),
+        ("set.toml", b"x = '" + b"F8 1f " * guard.HEX_RUN_BYTES + b"'", "written as hex"),
+        ("set.toml", b"x = '" + b"F8\t1f\t" * guard.HEX_RUN_BYTES + b"'", "written as hex"),
+    ],
+)
+def test_image_bytes_and_binary_patches_are_refused(
+    tmp_path: Path, name: str, data: bytes, reason: str
+) -> None:
+    assert any(reason in r for r in guard.reasons(_write(tmp_path, name, data)))
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b'sha256 = "' + b"ab" * 32 + b'"\n',
+        b'data = "' + b"ab" * (guard.HEX_RUN_BYTES - 1) + b'"\n',
+        b"x = '" + b"ab  " * guard.HEX_RUN_BYTES + b"'",
+        b"x = '" + b"a" * (2 * guard.HEX_RUN_BYTES - 1) + b"'",
+        b"# PATCH notes start with a word, not the magic\n",
+    ],
+)
+def test_hashes_and_short_hex_pass(tmp_path: Path, data: bytes) -> None:
+    assert guard.reasons(_write(tmp_path, "set.toml", data)) == []
