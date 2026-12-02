@@ -221,7 +221,8 @@ no slot covers them.
 
 ### 7.2 Slot table and descriptors
 
-- **Slot table at 0x3F800**, 7 longwords: slot *n* is menu item 154 + *n* (index 153 + *n*).
+- **Slot table at 0x3F800**, 16 longwords: slot *n* is menu item 154 + *n* (index 153 + *n*),
+  items 154–169.
   Erased (0xFFFFFFFF, bit 7 of the first byte set) means empty. A dependent set fills its
   slot with a 4-byte `[[section]]` holding the address of its descriptor, so two sets
   never write the same bytes.
@@ -245,9 +246,14 @@ no slot covers them.
 
   Each case is entered exactly as a stock case is: by `jmp` from the switch, with the
   switch's return address on the stack, and returns with `rts`.
-- **Seven slots is a hard limit of this layout**: indices 153–159 share byte 19 of the
-  dirty bitmap with index 152 and stay within the 30 bytes the firmware clears (§4.2 step
-  4). More slots need a new slot table, not a longer one.
+- **Sixteen slots fit the firmware's own structures**: the dirty bitmap is 30 bytes
+  (indices 0–239, §4.2 step 4), and every access to it is indexed by an item index below
+  the count, so with at most 169 items only bytes 0–21 (0xFF2D82–0xFF2D97) are ever
+  touched [verified: 0xFF2D82 is the only absolute reference; the accesses are 0x201F6,
+  0x20204, 0x202BC/0x202C6 (indexed by item or cursor) and the clear at 0x2028C, which has
+  no static caller]. Bytes 22–29 (0xFF2D98–0xFF2D9F) are zeroed at start-up (0x98A) and
+  otherwise unused; §7.3 allocates them. The slot table ends at 0x3F83F, where the
+  `ext-tx` item code starts, so a longer table would need a new place.
 
 ### 7.3 Registry
 
@@ -259,7 +265,7 @@ Items:
 | 155 | WS8: waterfall reference level | 0xFFB469 / 0x27E (proposed by WS8) | reserved |
 | 156 | WS8: waterfall range | 0xFFB46A / 0x27F (proposed by WS8) | reserved |
 | 157 | WS8: waterfall trace mode | 0xFFB46B / 0x280 (proposed by WS8) | reserved |
-| 158–160 | unallocated | — | free |
+| 158–169 | unallocated | — | free |
 
 The storage bytes are the end of the 200-byte menu block (§4.2 step 6), so the stock
 EEPROM save and load carry them without change. 0xFFB46C–0xFFB46D stay free.
@@ -272,7 +278,7 @@ Code in free flash (`code_placement.md` §1):
 | 0x3E100–0x3E1FF | `ext-tx` core (selector helpers, YX) |
 | 0x3E200–0x3EFFF | WS8 |
 | 0x3F000–0x3F7FF | `menu-ext` core (uses 0x3F000–0x3F22F) |
-| 0x3F800–0x3F81B | slot table (one longword per item 154–160) |
+| 0x3F800–0x3F83F | slot table (one longword per item 154–169) |
 | 0x3F840–0x3F9FF | `ext-tx` menu item (item 154 descriptor and cases) |
 
 A new menu item claims a row here and a slot in its patch set's README before it is
