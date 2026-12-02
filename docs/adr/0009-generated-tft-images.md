@@ -1,6 +1,6 @@
 # ADR 0009: Generated TFT images: a vendored OFL font and a stdlib rasteriser
 
-- Status: Proposed (not yet accepted by the maintainer)
+- Status: accepted (2026-12-02, maintainer)
 - Date: 2026-12-02
 
 ## Context
