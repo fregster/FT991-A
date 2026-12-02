@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from ft991a import known_files, release
+from ft991a import build, known_files, release
 from ft991a.patchset import PatchSet
 
 pytestmark = pytest.mark.firmware
@@ -34,3 +34,20 @@ def test_product_builds_to_its_pin_from_a_bundle(
     files[release.MANIFEST_NAME] = release.manifest([product], _read, "0.0.0")
     result = release.build_product(release.bundle(files), product.name, stock)
     assert known_files.sha256(result.image) == product.output_sha256
+
+
+BUNDLES = [p for p in PRODUCTS if p.name.endswith("-bundle")]
+
+
+@pytest.mark.parametrize("product", BUNDLES, ids=lambda p: p.name)
+def test_bundle_builds_to_its_pin_in_any_order(
+    firmware_file: Loader, product: release.Product
+) -> None:
+    """``build`` refuses overlapping patch sets, so a bundle that builds has none; the
+    reversed order giving the same image shows that no part depends on another's bytes."""
+    base = PatchSet.from_bytes(_read(product.patch_sets[0])).base
+    known = next(k for k in known_files.KNOWN_FILES if k.sha256 == base)
+    stock = firmware_file(known.name, known.version)
+    sets = [PatchSet.from_bytes(_read(p), source=p) for p in reversed(product.patch_sets)]
+    image = build.apply_patch_sets(stock, sets).image
+    assert known_files.sha256(image) == product.output_sha256

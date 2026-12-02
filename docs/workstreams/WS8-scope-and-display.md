@@ -169,7 +169,9 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
   Stock MAIN has no touch code for TUNER or SPLIT, and reaches ATT/IPO/VOX only through
   user-assigned soft keys or stale F-menu codes (one of which is MOX). The patch points spare
   touch keys 53–57 at existing handlers, with every long/held slot left as `rts` so a hold can
-  never tune (`tile_codes.md`). Without it the tiles are display-only. Not started.
+  never tune (`tile_codes.md` §9). Without it the tiles are display-only. Built:
+  `patches/tile-keys/` (PR open); its bench run (`docs/bench/tile-keys.md`) waits for a TFT
+  that sends codes 5–9.
 - **MAIN: PO serially in transmit (needed for the New layout's split needles, §7.8).** Only
   one meter value reaches the TFT (the D/A); PO is not in any frame. Not started.
 - **MAIN: send the effective TX MAX POWER (optional, §7.9).** Stock's RF-P bar is fixed at
@@ -190,7 +192,8 @@ MAIN code (free flash, block 0x3E200–0x3EFFF):
 |---|---|---|
 | 0x3E200–0x3E21F | `scope-frame` (#69): writes frame 0x21 bytes 0x62–0x64. Its `[[region]]` declares the whole 0x3E200–0x3E2FF for its evidence, but its section uses 32 bytes | PR open |
 | 0x3E220–0x3E23F | `tx-status-bit` (#85): frame byte 2 bit 1 (section uses 0x3E220–0x3E231) | PR open |
-| 0x3E240–0x3E2FF | reserved: tile-keys (§7.5), PO-in-TX (§7.8 N3), TX MAX POWER byte (§7.9) | backlog, not built |
+| 0x3E240–0x3E27F | `tile-keys` (§7.5): gate stubs for the ATT, IPO and VOX tiles (section uses 0x3E240–0x3E273) | PR open |
+| 0x3E280–0x3E2FF | reserved: PO-in-TX (§7.8 N3), TX MAX POWER byte (§7.9) | backlog, not built |
 | 0x3E300–0x3EFFF | free | — |
 
 Frame bits and bytes used or claimed by WS8:
@@ -202,7 +205,7 @@ Frame bits and bytes used or claimed by WS8:
 | frame 0x21 byte 0x52 bits 1–2 (SCOPE LAYOUT), bit 3 (DISPLAY STYLE) | WS7 `menu-display` (#86) for WS8 | PR open |
 | frame 0x21 byte 0x52 bit 0 | proposed for the extended-TX indicator (WS7 #53/#74) | not WS8 |
 | frame 0x20 byte 2 bit 0 | stock dead path: never set, never reuse (`scope_layouts.md` §7.11) | do not allocate |
-| touch codes 5–9 on the main screen (MAIN keys 53–57) | tile-keys (§7.5) | proposed, needs a MAIN patch |
+| touch codes 5–9 on the main screen (MAIN keys 53–57): 5 ATT, 6 IPO, 7 TUNER, 8 SPLIT, 9 VOX | `tile-keys` (§7.5) | PR open |
 | PO byte in TX (candidate: common-block bytes 80–81) | §7.8 N3 | proposed, census not done |
 
 Menu items: 155–157 (waterfall settings) are reserved by WS7 for WS8; 158–159 are WS7 #86 for

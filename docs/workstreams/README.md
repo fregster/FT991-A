@@ -12,8 +12,8 @@ Give the agent this prompt, with `<N>` filled in:
 > `<path to your checkout or worktree>`. Read `CLAUDE.md`, `docs/PROGRAM.md`,
 > `docs/workstreams/README.md` and `docs/workstreams/WS<N>-*.md`, then deliver the next
 > unfinished deliverable in your brief. Work on a `ws<N>-<slug>` branch and open a PR
-> into `integration` (not `main`) when the deliverable meets its gate. Update the Status section of your brief in the
-> same PR. Report what you delivered, what is verified, and what is blocked.
+> into `integration` (not `main`) when the deliverable meets its gate. Add a status note under `docs/status/`
+> in the same PR (never edit the shared Status sections or bench tables directly). Report what you delivered, what is verified, and what is blocked.
 
 A workstream can be started when **every dependency listed in its brief is met**, or
 when the deliverable you are asking for is marked "can start now".
@@ -66,12 +66,12 @@ graph LR
 2. **Cross-workstream requests.** Open a GitHub issue titled `[WS<from>→WS<to>] <ask>`.
    Do not edit another workstream's files or brief.
 3. **Branches and PRs.** Use `ws<N>-<slug>` branches, with one PR per deliverable into
-   the `integration` branch, CI green and the template checklist filled in. Base new work
-   on `origin/integration`. The coordinator batches `integration` into `main`. Directors never merge; the maintainer,
+   the `integration` branch, CI green and the template checklist filled in. Base every
+   PR on `origin/integration`; never stack PRs on each other. The coordinator batches `integration` into `main`. Directors never merge; the maintainer,
    or the coordinating agent with the maintainer's authorisation, reviews and merges.
-4. **Status.** Keep the `## Status` section of your own brief current: what is done (with
-   the PR link), what is next and what is blocked. This is the only file other directors
-   read to learn your progress.
+4. **Status.** Each PR adds a note to `docs/status/` (what is done, what is next, what is
+   blocked). The coordinator folds the notes into the `## Status` section of each brief
+   once per batch; that section is what other directors read to learn your progress.
 5. **Evidence.** New firmware facts go into the right `analysis/*/NOTES.md`, tagged
    verified, inferred or unverified. Facts a patch depends on must be verified, and
    machine-checked where possible (see WS1's symbol drift tests).

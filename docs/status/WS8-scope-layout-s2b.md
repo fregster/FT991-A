@@ -1,0 +1,3 @@
+- Done: scope layout S2a + S2b engine for state 1 (layout record and state-2 site table, state-2 images via `[[repack]]`/`[[image]]`, blit hook, shared parameterised painter, waterfall copy hook), PR #141 (folds #128, #134, #136, #139). State 1 is proven identical to stock by host models and by differential emulation of the stock painters and line painter (`tests/sh2a_emu.py`, PROGRAM.md 3d gate). No change on the radio until state 2 is selectable.
+- Next: S2b piece (c): state-2 values, buffers and the layout switch, with the bench writability gate.
+- Blocked: piece (c) buffer placement: state 2 needs 70/71 scope rows, and verified-writable stock RAM gives 58 + 59 non-contiguous rows (decision with the coordinator).

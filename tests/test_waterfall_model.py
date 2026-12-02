@@ -70,7 +70,7 @@ def test_the_patch_set_holds_exactly_our_palettes_at_the_menu_slots() -> None:
         entry = by_address[wf.PALETTE_BASE + 0x80 * slot]
         words = wf.palette(RAMPS[name])
         assert entry.replacement == b"".join(w.to_bytes(2, "big") for w in words)
-        assert entry.expected == bytes(0x80)
+        assert entry.holds(bytes(0x80))  # stock zero fill, given by its SHA-256
     literals = by_address[0x0C015FD8].replacement
     slots = [
         (int.from_bytes(literals[i : i + 4], "big") - wf.PALETTE_BASE) // 0x80
