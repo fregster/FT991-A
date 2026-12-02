@@ -20,7 +20,8 @@ assembled code, with:
 - per-cycle checks: two instructions on one functional unit, two writes to one register in
   one cycle, two loads or stores on one data path (T1/T2), a loop-buffer instruction that
   reads a register over the cross path one cycle after it was written (SPRUFE8B 7.16), a
-  branch that lands inside a multi-cycle packet, and anything still in flight at return.
+  and anything still in flight at return. A branch that lands during a multicycle NOP ends
+  the NOP there (SPRUFE8B, NOP).
 
 Values are 32-bit integers or hash-consed :class:`Node` objects from a shared
 :class:`Pool`, so two runs from the same symbolic inputs can be compared by identity:
@@ -139,7 +140,34 @@ _FLOAT_OPS: Final[dict[str, Callable[[int, int], int]]] = {
     "subsp": _sub_sp,
     "cmpgtsp": lambda a, b: int(_to_f(a) > _to_f(b)),
     "cmpltsp": lambda a, b: int(_to_f(a) < _to_f(b)),
+    "cmpeqsp": lambda a, b: int(_to_f(a) == _to_f(b)),
 }
+
+
+def _rcpsp(bits: int) -> int:
+    """RCPSP modelled as the correctly rounded reciprocal: one table SPRUFE8B allows (it
+    specifies the exponent and 8 mantissa bits only), so results that depend on it are not
+    the hardware's bit for bit. Zero gives a signed infinity, an infinity a signed zero."""
+    value = _to_f(bits)
+    if value == 0:
+        return (bits & 0x80000000) | 0x7F800000
+    return _to_bits(1.0 / value) if not math.isinf(value) else bits & 0x80000000
+
+
+def _sptrunc(bits: int) -> int:
+    """SPTRUNC: float to signed int, toward zero, saturated (a NaN gives 0x7FFFFFFF)."""
+    value = _to_f(bits)
+    if math.isnan(value) or value >= 2.0**31:
+        return 0x7FFFFFFF
+    return int(max(value, -(2.0**31))) & MASK32
+
+
+_UNARY_FLOAT_OPS: Final[dict[str, tuple[Callable[[int], int], int]]] = {
+    "rcpsp": (_rcpsp, 0),
+    "intsp": (lambda a: _to_bits(float(_signed(a))), FLOAT_DELAY),
+    "sptrunc": (_sptrunc, FLOAT_DELAY),
+}
+"""Concrete-only operations ``op src,dst`` and their delay slots (SPRUFE8B)."""
 
 
 # --------------------------------------------------------------------------- listing
@@ -181,6 +209,8 @@ class Packet:
                 base = max(base, int(insn.operands[0]) if insn.operands else 1)
             elif insn.op == "bnop":  # BNOP target,n: n delay slots are NOPs
                 base = max(base, 1 + int(insn.operands[1]))
+            elif insn.op == "addkpc":  # ADDKPC target,dst,n: n NOP cycles follow
+                base = max(base, 1 + int(insn.operands[2]))
             elif insn.op == "callp":  # CALLP: its 5 delay slots are implicit NOPs
                 base = max(base, 1 + BRANCH_DELAY)
         stall = PROT_STALL if any(i.prot and i.op.startswith("ld") for i in self.insns) else 0
@@ -278,6 +308,7 @@ class Machine:
     ier: int = 0  # read by MVC; bit n enables INTn
     idles: int = 0  # IDLE instructions executed (each taken to end at an interrupt)
     _symbolic_pred: tuple[Value | None, bool] = (None, False)
+    _packet_end: int = 0  # the address after the execute packet being issued
 
     # ------------------------------------------------------------------ state
     def load(self, address: int) -> Value:
@@ -359,9 +390,6 @@ class Machine:
         pc = entry
         while True:
             if self.branch is not None and self.cycle >= self.branch[0]:
-                if self.cycle != self.branch[0]:
-                    msg = f"branch to 0x{self.branch[1]:08X} lands inside a multi-cycle packet"
-                    raise ModelError(msg)
                 pc = self.branch[1]
                 self.branch = None
             if pc == return_address:
@@ -382,7 +410,11 @@ class Machine:
                 continue
             self.land(self.cycle)
             self.execute([(packet, self.cycle)], in_buffer=False)
-            self.cycle += packet.cycles
+            following = self.cycle + packet.cycles
+            if self.branch is not None and self.cycle < self.branch[0] < following:
+                # SPRUFE8B: a branch that lands during a multicycle NOP ends the NOP early
+                following = self.branch[0]
+            self.cycle = following
             pc = packet.next_address
 
     def execute(self, work: Iterable[tuple[Packet, int]], *, in_buffer: bool) -> None:
@@ -404,6 +436,7 @@ class Machine:
                             raise ModelError(msg)
                         paths.add(path)
                 self.cross_check(insn, in_buffer=in_buffer)
+                self._packet_end = packet.next_address
                 self.issue(insn)
 
     def cross_check(self, insn: Insn, *, in_buffer: bool) -> None:
@@ -460,7 +493,10 @@ class Machine:
         elif op in {"mpysp", "addsp", "subsp"}:
             value = self.pool.fop(op, self.operand(ops[0]), self.operand(ops[1]))
             self.schedule(insn, ops[2], value, FLOAT_DELAY)
-        elif op in {"cmpgtsp", "cmpltsp"}:
+        elif op in _UNARY_FLOAT_OPS:
+            function, delay = _UNARY_FLOAT_OPS[op]
+            self.schedule(insn, ops[1], function(self.integer(ops[0])), delay)
+        elif op in {"cmpgtsp", "cmpltsp", "cmpeqsp"}:
             value = self.pool.fop(op, self.operand(ops[0]), self.operand(ops[1]))
             self.schedule(insn, ops[2], value, 0)
         elif op == "ldw":
@@ -469,22 +505,58 @@ class Machine:
         elif op == "ldhu":
             address = self._address(insn, ops[0], scale=2)
             self.schedule(insn, ops[1], self.load_half(insn, address), LOAD_DELAY)
+        elif op in {"ldh", "ldb"}:
+            size = 2 if op == "ldh" else 1
+            address = self._address(insn, ops[0], scale=size)
+            self.schedule(insn, ops[1], self.load_small(insn, address, size), LOAD_DELAY)
         elif op == "stw":
             self.store(self._address(insn, ops[1]), self.operand(ops[0]))
+        elif op in {"sth", "stb"}:
+            size = 2 if op == "sth" else 1
+            self.store_small(insn, self._address(insn, ops[1], scale=size), ops[0], size)
         elif op in {"b", "bnop"}:
             target = int(ops[0], 16) if ops[0].startswith("0x") else self.integer(ops[0])
             self.issue_branch(insn, target)
+        elif op in _INTEGER_OPS:
+            value = _INTEGER_OPS[op](self.integer(ops[0]), self.integer(ops[1])) & MASK32
+            self.schedule(insn, ops[2], value, 0)
+        elif op in {"addah", "addaw", "subah", "subaw"}:  # scaled address arithmetic
+            scaled = self.integer(ops[1]) << (1 if op.endswith("h") else 2)
+            sign = 1 if op.startswith("add") else -1
+            self.schedule(insn, ops[2], (self.integer(ops[0]) + sign * scaled) & MASK32, 0)
+        elif op == "addk":  # ADDK cst,dst: dst += the signed constant
+            self.schedule(insn, ops[1], (self.integer(ops[1]) + int(ops[0])) & MASK32, 0)
+        elif op == "mpy32":  # MPY32: the low 32 bits of a 32 x 32 product; 3 delay slots
+            value = (self.integer(ops[0]) * self.integer(ops[1])) & MASK32
+            self.schedule(insn, ops[2], value, FLOAT_DELAY)
+        elif op == "lddw":  # LDDW *addr,hi:lo: lo from addr, hi from addr + 4
+            address = self._address(insn, ops[0], scale=8)
+            high, pair_low = ops[1].split(":")
+            self.schedule(insn, pair_low, self.load(address), LOAD_DELAY)
+            self.schedule(insn, high, self.load(address + 4), LOAD_DELAY)
+        elif op == "stdw":  # STDW hi:lo,*addr
+            address = self._address(insn, ops[1], scale=8)
+            high, pair_low = ops[0].split(":")
+            self.store(address, self.operand(pair_low))
+            self.store(address + 4, self.operand(high))
+        elif op == "addkpc":  # ADDKPC target,dst,n: dst = target, then NOP n (in cycles)
+            self.schedule(insn, ops[1], int(ops[0], 16), 0)
         elif op == "and":
             self.schedule(insn, ops[2], self.integer(ops[0]) & self.integer(ops[1]), 0)
         elif op == "extu":  # EXTU src,csta,cstb,dst: (src << csta) >> cstb, unsigned
-            shifted = (self.integer(ops[0]) << int(ops[1])) & MASK32
-            self.schedule(insn, ops[3], shifted >> int(ops[2]), 0)
+            if len(ops) == 3:  # EXTU src2,src1,dst: csta = src1[9:5], cstb = src1[4:0]
+                field_ = self.integer(ops[1])
+                left, right = (field_ >> 5) & 0x1F, field_ & 0x1F
+            else:
+                left, right = int(ops[1]), int(ops[2])
+            shifted = (self.integer(ops[0]) << left) & MASK32
+            self.schedule(insn, ops[-1], shifted >> right, 0)
         elif op == "mvc" and ops[0] in {"csr", "ier"}:
             self.schedule(insn, ops[1], self.csr if ops[0] == "csr" else self.ier, 0)
         elif op == "idle":  # SPRUFE8B: a NOP that ends when an interrupt is serviced
             self.idles += 1
-        elif op == "callp":  # CALLP target,ret: ret = the next execute packet (one-word packet)
-            self.schedule(insn, ops[1], insn.address + 4, 0)
+        elif op == "callp":  # CALLP target,ret: ret = the next execute packet
+            self.schedule(insn, ops[1], self._packet_end, 0)
             self.issue_branch(insn, int(ops[0], 16))
         elif op == "mvc" and ops[1] == "ilc":
             self.ilc_written = self.cycle
@@ -506,6 +578,26 @@ class Machine:
             msg = f"0x{insn.address:08X}: halfword load at 0x{address:08X} is outside the model"
             raise ModelError(msg)
         return (word >> (8 * (address & 2))) & 0xFFFF
+
+    def load_small(self, insn: Insn, address: int, size: int) -> int:
+        """A signed halfword or byte (LDH, LDB), sign-extended to 32 bits."""
+        word = self.load(address & ~3)
+        if address % size or not isinstance(word, int):
+            msg = f"0x{insn.address:08X}: {size}-byte load at 0x{address:08X} is outside the model"
+            raise ModelError(msg)
+        bits = 8 * size
+        value = (word >> (8 * (address & 3))) & ((1 << bits) - 1)
+        return (value - (1 << bits) if value >> (bits - 1) else value) & MASK32
+
+    def store_small(self, insn: Insn, address: int, source: str, size: int) -> None:
+        """STH, STB: the low bytes of ``source`` into a concrete word."""
+        word = self.load(address & ~3)
+        if address % size or not isinstance(word, int):
+            msg = f"0x{insn.address:08X}: {size}-byte store at 0x{address:08X} is outside the model"
+            raise ModelError(msg)
+        shift, mask = 8 * (address & 3), (1 << (8 * size)) - 1
+        value = (word & ~(mask << shift)) | ((self.integer(source) & mask) << shift)
+        self.store(address & ~3, value & MASK32)
 
     def _address(self, insn: Insn, text: str, scale: int = 4) -> int:
         match = _MEM.match(text)
@@ -594,6 +686,28 @@ class Machine:
             return taken[1]
         self.cycle = end
         return address
+
+
+_INTEGER_OPS: Final[dict[str, Callable[[int, int], int]]] = {
+    "xor": lambda a, b: a ^ b,
+    "shl": lambda a, n: a << (n & 0x3F) if n & 0x3F < 32 else 0,
+    "shru": lambda a, n: a >> (n & 0x3F),
+    "shr": lambda a, n: _signed(a) >> min(n & 0x3F, 31),
+    "cmpltu": lambda a, b: int((a & MASK32) < (b & MASK32)),
+    "cmpgtu": lambda a, b: int((a & MASK32) > (b & MASK32)),
+    "lmbd": lambda bit, a: _lmbd(bit & 1, a & MASK32),
+    "subc": lambda a, b: ((((a - b) & MASK32) << 1) | 1) if a & MASK32 >= b & MASK32 else a << 1,
+}
+"""Single-cycle integer operations ``op src1,src2,dst`` (SPRUFE8B: shift counts are the low
+6 bits of src2; CMPLTU and CMPGTU take a 5-bit unsigned constant as src1)."""
+
+
+def _lmbd(bit: int, value: int) -> int:
+    """LMBD: the number of bits above the leftmost bit of ``value`` equal to ``bit``."""
+    for n in range(32):
+        if (value >> (31 - n)) & 1 == bit:
+            return n
+    return 32
 
 
 def _signed(value: int) -> int:
