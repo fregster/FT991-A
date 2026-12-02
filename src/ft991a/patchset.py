@@ -41,6 +41,10 @@ _GENERATED_KEYS: Final = _PLACED_KEYS | {"generator", "params"}
 _IMAGE_OPTIONAL: Final = frozenset({"encoding", "key", "slot", "retarget"})
 _REPACK_KEYS: Final = frozenset({"images", "start", "size", "reason", "evidence"})
 _SECTION_KEYS: Final = frozenset({"address", "data", "reason", "evidence"})
+#: Optional: RAM the set's code uses at run time but the image does not load (DSP only).
+_RESERVE_KEYS: Final = frozenset({"address", "size", "reason", "evidence"})
+#: Word alignment for new DSP bytes and reservations (as every stock section).
+_DSP_ALIGN: Final = 4
 _REGION_KEYS: Final = frozenset({"name", "start", "size", "evidence"})
 _ENTRY_KEYS: Final = frozenset({"address", "expected", "replacement", "reason", "evidence"})
 _SYMBOL_RE: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -179,6 +183,26 @@ class Repack:
 
 
 @dataclass(frozen=True, slots=True)
+class Reserve:
+    """DSP RAM the set's code uses at run time (state, buffers) that the image does not load.
+
+    The build refuses a reservation that overlaps anything loaded, any patched or new byte,
+    or another reservation, in this or any other patch set built with it. Without it, two
+    patch sets could put run-time state at the same address and nothing would notice.
+    """
+
+    address: int
+    size: int
+    reason: str
+    evidence: str
+
+    @property
+    def end(self) -> int:
+        """One past the last reserved address."""
+        return self.address + self.size
+
+
+@dataclass(frozen=True, slots=True)
 class PatchSet:
     """A parsed, internally consistent patch set. ``sha256`` is the hash of the TOML file."""
 
@@ -192,6 +216,7 @@ class PatchSet:
     sections: tuple[NewSection, ...] = ()
     images: tuple[DerivedImage, ...] = ()
     repacks: tuple[Repack, ...] = ()
+    reserves: tuple[Reserve, ...] = ()
 
     @classmethod
     def from_bytes(cls, raw: bytes, source: str = "<patch set>") -> PatchSet:
@@ -209,7 +234,7 @@ class PatchSet:
         except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             msg = f"{source}: not valid UTF-8 TOML: {exc}"
             raise PatchSetError(msg) from exc
-        _check_keys(doc, _TOP_KEYS, source, optional=_CHANGE_KEYS)
+        _check_keys(doc, _TOP_KEYS, source, optional=_CHANGE_KEYS | {"reserve"})
         if not _CHANGE_KEYS & set(doc):
             msg = (
                 f"{source}: needs at least one [[patch]], [[section]], [[image]], "
@@ -261,6 +286,12 @@ class PatchSet:
             for index, table in enumerate(_tables(doc, "repack", source) if "repack" in doc else ())
         )
         _refuse_duplicates([i.name for i in images], "image name", source)
+        reserves = tuple(
+            _reserve(table, regions, kind, f"{source}: reserve[{index}]")
+            for index, table in enumerate(
+                _tables(doc, "reserve", source) if "reserve" in doc else ()
+            )
+        )
         return cls(
             name=name,
             description=_text(doc, "description", source),
@@ -272,6 +303,7 @@ class PatchSet:
             sections=sections,
             images=images,
             repacks=repacks,
+            reserves=reserves,
         )
 
     def assemblers(self) -> tuple[str, ...]:
@@ -283,7 +315,7 @@ class PatchSet:
     def evidence_links(self) -> tuple[str, ...]:
         """Every distinct ``evidence`` link in the set, in file order."""
         links = [r.evidence for r in self.regions] + [e.evidence for e in self.entries]
-        links += [s.evidence for s in self.sections]
+        links += [s.evidence for s in self.sections] + [r.evidence for r in self.reserves]
         links += [i.evidence for i in self.images] + [r.evidence for r in self.repacks]
         return tuple(dict.fromkeys(links))
 
@@ -500,6 +532,24 @@ def _refuse_duplicates(items: list[str], what: str, where: str) -> None:
     if repeated:
         msg = f"{where}: {what} repeated: {', '.join(repeated)}"
         raise PatchSetError(msg)
+
+
+def _reserve(
+    table: dict[str, object], regions: tuple[Region, ...], target: known_files.Kind, where: str
+) -> Reserve:
+    if target is not known_files.Kind.DSP:
+        msg = f"{where}: reserve is DSP-only (run-time RAM for new DSP code)"
+        raise PatchSetError(msg)
+    _check_keys(table, _RESERVE_KEYS, where)
+    address = _address(table, "address", where)
+    size = _integer(table, "size", where)
+    if size < _DSP_ALIGN or address % _DSP_ALIGN or size % _DSP_ALIGN:
+        msg = f"{where}: 0x{address:X}+{size:#x} must be non-empty and word-aligned"
+        raise PatchSetError(msg)
+    if not any(region.contains(address, size) for region in regions):
+        msg = f"{where}: 0x{address:X}+{size:#x} is outside every declared region"
+        raise PatchSetError(msg)
+    return Reserve(address, size, _text(table, "reason", where), _evidence(table, where))
 
 
 def _value(

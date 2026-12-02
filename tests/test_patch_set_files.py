@@ -39,7 +39,7 @@ def test_schema_matches_the_parser() -> None:
     region = SCHEMA["properties"]["region"]["items"]
     entry = SCHEMA["properties"]["patch"]["items"]
     assert set(SCHEMA["required"]) == patchset._TOP_KEYS  # noqa: SLF001
-    assert set(SCHEMA["properties"]) == patchset._TOP_KEYS | patchset._CHANGE_KEYS  # noqa: SLF001
+    assert set(SCHEMA["properties"]) == patchset._TOP_KEYS | patchset._CHANGE_KEYS | {"reserve"}  # noqa: SLF001
     assert [set(a["required"]) for a in SCHEMA["anyOf"]] == [
         {"patch"},
         {"section"},
@@ -64,6 +64,8 @@ def test_schema_matches_the_parser() -> None:
     assert set(repack["required"]) == set(repack["properties"]) == patchset._REPACK_KEYS  # noqa: SLF001
     ops = [t["properties"]["op"]["const"] for t in SCHEMA["$defs"]["transform"]["oneOf"]]
     assert ops == ["row-map", "crop", "recolour"]
+    reserve = SCHEMA["properties"]["reserve"]["items"]
+    assert set(reserve["required"]) == set(reserve["properties"]) == patchset._RESERVE_KEYS  # noqa: SLF001
     section = SCHEMA["properties"]["section"]["items"]
     assert set(section["required"]) == patchset._SECTION_KEYS  # noqa: SLF001
     assert set(section["properties"]) == patchset._SECTION_KEYS | {"extends"}  # noqa: SLF001
