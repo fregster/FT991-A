@@ -123,4 +123,18 @@ Nothing.
   `WNR_MODE_DEFAULT` in the kernel and will be the menu default. The GCC tic6x build
   measures 5,248 B of Wiener code (estimate 7.3 to 9.0 KB), so it fits WS2's region B
   alone.
+- **Wiener NR state split (#95)** (PR, ws5-wnr-split): the state is now two caller-placed
+  objects, so Wiener NR and the DNF fit WS2's two cleared regions without the stock DNF's
+  RAM: `wnr_state` (core, 6,224 B with GCC 16.2 tic6x; budget 7,020 B next to `dnf_state`
+  in region B) and `wnr_buffers` (output ring, 1,152 B; budget 2,040 B in region A),
+  linked only by a pointer set in `wnr_init(&st, &buf, mode)`. Before: one 10,204-B
+  object. The internal 57 ms `512_SPREAD` mode is dropped (maintainer decision; the menu
+  offers only NORMAL = 512 and FAST = 256, now `WNR_MODE_512` = 0 and `WNR_MODE_256` = 1),
+  which shrinks the ring from 480 to 288 floats; and the FFT work area now holds the new
+  input and the overlap between frames, which removes 512 floats of frame and overlap
+  buffers. Output is bit-identical to the pre-#95 kernel in both modes (frozen copy in
+  `dsp/kernels/tests/wnr_ref.c`, C and lab tests). Compile-time budget checks are in
+  `src/wnr.c`. A local trial link of WS6's `dnr_v2b` image with this kernel and no stock
+  RAM fits with 888 B spare in A and 796 B in B (`lab/reports/d5.4-wiener-c-kernel.md`
+  §6a). WS6 owns the link script.
 - Next: D5.5 AGC, then contour and APF; the optional A/B listening set.
