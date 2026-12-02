@@ -1,10 +1,10 @@
-# Bench procedure: TFT waterfall and trace (WS8 D8.3 item 3)
+# Bench procedure: TFT waterfall and trace (WS8 D8.3 item 3, D8.4)
 
 | field | value |
 |---|---|
 | ID | tft-waterfall |
-| Version | 1 |
-| Owner | WS8 D8.3 |
+| Version | 2 |
+| Owner | WS8 D8.3, D8.4 |
 | Targets | TFT |
 | Radio activity | flash, receive only |
 | Needs first | `flash-tft` (stock-to-stock rollback drill), `smoke-test` |
@@ -48,7 +48,7 @@ This is the first modified TFT (display) firmware in the project. The run decide
   a stock-to-stock reflash, a patched image, and a rollback, all with the official TFW;
 - whether `patches/tft-waterfall/` can be released. That means:
   - the 64-step waterfall palettes;
-  - the reference-level/range window;
+  - the reference-level/range window, now on full 10-bit samples (D8.4);
   - the averaged and peak-hold spectrum traces;
   - no frozen display, no extra lag, and no change elsewhere on the screen.
 
@@ -67,8 +67,8 @@ official `TFT_AH067M_V02-00.bin`.
 | label | what | how to get it | expected SHA-256 |
 |---|---|---|---|
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
-| **W** | waterfall + averaged trace, full-range window | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml -o build-W` | `1428beb644eedc59cbfce709aa726e283ab1b98e855f3d74a54918b01c83dc5a` |
-| **B** | W with the bench overlay (window 32–159, peak-hold trace) | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/tft-waterfall/bench-window.toml -o build-B` | `fe60a8142531e1a9bd9898baa76bc197bd33eebe671c2b0a7e3e532688419420` |
+| **W** | waterfall + averaged trace, full-range window | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml -o build-W` | `63a4883b6a2a312124250b4476b98d1883fc828c4ca88184bed22b6548f19e50` |
+| **B** | W with the bench overlay (window 32–159, peak-hold trace) | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/tft-waterfall/bench-window.toml -o build-B` | `19ff061aa7db96d8404196228ca62a40f2910a4b679776a31ff5b8ea874cf830` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a`. Run it on your own
@@ -186,8 +186,11 @@ Pre-flight checks:
 
 1. Count sweeps over 30 s in SPECTRUM mode, at 100 kHz and at 1000 kHz. Compare with the stock
    count, which you measured the same way in section 4 step 6.
-   - **Expect:** the same, within 1 sweep. The hook adds a few dozen instructions per point in
-     the interrupt.
+   - **Expect:** the same, within 1 sweep. The trace hook and the 10-bit sampler (D8.4) add a
+     few dozen instructions per point in the interrupt.
+   - **Also check for display lag (D8.4 gate):** key the carrier on and off about once a
+     second and compare by eye with the stock video or photos. The waterfall and trace must
+     follow the key without any extra delay.
 2. Leave the radio sweeping continuously for 30 minutes in WATER FALL mode, then 30 minutes in
    SPECTRUM mode.
    - **Expect:** no freeze, no garbage on the screen, and touch and menu still responding.
@@ -244,7 +247,7 @@ Copy into `docs/bench/logs/tft-waterfall-<YYYY-MM-DD>.md`.
 | 5.2 palettes (per menu 118 value): ramp, banding, legend mismatch | |
 | 5.3 averaged trace: floor smoother? rise in sweeps; waterfall edges sharp? | |
 | 5.4 window: floor colour; colours at −110/−90/−73/−53 dBm; peak-hold fall time | |
-| 5.5 sweeps / 30 s at 100 and 1000 kHz (stock vs B); 60-minute run result | |
+| 5.5 sweeps / 30 s at 100 and 1000 kHz (stock vs B); display lag vs stock; 60-minute run result | |
 | 5.6 normal use | |
 | stop conditions hit | |
 | rollback done and checked | |

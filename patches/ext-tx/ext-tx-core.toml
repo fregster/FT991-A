@@ -1,0 +1,99 @@
+# Opt-in extended TX, MAIN core (WS7 D7.5). SAFETY.md: off by default; with the flag off the
+# transmit-limit selection is exactly stock. This set has no way to turn the flag on: the
+# menu item with its confirmation step is a separate patch set. Not for release on its own.
+#
+# The two `btst` tests of the configuration byte in the stock table selector (0x284E8 bit 7,
+# 0x284FA bit 3; analysis/main/tx_limits.md) become calls to helpers that return the same
+# Z flag as `btst` unless the flag byte 0xFFB468 holds exactly 0xA5. Then they report
+# "wide allowed", so the selector takes the firmware's own wide table A or B. Nothing
+# changes the configuration word or any table. YX (read only) reports the flag over CAT,
+# in the FK stub slot. Details, verification and the golden test: patches/ext-tx/README.md.
+
+format = 1
+name = "ext-tx-core"
+description = "Opt-in extended TX, MAIN core: selector helpers (flag off = stock) and the read-only YX state command; no setter."
+target = "main"
+base = "17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd"  # AH067_V0207.SFL V02.07
+
+[[region]]
+name = "selector-wide-a-test"
+start = 0x284E8
+size = 8
+evidence = "analysis/main/tx_limits.md#tldr"
+
+[[region]]
+name = "selector-wide-b-test"
+start = 0x284FA
+size = 8
+evidence = "analysis/main/tx_limits.md#tldr"
+
+[[region]]
+name = "code-string-slot-33"
+start = 0x20668  # 113 two-letter codes from 0x20626; slot 33 is FK
+size = 2
+evidence = "analysis/main/cat_dispatch.md#2-dispatch-verified"
+
+[[region]]
+name = "port1-handler-slot-33"
+start = 0x204E6  # port-1 table from 0x20462
+size = 4
+evidence = "analysis/main/cat_dispatch.md#2-dispatch-verified"
+
+[[region]]
+name = "port2-handler-slot-33"
+start = 0x255A2  # port-2 table from 0x2551E
+size = 4
+evidence = "analysis/main/cat_dispatch.md#2-dispatch-verified"
+
+[[region]]
+name = "ext-tx-code"
+start = 0x3E100  # after cat-build-id's 0x3E000-0x3E0FF
+size = 0x100
+evidence = "analysis/main/code_placement.md#1-free-flash-verified-unless-tagged"
+
+[[patch]]
+address = 0x284E8
+expected = { arch = "h8300-sx", asm = "\tbtst #7,@config:32\n", symbols = { config = 0xFF2005 }, bytes = "6a3000ff20057370", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+replacement = { arch = "h8300-sx", asm = "\tjsr @ext_tx_a:24\n\tnop\n\tnop\n", symbols = { ext_tx_a = 0x3E100 }, bytes = "5e03e10000000000", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Wide table A test: configuration bit 7 OR extended-TX flag (the following beq is unchanged)"
+evidence = "patches/ext-tx/README.md#selector-patch-verified"
+
+[[patch]]
+address = 0x284FA
+expected = { arch = "h8300-sx", asm = "\tbtst #3,@config:32\n", symbols = { config = 0xFF2005 }, bytes = "6a3000ff20057330", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+replacement = { arch = "h8300-sx", asm = "\tjsr @ext_tx_b:24\n\tnop\n\tnop\n", symbols = { ext_tx_b = 0x3E11C }, bytes = "5e03e11c00000000", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Wide table B test (144/430 MHz classes): configuration bit 3 OR extended-TX flag"
+evidence = "patches/ext-tx/README.md#selector-patch-verified"
+
+[[patch]]
+address = 0x20668
+expected = "464b"  # "FK"
+replacement = "5958"  # "YX"
+reason = "Rename the FK stub slot to the vendor code YX (ADR 0006)"
+evidence = "analysis/main/cat_dispatch.md#5-reconciliation-with-analysiscatcommandsyaml"
+
+[[patch]]
+address = 0x204E6
+expected = { u32_be = 0x21A48 }  # FK stub: `bra 0x203FA`
+replacement = { u32_be = 0x3E140 }
+reason = "Port 1: slot 33 calls the YX handler"
+evidence = "analysis/main/cat_dispatch.md#2-dispatch-verified"
+
+[[patch]]
+address = 0x255A2
+expected = { u32_be = 0x21A48 }
+replacement = { u32_be = 0x3E140 }
+reason = "Port 2: slot 33 calls the YX handler"
+evidence = "analysis/main/cat_dispatch.md#2-dispatch-verified"
+
+[[section]]
+address = 0x3E100
+data = { arch = "h8300-sx", asm = "\tbtst #7,@config:32\n\tbne 1f\n\tcmp.b #0xA5,@ext_tx_flag:32\n\tbne 2f\n\tandc #0xFB,ccr\n\trts\n\t2: orc #0x04,ccr\n\t1: rts\n\tbtst #3,@config:32\n\tbne 3f\n\tcmp.b #0xA5,@ext_tx_flag:32\n\tbne 4f\n\tandc #0xFB,ccr\n\trts\n\t4: orc #0x04,ccr\n\t3: rts\n", symbols = { config = 0xFF2005, ext_tx_flag = 0xFFB468 }, bytes = "6a3000ff2005737046106a3800ffb468a0a5460406fb5470040454706a3000ff2005733046106a3800ffb468a0a5460406fb547004045470", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Helpers A (0x3E100) and B (0x3E11C): Z clear if the configuration bit is set or the flag is 0xA5, else Z set, exactly as the stock btst"
+evidence = "patches/ext-tx/README.md#selector-patch-verified"
+
+[[section]]
+address = 0x3E140
+data = { arch = "h8300-sx", asm = "\tcmp.b #0,r3l\n\tbne 2f\n\tmov.b #0x30,r0l\n\tcmp.b #0xA5,@ext_tx_flag:32\n\tbne 1f\n\tmov.b #0x31,r0l\n\t1: mov.b r0l,@cat_params:32\n\tmov.b #0x3B,r0l\n\tmov.b r0l,@(cat_params+1):32\n\tmov.b #4,r0l\n\tjmp @cat_answer:24\n\t2: jmp @cat_reject:24\n", symbols = { cat_answer = 0x2040C, cat_params = 0xFF8FF6, cat_reject = 0x203FA, ext_tx_flag = 0xFFB468 }, bytes = "ab004622f8306a3800ffb468a0a54602f8316aa800ff8ff6f83b6aa800ff8ff7f8045a02040c5a0203fa", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "YX handler: `YX;` answers YX0; or YX1; (flag == 0xA5); any parameter answers ?;"
+evidence = "analysis/main/cat_dispatch.md#3-handler-contract-verified-unless-tagged"

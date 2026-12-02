@@ -1,0 +1,232 @@
+# Menu extension (WS7): items 154 and up without copying any Yaesu table.
+# Shared by every patch set that adds a menu item. Registry, design and verification:
+# analysis/main/menu.md section 7, patches/menu-ext/README.md.
+#
+# Alone, this set changes nothing visible: with no slot filled the item count is 153 and
+# every switch, wrap and range behaves as stock (tests/golden/test_menu_ext.py).
+
+format = 1
+name = "menu-ext"
+description = "Menu items 154+: switch wrappers, name hook and a run-time item count from a slot table at 0x3F800; no visible change on its own."
+target = "main"
+base = "17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd"  # AH067_V0207.SFL V02.07
+
+[[region]]
+name = "site-16976"
+start = 0x16976
+size = 8
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[region]]
+name = "site-1699e"
+start = 0x1699E
+size = 8
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[region]]
+name = "site-16a06"
+start = 0x16A06
+size = 4
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[region]]
+name = "site-175f8"
+start = 0x175F8
+size = 4
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[region]]
+name = "site-1817e"
+start = 0x1817E
+size = 4
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[region]]
+name = "site-18c32"
+start = 0x18C32
+size = 4
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[region]]
+name = "site-19640"
+start = 0x19640
+size = 4
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[region]]
+name = "site-1c94a"
+start = 0x1C94A
+size = 8
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[region]]
+name = "site-1c968"
+start = 0x1C968
+size = 4
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[region]]
+name = "site-1e0a6"
+start = 0x1E0A6
+size = 4
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[region]]
+name = "site-20256"
+start = 0x20256
+size = 4
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[region]]
+name = "site-21896"
+start = 0x21896
+size = 4
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[region]]
+name = "site-2e2c2"
+start = 0x2E2C2
+size = 6
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[region]]
+name = "site-2e2e2"
+start = 0x2E2E2
+size = 8
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[region]]
+name = "site-2e300"
+start = 0x2E300
+size = 6
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[region]]
+name = "site-2e330"
+start = 0x2E330
+size = 8
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[region]]
+name = "menu-ext-core"
+start = 0x3F000
+size = 0x800
+evidence = "analysis/main/code_placement.md#1-free-flash-verified-unless-tagged"
+
+[[patch]]
+address = 0x16A06
+expected = "5e02c38e"
+replacement = { arch = "h8300-sx", asm = "\tjsr @mx_sw_inc:24\n", symbols = { mx_sw_inc = 0x3F0D4 }, bytes = "5e03f0d4", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Increment switch (dial, edit mode): items 154+ through the slot table"
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[patch]]
+address = 0x175F8
+expected = "5e02c38e"
+replacement = { arch = "h8300-sx", asm = "\tjsr @mx_sw_dec:24\n", symbols = { mx_sw_dec = 0x3F0F6 }, bytes = "5e03f0f6", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Decrement switch"
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[patch]]
+address = 0x1817E
+expected = "5e02c38e"
+replacement = { arch = "h8300-sx", asm = "\tjsr @mx_sw_isdef:24\n", symbols = { mx_sw_isdef = 0x3F118 }, bytes = "5e03f118", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Is-default switch (menu screen marker)"
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[patch]]
+address = 0x18C32
+expected = "5e02c38e"
+replacement = { arch = "h8300-sx", asm = "\tjsr @mx_sw_setdef:24\n", symbols = { mx_sw_setdef = 0x3F13A }, bytes = "5e03f13a", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Set-default switch"
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[patch]]
+address = 0x19640
+expected = "5e02c38e"
+replacement = { arch = "h8300-sx", asm = "\tjsr @mx_sw_format:24\n", symbols = { mx_sw_format = 0x3F15C }, bytes = "5e03f15c", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Value-text switch (menu screen)"
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[patch]]
+address = 0x1C968
+expected = "5e02c38e"
+replacement = { arch = "h8300-sx", asm = "\tjsr @mx_sw_exset:24\n", symbols = { mx_sw_exset = 0x3F17E }, bytes = "5e03f17e", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "CAT EX set switch"
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[patch]]
+address = 0x1E0A6
+expected = "5e02c38e"
+replacement = { arch = "h8300-sx", asm = "\tjsr @mx_sw_exread:24\n", symbols = { mx_sw_exread = 0x3F1A0 }, bytes = "5e03f1a0", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "CAT EX read switch"
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[patch]]
+address = 0x2E300
+expected = "7a110001a540"
+replacement = { arch = "h8300-sx", asm = "\tjsr @mx_name:24\n\tnop\n", symbols = { mx_name = 0x3F0C4 }, bytes = "5e03f0c40000", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Name record of the menu screen line: items 154+ from their descriptor"
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[patch]]
+address = 0x16976
+expected = "0a08a8994502f800"
+replacement = { arch = "h8300-sx", asm = "\tjsr @mx_next:24\n\tnop\n\tnop\n", symbols = { mx_next = 0x3F044 }, bytes = "5e03f04400000000", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Cursor down: wrap at the run-time item count"
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[patch]]
+address = 0x1699E
+expected = "06feb8014402f898"
+replacement = { arch = "h8300-sx", asm = "\tjsr @mx_prev:24\n\tnop\n\tnop\n", symbols = { mx_prev = 0x3F05A }, bytes = "5e03f05a00000000", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Cursor up: wrap to the run-time item count - 1"
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[patch]]
+address = 0x2E2C2
+expected = "180844028899"
+replacement = { arch = "h8300-sx", asm = "\tjsr @mx_sub:24\n\tnop\n", symbols = { mx_sub = 0x3F070 }, bytes = "5e03f0700000", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Menu screen: first line = cursor - row, modulo the run-time count"
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[patch]]
+address = 0x2E2E2
+expected = "0a08a8994502f800"
+replacement = { arch = "h8300-sx", asm = "\tjsr @mx_next:24\n\tnop\n\tnop\n", symbols = { mx_next = 0x3F044 }, bytes = "5e03f04400000000", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Menu screen: next line, wrap at the run-time count"
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[patch]]
+address = 0x2E330
+expected = "0a08a8994502f800"
+replacement = { arch = "h8300-sx", asm = "\tjsr @mx_next:24\n\tnop\n\tnop\n", symbols = { mx_next = 0x3F044 }, bytes = "5e03f04400000000", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Menu screen: next line, wrap at the run-time count"
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[patch]]
+address = 0x20256
+expected = "0a08a899"
+replacement = { arch = "h8300-sx", asm = "\tjsr @mx_inc_cmp:24\n", symbols = { mx_inc_cmp = 0x3F084 }, bytes = "5e03f084", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Menu-change report loop: run to the run-time count (carry as stock)"
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[patch]]
+address = 0x21896
+expected = "7920009a"
+replacement = { arch = "h8300-sx", asm = "\tjsr @mx_ex_range:24\n", symbols = { mx_ex_range = 0x3F096 }, bytes = "5e03f096", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "CAT EX: accept item numbers 1..count (carry as stock)"
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[patch]]
+address = 0x1C94A
+expected = "78006a290001cbd2"
+replacement = { arch = "h8300-sx", asm = "\tjsr @mx_digits:24\n\tnop\n\tnop\n", symbols = { mx_digits = 0x3F0AA }, bytes = "5e03f0aa00000000", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "CAT EX set: parameter digit count; items 154+ from their descriptor"
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[section]]
+address = 0x3F000
+data = { arch = "h8300-sx", asm = "mx_count:\n\tmov.l\ter2,@-er7\n\tmov.l\t#slots+60,er2\n\tmov.b\t#169,r1l\n1:\tbtst\t#7,@er2\n\tbeq\t2f\n\tsubs\t#4,er2\n\tdec.b\tr1l\n\tcmp.b\t#153,r1l\n\tbne\t1b\n2:\tmov.l\t@er7+,er2\n\trts\nmx_desc:\n\tmov.b\tr0l,r1l\n\tadd.b\t#0x67,r1l\n\textu.w\tr1\n\textu.l\ter1\n\tshll.l\t#2,er1\n\tadd.l\t#slots,er1\n\tbtst\t#7,@er1\n\tbne\t3f\n\tmov.l\t@er1,er1\n\trts\n3:\tmov.l\t#placeholder,er1\n\trts\nmx_next:\n\tmov.l\ter1,@-er7\n\tjsr\t@mx_count:24\n\tinc.b\tr0l\n\tcmp.b\tr1l,r0l\n\tbcs\t4f\n\tmov.b\t#0,r0l\n4:\tmov.l\t@er7+,er1\n\trts\nmx_prev:\n\tmov.l\ter1,@-er7\n\tjsr\t@mx_count:24\n\tcmp.b\t#0,r0l\n\tbne\t5f\n\tmov.b\tr1l,r0l\n5:\tdec.b\tr0l\n\tmov.l\t@er7+,er1\n\trts\nmx_sub:\n\tmov.l\ter1,@-er7\n\tjsr\t@mx_count:24\n\tsub.b\tr0h,r0l\n\tbcc\t6f\n\tadd.b\tr1l,r0l\n6:\tmov.l\t@er7+,er1\n\trts\nmx_inc_cmp:\n\tmov.l\ter1,@-er7\n\tjsr\t@mx_count:24\n\tinc.b\tr0l\n\tcmp.b\tr1l,r0l\n\tmov.l\t@er7+,er1\n\trts\nmx_ex_range:\n\tmov.l\ter1,@-er7\n\tjsr\t@mx_count:24\n\textu.w\tr1\n\tinc.w\t#1,r1\n\tcmp.w\tr1,r0\n\tmov.l\t@er7+,er1\n\trts\nmx_digits:\n\tcmp.w\t#153,r0\n\tbcc\t7f\n\tmov.b\t@(digit_table:32,er0),r1l\n\trts\n7:\tjsr\t@mx_desc:24\n\tmov.b\t@(68:16,er1),r1l\n\trts\nmx_name:\n\tcmp.b\t#153,r0l\n\tbcc\t8f\n\tadd.l\t#name_records,er1\n\trts\n8:\tjmp\t@mx_desc:24\n\t.macro\twrap off\n\tcmp.b\t#153,r0l\n\tbcc\t9f\n\tjmp\t@stock_switch:24\n9:\tadds\t#4,er7\n\tjsr\t@mx_count:24\n\tcmp.b\tr1l,r0l\n\tbcc\t10f\n\tmov.b\t#0,r0h\n\tjsr\t@mx_desc:24\n\tmov.l\t@(\\off:16,er1),er1\n\tjmp\t@er1\n10:\trts\n\t.endm\nmx_sw_inc:\twrap 40\nmx_sw_dec:\twrap 44\nmx_sw_isdef:\twrap 48\nmx_sw_setdef:\twrap 52\nmx_sw_format:\twrap 56\nmx_sw_exset:\twrap 60\nmx_sw_exread:\twrap 64\nph_isdef:\n\torc\t#1,ccr\nph_nop:\n\trts\nph_format:\n\tmov.l\t#ph_text,er1\n\tjmp\t@value_copy:24\nph_exset:\n\tandc\t#0xfe,ccr\n\trts\nph_exread:\n\tjmp\t@cat_reject:24\n\t.align\t1\nplaceholder:\n\t.ascii\t\"--- (NOT INSTALLED)                     \"\n\t.long\tph_nop, ph_nop, ph_isdef, ph_nop, ph_format, ph_exset, ph_exread\n\t.byte\t1, 0, 0, 0\nph_text:\n\t.ascii\t\"----            \"\n", symbols = { cat_reject = 0x203FA, digit_table = 0x1CBD2, name_records = 0x1A540, slots = 0x3F800, stock_switch = 0x2C38E, value_copy = 0x19936 }, bytes = "01006df27a020003f83cf9a97c20737047081b921a09a99946f201006d7254700c8989671751177110717a110003f8007c10737046060100691154707a010003f1d8547001006df15e03f0000a081c984502f80001006d71547001006df15e03f000a80046020c981a0801006d71547001006df15e03f00018084402089801006d71547001006df15e03f0000a081c9801006d71547001006df15e03f00017510b511d1001006d71547079200099440a78006a290001cbd254705e03f0206e1900445470a89944087a110001a54054705a03f020a89944045a02c38e0b975e03f0001c98440ef0005e03f02001006f11002859105470a89944045a02c38e0b975e03f0001c98440ef0005e03f02001006f11002c59105470a89944045a02c38e0b975e03f0001c98440ef0005e03f02001006f11003059105470a89944045a02c38e0b975e03f0001c98440ef0005e03f02001006f11003459105470a89944045a02c38e0b975e03f0001c98440ef0005e03f02001006f11003859105470a89944045a02c38e0b975e03f0001c98440ef0005e03f02001006f11003c59105470a89944045a02c38e0b975e03f0001c98440ef0005e03f02001006f11004059105470040154707a010003f2205a01993606fe54705a0203fa2d2d2d20284e4f5420494e5354414c4c4544292020202020202020202020202020202020202020200003f1c40003f1c40003f1c20003f1c40003f1c60003f1d00003f1d4010000002d2d2d2d202020202020202020202020", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "menu-ext core: run-time item count, slot lookup, the seven switch wrappers, name hook and the placeholder item"
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
