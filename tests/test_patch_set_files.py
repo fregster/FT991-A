@@ -53,7 +53,7 @@ def test_schema_matches_the_parser() -> None:
     assert generated["properties"]["generator"]["enum"] == list(tft_generated.GENERATORS)
     strip = SCHEMA["$defs"]["glyph_strip"]
     assert set(strip["required"]) == {"font", "size", "chars", "fg", "bg"}
-    assert set(strip["properties"]) == set(strip["required"]) | {"cell_width"}
+    assert set(strip["properties"]) == set(strip["required"]) | {"cell_width", "matte"}
     arc = SCHEMA["$defs"]["arc_scale"]
     assert set(arc["required"]) == set(arc["properties"]) == tft_generated._ARC_KEYS  # noqa: SLF001
     image = SCHEMA["properties"]["image"]["items"]
