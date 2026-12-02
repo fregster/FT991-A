@@ -124,6 +124,9 @@ def _nested(**changes: object) -> dict[str, object]:
         ("glyph-strip", strip_params(size=1.5), "size must be an integer"),
         ("glyph-strip", strip_params(fg=0x1000000), r"fg must be an integer from 0 to 16777215$"),
         ("glyph-strip", strip_params(bg=-1), "bg must be an integer"),
+        ("glyph-strip", strip_params(bg="clear"), "bg must be an integer"),
+        ("glyph-strip", strip_params(matte=0), r'^w: params: matte is only for bg = "key"$'),
+        ("glyph-strip", strip_params(bg="key", matte=-1), r"matte must be an integer from 0 to"),
         ("glyph-strip", strip_params(cell_width=0), "cell_width must be an integer from 1"),
         ("arc-scale", arc_params(start=30.0), r"^w: params: start must be less than end$"),
         (
@@ -273,6 +276,68 @@ def test_glyph_strip_of_the_vfo_digits(saira: dict[str, glyphs.Font]) -> None:
     assert strip.pixmap.width == 12 * 24
     digest = hashlib.sha256(tft_images.encode(strip.pixmap, tft_images.ImageType.RAW).data)
     assert digest.hexdigest() == "f00bf103358dae41162516ea443e660f1a2c08896ced0083d75ef39cd0686b50"
+
+
+def test_parse_a_keyed_strip() -> None:
+    keyed = tg.parse("glyph-strip", strip_params(bg="key"), "w")
+    assert keyed == tg.GlyphStrip("f", 10, "01.", 0xFFFFFF, None)
+    matte = tg.parse("glyph-strip", strip_params(bg="key", matte=0x2D2D34), "w")
+    assert matte == tg.GlyphStrip("f", 10, "01.", 0xFFFFFF, None, 0, 0x2D2D34)
+
+
+# Glyphs whose right edge falls inside a pixel at 10 px per em: 5.25 px and 5.75 px wide.
+QUARTER = [[(0, 0, True), (0, 700, True), (525, 700, True), (525, 0, True)]]
+THREE_QUARTERS = [[(0, 0, True), (0, 700, True), (575, 700, True), (575, 0, True)]]
+EDGES = glyphs.Font.from_bytes(make_font([QUARTER, THREE_QUARTERS], {0x30: 1, 0x31: 2}))
+KEY = 0xFF00FF
+PRINTABLE_CELLS = (23, 22, 17)  # cell width, height, baseline row
+PRINTABLE_SHA256 = "7f0e3adff9f6af27340ea40a4c17dd8b9b0fec5901d93c6d983d20e3461e81da"
+
+
+def test_a_keyed_strip_keeps_only_the_ink() -> None:
+    strip = tg.glyph_strip(tg.GlyphStrip("f", 10, "01", 0xFFFFFF, None), EDGES, KEY)
+    key, white = tft_images.rgb565(KEY), 0xFFFF
+    assert strip.cell_width == 6
+    # "0": its 5th pixel is a quarter covered, so it is transparent; "1": three quarters, ink
+    assert strip.pixmap.rows[0][:6] == (white,) * 5 + (key,)
+    assert strip.pixmap.rows[0][6:] == (white,) * 6
+    assert {p for row in strip.pixmap.rows for p in row} == {key, white}
+
+
+def test_a_keyed_strip_blends_its_edges_over_the_matte() -> None:
+    spec = tg.GlyphStrip("f", 10, "01", 0xFFFFFF, None, 0, 0x000000)
+    strip = tg.glyph_strip(spec, EDGES, KEY)
+    quarter, three = glyphs.blend(0, 0xFFFFFF, 4), glyphs.blend(0, 0xFFFFFF, 12)
+    assert strip.pixmap.rows[0][5] == tft_images.rgb565(quarter)
+    assert strip.pixmap.rows[0][11] == tft_images.rgb565(three)
+    assert strip.pixmap.rows[0][0] == 0xFFFF
+
+
+def test_a_keyed_strip_needs_a_key_it_does_not_draw() -> None:
+    spec = tg.GlyphStrip("f", 10, "01", 0xFFFFFF, None)
+    with pytest.raises(PatchSetError, match=r'^bg = "key" needs encoding = "keyed-rle"$'):
+        tg.glyph_strip(spec, EDGES)
+    with pytest.raises(PatchSetError, match=r"^pixel \(0, 0\) is 0xFFFF, the key colour, so it"):
+        tg.glyph_strip(spec, EDGES, 0xFFFFFF)
+    matte = tg.GlyphStrip("f", 10, "01", 0xFFFFFF, None, 0, 0x000000)
+    edge = glyphs.blend(0, 0xFFFFFF, 4)
+    with pytest.raises(PatchSetError, match=r"^pixel \(5, 0\) is 0x"):
+        tg.glyph_strip(matte, EDGES, edge)
+    assert tg.draw(spec, {"f": EDGES}, KEY) == tg.glyph_strip(spec, EDGES, KEY).pixmap
+
+
+def test_a_keyed_strip_of_all_printable_ascii(saira: dict[str, glyphs.Font]) -> None:
+    """WS8's memory and DG-ID tags (scope_layouts.md §7.10): 0x20 to 0x7E at about 16 px."""
+    chars = "".join(map(chr, range(0x20, 0x7F)))
+    spec = tg.GlyphStrip("saira-medium", 22, chars, 0xFFFFFF, None)
+    strip = tg.glyph_strip(spec, saira["saira-medium"], tft_images.DEFAULT_KEY)
+    assert strip.pixmap.width == 95 * strip.cell_width
+    assert strip.pixmap.width <= 8 * tg.MAX_SIZE
+    encoded = tft_images.encode(
+        strip.pixmap, tft_images.ImageType.KEYED_RLE, tft_images.DEFAULT_KEY
+    )
+    assert (strip.cell_width, strip.pixmap.height, strip.baseline) == PRINTABLE_CELLS
+    assert encoded.sha256 == PRINTABLE_SHA256
 
 
 # ------------------------------------------------------------------------------ arc scale

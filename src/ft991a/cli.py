@@ -180,7 +180,8 @@ def _layout(base: Path, patch_set_paths: Sequence[Path], root: Path) -> int:
         print(f'# {name}\naddress = 0x{address:08X}\nsha256 = "{sha256}"')
         generator = images[name].generator
         if isinstance(generator, tft_generated.GlyphStrip):
-            strip = tft_generated.glyph_strip(generator, loaded[generator.font])
+            key = build.drawn_key(images[name])
+            strip = tft_generated.glyph_strip(generator, loaded[generator.font], key)
             print(
                 f"# glyph i at x = i * {strip.cell_width}; {strip.pixmap.width} x "
                 f"{strip.pixmap.height}, baseline at row {strip.baseline}"

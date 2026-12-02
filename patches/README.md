@@ -226,6 +226,10 @@ evidence = "analysis/tft/scope_layouts.md#7-layout-engine-plan-s2-s3"
   fixed-width cells, left to right, so code finds glyph `i` at `x = i * cell_width`.
   `cell_width` defaults to the narrowest width that holds every glyph. `ft991a layout`
   prints the cell width, the strip size and the baseline row next to `address`.
+  `bg = "key"` (with `encoding = "keyed-rle"`) leaves the background transparent, so one
+  strip draws over any fill or badge colour. Edge pixels then take `fg` when at least half
+  covered and stay transparent otherwise; give `matte = <colour>` to blend them over a
+  known fill instead. The build refuses a strip that would draw a pixel in the key colour.
 - **`arc-scale`** draws an arc-meter scale: an arc of `radius` and `arc.thickness` around
   (`cx`, `cy`) from `start` to `end` (degrees from vertical, negative to the left), `ticks`
   (`at` from 0 to 1 along the sweep, `length` in pixels inwards), and `labels` (`text`

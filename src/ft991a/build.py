@@ -350,13 +350,21 @@ def derive(
         raise PatchError(msg) from exc
 
 
+def drawn_key(image: DerivedImage) -> int | None:
+    """The colour key a ``[[generated]]`` image is encoded with: ``None`` unless keyed-rle.
+
+    Keyed-rle without a ``key`` uses :data:`~ft991a.tft_images.DEFAULT_KEY`.
+    """
+    if image.encoding is not tft_images.ImageType.KEYED_RLE:
+        return None
+    return tft_images.DEFAULT_KEY if image.key is None else image.key
+
+
 def _drawn(image: DerivedImage, fonts: Mapping[str, glyphs.Font]) -> tft_images.Encoded:
     assert image.generator is not None  # noqa: S101 - the caller checks
     kind = image.encoding or tft_images.ImageType.RLE
-    key = image.key
-    if kind is tft_images.ImageType.KEYED_RLE and key is None:
-        key = tft_images.DEFAULT_KEY
-    return tft_images.encode(tft_generated.draw(image.generator, fonts), kind, key)
+    key = drawn_key(image)
+    return tft_images.encode(tft_generated.draw(image.generator, fonts, key), kind, key)
 
 
 def _derived(
