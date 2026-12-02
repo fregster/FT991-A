@@ -77,7 +77,8 @@ sends content, not geometry. This comes from a census of all 309 calls to the bl
   RAM image) sit in ROM .data at 0x0C26939C (SPECTRUM mode, h = 59), 0x0C2693B4 (waterfall,
   h = 29) and 0x0C2693CC (WATER FALL mode spectrum, h = 29). They are copied to RAM at
   0x0C37D25C.
-  - The waterfall scrolls in 0x0C015E98 with a loop of 28 = rows − 1.
+  - The waterfall line painter 0x0C015E98 scrolls with a loop of 28 = rows − 1
+    (`layout_state2.md` §9).
   - The painters use the row counts as immediates: 29 in 0x0C015C54, 59 and 58 in
     0x0C015A12.
 
@@ -361,8 +362,8 @@ The four records (§6):
   points the seven literal-pool words that call it at a hook of our own, which writes the
   record's y, w and h for the call it finds by return address
   (`layout_state2.md` §7). The routines that set these sites are therefore not rewritten.
-  Only the painters and the waterfall scroll, whose row counts are loop bounds, need our
-  own routines.
+  Only the painters and the waterfall line painter's scroll, whose row counts are loop
+  bounds, need our own code (`layout_state2.md` §8-§9).
 - **Our own routines take over the scope drawing.** They replace frame/buffer drawing,
   labels and markers, and the three painters. They take every y and h from the record.
   - They are re-implementations of what the stock routines do (§1, §3), written by us. The

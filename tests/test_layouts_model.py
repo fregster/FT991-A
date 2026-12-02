@@ -583,3 +583,27 @@ def test_painter_patches_match_the_model() -> None:
         if start != painter.entry:
             assert entries[painter.entry].replacement == bytes.fromhex("0009")
         blocks += len(table)
+
+
+def test_scroll_hook_model_and_patches() -> None:
+    from ft991a.patchset import PatchSet  # noqa: PLC0415 - the model itself needs no package
+
+    assert lm.scroll_rows(lm.STATES[:2]) == bytes.fromhex("0000001d00000032")
+    text = lm.scroll_asm(2, 0x0C001F80)
+    assert "\tmov #2,r7" in text
+    assert f"\tmovi20 #{28 * 598},r0" in text
+    assert text.endswith("95:\t.long 0x0C015F78\n")
+    path = REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml"
+    entries = {e.address: e for e in PatchSet.from_bytes(path.read_bytes()).entries}
+    with path.open("rb") as handle:
+        raw = tomllib.load(handle)
+    (asm,) = [p["replacement"]["asm"] for p in raw["patch"] if p["address"] == lm.SCROLL]
+    table = lm.SCROLL + len(entries[lm.SCROLL].replacement)
+    lines = lm.scroll_asm(1, table).splitlines()
+    assert asm == "".join(f"{x if x.startswith(chr(9)) else chr(9) + x}\n" for x in lines)
+    assert entries[table].replacement == lm.scroll_rows(lm.STATES[:1])
+    literal = entries[lm.COPY_LITERAL]
+    assert (literal.expected, literal.replacement) == (
+        lm.COPY.to_bytes(4, "big"),
+        lm.SCROLL.to_bytes(4, "big"),
+    )

@@ -31,9 +31,9 @@ WATERFALL = REPO_ROOT / "patches" / "tft-waterfall" / "tft-waterfall.toml"
 
 #: patch-set files built together -> output SHA-256
 PINS = {
-    (S2,): "bee8c5c2bdcc65d6af0be6f6a25f2d9e412c72152e9bff33aed50151827b9de1",
-    (S1, S2): "262e0d8af46729f1032cb2dbfa961dcb460076057765892792f2c18efe2c522a",
-    (S1, S2, WATERFALL): "501d08dfface8862fc494af86320aea4843a6a34f200392414e45565b997ff88",
+    (S2,): "fcff4ee0e0e29f8ab8d435ba6ce70a3dd1a42538e020aaa899e3fa5173aed859",
+    (S1, S2): "12006cac4f17ab7e6c01ea11ff86de3f956285daa49746f48cac167e7190fb97",
+    (S1, S2, WATERFALL): "ff7a19fcb43a9e52b8215df90c52bb58e4d30bc9efeab337cbfe6bfbfa310b0c",
 }
 
 

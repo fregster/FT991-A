@@ -158,7 +158,7 @@ GEOMETRY_SITES: Final[tuple[Site, ...]] = (
     (0x0C015E14, "mov", 7, "row loop", "spec_h", 0),
     (0x0C015E1E, "mov", 7, "sprite stride", "spec_h", 0),
     (0x0C015E7E, "mov", 7, "row loop", "spec_h", 0),
-    # Waterfall scroll 0x0C015E98: rows - 1.
+    # Waterfall line painter 0x0C015E98, its scroll loop: rows - 1.
     (0x0C015F46, "mov", 7, "scroll loop", "wf_h", -1),
     (0x0C015F4E, "mov", 2, "scroll source row", "wf_h", -1),
     (0x0C015F62, "mov", 2, "scroll target row", "wf_h", -1),
@@ -758,6 +758,116 @@ def paint_asm(states: int) -> str:
             "92:\t.long 0x0C019D02",
             "93:\t.long 0xFFE7FFFF",
             "94:\t.long 0x80808081",
+            "",
+        )
+    )
+
+
+# --- The engine's waterfall scroll (S2b piece b2b) --------------------------------------
+#
+# The waterfall line painter 0x0C015E98 scrolls the waterfall buffer down one row (when its
+# index is not positive) by calling the copy routine 0x0C01DEFC once per row, bottom-up,
+# for wf_h - 1 = 28 rows, through the literal-pool word 0x0C016004. tft-waterfall patches
+# this routine's level code and palette literals, so the engine does not replace it: it
+# points that one word at :func:`scroll_asm`, which passes every call through for the stock
+# height and, for another height, does the whole scroll on the first call and skips the
+# rest (layout_state2.md §9).
+
+SCROLL: Final = 0x0C001EF0
+COPY: Final = 0x0C01DEFC
+COPY_LITERAL: Final = 0x0C016004
+LINE_PAINTER: Final = 0x0C015E98
+#: Return address of the line painter's only copy call (``jsr/n`` at 0x0C015F76).
+COPY_RETURN: Final = 0x0C015F78
+WATERFALL_BUFFER: Final = 0x0C3146B8
+ROW_BYTES: Final = 598
+STOCK_WATERFALL_ROWS: Final = 29
+
+
+def scroll_rows(layouts: Sequence[Layout]) -> bytes:
+    """The scroll hook's table: each state's waterfall rows, as u32, in state order."""
+    return b"".join(layout.wf_h.to_bytes(4, "big") for layout in layouts)
+
+
+def scroll_asm(states: int, rows_table: int) -> str:
+    """SH-2A source of the scroll hook (our own code), linked at :data:`SCROLL`.
+
+    Entered instead of the copy routine with r4 = dst, r5 = src, r6 = length. For the
+    stock height it uses only r3 and r7 (r3 = the copy routine, as the caller left it; the
+    copy routine writes r7 before reading it) and jumps to the copy routine. For another
+    height it recognises the line painter's call (PR, length 598, src = dst - 598, dst a
+    row of the buffer): on the first, bottom call (dst = row 28) it copies rows N-2 down to
+    0 one row down, bottom-up like stock; later calls return at once. Anything else goes to
+    the copy routine.
+    """
+    first = (STOCK_WATERFALL_ROWS - 1) * ROW_BYTES
+    return "\n".join(
+        (
+            "\tmov.l 91f,r3",
+            "\tmov.b @r3,r3",
+            "\textu.b r3,r3",
+            f"\tmov #{states},r7",
+            "\tcmp/hs r7,r3",
+            "\tbf 1f",
+            "\tmov #0,r3",
+            "1:\tshll2 r3",
+            "\tmov.l 92f,r7",
+            "\tadd r7,r3",
+            "\tmov.l @r3,r3",
+            f"\tmov #{STOCK_WATERFALL_ROWS},r7",
+            "\tcmp/eq r7,r3",
+            "\tbf 2f",
+            "9:\tmov.l 94f,r3",
+            "\tjmp @r3",
+            "\tnop",
+            "2:\tsts pr,r7",
+            "\tmov.l 95f,r0",
+            "\tcmp/eq r0,r7",
+            "\tbf 9b",
+            f"\tmovi20 #{ROW_BYTES},r0",
+            "\tcmp/eq r0,r6",
+            "\tbf 9b",
+            "\tmov r4,r7",
+            "\tsub r5,r7",
+            "\tcmp/eq r0,r7",
+            "\tbf 9b",
+            "\tmov.l 93f,r1",
+            "\tmov r4,r2",
+            "\tsub r1,r2",
+            f"\tmovi20 #{first},r0",
+            "\tcmp/eq r0,r2",
+            "\tbt 3f",
+            "\tcmp/hs r0,r2",
+            "\tbt 9b",
+            "\ttst r2,r2",
+            "\tbt 9b",
+            "\trts",
+            "\tnop",
+            "3:\tmovmu.l r12,@-r15",
+            "\tmov r3,r14",
+            "\tadd #-2,r14",
+            "\tmov r1,r13",
+            f"4:\tmovi20 #{ROW_BYTES},r0",
+            "\tmov r14,r12",
+            "\tmulr r0,r12",
+            "\tadd r13,r12",
+            "\tmov r12,r5",
+            "\tmov r12,r4",
+            "\tadd r0,r4",
+            "\tmov r0,r6",
+            "\tmov.l 94f,r3",
+            "\tjsr/n @r3",
+            "\tadd #-1,r14",
+            "\tcmp/pz r14",
+            "\tbt 4b",
+            "\tmovmu.l @r15+,r12",
+            "\trts/n",
+            "\t.align 2",
+            f"91:\t.long 0x{STATE_BYTE:08X}",
+            f"92:\t.long 0x{rows_table:08X}",
+            f"93:\t.long 0x{WATERFALL_BUFFER:08X}",
+            f"94:\t.long 0x{COPY:08X}",
+            f"95:\t.long 0x{COPY_RETURN:08X}",
             "",
         )
     )

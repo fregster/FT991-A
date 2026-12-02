@@ -145,6 +145,21 @@ class Cpu:
                 self.pc = pc + 4
                 return None
             sub = op & 0xFF
+            if op == 0x0008:  # clrt
+                self.t = 0
+                return None
+            if op == 0x0018:  # sett
+                self.t = 1
+                return None
+            if sub == 0x29:  # movt Rn
+                r[n] = self.t
+                return None
+            if sub == 0x7B:  # rtv/n Rm: r0 = Rm, return
+                r[0] = r[n]
+                return self.pr, False
+            if low == 7:  # mul.l Rm,Rn
+                self.macl = (r[n] * r[m]) & MASK
+                return None
             if sub == 0x6A:  # sts fpscr,Rn
                 r[n] = self.fpscr
                 return None
@@ -183,8 +198,20 @@ class Cpu:
             if low == 9:  # and Rm,Rn
                 r[n] &= r[m]
                 return None
+            if low == 0xA:  # xor Rm,Rn
+                r[n] ^= r[m]
+                return None
             if low == 0xB:  # or Rm,Rn
                 r[n] |= r[m]
+                return None
+            if low == 0xD:  # xtrct Rm,Rn
+                r[n] = ((r[m] << 16) | (r[n] >> 16)) & MASK
+                return None
+            if low == 0xE:  # mulu.w Rm,Rn
+                self.macl = ((r[n] & 0xFFFF) * (r[m] & 0xFFFF)) & MASK
+                return None
+            if low == 0xF:  # muls.w Rm,Rn
+                self.macl = (_s16(r[n] & 0xFFFF) * _s16(r[m] & 0xFFFF)) & MASK
                 return None
         if top == 3:
             a, b = _s32(r[n]), _s32(r[m])
@@ -280,6 +307,41 @@ class Cpu:
                 self.t = r[n] >> 31
                 r[n] = ((r[n] << 1) | self.t) & MASK
                 return None
+            shifts = {0x18: 8, 0x28: 16, 0x19: -8, 0x29: -16}
+            if sub in shifts:  # shll8/16, shlr8/16
+                k = shifts[sub]
+                r[n] = (r[n] << k) & MASK if k > 0 else r[n] >> -k
+                return None
+            if sub == 0x20:  # shal
+                self.t, r[n] = r[n] >> 31, (r[n] << 1) & MASK
+                return None
+            if sub == 0x21:  # shar
+                self.t, r[n] = r[n] & 1, (_s32(r[n]) >> 1) & MASK
+                return None
+            if sub == 0x05:  # rotr
+                self.t = r[n] & 1
+                r[n] = (r[n] >> 1) | (self.t << 31)
+                return None
+            if sub == 0x24:  # rotcl
+                carry = r[n] >> 31
+                r[n] = ((r[n] << 1) | self.t) & MASK
+                self.t = carry
+                return None
+            if sub == 0x25:  # rotcr
+                carry = r[n] & 1
+                r[n] = (r[n] >> 1) | (self.t << 31)
+                self.t = carry
+                return None
+            if sub in (0x8B, 0x9B, 0xAB):  # mov.x r0,@Rn+
+                size = {0x8B: 1, 0x9B: 2, 0xAB: 4}[sub]
+                self.write(r[n], r[0], size)
+                r[n] = (r[n] + size) & MASK
+                return None
+            if sub in (0xCB, 0xDB, 0xEB):  # mov.x @-Rm,r0
+                size = {0xCB: 1, 0xDB: 2, 0xEB: 4}[sub]
+                r[n] = (r[n] - size) & MASK
+                r[0] = self._extend(self.read(r[n], size), size)
+                return None
             if sub == 0x80:  # mulr r0,Rn
                 r[n] = (r[0] * r[n]) & MASK
                 return None
@@ -301,6 +363,18 @@ class Cpu:
                 return None
             if low == 3:  # mov
                 r[n] = r[m]
+                return None
+            if low == 7:  # not
+                r[n] = ~r[m] & MASK
+                return None
+            if low == 8:  # swap.b
+                r[n] = (r[m] & 0xFFFF0000) | ((r[m] & 0xFF) << 8) | ((r[m] >> 8) & 0xFF)
+                return None
+            if low == 9:  # swap.w
+                r[n] = ((r[m] << 16) | (r[m] >> 16)) & MASK
+                return None
+            if low == 0xB:  # neg
+                r[n] = (-r[m]) & MASK
                 return None
             if low in (4, 5, 6):  # mov.x @Rm+,Rn
                 size = 1 << (low - 4)
@@ -365,6 +439,12 @@ class Cpu:
                 return None
             if n == 9:  # and #imm,r0
                 r[0] &= op & 0xFF
+                return None
+            if n == 0xA:  # xor #imm,r0
+                r[0] ^= op & 0xFF
+                return None
+            if n == 0xB:  # or #imm,r0
+                r[0] |= op & 0xFF
                 return None
         if top == 0xD:  # mov.l @(disp,PC),Rn
             r[n] = self.read((pc & ~3) + 4 + 4 * (op & 0xFF), 4)

@@ -11,7 +11,7 @@ It ships in stages, one pull request each:
 | file | what |
 |---|---|
 | `scope-layout.toml` | S1: hit area over the scope, the hit-path filter, and the state byte |
-| `scope-layout-s2.toml` | S2, built up in pieces. (a) repacks the WATER FALL frames 825-832 and derives the 27 state-2 images into the freed space. (b1) adds the engine's blit hook, and (b2a) our own painter for both scope painters; state 1 only, which draws exactly as stock. |
+| `scope-layout-s2.toml` | S2, built up in pieces. (a) repacks the WATER FALL frames 825-832 and derives the 27 state-2 images into the freed space. (b1) adds the engine's blit hook, and (b2a) our own painter for both scope painters, and (b2b) the waterfall scroll hook; state 1 only, which draws exactly as stock. |
 | `bench-trace.toml` | **bench only, never released**: the same set with the counter moved onto `tft-waterfall`'s trace-mode byte (0x0C001802), so each scope tap visibly steps the trace (averaged, peak-hold, raw, raw). Build it *instead of* `scope-layout.toml`, with `../tft-waterfall/tft-waterfall.toml`. It sets the settings lock (byte 3 of 0x0C001800), so the frame-0x21 settings refresh skips its copy and the taps stay. Not with `bench-window.toml` or `bench-averaged.toml`: all three write the settings block, so `ft991a build` refuses them together. |
 
 The design, the geometry of all four states, the touch path and the evidence are in
@@ -110,15 +110,32 @@ The layout engine's first part, with **state 1 only**: the image still draws exa
   This is the `docs/PROGRAM.md` phase 3d gate. The evidence is in
   `analysis/tft/layout_state2.md` §8, which also states the painter interface for WS10.
 
+## What S2 piece (b2b) adds
+
+- **A scroll hook at 0x0C001EF0** (our own code, 144 bytes, plus a table of waterfall rows per
+  state).
+  - The waterfall line painter 0x0C015E98 scrolls the waterfall by calling the copy routine
+    0x0C01DEFC once per row, through the literal at 0x0C016004. That word now points at the
+    hook.
+  - For the stock height (state 1) the hook passes every call straight through. For another
+    height (piece c) it does the whole scroll on the first call and skips the rest.
+  - tft-waterfall patches the line painter's body, so the engine leaves the body alone and
+    none of tft-waterfall's bytes are touched.
+- `tests/golden/test_scope_scroll.py` proves it by differential emulation in two pairings:
+  stock against S2 alone, and tft-waterfall against S1 + S2 + tft-waterfall. It also checks
+  the state-2 path with a test-only table entry. The evidence is in
+  `analysis/tft/layout_state2.md` §9.
+- `analysis/tft/layout_state2.md` §10 is the brief for piece (c).
+
 ## Pins (TFT V02-00)
 
 | build | SHA-256 |
 |---|---|
 | `scope-layout.toml` | `a2f825c608d7fb26c0755bddfaa7077e4ec59dd7451c5b092ef9997f64baa7db` |
 | `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `3c1cae694188379b5799e3f37056d3f72cfa7818cb3195897dfa547bdbfec440` |
-| `scope-layout-s2.toml` | `bee8c5c2bdcc65d6af0be6f6a25f2d9e412c72152e9bff33aed50151827b9de1` |
-| `scope-layout.toml` + `scope-layout-s2.toml` | `262e0d8af46729f1032cb2dbfa961dcb460076057765892792f2c18efe2c522a` |
-| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `501d08dfface8862fc494af86320aea4843a6a34f200392414e45565b997ff88` |
+| `scope-layout-s2.toml` | `fcff4ee0e0e29f8ab8d435ba6ce70a3dd1a42538e020aaa899e3fa5173aed859` |
+| `scope-layout.toml` + `scope-layout-s2.toml` | `12006cac4f17ab7e6c01ea11ff86de3f956285daa49746f48cac167e7190fb97` |
+| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `ff7a19fcb43a9e52b8215df90c52bb58e4d30bc9efeab337cbfe6bfbfa310b0c` |
 | `bench-trace.toml` + `../tft-waterfall/tft-waterfall.toml` (bench only) | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 The golden test `tests/golden/test_scope_layout.py` checks these pins, and checks the
