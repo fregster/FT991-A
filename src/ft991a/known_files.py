@@ -1,9 +1,10 @@
 """SHA-256 pins for the firmware files this project knows about.
 
-Builds only ever start from a file listed here with ``origin == "yaesu"`` **and**
-``provenance_verified``: its hash has been matched against a file downloaded directly
-from Yaesu. The repository contains none of these files; developers download the
-official release themselves.
+Builds only ever start from an FT-991A file listed here with ``origin == "yaesu"``
+**and** ``provenance_verified``: its hash has been matched against a file downloaded
+directly from Yaesu. Files of other radios (``model``) are pinned for analysis only. The
+repository contains none of these files; developers download the official releases
+themselves.
 """
 
 from __future__ import annotations
@@ -21,6 +22,21 @@ class Kind(StrEnum):
     DSP = "dsp"
     DISPLAY = "display"
     UPDATER = "updater"
+    #: FPGA configuration (the ``SR`` file of the FTDX10 and FTX-1).
+    SDR = "sdr"
+    #: The FTDX10 audio CPU (``AD``).
+    AF_CPU = "af-cpu"
+    #: The controller of an accessory such as the SPA-1 amplifier (``CR``).
+    ACCESSORY = "accessory"
+
+
+class Model(StrEnum):
+    """The product a known file belongs to. Only FT-991A files can be build bases."""
+
+    FT991A = "FT-991A"
+    FTDX10 = "FTDX10"
+    FTX1 = "FTX-1"
+    SPA1 = "SPA-1"
 
 
 class Origin(StrEnum):
@@ -41,6 +57,7 @@ class KnownFile:
     version: str
     note: str
     provenance_verified: bool
+    model: Model = Model.FT991A
 
 
 KNOWN_FILES: Final[tuple[KnownFile, ...]] = (
@@ -94,6 +111,76 @@ KNOWN_FILES: Final[tuple[KnownFile, ...]] = (
         "entries missed and without the FTDX10's -10 dB DNR input scaling; no code change.",
         provenance_verified=True,
     ),
+    KnownFile(
+        "6d04cc11a1f5531212be85da2238d47767920d6a3d11365907f58404466202eb",
+        Kind.MAIN, Origin.YAESU, "FTDX10_MAIN_V0115.SFL", "V01.15",
+        "FTDX10 MAIN CPU firmware (Renesas H8SX S-records)."
+        " From Yaesu's FTDX10 update of 2024-02; analysis only.",
+        provenance_verified=False, model=Model.FTDX10,
+    ),
+    KnownFile(
+        "9475d929979c006dacea54e09d63800ccc66da85c46f67bc9d873c273a2de678",
+        Kind.DSP, Origin.YAESU, "FTDX10_IFDSP_V0120.SFL", "V01.20",
+        "FTDX10 IF DSP firmware (TI C674x, AIS boot image), the FT-991A DSP code base."
+        " From Yaesu's FTDX10 update of 2024-02; analysis only.",
+        provenance_verified=False, model=Model.FTDX10,
+    ),
+    KnownFile(
+        "6692d93e285705bc4d4c32c6f0ab75104b0fa0cc91cde3f818696160f8c68222",
+        Kind.DISPLAY, Origin.YAESU, "FTDX10_DISPLAY_V0106.SFL", "V01.06",
+        "FTDX10 panel CPU firmware (ARM)."
+        " From Yaesu's FTDX10 update of 2024-02; analysis only.",
+        provenance_verified=False, model=Model.FTDX10,
+    ),
+    KnownFile(
+        "63bc8a5f30554754106ffe7b8cbc803933fc854406e5bf3f1fa00764c319de11",
+        Kind.AF_CPU, Origin.YAESU, "FTDX10_AFCPU_V0100.SFL", "V01.00",
+        "FTDX10 AF CPU firmware (Renesas RX)."
+        " From Yaesu's FTDX10 update of 2024-02; analysis only.",
+        provenance_verified=False, model=Model.FTDX10,
+    ),
+    KnownFile(
+        "57c7765edeb738588938ef194507786b5f1b89df4a7476d029067cda866c43fa",
+        Kind.SDR, Origin.YAESU, "FTDX10_SDR_V0100.SFL", "V01.00",
+        "FTDX10 SDR FPGA configuration (Xilinx XC7A50T)."
+        " From Yaesu's FTDX10 update of 2024-02; analysis only.",
+        provenance_verified=False, model=Model.FTDX10,
+    ),
+    KnownFile(
+        "de02ce415b37ca6621ed0bac2f8e7bd63d45f3022a62868598950502ed033f5c",
+        Kind.MAIN, Origin.YAESU, "FTX-1_MAIN_V0113.SFL", "V01.13",
+        "FTX-1 MAIN CPU firmware (Renesas RX)."
+        " From Yaesu's FTX-1 update of 2026-08-28; analysis only.",
+        provenance_verified=False, model=Model.FTX1,
+    ),
+    KnownFile(
+        "477afb2ae9f8d04ed5c7f1036eb7f84e23c98593edc9458db14be6351335f3e0",
+        Kind.DSP, Origin.YAESU, "FTX-1_IFDSP_V0110.SFL", "V01.10",
+        "FTX-1 IF DSP firmware (NXP RT600: Cortex-M33 and HiFi4)."
+        " From Yaesu's FTX-1 update of 2026-08-28; analysis only.",
+        provenance_verified=False, model=Model.FTX1,
+    ),
+    KnownFile(
+        "962fda27ae2f0a0deedb039b868a545ef0f6736b686c266e19f231dbe3973bba",
+        Kind.DISPLAY, Origin.YAESU, "FTX-1_DISPLAY_V0110.SFL", "V01.10",
+        "FTX-1 display CPU firmware (ARM Cortex-A9), runs the SD-card update."
+        " From Yaesu's FTX-1 update of 2026-08-28; analysis only.",
+        provenance_verified=False, model=Model.FTX1,
+    ),
+    KnownFile(
+        "9fdb649314b6509e06386d2d5d85223043cad41f8f54e7991a97f1424327aa77",
+        Kind.SDR, Origin.YAESU, "FTX-1_SDR_V0106.SFL", "V01.06",
+        "FTX-1 SDR FPGA configuration (Xilinx bitstream)."
+        " From Yaesu's FTX-1 update of 2026-08-28; analysis only.",
+        provenance_verified=False, model=Model.FTX1,
+    ),
+    KnownFile(
+        "5133a71231607819f3622b26d555edb54127b08fe16fa152b8c4c11d660c7a98",
+        Kind.ACCESSORY, Origin.YAESU, "SPA-1_CTRL_V0114.SFL", "V01.14",
+        "SPA-1 amplifier control CPU firmware (shipped with the FTX-1)."
+        " From Yaesu's FTX-1 update of 2026-08-28; analysis only.",
+        provenance_verified=False, model=Model.SPA1,
+    ),
 )  # fmt: skip
 
 _BY_HASH: Final = {known.sha256: known for known in KNOWN_FILES}
@@ -110,9 +197,14 @@ def identify(raw: bytes) -> KnownFile | None:
 
 
 def is_stock(raw: bytes, kind: Kind) -> bool:
-    """True if ``raw`` is pinned as a Yaesu file of this kind (provenance may be unverified)."""
+    """True if ``raw`` is a pinned Yaesu FT-991A file of this kind (provenance aside)."""
     known = identify(raw)
-    return known is not None and known.kind is kind and known.origin is Origin.YAESU
+    return (
+        known is not None
+        and known.kind is kind
+        and known.origin is Origin.YAESU
+        and known.model is Model.FT991A
+    )
 
 
 def is_verified_stock(raw: bytes, kind: Kind) -> bool:

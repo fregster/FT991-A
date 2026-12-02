@@ -22,6 +22,7 @@ format is in [`TEMPLATE.md`](TEMPLATE.md); results go in [`logs/`](logs/).
 | [`scope-spans`](scope-spans.md) | WS8 D8.3 | Whether the 5/10/20 kHz scope spans can be released |
 | [`scope-frame`](scope-frame.md) | WS8 D8.3 | Whether MAIN can drive the TFT waterfall window and trace through frame 0x21 (first MAIN code in unused flash) |
 | [`tft-waterfall`](tft-waterfall.md) | WS8 D8.3 | Whether the 64-step waterfall and averaged/peak-hold trace can be released |
+| [`cat-build-id`](cat-build-id.md) | WS7 D7.2 | Whether new MAIN code in unused flash is programmed and runs: vendor CAT `YI` answers, stock answers unchanged |
 
 ## How a bench session runs
 

@@ -181,6 +181,25 @@ command line does not matter.
 
 Keys are sorted and there are no timestamps or paths, so the manifest is reproducible too.
 
+## Before flashing: `ft991a preflight`
+
+```sh
+uv run ft991a preflight build/<image> --stock path/to/<stock file> \
+    --manifest build/manifest.json patches/<feature>/<set>.toml [more sets…]
+```
+
+Run this on every built image before a bench flash (`docs/bench/flash-{main,dsp,tft}.md`,
+section 4). It writes nothing and prints a Markdown report for the bench log: one row per
+check, the input hashes and the changed byte ranges. Exit status 0 means every check
+passed (warnings allowed), 1 that a check failed, 2 that the inputs could not be read.
+
+It does not trust the build. It identifies the stock file, rebuilds the image and compares
+it byte for byte, checks the manifest, checks that every changed byte is inside a declared
+region, and then checks the image against stock for its target: the `.SFL` structure,
+preamble, records and vectors for MAIN; the container, entry point and sections for the
+DSP; and, for the TFT, the size, the vectors, the flash driver and a census of new
+pointers, branches and `mov.l` literals (`docs/bench/flash-tft.md` section 4 step 3).
+
 ## Where patch sets live
 
 | Directory | Owner |

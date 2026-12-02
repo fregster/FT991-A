@@ -91,3 +91,17 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
     menu block stock writes itself, but not for an imported (cloned) block.
 - Next: menu items 155–157 (ref, range, trace) on WS7's shared menu-extension patch set (item
   154 is WS7's extended TX). Open questions for WS3 are listed in `display_options.md` §10.
+- **D8.4 (full 10-bit samples): ready for review** (PR `ws8-tft-10bit`), in
+  `patches/tft-waterfall/`.
+  - A sampler wrapper replaces the scope ISR's 8-bit getter. It keeps the 10-bit value and
+    returns the identical 8-bit one.
+  - The waterfall window now uses `clamp(((w − 4·ref) · (16 + k)) >> 8, 0, 63)`, which allows
+    windows down to 16 counts. The k encoding changed: 128 counts is now k = 16.
+  - The full range (k = 0) is identical to D8.3 for every ref (model test).
+  - Evidence: `display_options.md` §14. Bench: sweep count and lag in `docs/bench/tft-waterfall.md` v2.
+- **Scope layouts, New-layout data (N1): ready for review** (PR `ws8-status-block`).
+  `analysis/tft/status_block.md` maps the 81-byte common block (frame 0x20 bytes 1–81) to
+  MAIN RAM and to what the TFT draws: TUNER, ATT, IPO/AMP, VOX, HI-SWR, SPLIT, RIT/XIT, tone,
+  modes and frequencies have fixed bits; NB, DNR, DNF, NAR/WIDTH, CONTOUR, APF and AGC reach
+  the TFT only through the SWAP-key bytes (56–71); LOCK and TX are absent in stock. Also
+  checks the New-layout research geometry against stock coordinates.
