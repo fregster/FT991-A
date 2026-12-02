@@ -62,7 +62,7 @@ TFT only. Build locally and check the SHA-256 before flashing. Never commit imag
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
 | **L** | S1 scope layout alone | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml -o build-L` | `a2f825c608d7fb26c0755bddfaa7077e4ec59dd7451c5b092ef9997f64baa7db` |
 | **LW** | S1 with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/tft-waterfall/tft-waterfall.toml -o build-LW` | `3c1cae694188379b5799e3f37056d3f72cfa7818cb3195897dfa547bdbfec440` |
-| **LT** | bench only, never released: S1 counter on the trace mode, with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/bench-trace.toml patches/tft-waterfall/tft-waterfall.toml -o build-LT` | **not buildable** since #62: `ft991a build` refuses the pair (see step 5.5) |
+| **LT** | bench only, never released: S1 counter on the trace mode, with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/bench-trace.toml patches/tft-waterfall/tft-waterfall.toml -o build-LT` | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a`.
@@ -142,14 +142,14 @@ Do each of these in both WATER FALL and SPECTRUM mode (menu 115).
 
 ### 5.5 Optional: see the counter (LT, bench only)
 
-**Not available at present.** Since #62 the `tft-waterfall` set copies MAIN's trace mode into the same byte at every sweep, so `ft991a build` refuses LT. Skip this step until a replacement is agreed (WS8 is proposing one).
-
+LT sets the `tft-waterfall` settings lock, so the trace mode is not taken from MAIN
+(frame 0x21) while LT is on the radio. This holds with a stock MAIN too.
 
 1. Flash **LT**, then run `smoke-test`. SPECTRUM or WATER FALL mode, a steady band noise or
    carrier on the scope.
-2. The trace starts averaged (smooth). Tap the scope once, about every 5 seconds, 8 times.
-   - **Expect:** the trace steps averaged → peak-hold (slowly falling peaks) → raw (stock,
-     noisy) → raw → averaged, and repeats. One step per tap, never two; holding or
+2. The trace starts raw (stock, noisy). Tap the scope once, about every 5 seconds, 8 times.
+   - **Expect:** the trace steps raw → averaged (smooth) → peak-hold (slowly falling
+     peaks) → raw → raw, and repeats. One step per tap, never two; holding or
      sliding a finger on the scope does not step it.
    - **Expect:** otherwise as 5.2: no beep, no frequency change, no menu.
 3. **Record:** the sequence seen, and any tap that stepped twice or not at all.

@@ -3,13 +3,13 @@
 # The same patches as scope-layout.toml, with one change: the filter's state-byte literal
 # (0x0C001C3C) points at 0x0C001802, the trace-mode byte of patches/tft-waterfall/, instead
 # of 0x0C001B80. Build it INSTEAD OF scope-layout.toml, together with tft-waterfall.toml.
-# Each tap on the scope then steps the trace: 0 averaged -> 1 peak-hold -> 2 raw -> 3 raw ->
-# 0 averaged. It exists so the bench can see S1 work; S2 replaces it.
+# Each tap on the scope then steps the trace: 0 raw -> 1 averaged -> 2 peak-hold -> 3 raw ->
+# 0 raw. It exists so the bench can see S1 work; S2 replaces it.
 #
-# Do not combine with the frame-0x21 settings copy of PR #62 (TFT side): that copy rewrites
-# the trace-mode byte at every sweep and would undo the taps. This is machine-enforced: the
-# last patch below claims the first word of the pad slot 0x0C001290, where #62 puts that
-# copy, so `ft991a build` refuses the combination as an overlap.
+# The last patch sets settings byte 3 (the lock), so tft-waterfall's sweep-start refresh
+# from frame 0x21 skips its copy and never overwrites the counter. It writes the same
+# settings block as the tft-waterfall bench overlays (bench-window, bench-averaged), so
+# `ft991a build` refuses bench-trace with either of them: a real write conflict.
 #
 # Design: analysis/tft/scope_layouts.md §5. Credit: see patches/scope-layout/README.md.
 
@@ -38,10 +38,10 @@ size = 16
 evidence = "analysis/tft/scope_layouts.md#2-touch-input-on-the-main-screen-verified"
 
 [[region]]
-name = "pad-settings-refresh-claim"
-start = 0x0C001290
-size = 4
-evidence = "analysis/tft/scope_layouts.md#5-s1-catch-scope-taps-inside-the-tft-verified"
+name = "settings-lock"
+start = 0x0C001803
+size = 1
+evidence = "analysis/tft/display_options.md#15-settings-from-main-frame-0x21-bytes-0x620x64-tft-v02-00-verified"
 
 [[region]]
 name = "pad-scope-layout"
@@ -78,8 +78,8 @@ reason = "Filter: any code but 0xF0 -> stock hit result (*r11 = code, *r10 = ind
 evidence = "analysis/tft/scope_layouts.md#5-s1-catch-scope-taps-inside-the-tft-verified"
 
 [[patch]]
-address = 0x0C001290
-expected = "00000000"
-replacement = "53314254"  # ASCII "S1BT"
-reason = "Build guard, never executed or read: tags the free pad word 0x0C001290 with 'S1BT'. PR #62 (frame-0x21 settings copy) places its settings refresh here and rewrites the trace-mode byte every sweep, which would undo the taps; claiming the word makes `ft991a build` refuse that combination as an overlap. With the current tft-waterfall the word is unused."
-evidence = "analysis/tft/scope_layouts.md#5-s1-catch-scope-taps-inside-the-tft-verified"
+address = 0x0C001803
+expected = "00"
+replacement = "01"
+reason = "Settings byte 3 = 1 (lock): the sweep-start refresh from frame 0x21 skips its copy, so the tap counter in byte 2 is never overwritten. Bytes 0-1 stay 0 (full-range waterfall)."
+evidence = "analysis/tft/display_options.md#15-settings-from-main-frame-0x21-bytes-0x620x64-tft-v02-00-verified"

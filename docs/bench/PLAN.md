@@ -208,8 +208,8 @@ uv run ft991a build <stock-tft> patches/scope-layout/scope-layout.toml -o build/
 uv run ft991a build <stock-tft> patches/scope-layout/scope-layout.toml patches/tft-waterfall/tft-waterfall.toml -o build/scope-layout-LW
 ```
 
-Optional, bench only, once WS8's PR #87 has merged, and **only while PR #62 has not
-merged** (see [Build exclusions](#build-exclusions)):
+Optional, bench only (`scope-layout` step 5.5). LT sets the `tft-waterfall` settings lock,
+so it also works after PR #62 (see [Build exclusions](#build-exclusions)):
 
 ```sh
 uv run ft991a build <stock-tft> patches/scope-layout/bench-trace.toml patches/tft-waterfall/tft-waterfall.toml -o build/scope-layout-LT
@@ -340,7 +340,7 @@ radio by accident. These are the combinations the procedures depend on:
 |---|---|
 | `dsp-noop-hook.toml`, `dnr-v2a.toml`, `dnr-v2b.toml` (any two) | all three retarget the same DNR call site. `dnr-v2b` is built with `dnr-v2a-params.toml` (the parameter rows only), which is allowed |
 | `scope-layout/bench-trace.toml` with `scope-layout.toml` | bench-trace is built *instead of* `scope-layout.toml` |
-| `scope-layout/bench-trace.toml` with the frame-0x21 copy (PR #62) | after #62, `tft-waterfall` rewrites the trace-mode byte every sweep, so the bench-trace counter would be overwritten: skip `scope-layout` step 5.5 once #62 has merged |
+| `scope-layout/bench-trace.toml` with `tft-waterfall/bench-window.toml` or `bench-averaged.toml` | all three write the `tft-waterfall` settings block (bench-trace sets its lock, byte 3, so the frame-0x21 refresh of #62 never overwrites the tap counter) |
 | `tft-waterfall/bench-window.toml` with `bench-averaged.toml` | one bench overlay at a time, each with `tft-waterfall.toml` |
 
 Not for release, ever: the third-party reference T and the parameters-only P

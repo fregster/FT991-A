@@ -30,12 +30,16 @@ SCOPE_LAYOUT = REPO_ROOT / "patches" / "scope-layout" / "scope-layout.toml"
 WATERFALL = REPO_ROOT / "patches" / "tft-waterfall" / "tft-waterfall.toml"
 BENCH_TRACE = REPO_ROOT / "patches" / "scope-layout" / "bench-trace.toml"
 STATE_LITERAL = 0x0C001C3C  # the filter's literal for the state byte
-GUARD = 0x0C001290  # pad slot of the frame-0x21 settings refresh (PR #62); bench-trace claims it
+SETTINGS = 0x0C001800  # tft-waterfall settings: ref, k, trace mode, lock
+BENCH_OVERLAYS = [
+    REPO_ROOT / "patches" / "tft-waterfall" / f"bench-{n}.toml" for n in ("window", "averaged")
+]
 
 #: patch-set files built together -> output SHA-256
 PINS = {
     (SCOPE_LAYOUT,): "a2f825c608d7fb26c0755bddfaa7077e4ec59dd7451c5b092ef9997f64baa7db",
     (SCOPE_LAYOUT, WATERFALL): "3c1cae694188379b5799e3f37056d3f72cfa7818cb3195897dfa547bdbfec440",
+    (BENCH_TRACE, WATERFALL): "ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617",
 }
 
 
@@ -124,8 +128,8 @@ def test_bench_trace_differs_only_in_the_state_address() -> None:
     """The bench overlay is S1 with the counter moved onto the tft-waterfall trace mode."""
     s1 = PatchSet.from_bytes(SCOPE_LAYOUT.read_bytes(), source=SCOPE_LAYOUT.name)
     bench = PatchSet.from_bytes(BENCH_TRACE.read_bytes(), source=BENCH_TRACE.name)
-    *bench_entries, guard = bench.entries
-    assert (guard.address, guard.expected, guard.replacement) == (GUARD, bytes(4), b"S1BT")
+    *bench_entries, lock = bench.entries
+    assert (lock.address, lock.expected, lock.replacement) == (SETTINGS + 3, b"\x00", b"\x01")
     assert [(e.address, e.expected) for e in bench_entries] == [
         (e.address, e.expected) for e in s1.entries
     ]
@@ -141,44 +145,17 @@ def test_bench_trace_differs_only_in_the_state_address() -> None:
             assert new.replacement == old.replacement
 
 
-#: A patch set that uses the pad slot 0x0C001290 the way PR #62's settings refresh does
-#: (region "pad-settings-refresh", 0x2C bytes). Only its address and size matter here.
-SETTINGS_REFRESH = f"""
-format = 1
-name = "settings-refresh-slot"
-description = "Test stand-in for the frame-0x21 settings refresh of PR #62."
-target = "display"
-base = "7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4"
-
-[[region]]
-name = "pad-settings-refresh"
-start = 0x{GUARD:X}
-size = 0x2C
-evidence = "analysis/tft/scope_layouts.md#5-s1-catch-scope-taps-inside-the-tft-verified"
-
-[[patch]]
-address = 0x{GUARD:X}
-expected = "{"00" * 0x2C}"
-replacement = "{"09" * 0x2C}"
-reason = "Stand-in for the settings refresh code."
-evidence = "analysis/tft/scope_layouts.md#5-s1-catch-scope-taps-inside-the-tft-verified"
-"""
-
-
-def test_bench_trace_refuses_the_frame_0x21_settings_refresh(firmware_file: Loader) -> None:
-    """``ft991a build`` refuses bench-trace with any set that uses #62's settings slot."""
+def test_bench_trace_locks_the_settings_and_refuses_the_bench_overlays(
+    firmware_file: Loader,
+) -> None:
+    """LT sets the lock (byte 3), so the frame-0x21 refresh never overwrites the counter."""
     stock = firmware_file("TFT_AH067M_V02-00.bin", "V02.00")
-    bench = PatchSet.from_bytes(BENCH_TRACE.read_bytes(), source=BENCH_TRACE.name)
-    refresh = PatchSet.from_bytes(SETTINGS_REFRESH.encode(), source="settings-refresh")
-    for sets in ([bench, refresh], [refresh, bench]):
-        with pytest.raises(PatchError, match=f"overlaps patch .* 0x{GUARD:X}"):
-            apply_patch_sets(stock, sets)
-
-
-def test_bench_trace_is_refused_with_the_current_tft_waterfall(firmware_file: Loader) -> None:
-    """Since #62, tft-waterfall itself refreshes the trace byte, so the pair is refused."""
-    stock = firmware_file("TFT_AH067M_V02-00.bin", "V02.00")
-    sets = [PatchSet.from_bytes(p.read_bytes(), source=p.name) for p in (BENCH_TRACE, WATERFALL)]
-    for order in (sets, list(reversed(sets))):
-        with pytest.raises(PatchError, match=f"overlaps patch .* 0x{GUARD:X}"):
-            apply_patch_sets(stock, order)
+    bench, waterfall = (
+        PatchSet.from_bytes(p.read_bytes(), source=p.name) for p in (BENCH_TRACE, WATERFALL)
+    )
+    image = apply_patch_sets(stock, [bench, waterfall]).image
+    assert image[SETTINGS - BASE : SETTINGS - BASE + 4] == bytes([0, 0, 0, 1])
+    for path in BENCH_OVERLAYS:
+        overlay = PatchSet.from_bytes(path.read_bytes(), source=path.name)
+        with pytest.raises(PatchError, match="overlaps"):
+            apply_patch_sets(stock, [bench, waterfall, overlay])
