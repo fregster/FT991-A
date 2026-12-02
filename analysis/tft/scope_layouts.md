@@ -828,6 +828,114 @@ on the bench. [design]
   to the outer radius of its band, drawn over a copy of the scale art. Sweep angles come from
   the band's own scale. There is one sin/cos table for both bands (§7.4 budget). [design]
 
+### 7.9 New layout RF-P bar: what stock shows, and band/mode zones (design)
+
+Maintainer-approved targets:
+
+- zones on HF/50 MHz: normal up to 80 W, yellow 80–90 W, red 90–100 W;
+- ticks at 5 W, 25 W and 50 W;
+- in AM, anything above 25 W is red;
+- 144/430 MHz full scale is 50 W.
+
+The optional "licence limit" marker is **dropped**, because menu items 137–140 (TX MAX
+POWER) already cover it.
+
+**What the stock bar shows [verified unless tagged].**
+
+- **It shows the setting, not measured output.** Frame byte 6 is the MULTI-knob function
+  (0x14408) and byte 7 its value (0x2DF08, switch via 0x2C38E). Function 1 goes to 0x2E050:
+  - `jsr 0x3140C` picks the stored power byte for the current band and mode;
+  - `jsr 0x31460` returns min(that byte, the TX MAX POWER byte for the band).
+
+  So byte 7 is the RF PWR setting in watts, already capped by the band's TX MAX POWER. No
+  meter or ADC value is involved.
+- **Per-band and per-mode store.** 0x3140C chooses the band group from 0xFF2072 bits 0–2:
+  - none set: HF, 0xFFB345;
+  - bit 0: 50 MHz, 0xFFB348;
+  - bit 1: 144 MHz, 0xFFB34B;
+  - bit 2: 430 MHz, 0xFFB34E.
+
+  Each group holds three bytes for three modes:
+  - +0 for modes 0/1 (LSB/USB; predicate 0x996E);
+  - +1 for mode 4 (AM; predicate 0x99A6);
+  - +2 for all other modes.
+
+  The mode coding is the one in `status_block.md` (frame byte 9: 4 = AM). Which 0xFF2072 bit
+  is which band is inferred from the limit table below, where only the bit 1 and bit 2
+  groups top out at 50 W.
+- **Knob limits: table 0x1457C.** Each entry is a (min, max) pair in watts, indexed by band
+  group × 9 + mode slot × 3 + variant. Code 0x14528 reads the table and caps max with
+  0x31460 again.
+
+  | band | SSB | AM | other modes |
+  |---|---|---|---|
+  | HF | 5–100 | 5–40 | 5–100 |
+  | 50 MHz | 5–100 | 5–40 | 5–100 |
+  | 144 MHz | 5–50 | 5–20 | 5–50 |
+  | 430 MHz | 5–50 | 5–20 | 5–50 |
+
+  The table above is variant 0, selected when 0xFF2005 bits 6–5 = 11. The other two
+  variants cap at 50 and 10/20 W; presumably lower-power models [inferred].
+- **The AM cap is 40, not 25.** The knob allows up to 40 in AM on HF/50 MHz. The published
+  spec says 25 W AM carrier. Whether 40 is a carrier figure, a PEP figure or a raw drive
+  scale is **unverified**; it is a bench item.
+- **TX MAX POWER (menus 137–140)** is held at 0xFFB40A (HF), 0xFFB40B (50), 0xFFB40C (144)
+  and 0xFFB40D (430), selected by the same 0xFF2072 bits. The clamp itself is verified; that
+  these bytes are menu items 137–140 is **inferred** (it fits the per-band order and the
+  menu block at 0xFFB310).
+- **The stock bar scale is fixed at 100 [verified, TFT 0x0C013DF4–0x0C013EBE].**
+  - The frame value v (record byte 6) is clamped to 100.
+  - The fill width is round(251·v/100) px (multiply by 251, then divide by 100 through
+    0x51EB851F with a shift of 5).
+  - It is one white fill rectangle from x 46–47 to 47 + width, at y 54–55, over the bar
+    image 52 at (45,53).
+  - Nothing depends on band, mode or TX MAX POWER.
+
+  So stock does **not** follow the per-band maximum. On 144/430 MHz a full 50 W fills half
+  the bar. With TX MAX POWER at 50 on HF, the knob stops at half the bar.
+
+**Proposal for the New layout bar** (32 segments, §7.5) [design].
+
+The zones apply only when frame byte 6 = 1 (RF PWR). For any other MULTI function the bar
+is plain, as now.
+
+- **Full scale by band.** The TFT gets the band from the VFO-A frequency (frame bytes 10–14,
+  BCD) and the mode from byte 9. Both are already sent, so no MAIN change is needed.
+  - HF/50 MHz: full scale 100 W.
+  - 144/430 MHz: full scale 50 W.
+  - Lit segments are round(32·v/FS), with v ≤ FS.
+- **Zones.**
+  - HF/50 MHz non-AM: up to 80 W normal, 80–90 W yellow, 90–100 W red.
+  - Any band in AM: segments above 25 W are red. On 144/430 MHz the AM cap is 20 W, so red
+    never lights there.
+  - 144/430 MHz non-AM: no 80/90 zones. The maintainer decision is that full scale is 50 W.
+- **Ticks** at 5 W, 25 W and 50 W. On 144/430 MHz the 50 W tick is the end of the bar.
+- **Honouring TX MAX POWER (menus 137–140).**
+  - The value is already capped by MAIN, so the bar can never show more than the menu allows
+    [verified].
+  - Stock does not scale to the menu, and the TFT never receives the TX MAX POWER byte.
+    No frame builder sends 0xFFB40A–D [inferred: not in the `status_block.md` map].
+  - So the zones scale with the **band ceiling** (100 or 50 W), not with the menu value.
+  - Scaling the zones to the menu value needs a MAIN patch that sends the effective maximum
+    (one byte). Proposed for the backlog only; nothing is invented on the MAIN side now.
+  - The model variant (0xFF2005) is not sent either. On a 50 W or 10/20 W variant the bar
+    uses the 100/50 W ceilings and simply never fills [inferred].
+- **Per-segment colour costs about the same as stock.**
+  - Stock draws one fill rectangle each time frame 0x20 changes (`fill` via 0x0C02886C and
+    0x0C0288B0).
+  - The New bar draws 32 small rectangles. Each takes its colour from a 32-entry table that
+    is rebuilt only when the band, mode or function changes.
+  - Frame 0x20 is change-driven, so this happens only when the value moves.
+  - This is the same pattern as the §7.7 per-row spectrum table, with no per-sweep cost.
+
+**Bench items.**
+
+- In AM on HF, set RF PWR to 25 and to 40, and measure the carrier into a dummy load. This
+  settles what the AM value means.
+- Set menu 137 to 50 and confirm that the knob and the bar stop at 50. This confirms the
+  0xFFB40A mapping.
+- On 144 MHz, confirm that the stock bar fills half at 50 W.
+
 ## 8. Requests to other workstreams
 
 - **WS7 (menu and frame bits, issue #81):** menu item 158, "SCOPE LAYOUT", values 1–4, default 1. It

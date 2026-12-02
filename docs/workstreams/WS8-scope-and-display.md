@@ -140,3 +140,7 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
   never tune (`tile_codes.md`). Without it the tiles are display-only. Not started.
 - **MAIN: PO serially in transmit (needed for the New layout's split needles, §7.8).** Only
   one meter value reaches the TFT (the D/A); PO is not in any frame. Not started.
+- **MAIN: send the effective TX MAX POWER (optional, §7.9).** Stock's RF-P bar is fixed at
+  100 W full scale. The New layout scales its zones to the band ceiling (100 or 50 W), taken
+  from data already in the frame. Scaling to menus 137–140 instead would need MAIN to send
+  that byte. Not started, and only if the maintainer wants it.
