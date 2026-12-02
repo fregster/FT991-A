@@ -1,8 +1,43 @@
 # Bench procedure: scope spans 5/10/20 kHz (WS8 D8.3 item 1)
 
-Format: the interim `docs/bench/TEMPLATE.md`. WS9 owns the bench format (D9.1) and is
-writing it now; this procedure will be brought into line with WS9's format when it lands.
-Written by an agent; **only the human maintainer runs it**.
+| field | value |
+|---|---|
+| ID | scope-spans |
+| Version | 1 |
+| Owner | WS8 D8.3 |
+| Targets | MAIN |
+| Radio activity | flash, receive only |
+| Needs first | `flash-main` (rollback drill with S), `smoke-test` |
+| Status | draft |
+
+Format: `docs/bench/TEMPLATE.md` (WS9 D9.1). Written by an agent; **only the human
+maintainer runs it**.
+
+## Safety
+
+**General.** Agents wrote this procedure; only the human maintainer runs it. Use a stable
+13.8 V supply that can deliver at least 25 A. Stop at once if the radio gets hot, smells,
+draws unusual current or behaves in a way you do not understand; stopping is always
+allowed. Keep the official stock files and updaters, with their hashes checked, on the PC
+before you start.
+
+**Receive only.** Do not transmit at any point in this procedure. Turn VOX off, set TX
+power to minimum, and close every PC program that can key the radio (logging, digital
+modes, CAT tools) except the one the procedure names.
+
+**Flashing.** Flash one CPU at a time, with the official Yaesu updater, on a Windows PC
+with the FT-991A USB driver installed. Check the image and updater hashes first (section
+2). Disable PC sleep and USB selective suspend, and do not touch the cable or the supply
+while a write is running. If a write fails or stops part way, do not power-cycle in a
+hurry: follow the procedure's stop conditions and section 7. A MAIN reset after a MAIN
+update clears all memories and settings: save them before you start.
+
+**Signal generator protection.** An accidental transmit (PTT, VOX, a CAT `TX` or `MX`
+command, or a data program keying the radio) puts up to 100 W into whatever is on the
+antenna socket, which destroys most signal generators. Before connecting the generator:
+set TX power to minimum (menu), turn VOX off, close any PC software that can key the radio,
+and put a power attenuator or a TX-protected sampler rated for at least 100 W between the
+radio and the generator's step attenuator.
 
 ## 1. Purpose
 
@@ -17,15 +52,13 @@ gate:
   open question in `analysis/tft/display_options.md` §10 item 8);
 - rollback to stock MAIN with the official updater works.
 
-**Receive only. Do not transmit at any point in this procedure.** Protect the signal
-generator: TX power to minimum, VOX off, no PC software that can key the radio, and a
-power attenuator or TX-protected sampler rated for at least 100 W between the radio and
-the generator.
 
 **Known limitation, not a failure:** at 5, 10 and 20 kHz both span labels under the scope
 are blank. The TFT has no label bitmaps for those spans (`display_options.md` §4.4).
 
-## 2. Images under test (MAIN only; DSP and TFT stay stock)
+## 2. Images under test
+
+MAIN only; DSP and TFT stay stock.
 
 Build locally and check the SHA-256 before flashing. Never commit images. `<stock>` is the
 official `AH067_V0207.SFL`.
@@ -56,7 +89,8 @@ Updater: the official `YFSW024.exe`, SHA-256
    external supply on (do not touch POWER); the display stays blank.
 2. **The update procedure ends with a reset** (hold [F(M-LIST)] and press [POWER]), which
    returns menu settings to defaults. Write down any menu settings you want to keep.
-3. **Prove the rollback first:** flash **S** and check the radio works. This shows the
+3. **Prove the rollback with stock first:** flash **S** (stock MAIN) with `flash-main` as a
+   stock-to-stock reflash, and pass `smoke-test`. This shows the
    updater, cable and COM port work before any modified file goes in.
 4. Record the firmware versions (hold [A=B] + [A/B] and press [POWER]) and the SHA-256 values.
 
