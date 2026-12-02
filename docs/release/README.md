@@ -1,0 +1,92 @@
+# Using a release
+
+A release of this project contains **tools and patch sets, never firmware images**. You
+build the image yourself, on your own PC, from the official files you download from
+Yaesu, and you flash it with Yaesu's own updater. The design is in
+[ADR 0008](../adr/0008-release-bundle.md). Read [`SAFETY.md`](../../SAFETY.md) first; it
+ships in the bundle too.
+
+## What you download
+
+From the release page on GitHub:
+
+| file | what |
+|---|---|
+| `ft991a-<version>-py3-none-any.whl` | the `ft991a` tool (Python 3.12 or newer) |
+| `ft991a-patches-<version>.zip` | the bundle: `release-manifest.json`, the patch sets, this guide and `SAFETY.md` |
+| `SHA256SUMS` | the SHA-256 of the two files above |
+
+From the FT-991A product page on yaesu.com (Files tab), the official firmware and
+updater for the chip you want to change. Keep them: they are also your way back.
+
+## 1. Check the download
+
+```sh
+sha256sum -c SHA256SUMS                    # Linux; macOS: shasum -a 256 -c SHA256SUMS
+gh attestation verify ft991a-patches-<version>.zip --repo fregster/FT991-A
+gh attestation verify ft991a-<version>-py3-none-any.whl --repo fregster/FT991-A
+```
+
+On Windows, compare `Get-FileHash -Algorithm SHA256 <file>` with `SHA256SUMS` by eye.
+The attestation shows that GitHub's release workflow built the file from this
+repository. If any check fails, stop.
+
+## 2. Install the tool
+
+```sh
+python -m pip install ft991a-<version>-py3-none-any.whl
+```
+
+## 3. Check your stock file
+
+```sh
+ft991a identify <your stock file>
+```
+
+It must name the file the product needs: MAIN `AH067_V0207.SFL` (V02.07), DSP
+`AH067_V0112.dat` (V01.12) or TFT `TFT_AH067M_V02-00.bin` (V02.00). The products list
+in `release-manifest.json` gives each product's `base_sha256`.
+
+## 4. Build the image
+
+```sh
+ft991a release build ft991a-patches-<version>.zip <product> --stock <your stock file> -o out
+```
+
+The tool refuses, and writes nothing, unless:
+
+- your stock file has the SHA-256 the product was made for;
+- every patch set in the bundle has the SHA-256 the manifest records;
+- the image it builds has exactly the SHA-256 of the image the maintainer tested on the
+  bench (`output_sha256`).
+
+It prints that SHA-256. Compare it with the release notes. `out/` then holds the image,
+with the stock file's name, and `manifest.json`.
+
+## 5. Flash it
+
+Flash **one chip at a time**, with the official updater, as in the project's bench
+procedures `flash-main`, `flash-dsp` or `flash-tft` (`docs/bench/` in the repository).
+Before flashing, check the updater's own SHA-256 against those procedures, save your
+memories and settings (a MAIN update resets them), use a stable 13.8 V supply, and never
+interrupt a write. After flashing, run the ten-minute `smoke-test` procedure.
+
+## 6. Roll back
+
+Flash the **official stock file** for that chip with the same official updater, the same
+way. That returns the chip to stock. Do this at once if the audio is distorted or drops
+out, the display, menus or CAT behave strangely, or the radio does not boot normally
+(`SAFETY.md`).
+
+## For the maintainer: making a release
+
+```sh
+uv run ft991a release check                         # which products are ready
+uv run ft991a release bundle <products> --version <version> -o dist
+```
+
+`release check` lists every product in `release/products.toml` as ready or blocked, and
+why: a patch set that is missing or invalid, a bench procedure without a committed log
+saying `Result: PASS`, or a required product left out. `release bundle` refuses unless
+the products named are ready, checks every evidence link, and writes a reproducible zip
+that holds only `.toml`, `.md` and `.json` text files.
