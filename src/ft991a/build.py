@@ -137,6 +137,7 @@ def _manifest(known: known_files.KnownFile, patch_sets: Sequence[PatchSet], imag
             {"name": p.name, "sha256": p.sha256, "entries": len(p.entries)}
             for p in sorted(patch_sets, key=lambda p: (p.name, p.sha256))
         ],
+        "assemblers": sorted({a for p in patch_sets for a in p.assemblers()}),
         "output": {"name": known.name, "sha256": known_files.sha256(image), "size": len(image)},
     }
     return (json.dumps(document, indent=2, sort_keys=True) + "\n").encode("utf-8")

@@ -54,6 +54,7 @@ def test_builds_a_dsp_image_and_manifest(monkeypatch: pytest.MonkeyPatch) -> Non
         "tool": {"name": "ft991a", "version": __version__},
         "target": "dsp",
         "base": {"name": "AH067_TEST.dat", "version": "V9.99", "sha256": DSP_SHA},
+        "assemblers": [],
         "patch_sets": [{"name": "test-set", "sha256": patch_set.sha256, "entries": 1}],
         "output": {
             "name": "AH067_TEST.dat",
@@ -62,7 +63,7 @@ def test_builds_a_dsp_image_and_manifest(monkeypatch: pytest.MonkeyPatch) -> Non
         },
     }
     assert result.manifest.endswith(b"}\n")
-    assert result.manifest.startswith(b'{\n  "base": {\n    "name"')  # sorted, indented
+    assert result.manifest.startswith(b'{\n  "assemblers": [],\n  "base": {\n')  # sorted, indented
     assert MANIFEST_NAME == "manifest.json"
 
 
@@ -230,3 +231,28 @@ def test_a_patch_lost_in_re_encoding_is_caught(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(DspFirmware, "to_bytes", lambda _self: DSP_BASE)
     with pytest.raises(AssertionError, match=r"^a patch did not survive re-encoding$"):
         apply_patch_sets(DSP_BASE, [dsp_set(ONE)])
+
+
+def test_manifest_records_assembler_versions(monkeypatch: pytest.MonkeyPatch) -> None:
+    pin(monkeypatch)
+
+    def asm_set(name: str, version: str, address: int) -> PatchSet:
+        raw = patch_set_toml(
+            base=DSP_SHA,
+            name=name,
+            regions=REGION,
+            entries=[(address, f"{address - L2_START:02x}", "ff")],
+        ).replace(
+            b'replacement = "ff"',
+            b'replacement = { arch = "tic6x", asm = "x", bytes = "ff", '
+            b'assembler = "GNU assembler (GNU Binutils) ' + version.encode() + b'" }',
+        )
+        return PatchSet.from_bytes(raw)
+
+    sets = [asm_set("b", "2.44", L2_START + 8), asm_set("a", "2.43.1", L2_START)]
+    sets.append(asm_set("c", "2.43.1", L2_START + 16))
+    manifest = json.loads(apply_patch_sets(DSP_BASE, sets).manifest)
+    assert manifest["assemblers"] == [
+        "GNU assembler (GNU Binutils) 2.43.1",
+        "GNU assembler (GNU Binutils) 2.44",
+    ]

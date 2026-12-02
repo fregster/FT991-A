@@ -33,6 +33,8 @@ L2_START: Final = 0x11800000
 L2_END: Final = 0x11840000
 #: FW-DSP.exe reads the file into a 256 KiB buffer and refuses anything larger.
 MAX_FILE_SIZE: Final = 0x40000
+#: Every stock section starts on, and spans, whole 32-bit words; new sections must too.
+SECTION_ALIGN: Final = 4
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +157,45 @@ class DspFirmware:
                 return replace(self, sections=tuple(sections))
         msg = f"patch 0x{address:08X}+{len(data)} is not inside a single section"
         raise PatchError(msg)
+
+    def add_section(self, load_address: int, data: bytes) -> DspFirmware:
+        """Return a copy with a new section that loads ``data`` at ``load_address``.
+
+        The new section is appended after the existing ones. It must be non-empty,
+        word-aligned in address and length (as every stock section is), inside L2, clear
+        of every existing section, and the container must still fit the flasher's
+        256 KiB buffer. Whether the range is really unused at run time is not visible in
+        the container: choose it from the verified free-space map
+        (``analysis/dsp/NOTES.md`` section 7).
+
+        Raises:
+            PatchError: any of the conditions above is not met.
+        """
+        if not data or load_address % SECTION_ALIGN or len(data) % SECTION_ALIGN:
+            msg = (
+                f"new section 0x{load_address:08X}+{len(data)} must be non-empty and "
+                f"{SECTION_ALIGN}-byte aligned in address and length"
+            )
+            raise PatchError(msg)
+        added = replace(self, sections=(*self.sections, Section(load_address, bytes(data))))
+        try:
+            added.validate()
+        except FormatError as exc:
+            msg = f"cannot add section 0x{load_address:08X}+{len(data)}: {exc}"
+            raise PatchError(msg) from exc
+        if added.file_size > MAX_FILE_SIZE:
+            msg = (
+                f"adding 0x{load_address:08X}+{len(data)} makes the container "
+                f"{added.file_size} bytes; the flasher accepts at most {MAX_FILE_SIZE}"
+            )
+            raise PatchError(msg)
+        return added
+
+    @property
+    def file_size(self) -> int:
+        """Size in bytes of the serialised container."""
+        headers = _HEADER.size + _SECTION.size * len(self.sections) + len(_TERMINATOR)
+        return headers + sum(len(section.data) for section in self.sections)
 
     def to_bytes(self) -> bytes:
         """Serialise with size and checksum recomputed.
