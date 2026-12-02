@@ -3,14 +3,18 @@
 A build is a fold over the patch entries, sorted by address, on an immutable firmware
 model. It refuses, with :class:`~ft991a.errors.PatchError`:
 
-* a base that is not pinned in :mod:`ft991a.known_files`, is not a Yaesu file, or whose
-  provenance is not verified;
+* a base that is not pinned in :mod:`ft991a.known_files`, is not an FT-991A file (other
+  radios are pinned for analysis only), is not a Yaesu file, or whose provenance is not
+  verified;
 * a base file whose SHA-256 differs from the one the patch sets name, or patch sets that
   name different bases or a target that does not match the base;
-* entries or new sections that overlap (within or across patch sets);
+* entries, new sections or run-time reservations that overlap (within or across patch
+  sets);
 * any entry whose ``expected`` bytes are not what the base holds at that address;
 * a new DSP section that overlaps loaded bytes, leaves L2, would make the container too
   big for the flasher, or ``extends`` a record that does not end exactly where it starts;
+* a DSP run-time reservation (``[[reserve]]``) that leaves L2 or overlaps any byte the
+  built image loads;
 * a new MAIN section that overlaps a data record or leaves the header ``[CHECK SUM]``
   range;
 * for the display (TFT) image, a write into a protected range or one that leaves a pointer
@@ -31,7 +35,7 @@ from typing import TYPE_CHECKING, Final, Protocol, Self
 
 from ft991a import __version__, known_files
 from ft991a.display_fw import DisplayFirmware
-from ft991a.dsp_fw import DspFirmware
+from ft991a.dsp_fw import L2_END, L2_START, DspFirmware
 from ft991a.errors import PatchError
 from ft991a.main_fw import MainFirmware
 from ft991a.patchset import find_overlap
@@ -39,7 +43,7 @@ from ft991a.patchset import find_overlap
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from ft991a.patchset import NewSection, PatchSet
+    from ft991a.patchset import NewSection, PatchSet, Reserve
 
 #: Version of the ``manifest.json`` layout.
 MANIFEST_FORMAT: Final = 1
@@ -77,9 +81,14 @@ def apply_patch_sets(base: bytes, patch_sets: Sequence[PatchSet]) -> BuildResult
         ((section, p.name) for p in patch_sets for section in p.sections),
         key=lambda pair: pair[0].address,
     )
+    reserves = sorted(
+        ((reserve, p.name) for p in patch_sets for reserve in p.reserves),
+        key=lambda pair: pair[0].address,
+    )
     overlap = find_overlap(
         [(e.address, e.end, f"patch {name} 0x{e.address:X}") for e, name in entries]
         + [(s.address, s.end, f"section {name} 0x{s.address:X}") for s, name in sections]
+        + [(r.address, r.end, f"reserve {name} 0x{r.address:X}") for r, name in reserves]
     )
     if overlap is not None:
         msg = f"{overlap[0]} overlaps {overlap[1]}"
@@ -106,6 +115,10 @@ def apply_patch_sets(base: bytes, patch_sets: Sequence[PatchSet]) -> BuildResult
             raise TypeError(known.kind)
         firmware = _load_section(firmware, section, name, records)
 
+    if isinstance(firmware, DspFirmware):  # the parser allows reserves in DSP sets only
+        for reserve, name in reserves:
+            _check_reserve(firmware, reserve, name)
+
     image = firmware.to_bytes()
     rebuilt = _parse(known.kind, image)
     written = [(e.address, e.replacement) for e, _ in entries]
@@ -113,7 +126,25 @@ def apply_patch_sets(base: bytes, patch_sets: Sequence[PatchSet]) -> BuildResult
     msg = "a patch did not survive re-encoding"
     if any(rebuilt.read(address, len(data)) != data for address, data in written):
         raise AssertionError(msg)
-    return BuildResult(known.name, image, _manifest(known, patch_sets, image, records))
+    reserved = [
+        {"patch_set": name, "address": f"0x{r.address:08X}", "size": r.size} for r, name in reserves
+    ]
+    return BuildResult(known.name, image, _manifest(known, patch_sets, image, records, reserved))
+
+
+def _check_reserve(firmware: DspFirmware, reserve: Reserve, name: str) -> None:
+    """Refuse a reservation outside L2 or over any byte the built DSP image loads."""
+    where = f"{name}: reserve 0x{reserve.address:X}+{reserve.size:#x}"
+    if reserve.address < L2_START or reserve.end > L2_END:
+        msg = f"{where}: outside L2 RAM 0x{L2_START:08X}..0x{L2_END:08X}"
+        raise PatchError(msg)
+    loaded = next(
+        (s for s in firmware.sections if s.load_address < reserve.end and reserve.address < s.end),
+        None,
+    )
+    if loaded is not None:
+        msg = f"{where}: overlaps the record loaded at 0x{loaded.load_address:X}..0x{loaded.end:X}"
+        raise PatchError(msg)
 
 
 def _load_section(
@@ -173,6 +204,9 @@ def _check_base(base: bytes, patch_sets: Sequence[PatchSet]) -> known_files.Know
     if known is None:
         msg = f"base {digest} is not pinned in known_files"
         raise PatchError(msg)
+    if known.model is not known_files.Model.FT991A:
+        msg = f"base {known.name} {known.version} is {known.model} firmware, not FT-991A"
+        raise PatchError(msg)
     if known.origin is not known_files.Origin.YAESU:
         msg = f"base {known.name} {known.version} is not Yaesu stock firmware ({known.origin})"
         raise PatchError(msg)
@@ -199,6 +233,7 @@ def _manifest(
     patch_sets: Sequence[PatchSet],
     image: bytes,
     records: list[dict[str, object]],
+    reserved: list[dict[str, object]],
 ) -> bytes:
     document = {
         "format": MANIFEST_FORMAT,
@@ -211,6 +246,7 @@ def _manifest(
         ],
         "assemblers": sorted({a for p in patch_sets for a in p.assemblers()}),
         "sections": records,
+        "reserved": reserved,
         "output": {"name": known.name, "sha256": known_files.sha256(image), "size": len(image)},
     }
     return (json.dumps(document, indent=2, sort_keys=True) + "\n").encode("utf-8")
