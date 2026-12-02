@@ -9,8 +9,10 @@ model. It refuses, with :class:`~ft991a.errors.PatchError`:
   name different bases or a target that does not match the base;
 * entries or new sections that overlap (within or across patch sets);
 * any entry whose ``expected`` bytes are not what the base holds at that address;
-* a new section that overlaps loaded bytes, leaves L2, would make the container too big
-  for the flasher, or ``extends`` a record that does not end exactly where it starts;
+* a new DSP section that overlaps loaded bytes, leaves L2, would make the container too
+  big for the flasher, or ``extends`` a record that does not end exactly where it starts;
+* a new MAIN section that overlaps a data record or leaves the header ``[CHECK SUM]``
+  range;
 * for the display (TFT) image, a write into a protected range or one that leaves a pointer
   or branch into a refused target (:mod:`ft991a.display_fw`).
 
@@ -99,11 +101,10 @@ def apply_patch_sets(base: bytes, patch_sets: Sequence[PatchSet]) -> BuildResult
         firmware = firmware.patch(entry.address, entry.replacement)
 
     records: list[dict[str, object]] = []
-    if sections:
-        if not isinstance(firmware, DspFirmware):  # pragma: no cover - the parser refuses
-            raise AssertionError(known.kind)
-        for section, name in sections:
-            firmware = _load_section(firmware, section, name, records)
+    for section, name in sections:
+        if not isinstance(firmware, DspFirmware | MainFirmware):  # pragma: no cover
+            raise TypeError(known.kind)
+        firmware = _load_section(firmware, section, name, records)
 
     image = firmware.to_bytes()
     rebuilt = _parse(known.kind, image)
@@ -116,11 +117,14 @@ def apply_patch_sets(base: bytes, patch_sets: Sequence[PatchSet]) -> BuildResult
 
 
 def _load_section(
-    firmware: DspFirmware, section: NewSection, name: str, records: list[dict[str, object]]
-) -> DspFirmware:
+    firmware: DspFirmware | MainFirmware,
+    section: NewSection,
+    name: str,
+    records: list[dict[str, object]],
+) -> DspFirmware | MainFirmware:
     """Add or grow a record for ``section``; append its manifest entry to ``records``."""
     where = f"{name}: section 0x{section.address:X}+{len(section.data)}"
-    if section.extends is None:
+    if section.extends is None or isinstance(firmware, MainFirmware):
         record, old_size = section.address, 0
         change = firmware.add_section
     else:
