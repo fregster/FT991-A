@@ -265,10 +265,23 @@ Items:
 | 155 | WS8: waterfall reference level | 0xFFB469 / 0x27E (proposed by WS8) | reserved |
 | 156 | WS8: waterfall range | 0xFFB46A / 0x27F (proposed by WS8) | reserved |
 | 157 | WS8: waterfall trace mode | 0xFFB46B / 0x280 (proposed by WS8) | reserved |
-| 158–169 | unallocated | — | free |
+| 158–159 | WS8 display items (issue #81, PR #86) | 0xFFB46C / 0x281 | see #86 |
+| 160 DNR RESPONSE | WS7 `menu-dsp` for WS6 (issue #84) | 0xFFB46D bit 0 / 0x282 | `patches/menu-dsp/`; DSP ID 0x7C |
+| 161 DNF SPEED | WS7 `menu-dsp` for WS6 (issue #84) | 0xFFB46D bits 1–2 / 0x282 | `patches/menu-dsp/`; DSP ID 0x7D |
+| 162 DNR ALGORITHM | WS7 for WS6 (issue #84) | 0xFFB46D bits 3–4 / 0x282 | reserved until the maintainer confirms the user override; DSP ID 0x7B |
+| 163–169 | unallocated | — | free |
 
 The storage bytes are the end of the 200-byte menu block (§4.2 step 6), so the stock
-EEPROM save and load carry them without change. 0xFFB46C–0xFFB46D stay free.
+EEPROM save and load carry them without change. 0xFFB46C is #86's; 0xFFB46D is the last
+spare byte, shared by items 160–162.
+
+Run-time RAM (not saved), in the unused tail of the dirty bitmap (§7.2):
+
+| Bytes | Owner | Use |
+|---|---|---|
+| 0xFF2D98–0xFF2D9A | `menu-dsp` | shadows of DSP IDs 0x7C, 0x7D, 0x7A |
+| 0xFF2D9B | `menu-dsp` (reserved) | shadow of DSP ID 0x7B (item 162) |
+| 0xFF2D9C–0xFF2D9F | unallocated | |
 
 Code in free flash (`code_placement.md` §1):
 
@@ -280,6 +293,7 @@ Code in free flash (`code_placement.md` §1):
 | 0x3F000–0x3F7FF | `menu-ext` core (uses 0x3F000–0x3F22F) |
 | 0x3F800–0x3F83F | slot table (one longword per item 154–169) |
 | 0x3F840–0x3F9FF | `ext-tx` menu item: item 154 descriptor, cases, indicator helper and disarm hooks (uses 0x3F840–0x3F993) |
+| 0x3FE00–0x400FF | `menu-dsp`, items 160 and 161 and the DSP senders (uses 0x3FE00–0x400B1) |
 
 A new menu item claims a row here and a slot in its patch set's README before it is
 written.
