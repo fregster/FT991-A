@@ -63,8 +63,15 @@ Nothing for D9.1–D9.3.
   `tests/test_bench_plan.py` checks that every procedure is scheduled, every scheduled
   procedure exists or names its open PR, sessions follow what they need, and every build
   command matches its procedure. No session has been run yet.
-- Next: issue #51 (vendor reads `YI`/`YX` in the CAT client) and a
-  `docs/bench/cat-conformance.md` procedure; D9.4 (release bundle and pipeline); D9.3
-  (audio capture, using WS5's merged metrics).
+- **Issue #51, in review** (`ws9-cat-vendor-reads`, stacked on the bench plan): the
+  client may send the plain reads `YI;` and `YX;` of registered vendor commands
+  (`src/ft991a/cat/vendor.py`, kept in step with `docs/cat/vendor-commands.md` by a test);
+  every other vendor form stays refused. The suite probes each vendor read after the
+  documented reads (`?;` = not in this build, skipped), and `diff` leaves them out unless
+  `--include-vendor`. New procedure `docs/bench/cat-conformance.md`, scheduled in M1 and M2.
+- **D9.4 part 1, in review** (#106): ADR 0008, `ft991a release check | bundle | build`,
+  `release/products.toml`, `docs/release/README.md`.
+- Next: D9.4 part 2 (release workflow; dry-run release once the maintainer picks a fork or
+  test repo); D9.3 (audio capture, using WS5's merged metrics).
 - Blocked: M3/D4 (`dnr-v2b` phase 2) need a bench procedure for WS7's MAIN image (#94);
   extended TX cannot be released before WS8's TFT indicator (#53) has a procedure.
