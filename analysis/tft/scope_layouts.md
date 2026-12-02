@@ -595,7 +595,7 @@ inferred].
 | VFO-B digits (147–304, 63–84) | grey digits to x 318, y 33–49; the clarifier offset `±dddd` there in CLAR; C4FM station text there in C4FM | bytes 15–19, 20–29 |
 | C4FM sub-mode icon (260,18) | (136,48) 27×5, below the right column, above the tiles (y 55) | byte 2 bits 7–5 |
 | MULTI-knob label and bar (0,45), (45,53) | status line left: label at (4,77), bar x 28–123; shows RF-P when idle | bytes 6–7 |
-| memory channel and tag (41,0), (102,0) | status line from x 128: `M001 TAG…` in memory states, otherwise the scope span | bytes 41–55 |
+| memory channel and tag (41,0), (102,0) | superseded by §7.10: blue channel badge at x 134–168, y 31–47; tag large, light blue, right-aligned to x 318 in the VFO-B row; VFO-B moves to the status line | bytes 5, 41–55 |
 | HI-SWR (0,33) | status line, red badge (228,77) 38×10, in place of the tone/REC badges while set | byte 36 bit 7 |
 | ENC / DEC / DCS, REC / PLAY (64,74), (88,74) | status line, 18×10 badges at (228,77) and (248,77) | byte 37 bits 4–3; byte 38 bits 7–6 |
 | GPS icon (302,10) 18×18 | status line, our own 10×10 glyph at (269,77) | byte 38 bit 3 |
@@ -814,6 +814,8 @@ on the bench. [design]
     last S reading, whichever the maintainer prefers. With any other selection the inner
     needle is hidden or parked at 0, because the TFT has no PO value. **This is a parity gap
     against the mock-up.**
+  - **In receive the PO needle is hidden (parked), not drawn at zero** (maintainer decision).
+    It appears only while the TX bit is set. [design]
   - **Stage N3, a small MAIN patch (proposed).** Send PO (0xFF242A) serially during
     transmit so both needles always move. The candidate place is a common-block byte that
     the stock TFT ignores in that state, for example bytes 80–81, which the TFT draws only
@@ -935,6 +937,123 @@ is plain, as now.
 - Set menu 137 to 50 and confirm that the knob and the bar stop at 50. This confirms the
   0xFFB40A mapping.
 - On 144 MHz, confirm that the stock bar fills half at 50 W.
+
+### 7.10 New layout in memory states: channel badge and large tag (design)
+
+This replaces the earlier plan to put `M001 TAG…` in 8 px on the status line. It follows the
+maintainer's mock-up (`new_layout(mem=…)`).
+
+**What stock sends and draws [verified unless tagged].**
+
+- **Bytes 41–43: channel text** (MAIN 0x2D27E–0x2D2DE). It starts as three spaces. It is
+  filled only when 0x9858 returns carry, which happens for 0xFFB310 bit 6 (memory) with none
+  of bits 1–5 set. Channel 0xFFB471:
+
+  | 0xFFB471 | text | built by |
+  |---|---|---|
+  | 0x00–0x62 | two digits of channel + 1, then a space (`01 `…`99 `) | 0x2E696 |
+  | 0x63–0x74 | PMS `1L`…`9U`, then a space | 0x2D2C4 |
+  | 0x75–0x81 | two digits from 0x9032 (`01`…`09`, `10`) | 0x2D2AA |
+  | 0x82 and above | spaces | |
+
+  - Which state each range belongs to is inferred from the frame byte 5 coding (≥ 0x75 is
+    state 8 "5MHz", ≥ 0x82 is state 9 "EMG").
+  - In the MT, QMB, PMS and HOME states the bytes stay spaces, so stock sends **no QMB slot
+    number**.
+- **Bytes 44–55: tag** (MAIN 0x2D2E2–0x2D366).
+  - In C4FM (0xFF202A bit 0 and 0xFF2053 bit 4) they hold `R:` + 10 bytes from 0xFF9B46.
+  - Otherwise, when 0xFFB310 bit 6 or bit 4 is set, they hold a 12-byte copy of the tag at
+    0xFF20BE.
+  - Otherwise the bytes are not written; what they then hold is inferred to be stale.
+  - The copy, 0x2C41A, is a plain byte loop with **no filtering**.
+- **Stock drawing** (TFT 0x0C009A26–0x0C009A8A).
+  - Channel: 3 characters in font 4 (12 px advance), white, at (41,0), drawn only if byte 41
+    ≠ 0.
+  - Tag: 12 characters at (102,0), drawn only if byte 44 ≠ 0.
+  - All 12 characters are drawn, so trailing spaces are just blank cells.
+- **Character set.**
+  - MAIN passes any byte through.
+  - CAT manual 1711-D, MT command: "TAG Characters (up to 12 characters) (ASCII)".
+  - Operating manual p. 106 ("Labeling Memories"): 12 characters of "letters, numbers, or
+    symbols", entered on an alphabet screen and a `123#$` number-and-symbol screen.
+  - So the glyph set must cover **printable ASCII 0x20–0x7E (95 glyphs)**. Any other byte
+    draws a fallback box.
+  - Lower case: the front-panel alphabet screen may be upper case only, but CAT MT can write
+    lower case, so it stays in the set. Whether the panel offers lower case is unverified.
+- **No tag.** Stock still shows the channel at (41,0); the tag cells are blank. The memory
+  frequency stays in the main digits (frame 10–14).
+  - Is a blank tag 0x20 spaces or 0x00? The TFT skips the whole tag on 0x00 but draws
+    spaces on 0x20; which one a blank tag holds is **unverified**.
+- **Stock sub display in memory states** (frame byte 8 = 2) shows frame 15–19. In that
+  state MAIN fills them from **0xFF23A8, not the VFO-B buffer 0xFF23A2** (0x2CF08–0x2CF16).
+  - 0xFF23A8 is a BCD display buffer built from a different frequency than 0xFF23A2:
+    0x279C0 takes 0xFFB1F8 after 0xFF23B8/0xFF23D0 are loaded from 0xFF2398, while 0xFF23A2
+    is built after 0xFF23C4.
+  - That it is the VFO frequency behind the memory channel is **inferred**, and it may not be
+    VFO-B. Bench item below.
+- **SPLIT beats memory in stock.** 0x2CD5E picks sub display 0 (VFO-B) for split
+  (0xFFB313 bit 4) **before** 2 (memory) (`status_block.md` §2.3). So stock shows VFO-B while
+  split is on, even in memory mode.
+
+**New layout design** (coordinates from the mock-up) [design].
+
+- **State badge** (top right, (132,3)) reads `MEM` for frame byte 5 = 2, 8 or 9. The other
+  states keep their names: MT, QMB, PMS, HOME, MCK.
+- **Blue channel badge** at x 134–168, y 31–47, in place of the VFO-B label and mode badge.
+  Its text comes from byte 5 and bytes 41–43, with trailing spaces trimmed:
+
+  | state | example |
+  |---|---|
+  | memory, channel 01–99 | `M-12` |
+  | memory, PMS channel | `P-1L` / `P-1U` |
+  | 5 MHz channel (byte 5 = 8) | `5M-01` |
+  | EMG (byte 5 = 9) | `EMG` |
+  | QMB (byte 5 = 6) | `QMB`, no slot number, because stock does not send one |
+  | HOME | `HOME` |
+  | MT (byte 5 = 3 or 7) | `MT` |
+
+  The text must fit inside the badge, checked by the same host test as the arc labels (§7.5).
+- **Tag** from bytes 44–55, trailing spaces trimmed, up to 12 characters.
+  - Drawn light blue, about 16–17 px tall, **right-aligned to x 318** in the grey VFO-B row
+    (box x 178–318, y 31–49), fitted to 140 px.
+  - The font comes from the same OFL rasteriser as the digits and labels (WS1 #82), with the
+    95-glyph printable-ASCII set.
+  - [estimate] The glyph set at 17 px is about 95 × 10 × 17 px: about 2 KB at 1 bpp, about
+    8 KB with 4-bit anti-aliasing. It is shared with any other large text.
+- **No tag** (all 12 bytes 0x20 or 0x00): the channel badge only.
+  - The VFO-B row shows frame 15–19 in grey, exactly as stock does in memory states. Nothing
+    stock shows is lost.
+  - The digits are labelled only once the bench has settled what 0xFF23A8 is.
+- **VFO-B moves to the status line** (`B 14.200.000`, grey, at about x 194, y 77) in memory
+  states.
+  - **Parity caveat:** in memory states without split, frame 15–19 carries 0xFF23A8, not
+    0xFF23A2 (see above). If the bench shows 0xFF23A8 is not VFO-B, the TFT has **no VFO-B
+    frequency in memory states**. The status-line text is then labelled for what it is, or a
+    MAIN patch sends VFO-B (backlog).
+  - Stock has the same limit, so this is not a regression; it is only a gap against the
+    mock-up.
+- **SPLIT in memory mode: VFO-B wins the VFO-B row**, matching the stock order (split before
+  memory).
+  - The frame then carries VFO-B in bytes 15–19 (byte 8 = 0), so the row shows the VFO-B
+    digits and mode badge, as in VFO mode.
+  - The channel badge stays at x 134–168, now above the VFO-B mode badge, compressed to
+    y 31–38 [to be checked in the preview].
+  - The tag moves to the status line: 8 px text from x 128, truncated to fit before the
+    badges.
+- **C4FM.** When byte 8 = 3, the C4FM station text owns the VFO-B row (§7.5 table). In that
+  state bytes 44–55 hold `R:` + ID rather than a tag. They go to the status line in the same
+  8 px style, as the stock (102,0) text does.
+
+**Bench items.**
+
+- Recall a memory with a 12-character tag that uses `-` and `/`; check every character is
+  drawn.
+- Write a tag with lower case and symbols over CAT MT. This is a maintainer step: no agent
+  sends CAT to a radio.
+- Clear a tag and check whether stock draws spaces or nothing (0x20 vs 0x00).
+- In memory mode, without split, set VFO-B to a distinct frequency and note what the stock
+  sub display shows. This settles what 0xFF23A8 is.
+- Turn on SPLIT in memory mode and confirm the sub display switches to VFO-B.
 
 ## 8. Requests to other workstreams
 
