@@ -114,11 +114,18 @@ note = "Another."
         (table(**{'"dsp"': '"display"'}), "target must be one of main, dsp, not 'display'$"),
         (table(**{'"dsp"': "1"}), "target must be a non-empty string$"),
         (table(**{f'"{DSP_BASE}"': "1"}), "base must be a non-empty string$"),
-        (table(**{DSP_BASE: MAIN_BASE}), f"base {MAIN_BASE} is not a pinned Yaesu dsp file$"),
-        (table(**{DSP_BASE: "a" * 64}), f"base {'a' * 64} is not a pinned Yaesu dsp file$"),
+        (
+            table(**{DSP_BASE: MAIN_BASE}),
+            f"base {MAIN_BASE} is not a pinned Yaesu FT-991A dsp file$",
+        ),
+        (table(**{DSP_BASE: "a" * 64}), f"base {'a' * 64} is not a pinned Yaesu FT-991A dsp file$"),
         (
             table(**{DSP_BASE: "4d600ac2170b7104d1b1ff29d57c11fcd09fc8923377ef9405c3df28b1a58136"}),
-            "base 4d600ac2[0-9a-f]{56} is not a pinned Yaesu dsp file$",  # third-party file
+            "base 4d600ac2[0-9a-f]{56} is not a pinned Yaesu FT-991A dsp file$",  # third-party file
+        ),
+        (
+            table(**{DSP_BASE: "9475d929979c006dacea54e09d63800ccc66da85c46f67bc9d873c273a2de678"}),
+            "base 9475d929[0-9a-f]{56} is not a pinned Yaesu FT-991A dsp file$",  # FTDX10 IFDSP
         ),
         (table(**{"[[symbol]]": "[[symbols]]"}), r"unknown key\(s\) symbols$"),
         (

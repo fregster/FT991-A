@@ -111,6 +111,26 @@ Nothing.
   (stock 10.8 ms) and costs about 18k cycles per block against the stock's 135k, which
   the stock spends even when off. The maintainer approved the kernel (2026-12-02),
   with a run-time speed setting for a menu item.
+- **D5.5 DNF kernel done** (PR, ws5-dnf-c): `dsp/kernels/` C99 DNF (12 kHz, 64 taps,
+  delay 128, normalised leaky LMS, 1 s fade from dry; run-time speed slow / normal / fast
+  = mu 1e-4 / 3e-4 / 1e-3 for a menu item, default normal). It matches the model to
+  2.4e-7 of peak (-133 dB RMS) at every speed, including on/off and speed changes
+  mid-stream. State is 1,232 B with no tables. Code is 1,504 B with GCC 16.2 tic6x
+  (ADR 0007), with no data sections and no library calls. It costs about 40k cycles per
+  block when on, from the GCC listing (stock: 135k always). Report:
+  `lab/reports/d5.5-dnf-c-kernel.md`.
+- **Wiener NR default mode: `512`** (41.3 ms; maintainer decision, 2026-12-02). It is
+  `WNR_MODE_DEFAULT` in the kernel and will be the menu default. The GCC tic6x build
+  measures 5,248 B of Wiener code (estimate 7.3 to 9.0 KB), so it fits WS2's region B
+  alone.
+- **D5.5 contour compared** (PR, ws5-contour; the DNF and AGC entries come with
+  #59, #65 and #71): `lab/ft991a_lab/contour.py` and `contour_eval.py`,
+  `lab/reports/d5.5-contour.md`. The stock 0x11811E8C/0x11811C00 is a single
+  Regalia–Mitra peaking section (K = 10^(dB/20), −40..+40 dB, width 0 → 0.5, tan(x) ≈ x),
+  not RBJ. Its bandwidth widens with level (×1.6 from ±10 to ±20 dB), whereas the
+  FTX-1's RBJ form keeps it constant. Gain accuracy, cost and change behaviour are
+  equal. Verdict: keep the stock, with no kernel. A width remap in MAIN would be the
+  lever.
 - **Wiener menu decision** (maintainer, 2026-12-02): the menu item is `DNR RESPONSE:
   NORMAL / FAST`. NORMAL is the 512-point unspread mode (41 ms) and the default; FAST is
   the 256-point mode (20 ms). The 57 ms spread mode stays in the kernel as an internal or

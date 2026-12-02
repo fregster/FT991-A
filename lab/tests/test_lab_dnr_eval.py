@@ -63,6 +63,8 @@ def test_map_runs_serial_and_parallel() -> None:
     assert e.parallel_map(abs, [-1, -2], 2) == [1, 2]
 
 
+# End-to-end report run: about 15 s alone, over 60 s on a loaded machine or CI runner.
+@pytest.mark.timeout(300)
 def test_main_writes_the_report(tmp_path: Path) -> None:
     out = tmp_path / "r.md"
     assert e.main(["--out", str(out), "--workers", "1"], base=TINY) == 0

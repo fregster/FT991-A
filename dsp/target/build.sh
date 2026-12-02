@@ -85,6 +85,9 @@ mkdir -p "$out"
 cp "$tmp/a/$kernel".{s,o,elf,bin,map} "$out/"
 addr=$("$BINUTILS/tic6x-elf-objdump" -h "$out/$kernel.elf" \
   | awk '$2 == ".text" { print "0x" $4 }')
+entry=$("$BINUTILS/tic6x-elf-readelf" -h "$out/$kernel.elf" | awk '/Entry point/ { print $4 }')
+[ $((entry)) -eq $((addr)) ] \
+  || { echo "entry $entry is not the start of .text ($addr): see the link script" >&2; exit 1; }
 "$BINUTILS/tic6x-elf-objdump" -d -j .text "$out/$kernel.elf" | words > "$out/elf.lst"
 "$BINUTILS/tic6x-elf-objdump" -D -b binary -m tic6x -EL --adjust-vma="$addr" "$out/$kernel.bin" \
   | words > "$out/$kernel.lst"

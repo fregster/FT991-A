@@ -69,7 +69,8 @@ static void test_bad_modes(void)
     static wnr_state st;
     CHECK(wnr_mode_frame(WNR_MODES) == 0U && wnr_mode_frame(-1) == 0U);
     CHECK(wnr_mode_steps_per_block(WNR_MODES) == 0U && wnr_mode_queue(WNR_MODES) == 0U);
-    CHECK(wnr_init(&st, WNR_MODES) == -1 && st.mode == WNR_MODE_512); /* falls back */
+    CHECK(WNR_MODE_DEFAULT == WNR_MODE_512); /* maintainer decision, 2026-12-02 */
+    CHECK(wnr_init(&st, WNR_MODES) == -1 && st.mode == WNR_MODE_DEFAULT); /* falls back */
     CHECK(wnr_set_mode(&st, -1) == -1 && st.pending_mode == -1);
     CHECK(wnr_set_mode(&st, WNR_MODE_256) == 0 && st.pending_mode == WNR_MODE_256);
     CHECK(wnr_set_mode(&st, WNR_MODE_512) == 0 && st.pending_mode == -1); /* cancels */
