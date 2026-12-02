@@ -72,4 +72,7 @@ radio automatically.
   label (issue #53). Bench procedure `docs/bench/ext-tx.md` (dummy load only, clone
   note). Golden test over all 256 flag values. Waiting for WS8's TFT label and the bench
   run; no release without WS8's TFT label (maintainer's release condition).
+- Menu items 158 SCOPE LAYOUT and 159 DISPLAY STYLE for WS8 (issue #81):
+  `patches/menu-display/`, setting byte 0xFFB46C, sent in frame 0x21 byte 0x52 bits 1–3.
+  PR #86.
 - Next: D7.3 (YN/YL/YP) and D7.4.

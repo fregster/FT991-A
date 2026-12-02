@@ -9,10 +9,11 @@ recovered, so those are our own choices (WS5 brief, "Risks"):
   N/2 the squared windows sum to one (Princen and Bradley, 1986), so with unit gains the
   output is the input delayed by the layout's latency, to float32 rounding.
 - **Layout and schedule** (:class:`Layout`): 512-point frames by default (D5.3), or 256
-  for lower latency. Each frame's work is :data:`STEPS` steps; running fewer than all of
-  them per 48-sample block spreads a frame over several blocks, as the C kernel
-  (``dsp/kernels/``, D5.4) does to bound its per-block cost. The numbers are unchanged;
-  only the output is released later.
+  for lower latency. Each frame's work is :data:`STEPS` steps. The C kernel
+  (``dsp/kernels/``) runs all of them in the block that completes the frame. The model can
+  also run fewer per 48-sample block, spreading a frame over several blocks to bound the
+  per-block cost (a design study for ``wnr_cost``; the numbers are unchanged and only the
+  output is released later). The kernel's spread mode was dropped in issue #95.
 - **Noise PSD:** the speech-presence-probability (SPP) estimator of Gerkmann and Hendriks,
   "Unbiased MMSE-based noise power estimation with low complexity and low tracking
   delay", IEEE TASLP 20(4), 2012. It does not freeze during speech the way a plain
@@ -125,11 +126,11 @@ QUEUE: Final = DEFAULT.queue
 """Pre-filled output queue: the least that never runs dry with 48-sample blocks (240)."""
 LATENCY: Final = DEFAULT.latency
 """Output delay in samples: one hop of framing plus :data:`QUEUE` (496 = 41.3 ms)."""
-MODES: Final = (layout(512, STEPS), layout(512, 1), layout(256, STEPS))
-"""The menu's latency/CPU choices, indexed like the C kernel's ``WNR_MODE_*``: 512-point
-frames in one block (41.3 ms), 512-point frames spread one step per block (57.3 ms,
-lowest worst-case block), and 256-point frames in one block (20.0 ms)."""
-MODE_NAMES: Final = ("512", "512 spread", "256")
+MODES: Final = (layout(512, STEPS), layout(256, STEPS))
+"""The menu's latency choices (item 160 DNR RESPONSE), indexed like the C kernel's
+``WNR_MODE_*``: NORMAL, 512-point frames (41.3 ms), and FAST, 256-point frames (20.0 ms),
+each processed whole in the block that completes it."""
+MODE_NAMES: Final = ("512", "256")
 
 
 def window(frame: int = FRAME) -> F32:

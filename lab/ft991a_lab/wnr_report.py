@@ -120,7 +120,6 @@ def layout_section(cfg: Config) -> list[str]:
             [
                 w.MODE_NAMES[mode],
                 str(lay.frame),
-                str(lay.steps_per_block),
                 f"{lay.latency} ({1000 * lay.latency / ev.FS:.1f} ms)",
                 f"{e.worst_block:,} ({100 * e.worst_fraction:.2f} %)",
                 f"{e.mean_block:,.0f}",
@@ -144,7 +143,6 @@ def layout_section(cfg: Config) -> list[str]:
             [
                 "mode",
                 "frame",
-                "steps/block",
                 "latency samples",
                 "worst block cycles",
                 "mean block",
@@ -159,31 +157,39 @@ def layout_section(cfg: Config) -> list[str]:
 
 
 def memory_section() -> list[str]:
-    """State, tables and estimated code of the all-modes build against WS2's free L2."""
+    """State, tables and estimated code of the all-modes build, and the #95 placement."""
     state = wnr_cost.state_bytes()
+    buffers = wnr_cost.buffers_bytes()
     tables = wnr_cost.table_bytes()
     low, high = wnr_cost.code_bytes()
-    a, b = wnr_cost.REGIONS
-    spare_a = a.size - state - tables
-    total = a.size + b.size
     rows = [
-        ["state (`sizeof(wnr_state)`, all modes)", f"{state:,}", a.name.split(":")[0]],
-        ["tables (read-only, all modes)", f"{tables:,}", a.name.split(":")[0]],
-        ["code, estimated C674x", f"{low:,} to {high:,}", f"{b.name.split(':')[0]} (+ A)"],
-        ["total", f"{state + tables + low:,} to {state + tables + high:,}", f"{total:,}"],
+        [
+            "`wnr_state` (core: history, work area and overlap, per-bin estimates)",
+            f"{state:,}",
+            f"B, budget {wnr_cost.STATE_BUDGET:,}",
+        ],
+        [
+            "`wnr_buffers` (output ring)",
+            f"{buffers:,}",
+            f"A, budget {wnr_cost.BUFFERS_BUDGET:,}",
+        ],
+        ["tables (read-only, all modes)", f"{tables:,}", "A (loaded)"],
+        ["code, estimated C674x", f"{low:,} to {high:,}", "A (loaded)"],
     ]
     region_rows = [[r.name, f"{r.size:,}"] for r in wnr_cost.REGIONS]
     return [
         "## Memory (all modes in one build)",
         "",
         *ev.table(["region", "bytes"], region_rows),
-        *ev.table(["item", "bytes", "placed in"], rows),
+        *ev.table(["item", "bytes", "placed in (issue #95)"], rows),
         (
-            f"Region A keeps {spare_a:,} bytes spare after the state and tables; region B "
-            f"plus that spare leaves {b.size + spare_a:,} bytes for code, against an "
-            f"estimate of {low:,} to {high:,} (ARM build {wnr_cost.HOST_CODE_BYTES:,} bytes "
-            f"x {wnr_cost.C674X_CODE_FACTOR[0]} to {wnr_cost.C674X_CODE_FACTOR[1]}, plus "
-            f"{wnr_cost.RTS_BYTES} for `expf` and division)."
+            "The state is two objects (issue #95), so that an integration can put the core "
+            "in region B beside `dnf_state` and the output side in what region A has left "
+            "after the loaded code and tables. State sizes are `sizeof` with GCC 16.2.0 "
+            f"tic6x. Code estimate: ARM build {wnr_cost.HOST_CODE_BYTES:,} bytes x "
+            f"{wnr_cost.C674X_CODE_FACTOR[0]} to {wnr_cost.C674X_CODE_FACTOR[1]}, plus "
+            f"{wnr_cost.RTS_BYTES} for `expf` and division; the GCC tic6x build measures "
+            "less (`lab/reports/d5.4-wiener-c-kernel.md`)."
         ),
         "",
     ]

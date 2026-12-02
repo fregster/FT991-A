@@ -55,11 +55,13 @@ def patch_set_toml(  # noqa: PLR0913 - keyword-only knobs for test data
     entries: list[tuple[int, str, str]] | None = None,
     evidence: str = "notes/N.md#verified-section",
     sections: Sequence[tuple[int, str, int | None]] = (),
+    reserves: Sequence[tuple[int, int]] = (),
 ) -> bytes:
     """Build patch-set TOML.
 
     ``regions`` are ``(start, size)``, ``entries`` ``(address, old, new)`` and ``sections``
-    ``(address, data, extends)``. An empty ``entries`` list omits ``[[patch]]``.
+    ``(address, data, extends)``, ``reserves`` ``(address, size)``. An empty ``entries``
+    list omits ``[[patch]]``.
     """
     lines = [
         "format = 1",
@@ -89,4 +91,7 @@ def patch_set_toml(  # noqa: PLR0913 - keyword-only knobs for test data
         lines += ["[[section]]", f"address = {address}", f'data = "{data}"']
         lines += [] if extends is None else [f"extends = {extends}"]
         lines += ['reason = "new code"', f'evidence = "{evidence}"']
+    for address, size in reserves:
+        lines += ["[[reserve]]", f"address = {address}", f"size = {size}"]
+        lines += ['reason = "state"', f'evidence = "{evidence}"']
     return ("\n".join(lines) + "\n").encode()

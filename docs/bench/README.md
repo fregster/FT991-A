@@ -24,9 +24,12 @@ scheduled there too (`tests/test_bench_plan.py`).
 | [`dnr-v2a`](dnr-v2a.md) | WS4 D4.3 | Whether DNR v2 stage A can be released |
 | [`scope-layout`](scope-layout.md) | WS8 scope layouts S1 | Whether catching scope taps inside the TFT is harmless (no visible change) |
 | [`scope-spans`](scope-spans.md) | WS8 D8.3 | Whether the 5/10/20 kHz scope spans can be released |
+| [`scope-frame`](scope-frame.md) | WS8 D8.3 | Whether MAIN can drive the TFT waterfall window and trace through frame 0x21 (first MAIN code in unused flash) |
 | [`tft-waterfall`](tft-waterfall.md) | WS8 D8.3 | Whether the 64-step waterfall and averaged/peak-hold trace can be released |
 | [`dsp-noop-hook`](dsp-noop-hook.md) | WS6 D6.3 | Whether our compiled C runs in the DSP audio chain identically to stock (before any real kernel) |
+| [`dnr-v2b`](dnr-v2b.md) | WS6 stage B | Phase 1: whether DNR v2b (our C at the DNR and DNF call sites; WS5's DNF) is safe with MAIN stock. Runs only after `dsp-noop-hook` passes |
 | [`cat-build-id`](cat-build-id.md) | WS7 D7.2 | Whether new MAIN code in unused flash is programmed and runs: vendor CAT `YI` answers, stock answers unchanged |
+| [`tx-status-bit`](tx-status-bit.md) | WS8 D8.3 | Whether the MAIN TX flag in status frame byte 2 can be released (frame 0x20 keeps flowing in TX) |
 | [`ext-tx`](ext-tx.md) | WS7 D7.5 | Whether the MAIN side of opt-in extended TX (menu item 154) behaves as `SAFETY.md` requires |
 
 ## How a bench session runs
