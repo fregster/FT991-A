@@ -251,3 +251,58 @@ def test_added_sections_round_trip(offset: int, length: int) -> None:
         return
     added = firmware.add_section(address, b"\x5a" * length)
     assert DspFirmware.from_bytes(added.to_bytes()) == added
+
+
+def test_extend_section_appends_to_one_record() -> None:
+    firmware = stock_like()
+    grown = firmware.extend_section(CODE[0], b"\x11\x22\x33\x44" * 2)
+    assert len(grown.sections) == len(firmware.sections)
+    assert grown.sections[0] == Section(CODE[0], CODE[1] + b"\x11\x22\x33\x44" * 2)
+    assert grown.sections[1] == firmware.sections[1]
+    assert grown.file_size == firmware.file_size + 8
+    reparsed = DspFirmware.from_bytes(grown.to_bytes())
+    assert reparsed == grown
+    assert reparsed.read(CODE[0] + 32, 8) == b"\x11\x22\x33\x44" * 2
+
+
+def test_extend_section_up_to_the_next_record() -> None:
+    gap = TABLE[0] - (CODE[0] + 32)
+    grown = stock_like().extend_section(CODE[0], b"\0" * gap)
+    assert grown.sections[0].end == TABLE[0]
+    with pytest.raises(PatchError, match=r"^cannot extend 0x11802000 by 4 bytes: sections overlap"):
+        grown.extend_section(CODE[0], b"\0" * 4)
+
+
+@pytest.mark.parametrize(
+    ("address", "data", "match"),
+    [
+        (CODE[0] + 4, b"\0" * 4, "^no section loads at 0x11802004$"),
+        (
+            CODE[0],
+            b"",
+            r"^extension of 0x11802000 by 0 bytes must be non-empty and a multiple of 4",
+        ),
+        (CODE[0], b"\0" * 6, "by 6 bytes must be non-empty and a multiple of 4 bytes$"),
+    ],
+)
+def test_extend_section_refuses(address: int, data: bytes, match: str) -> None:
+    with pytest.raises(PatchError, match=match):
+        stock_like().extend_section(address, data)
+
+
+def test_extend_section_refuses_leaving_l2() -> None:
+    top = stock_like().add_section(L2_END - 4, b"\0" * 4)
+    with pytest.raises(PatchError, match=r"^cannot extend 0x1183FFFC by 4 bytes: .*outside L2"):
+        top.extend_section(L2_END - 4, b"\0" * 4)
+
+
+def test_extend_section_refuses_a_container_the_flasher_cannot_take() -> None:
+    firmware = stock_like().add_section(L2_START, b"\0" * 0x2000)
+    firmware = firmware.add_section(CODE[0] + 32, b"\0" * (TABLE[0] - CODE[0] - 32))
+    room = MAX_FILE_SIZE - firmware.file_size
+    assert firmware.extend_section(TABLE[0], b"\0" * room).file_size == MAX_FILE_SIZE
+    with pytest.raises(
+        PatchError,
+        match=rf"^extending 0x11808000 by {room + 4} bytes makes the container {MAX_FILE_SIZE + 4}",
+    ):
+        firmware.extend_section(TABLE[0], b"\0" * (room + 4))

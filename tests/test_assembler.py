@@ -135,3 +135,18 @@ def test_committed_asm_values_reassemble(path: Path) -> None:
     if not all(asm.available(arch) for arch in arches):
         pytest.skip("toolchain not built")
     assert asm.check([path]) == 0
+
+
+@needs_tic6x
+def test_check_covers_section_values(tmp_path: Path) -> None:
+    value = asm.snippet("tic6x", 0x1000, ["nop"], [])
+    raw = patch_set_toml(regions=[(0x1000, 64)], entries=[], sections=[(0x1000, "PH", None)])
+    raw = raw.replace(b'"PH"', value.encode())
+    (section,) = PatchSet.from_bytes(raw).sections
+    assert len(section.data) == asm.FETCH_PACKET
+    path = tmp_path / "set.toml"
+    path.write_bytes(raw)
+    assert asm.check([path]) == 0
+    flipped = bytes([section.data[0] ^ 1]) + section.data[1:]
+    path.write_bytes(raw.replace(section.data.hex().encode(), flipped.hex().encode()))
+    assert asm.check([path]) == 1

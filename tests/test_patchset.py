@@ -5,7 +5,7 @@ from hypothesis import strategies as st
 from builders import SHA_A, patch_set_toml
 from ft991a import known_files
 from ft991a.errors import PatchSetError
-from ft991a.patchset import Assembly, Entry, PatchSet, Region, find_overlap
+from ft991a.patchset import Assembly, Entry, NewSection, PatchSet, Region, find_overlap
 
 GOOD = """
 format = 1
@@ -381,3 +381,92 @@ def test_refuses_bad_typed_and_asm_values(replacement: str, match: str) -> None:
 def test_typed_lengths_must_still_match() -> None:
     with pytest.raises(PatchSetError, match=r"expected is 4 bytes but replacement is 2$"):
         typed(replacement="{ u16_le = 1 }")
+
+
+def test_sections_parse_with_and_without_patches() -> None:
+    patch_set = PatchSet.from_bytes(
+        patch_set_toml(entries=[], sections=[(0x1008, "aabbccdd", 0x1000), (0x100C, "00", None)])
+    )
+    assert patch_set.entries == ()
+    assert patch_set.sections == (
+        NewSection(0x1008, b"\xaa\xbb\xcc\xdd", 0x1000, "new code", "notes/N.md#verified-section"),
+        NewSection(0x100C, b"\x00", None, "new code", "notes/N.md#verified-section"),
+    )
+    assert patch_set.sections[0].end == 0x100C
+    both = PatchSet.from_bytes(patch_set_toml(sections=[(0x1008, "00", None)]))
+    assert len(both.entries) == len(both.sections) == 1
+
+
+def test_section_data_takes_typed_and_asm_values() -> None:
+    raw = patch_set_toml(entries=[], sections=[(0x1008, "PLACEHOLDER", None)])
+    asm = ASM.replace('"00000000"', '"01000000"').encode()
+    patch_set = PatchSet.from_bytes(raw.replace(b'"PLACEHOLDER"', asm))
+    (section,) = patch_set.sections
+    assert section.data == b"\x01\0\0\0"
+    assert section.assemblies[0].address == 0x1008
+    assert patch_set.assemblers() == ("GNU assembler (GNU Binutils) 2.43.1",)
+    typed_raw = raw.replace(b'"PLACEHOLDER"', b"{ u32_le = 7 }")
+    assert PatchSet.from_bytes(typed_raw).sections[0].data == b"\x07\0\0\0"
+
+
+def test_section_evidence_is_collected() -> None:
+    raw = patch_set_toml(entries=[], sections=[(0x1008, "00", None)], evidence="a.md#x")
+    head, tail = raw.rsplit(b'evidence = "a.md#x"', 1)  # the section's own evidence
+    changed = head + b'evidence = "b.md#y"' + tail
+    assert PatchSet.from_bytes(changed).evidence_links() == ("a.md#x", "b.md#y")
+
+
+def test_needs_a_patch_or_a_section() -> None:
+    with pytest.raises(
+        PatchSetError, match=r"^s\.toml: needs at least one \[\[patch\]\] or \[\[section\]\]$"
+    ):
+        PatchSet.from_bytes(patch_set_toml(entries=[]), source="s.toml")
+
+
+@pytest.mark.parametrize(
+    ("sections", "match"),
+    [
+        ([(0x1010, "00", None)], r"0x1010\+1 is outside every declared region$"),
+        ([(0x100F, "0000", None)], r"0x100F\+2 is outside every declared region$"),
+        ([(0x1004, "00", 0x1004)], "extends 0x1004 must be below the new bytes at 0x1004$"),
+        ([(0x1004, "00", 0x2000)], "extends 0x2000 must be below"),
+        ([(0x1004, "00", -1)], "extends -0x1 is not a 32-bit address$"),
+        ([(0x1004, "", None)], "data must be a non-empty string$"),
+    ],
+)
+def test_refuses_bad_sections(sections: list[tuple[int, str, int | None]], match: str) -> None:
+    with pytest.raises(PatchSetError, match=rf"^s\.toml: section\[0\]: {match}"):
+        PatchSet.from_bytes(patch_set_toml(entries=[], sections=sections), source="s.toml")
+
+
+def test_refuses_unknown_section_keys_and_main_sections() -> None:
+    raw = patch_set_toml(entries=[], sections=[(0x1004, "00", None)])
+    with pytest.raises(PatchSetError, match=r"section\[0\]: unknown key\(s\) colour$"):
+        PatchSet.from_bytes(raw.replace(b'reason = "new code"', b'reason = "x"\ncolour = 1'))
+    with pytest.raises(PatchSetError, match=r"section\[0\]: missing key\(s\) reason$"):
+        PatchSet.from_bytes(raw.replace(b'reason = "new code"\n', b""))
+    main = patch_set_toml(target="main", entries=[], sections=[(0x1004, "00", None)])
+    with pytest.raises(PatchSetError, match="only DSP images have sections; MAIN patches existing"):
+        PatchSet.from_bytes(main)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "match"),
+    [
+        (b"address = 4100", b'address = "x"', r"section\[0\]: address must be an integer"),
+        (b'reason = "new code"', b"reason = 1", r"section\[0\]: reason must be a non-empty"),
+        (b'evidence = "notes/N.md#verified-section"\n', b'evidence = ""\n', r"section\[0\]: "),
+    ],
+)
+def test_section_errors_name_the_section(old: bytes, new: bytes, match: str) -> None:
+    raw = patch_set_toml(entries=[], sections=[(0x1004, "00", None)])
+    head, sep, tail = raw.rpartition(old)
+    assert sep
+    with pytest.raises(PatchSetError, match=match):
+        PatchSet.from_bytes(head + new + tail, source="s.toml")
+
+
+def test_section_must_be_an_array_of_tables() -> None:
+    raw = b"section = 1\n" + patch_set_toml(entries=[])
+    with pytest.raises(PatchSetError, match=r"^s\.toml: section must be a non-empty array"):
+        PatchSet.from_bytes(raw, source="s.toml")

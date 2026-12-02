@@ -32,7 +32,10 @@ _NAME_RE: Final = re.compile(r"[a-z0-9][a-z0-9-]*")
 _SHA256_RE: Final = re.compile(r"[0-9a-f]{64}")
 #: ``<repo-relative path>.md#<anchor>``: no absolute paths, no parent directories.
 _EVIDENCE_RE: Final = re.compile(r"([\w.-]+(?:/[\w.-]+)*\.md)#[\w-]+")
-_TOP_KEYS: Final = frozenset({"format", "name", "description", "target", "base", "region", "patch"})
+_TOP_KEYS: Final = frozenset({"format", "name", "description", "target", "base", "region"})
+#: At least one of these must be present: guarded changes, or bytes loaded into new L2.
+_CHANGE_KEYS: Final = frozenset({"patch", "section"})
+_SECTION_KEYS: Final = frozenset({"address", "data", "reason", "evidence"})
 _REGION_KEYS: Final = frozenset({"name", "start", "size", "evidence"})
 _ENTRY_KEYS: Final = frozenset({"address", "expected", "replacement", "reason", "evidence"})
 _SYMBOL_RE: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -95,6 +98,28 @@ class Entry:
 
 
 @dataclass(frozen=True, slots=True)
+class NewSection:
+    """Bytes the DSP container does not load today, loaded at ``address``.
+
+    With ``extends`` set, the record that loads at ``extends`` grows: it must end exactly at
+    ``address`` in the base, which also pins its length (``address - extends``). Without
+    it, a new record is added. Either way the bytes may not overlap anything loaded.
+    """
+
+    address: int
+    data: bytes
+    extends: int | None
+    reason: str
+    evidence: str
+    assemblies: tuple[Assembly, ...] = ()
+
+    @property
+    def end(self) -> int:
+        """One past the last address the new bytes load at."""
+        return self.address + len(self.data)
+
+
+@dataclass(frozen=True, slots=True)
 class PatchSet:
     """A parsed, internally consistent patch set. ``sha256`` is the hash of the TOML file."""
 
@@ -105,6 +130,7 @@ class PatchSet:
     regions: tuple[Region, ...]
     entries: tuple[Entry, ...]
     sha256: str
+    sections: tuple[NewSection, ...] = ()
 
     @classmethod
     def from_bytes(cls, raw: bytes, source: str = "<patch set>") -> PatchSet:
@@ -122,7 +148,10 @@ class PatchSet:
         except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             msg = f"{source}: not valid UTF-8 TOML: {exc}"
             raise PatchSetError(msg) from exc
-        _check_keys(doc, _TOP_KEYS, source)
+        _check_keys(doc, _TOP_KEYS, source, optional=_CHANGE_KEYS)
+        if not _CHANGE_KEYS & set(doc):
+            msg = f"{source}: needs at least one [[patch]] or [[section]]"
+            raise PatchSetError(msg)
         if doc["format"] != FORMAT_VERSION or isinstance(doc["format"], bool):
             msg = f"{source}: format must be {FORMAT_VERSION}, not {doc['format']!r}"
             raise PatchSetError(msg)
@@ -143,9 +172,16 @@ class PatchSet:
             for index, table in enumerate(_tables(doc, "region", source))
         )
         _refuse_overlaps(((r.start, r.end, f"region {r.name!r}") for r in regions), source)
+        kind = known_files.Kind(target)
         entries = tuple(
-            _entry(table, regions, known_files.Kind(target), f"{source}: patch[{index}]")
-            for index, table in enumerate(_tables(doc, "patch", source))
+            _entry(table, regions, kind, f"{source}: patch[{index}]")
+            for index, table in enumerate(_tables(doc, "patch", source) if "patch" in doc else ())
+        )
+        sections = tuple(
+            _section(table, regions, kind, f"{source}: section[{index}]")
+            for index, table in enumerate(
+                _tables(doc, "section", source) if "section" in doc else ()
+            )
         )
         return cls(
             name=name,
@@ -155,15 +191,19 @@ class PatchSet:
             regions=regions,
             entries=entries,
             sha256=known_files.sha256(raw),
+            sections=sections,
         )
 
     def assemblers(self) -> tuple[str, ...]:
         """Every distinct assembler version the set's instruction bytes came from, sorted."""
-        return tuple(sorted({a.assembler for e in self.entries for a in e.assemblies}))
+        assemblies = [a for e in self.entries for a in e.assemblies]
+        assemblies += [a for s in self.sections for a in s.assemblies]
+        return tuple(sorted({a.assembler for a in assemblies}))
 
     def evidence_links(self) -> tuple[str, ...]:
         """Every distinct ``evidence`` link in the set, in file order."""
         links = [r.evidence for r in self.regions] + [e.evidence for e in self.entries]
+        links += [s.evidence for s in self.sections]
         return tuple(dict.fromkeys(links))
 
 
@@ -217,6 +257,32 @@ def _entry(
         _text(table, "reason", where),
         _evidence(table, where),
         assemblies,
+    )
+
+
+def _section(
+    table: dict[str, object], regions: tuple[Region, ...], target: known_files.Kind, where: str
+) -> NewSection:
+    if target is not known_files.Kind.DSP:
+        msg = f"{where}: only DSP images have sections; MAIN patches existing records"
+        raise PatchSetError(msg)
+    _check_keys(table, _SECTION_KEYS, where, optional=frozenset({"extends"}))
+    address = _address(table, "address", where)
+    data, assembly = _value(table, "data", address, target, where)
+    if not any(region.contains(address, len(data)) for region in regions):
+        msg = f"{where}: 0x{address:X}+{len(data)} is outside every declared region"
+        raise PatchSetError(msg)
+    extends = _address(table, "extends", where) if "extends" in table else None
+    if extends is not None and extends >= address:
+        msg = f"{where}: extends 0x{extends:X} must be below the new bytes at 0x{address:X}"
+        raise PatchSetError(msg)
+    return NewSection(
+        address,
+        data,
+        extends,
+        _text(table, "reason", where),
+        _evidence(table, where),
+        () if assembly is None else (assembly,),
     )
 
 

@@ -7,8 +7,12 @@ model. It refuses, with :class:`~ft991a.errors.PatchError`:
   provenance is not verified;
 * a base file whose SHA-256 differs from the one the patch sets name, or patch sets that
   name different bases or a target that does not match the base;
-* entries that overlap (within or across patch sets);
-* any entry whose ``expected`` bytes are not what the base holds at that address.
+* entries or new sections that overlap (within or across patch sets);
+* any entry whose ``expected`` bytes are not what the base holds at that address;
+* a new section that overlaps loaded bytes, leaves L2, would make the container too big
+  for the flasher, or ``extends`` a record that does not end exactly where it starts.
+
+Entries are applied first, then new sections in address order.
 
 Writes outside declared regions are refused earlier, when the patch set is parsed
 (:mod:`ft991a.patchset`). The result is deterministic: the same inputs always give the same
@@ -30,7 +34,7 @@ from ft991a.patchset import find_overlap
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from ft991a.patchset import PatchSet
+    from ft991a.patchset import NewSection, PatchSet
 
 #: Version of the ``manifest.json`` layout.
 MANIFEST_FORMAT: Final = 1
@@ -64,9 +68,16 @@ def apply_patch_sets(base: bytes, patch_sets: Sequence[PatchSet]) -> BuildResult
         ((entry, patch_set.name) for patch_set in patch_sets for entry in patch_set.entries),
         key=lambda pair: pair[0].address,
     )
-    overlap = find_overlap((e.address, e.end, f"{name} 0x{e.address:X}") for e, name in entries)
+    sections = sorted(
+        ((section, p.name) for p in patch_sets for section in p.sections),
+        key=lambda pair: pair[0].address,
+    )
+    overlap = find_overlap(
+        [(e.address, e.end, f"patch {name} 0x{e.address:X}") for e, name in entries]
+        + [(s.address, s.end, f"section {name} 0x{s.address:X}") for s, name in sections]
+    )
     if overlap is not None:
-        msg = f"patch {overlap[0]} overlaps patch {overlap[1]}"
+        msg = f"{overlap[0]} overlaps {overlap[1]}"
         raise PatchError(msg)
 
     firmware = _parse(known.kind, base)
@@ -84,12 +95,59 @@ def apply_patch_sets(base: bytes, patch_sets: Sequence[PatchSet]) -> BuildResult
             raise PatchError(msg)
         firmware = firmware.patch(entry.address, entry.replacement)
 
+    records: list[dict[str, object]] = []
+    if sections:
+        if not isinstance(firmware, DspFirmware):  # pragma: no cover - the parser refuses
+            raise AssertionError(known.kind)
+        for section, name in sections:
+            firmware = _load_section(firmware, section, name, records)
+
     image = firmware.to_bytes()
     rebuilt = _parse(known.kind, image)
+    written = [(e.address, e.replacement) for e, _ in entries]
+    written += [(s.address, s.data) for s, _ in sections]
     msg = "a patch did not survive re-encoding"
-    if any(rebuilt.read(e.address, len(e.replacement)) != e.replacement for e, _ in entries):
+    if any(rebuilt.read(address, len(data)) != data for address, data in written):
         raise AssertionError(msg)
-    return BuildResult(known.name, image, _manifest(known, patch_sets, image))
+    return BuildResult(known.name, image, _manifest(known, patch_sets, image, records))
+
+
+def _load_section(
+    firmware: DspFirmware, section: NewSection, name: str, records: list[dict[str, object]]
+) -> DspFirmware:
+    """Add or grow a record for ``section``; append its manifest entry to ``records``."""
+    where = f"{name}: section 0x{section.address:X}+{len(section.data)}"
+    if section.extends is None:
+        record, old_size = section.address, 0
+        change = firmware.add_section
+    else:
+        found = next((s for s in firmware.sections if s.load_address == section.extends), None)
+        if found is None:
+            msg = f"{where}: no record loads at 0x{section.extends:X} in the base"
+            raise PatchError(msg)
+        if found.end != section.address:
+            msg = (
+                f"{where}: record 0x{found.load_address:X} is 0x{len(found.data):X} bytes and "
+                f"ends at 0x{found.end:X}, so it cannot grow from 0x{section.address:X}"
+            )
+            raise PatchError(msg)
+        record, old_size = found.load_address, len(found.data)
+        change = firmware.extend_section
+    try:
+        firmware = change(record, section.data)
+    except PatchError as exc:
+        msg = f"{where}: {exc}"
+        raise PatchError(msg) from exc
+    records.append(
+        {
+            "patch_set": name,
+            "address": f"0x{section.address:08X}",
+            "size": len(section.data),
+            "record": f"0x{record:08X}",
+            "record_size": [old_size, old_size + len(section.data)],
+        }
+    )
+    return firmware
 
 
 def _check_base(base: bytes, patch_sets: Sequence[PatchSet]) -> known_files.KnownFile:
@@ -127,7 +185,12 @@ def _parse(kind: known_files.Kind, raw: bytes) -> _Image:
     return DspFirmware.from_bytes(raw)
 
 
-def _manifest(known: known_files.KnownFile, patch_sets: Sequence[PatchSet], image: bytes) -> bytes:
+def _manifest(
+    known: known_files.KnownFile,
+    patch_sets: Sequence[PatchSet],
+    image: bytes,
+    records: list[dict[str, object]],
+) -> bytes:
     document = {
         "format": MANIFEST_FORMAT,
         "tool": {"name": "ft991a", "version": __version__},
@@ -138,6 +201,7 @@ def _manifest(known: known_files.KnownFile, patch_sets: Sequence[PatchSet], imag
             for p in sorted(patch_sets, key=lambda p: (p.name, p.sha256))
         ],
         "assemblers": sorted({a for p in patch_sets for a in p.assemblers()}),
+        "sections": records,
         "output": {"name": known.name, "sha256": known_files.sha256(image), "size": len(image)},
     }
     return (json.dumps(document, indent=2, sort_keys=True) + "\n").encode("utf-8")

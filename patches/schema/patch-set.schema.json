@@ -11,8 +11,7 @@
     "description",
     "target",
     "base",
-    "region",
-    "patch"
+    "region"
   ],
   "properties": {
     "format": {
@@ -87,6 +86,38 @@
             "$ref": "#/$defs/value"
           },
           "replacement": {
+            "$ref": "#/$defs/value"
+          },
+          "reason": {
+            "$ref": "#/$defs/text"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          }
+        }
+      }
+    },
+    "section": {
+      "description": "DSP only: bytes loaded into L2 the stock container does not load. With extends, the record loading at that address grows and must end exactly at address; otherwise a new record is added.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "address",
+          "data",
+          "reason",
+          "evidence"
+        ],
+        "properties": {
+          "address": {
+            "$ref": "#/$defs/address"
+          },
+          "extends": {
+            "$ref": "#/$defs/address"
+          },
+          "data": {
             "$ref": "#/$defs/value"
           },
           "reason": {
@@ -280,5 +311,17 @@
         }
       }
     }
-  }
+  },
+  "anyOf": [
+    {
+      "required": [
+        "patch"
+      ]
+    },
+    {
+      "required": [
+        "section"
+      ]
+    }
+  ]
 }

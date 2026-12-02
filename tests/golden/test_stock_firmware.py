@@ -108,3 +108,45 @@ def test_stock_dsp_with_a_new_section_in_free_l2_reparses(firmware_file: Loader)
     assert reparsed.entry_point == stock.entry_point
     assert len(rebuilt) == len(raw) + 8 + 0x100
     assert rebuilt[8 : len(raw) - 4] == raw[8:-4]  # stock sections serialised unchanged
+
+
+GROW_SET = """
+format = 1
+name = "grow-record-test"
+description = "Golden test only: grow the 0x1181EAC4 record into the free gap (issue #24)."
+target = "dsp"
+base = "56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5"
+
+[[region]]
+name = "gap"
+start = 0x1181EB24
+size = 0xE4
+evidence = "analysis/dsp/NOTES.md#71-layout-of-l2-0x118000000x1183ffff-256-kb"
+
+[[section]]
+address = 0x1181EB24
+extends = 0x1181EAC4
+data = "{data}"
+reason = "test payload in place of WS4's wrapper"
+evidence = "analysis/dsp/NOTES.md#71-layout-of-l2-0x118000000x1183ffff-256-kb"
+"""
+
+
+def test_build_grows_the_last_const_record_into_free_l2(firmware_file: Loader) -> None:
+    """Issue #24: a [[section]] that extends record 0x1181EAC4, as WS4's DNR v2a wrapper needs."""
+    stock_raw = firmware_file("AH067_V0112.dat", "V01.12")
+    payload = bytes(28) + bytes(range(200))  # 28 zero bytes, then 0xC8 bytes of "code"
+    patch_set = PatchSet.from_bytes(GROW_SET.replace("{data}", payload.hex()).encode())
+    result = apply_patch_sets(stock_raw, [patch_set])
+    stock, built = DspFirmware.from_bytes(stock_raw), DspFirmware.from_bytes(result.image)
+    assert len(result.image) == len(stock_raw) + len(payload)
+    assert [s.load_address for s in built.sections] == [s.load_address for s in stock.sections]
+    for old, new in zip(stock.sections, built.sections, strict=True):
+        if old.load_address == 0x1181EAC4:
+            assert new.data == old.data + payload
+        else:
+            assert new == old
+    (record,) = json.loads(result.manifest)["sections"]
+    assert record["record"] == "0x1181EAC4"
+    assert record["record_size"] == [0x60, 0x60 + len(payload)]
+    assert apply_patch_sets(stock_raw, [patch_set]) == result  # reproducible

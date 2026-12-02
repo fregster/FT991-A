@@ -178,18 +178,53 @@ class DspFirmware:
             )
             raise PatchError(msg)
         added = replace(self, sections=(*self.sections, Section(load_address, bytes(data))))
-        try:
-            added.validate()
-        except FormatError as exc:
-            msg = f"cannot add section 0x{load_address:08X}+{len(data)}: {exc}"
-            raise PatchError(msg) from exc
-        if added.file_size > MAX_FILE_SIZE:
+        what = f"0x{load_address:08X}+{len(data)}"
+        return self._checked(added, f"cannot add section {what}", f"adding {what}")
+
+    def extend_section(self, load_address: int, data: bytes) -> DspFirmware:
+        """Return a copy where the section loading at ``load_address`` also loads ``data``.
+
+        ``data`` is appended to that section, so it loads from the section's current end.
+        Same rules as :meth:`add_section`: non-empty and word-aligned, inside L2, clear of
+        every other section, and within the flasher's 256 KiB. The section count and order
+        do not change.
+
+        Raises:
+            PatchError: no section loads at ``load_address``, or a rule above is broken.
+        """
+        index = next(
+            (i for i, s in enumerate(self.sections) if s.load_address == load_address), None
+        )
+        if index is None:
+            msg = f"no section loads at 0x{load_address:08X}"
+            raise PatchError(msg)
+        section = self.sections[index]
+        if not data or len(data) % SECTION_ALIGN:
             msg = (
-                f"adding 0x{load_address:08X}+{len(data)} makes the container "
-                f"{added.file_size} bytes; the flasher accepts at most {MAX_FILE_SIZE}"
+                f"extension of 0x{load_address:08X} by {len(data)} bytes must be non-empty "
+                f"and a multiple of {SECTION_ALIGN} bytes"
             )
             raise PatchError(msg)
-        return added
+        sections = list(self.sections)
+        sections[index] = replace(section, data=section.data + bytes(data))
+        what = f"0x{load_address:08X} by {len(data)} bytes"
+        extended = replace(self, sections=tuple(sections))
+        return self._checked(extended, f"cannot extend {what}", f"extending {what}")
+
+    @staticmethod
+    def _checked(candidate: DspFirmware, refused: str, change: str) -> DspFirmware:
+        try:
+            candidate.validate()
+        except FormatError as exc:
+            msg = f"{refused}: {exc}"
+            raise PatchError(msg) from exc
+        if candidate.file_size > MAX_FILE_SIZE:
+            msg = (
+                f"{change} makes the container {candidate.file_size} bytes; "
+                f"the flasher accepts at most {MAX_FILE_SIZE}"
+            )
+            raise PatchError(msg)
+        return candidate
 
     @property
     def file_size(self) -> int:
