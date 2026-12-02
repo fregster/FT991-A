@@ -94,3 +94,8 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
   0x62–0x64 (display and frame side first; menu items 155–157 after WS7's shared
   menu-extension patch set; item 154 is WS7's extended TX). Open questions for WS3 are
   listed in `display_options.md` §10.
+- **Scope layouts, S3 prerequisite (MAIN TX flag): ready for review** (PR
+  `ws8-tx-status-bit`). `patches/tx-status-bit/` copies 0xFF200B bit 7 into bit 1 of frame
+  byte 2 (common-block byte 1), which stock MAIN never sets and the stock TFT never reads
+  (census in `analysis/tft/tx_status_bit.md`). Code at 0x3E220 (18 bytes). Bench:
+  `docs/bench/tx-status-bit.md` (dummy load only) checks that frame 0x20 keeps flowing in TX.

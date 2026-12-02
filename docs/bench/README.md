@@ -21,6 +21,7 @@ format is in [`TEMPLATE.md`](TEMPLATE.md); results go in [`logs/`](logs/).
 | [`dnr-v2a`](dnr-v2a.md) | WS4 D4.3 | Whether DNR v2 stage A can be released |
 | [`scope-spans`](scope-spans.md) | WS8 D8.3 | Whether the 5/10/20 kHz scope spans can be released |
 | [`tft-waterfall`](tft-waterfall.md) | WS8 D8.3 | Whether the 64-step waterfall and averaged/peak-hold trace can be released |
+| [`tx-status-bit`](tx-status-bit.md) | WS8 D8.3 | Whether the MAIN TX flag in status frame byte 2 can be released (frame 0x20 keeps flowing in TX) |
 
 ## How a bench session runs
 
