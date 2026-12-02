@@ -52,7 +52,7 @@ will use.
 
 ## Status
 
-- **D6.1 done, in review** ([#54](https://github.com/fregster/FT991-A/pull/54)): GCC 16.2.0 `tic6x-elf` chosen over TI CGT
+- **D6.1 done, merged** ([#54](https://github.com/fregster/FT991-A/pull/54)): GCC 16.2.0 `tic6x-elf` chosen over TI CGT
   (ADR 0007, status proposed; TI CGT evaluated on paper only, its licence facts are in
   the ADR for the maintainer). `tools/toolchain/build-gcc-tic6x.sh` builds the compiler
   from pinned sources. `dsp/target/build.sh spike` compiles a C version of the v2a wrapper
@@ -62,14 +62,14 @@ will use.
 - Gate wording: the brief named TI CGT as the D6.1 compiler, with LLVM or hand assembly
   as fallbacks. ADR 0007 records why GCC (not listed then) replaces it: no vendor binary
   is run (CLAUDE.md rule 2), and it is reproducible from source.
-- **D6.3 built, in review; the bench run is pending** ([#57](https://github.com/fregster/FT991-A/pull/57), stacked on #54). It adds:
+- **D6.3 built, merged; the bench run is pending** ([#57](https://github.com/fregster/FT991-A/pull/57)). It adds:
   - `patches/dsp-noop-hook/`, a not-for-release set. The DNR call site calls GCC-compiled
     `noop_hook` at 0x1181EC00 (stock DNR, then an empty kernel). The image is pinned
     (`58956bb8…`, 124,288 bytes) in `tests/golden/test_dsp_noop_hook.py`. That test also
     checks, in CI, that the hook bytes match the compiler-output pin.
   - Bench procedure `docs/bench/dsp-noop-hook.md`. D6.3's gate closes when the maintainer
     runs it and commits the log.
-- **D6.2 built, in review** ([#92](https://github.com/fregster/FT991-A/pull/92), stacked on #57). It adds:
+- **D6.2 built, in review** ([#92](https://github.com/fregster/FT991-A/pull/92), into `integration`). It adds:
   - `dsp/target/placement/`, which links WS5's Wiener NR and DNF kernels, our runtime
     `dsp/target/rt/` (`expf`, `mem*`, host-tested) and libgcc into L2.
   - The memory map in `dsp/target/README.md`: 10,300 B loaded at 0x1181EC00 and 11,436 B of
@@ -79,7 +79,7 @@ will use.
   - **It does not all fit** in WS2's cleared regions. `wnr_state` (10,204 B, one object)
     fits in neither of them. The layout uses 7,196 B of the stock DNF's RAM, so it needs
     WS2 #60 and the two stock DNF-init calls retargeted. Options 2–4 are in the README.
-- **Stage B built, in review; not for release** (stacked on D6.2):
+- **Stage B built, in review; not for release** ([#93](https://github.com/fregster/FT991-A/pull/93), stacked on #92):
   - `patches/dnr-v2b/` with `dsp/target/dnr_v2b/`: Wiener NR for voice; stage-A LMS for
     CW and data; a user override.
   - WS5's DNF replaces the stock DNF, behind the stock ±0.9 clip in every mode.
@@ -97,3 +97,13 @@ will use.
 - Blocked: the stock DNF RAM waits on WS2 #60. The Wiener path on the bench waits for
   WS7's MAIN PR (#84) and WS2 #8 (gate table, unread IDs). Every bench step waits for
   `dsp-noop-hook` to pass.
+- **Open, in order** (2026-12-02):
+  1. Merges: #92, then #93 (both into `integration`).
+  2. WS2 answers #60 (stock DNF RAM free once both init calls are retargeted) and #8
+     (gate table, unread IDs).
+  3. WS5 #95 (branch `ws5-wnr-split`): split `wnr_state`. WS6 then adds a second link
+     script with no stock RAM next to the #60-gated one, both built and pinned.
+  4. Bench order: `dsp-noop-hook`; then `dnr-v2b` phase 1 (MAIN stock); then phase 2
+     session 1 (WS7's MAIN alone, stock DSP) and session 2 (B under it). Nothing goes on
+     a radio until `dsp-noop-hook` passes and #60 is answered.
+- WS6 is on standby until the #95 PR is up.
