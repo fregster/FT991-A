@@ -1,9 +1,9 @@
-# Bench procedure: TFT waterfall and trace (WS8 D8.3 item 3, D8.4)
+# Bench procedure: TFT waterfall and trace (WS8 D8.3 items 3 and 4, D8.4)
 
 | field | value |
 |---|---|
 | ID | tft-waterfall |
-| Version | 2 |
+| Version | 3 |
 | Owner | WS8 D8.3, D8.4 |
 | Targets | TFT |
 | Radio activity | flash, receive only |
@@ -67,8 +67,9 @@ official `TFT_AH067M_V02-00.bin`.
 | label | what | how to get it | expected SHA-256 |
 |---|---|---|---|
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
-| **W** | waterfall + averaged trace, full-range window | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml -o build-W` | `63a4883b6a2a312124250b4476b98d1883fc828c4ca88184bed22b6548f19e50` |
-| **B** | W with the bench overlay (window 32–159, peak-hold trace) | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/tft-waterfall/bench-window.toml -o build-B` | `19ff061aa7db96d8404196228ca62a40f2910a4b679776a31ff5b8ea874cf830` |
+| **W** | 64-step waterfall; window and trace follow MAIN, so with stock MAIN: full range, raw (stock) trace | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml -o build-W` | `363789e987ddcd6997ac68ff9a61712b1f096a4f726a1b79e4fc7ca5ff734c06` |
+| **A** | W with the averaged-trace overlay (full range, averaged trace, locked) | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/tft-waterfall/bench-averaged.toml -o build-A` | `2d3c1b656bd15353a49abd10ab2a15f617dd2043d4bb8961263c59e301b315b6` |
+| **B** | W with the window overlay (window 32–159, peak-hold trace, locked) | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/tft-waterfall/bench-window.toml -o build-B` | `18531014755de3e0361e88a3c3d478fec0d8b51e25b78ec196f4b04dec438573` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a`. Run it on your own
@@ -137,7 +138,10 @@ Pre-flight checks:
    - **Expect:** "TFT firmware complete"; the radio starts and the display looks normal.
    - **Record:** the TFW messages, the time taken, and the versions screen. The TFT version
      stays V02-00, because the version string is not changed.
-2. Check the rest of the screen against stock: frequency, mode, meters, menu, touch keys
+2. Menu 115 = SPECTRUM, generator off. **Expect:** the trace looks and moves like stock (raw
+   trace: a stock MAIN sends zeros in frame 0x21 bytes 0x62–0x64, which means stock
+   behaviour).
+3. Check the rest of the screen against stock: frequency, mode, meters, menu, touch keys
    (open and close MENU, change a menu value with the touch screen, use [BAND] and [MODE] on
    the screen). **Expect:** identical.
 
@@ -155,9 +159,9 @@ Pre-flight checks:
    colour legend in the backdrop image now disagrees with the waterfall. The legend is part of
    the stock artwork and is not changed.
 
-### 5.3 Averaged trace (W)
+### 5.3 Averaged trace (A)
 
-1. Menu 115 = SPECTRUM. Generator off (50 Ω). Photograph the noise floor.
+1. Flash **A** (section 4 step 1). Menu 115 = SPECTRUM. Generator off (50 Ω). Photograph the noise floor.
    - **Expect:** a smoother, less jumpy floor than the stock photo.
 2. Key the carrier on and off about once a second.
    - **Expect:** the trace rises and falls over about 2–4 sweeps instead of at once.
@@ -243,9 +247,9 @@ Copy into `docs/bench/logs/tft-waterfall-<YYYY-MM-DD>.md`.
 | firmware versions before / after (MAIN, DSP, TFT) | |
 | SHA-256 of S, W and B as flashed | |
 | 4.4 stock-to-stock reflash: messages, time | |
-| 5.1 W flash: messages, time; rest of screen identical? | |
+| 5.1 W flash: messages, time; trace like stock; rest of screen identical? | |
 | 5.2 palettes (per menu 118 value): ramp, banding, legend mismatch | |
-| 5.3 averaged trace: floor smoother? rise in sweeps; waterfall edges sharp? | |
+| 5.3 (A) averaged trace: floor smoother? rise in sweeps; waterfall edges sharp? | |
 | 5.4 window: floor colour; colours at −110/−90/−73/−53 dBm; peak-hold fall time | |
 | 5.5 sweeps / 30 s at 100 and 1000 kHz (stock vs B); display lag vs stock; 60-minute run result | |
 | 5.6 normal use | |
