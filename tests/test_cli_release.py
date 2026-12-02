@@ -175,3 +175,19 @@ def test_release_build_default_out(
 def test_release_needs_a_step() -> None:
     with pytest.raises(SystemExit):
         cli.main(["release"])
+
+
+def test_bundle_ready_only(tmp_path: Path, output: str, capsys: pytest.CaptureFixture[str]) -> None:
+    root = make_root(tmp_path, output, passed=False)
+    out = tmp_path / "dist"
+    args = ["release", "bundle", *options(root), "--ready", "--version", "0.1.0", "-o", str(out)]
+    assert cli.main(args) == 0
+    assert "bundling the ready products: none\n" in capsys.readouterr().out
+    with zipfile.ZipFile(out / "ft991a-patches-0.1.0.zip") as archive:
+        assert archive.namelist() == ["SAFETY.md", "docs/release/README.md", release.MANIFEST_NAME]
+        assert json.loads(archive.read(release.MANIFEST_NAME))["products"] == []
+    make_root(tmp_path, output)
+    assert cli.main(args) == 0
+    assert "bundling the ready products: demo\n" in capsys.readouterr().out
+    with zipfile.ZipFile(out / "ft991a-patches-0.1.0.zip") as archive:
+        assert "patches/demo/demo.toml" in archive.namelist()

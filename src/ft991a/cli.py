@@ -146,8 +146,7 @@ def _release_products(args: argparse.Namespace) -> tuple[release.Product, ...]:
 
 def _release_check(args: argparse.Namespace) -> int:
     products = _release_products(args)
-    logs = {p.name: p.read_text(encoding="utf-8") for p in (args.root / LOGS).glob("*.md")}
-    found = release.problems(products, _reader(args.root), logs)
+    found = release.problems(products, _reader(args.root), _logs(args.root))
     for problem in found:
         print(problem)
     blocked = {line.split(":", 1)[0] for line in found}
@@ -157,12 +156,20 @@ def _release_check(args: argparse.Namespace) -> int:
     return 1 if found else 0
 
 
+def _logs(root: Path) -> dict[str, str]:
+    return {p.name: p.read_text(encoding="utf-8") for p in (root / LOGS).glob("*.md")}
+
+
 def _release_bundle(args: argparse.Namespace) -> int:
-    if _release_check(args):
+    read = _reader(args.root)
+    if args.ready:
+        products = release.ready(_release_products(args), read, _logs(args.root))
+        print(f"bundling the ready products: {', '.join(p.name for p in products) or 'none'}")
+    elif _release_check(args):
         print("error: not releasable; nothing written", file=sys.stderr)
         return 1
-    products = _release_products(args)
-    read = _reader(args.root)
+    else:
+        products = _release_products(args)
     for product in products:
         for path in product.patch_sets:
             evidence.check(
@@ -218,6 +225,11 @@ def _release_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser
         if name == "bundle":
             step.add_argument("--version", default=__version__, help="release version")
             step.add_argument("-o", "--out", type=Path, default=Path("dist"))
+            step.add_argument(
+                "--ready",
+                action="store_true",
+                help="bundle only the products that are ready (none: a tools-only release)",
+            )
     build_step = steps.add_parser(
         "build", help="build a released product from the bundle and your own stock file"
     )

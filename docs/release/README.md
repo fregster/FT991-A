@@ -85,6 +85,21 @@ uv run ft991a release check                         # which products are ready
 uv run ft991a release bundle <products> --version <version> -o dist
 ```
 
+Normally the release workflow (`.github/workflows/release.yml`) does this: release-please
+keeps a release pull request open on `main`; merging it creates the GitHub-signed tag and
+the release, and the workflow attaches the wheel, the bundle of the **ready** products
+(`release bundle --ready`; none ready gives a tools-only release), `SHA256SUMS` and
+build-provenance attestations. [`DRY-RUN.md`](DRY-RUN.md) runs that flow once in a test
+repository.
+
+Two repository variables (Settings → Secrets and variables → Actions → Variables) control
+the workflow:
+
+| variable | where | effect |
+|---|---|---|
+| `RELEASES_ENABLED` | the dry-run repository; the public repository **only after the dry-run log says PASS** | both jobs run only when it is `true`. Without it, the workflow is dormant: a merge into `main` opens no release PR and creates no tag |
+| `ALLOW_UNATTESTED` | the private dry-run repository only, **never** the public one | `true` lets the attestation step fail without stopping the job (private repositories may need GitHub Enterprise Cloud for attestations). Without it, a failed attestation stops the job before the upload, so unattested assets are never published |
+
 `release check` lists every product in `release/products.toml` as ready or blocked, and
 why: a patch set that is missing or invalid, a bench procedure without a committed log
 saying `Result: PASS`, or a required product left out. `release bundle` refuses unless
