@@ -57,4 +57,9 @@ radio automatically.
 - D7.1: ADR 0006 (vendor CAT namespace and grammar) **accepted** by the maintainer
   (2026-12-02). Registry `docs/cat/vendor-commands.md`, collision test
   `tests/test_vendor_commands.py`. Six newer CAT manuals checked: no H\*, W\* or Y\* codes.
-- In progress: D7.2 build-ID command, D7.5 extended TX, shared menu extension.
+- Shared menu extension (`patches/menu-ext/`): switch wrappers, name hook, run-time item
+  count and a slot table for items 154–160, no Yaesu table copied; no visible change on
+  its own (interpreter golden test). Registry: item 154 extended TX, 155–157 reserved for
+  WS8 (`analysis/main/menu.md` §7). PR #67.
+- In progress: D7.2 build-ID command (#52), D7.5 extended TX (part 1 #55; part 2, item 154
+  on top of `menu-ext`, #74).
