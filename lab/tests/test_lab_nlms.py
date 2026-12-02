@@ -191,3 +191,4 @@ def test_gate_rule() -> None:
     assert ev.verdict("carrier 1 kHz + white 0 dB", 1, q(0.0, 9.0), q(9.0, 1.0)) == "exempt"
     assert ev.verdict("voice + white 5 dB", 1, q(0.0, 9.0), q(9.0, 1.0)) == "FAIL"
     assert ev.verdict("voice + white 5 dB", 1, q(9.0, 1.0), q(9.0, 1.0)) == "ok"
+    assert ev.verdict("voice + white 5 dB", 1, q(4.0, 3.0), q(-35.0, 1.0)) == "n/a"

@@ -88,6 +88,9 @@ GATE_GAIN_DB: Final = 1.0
 GATE_KURTOSIS: Final = 1.10
 TONE_SCENARIOS: Final = ("CW 700 Hz + white 0 dB", "carrier 1 kHz + white 0 dB")
 TONE_EXEMPT_LEVELS: Final = (1, 2, 3)
+BROKEN_DB: Final = -10.0
+"""A baseline SNR gain below this means stage A has diverged or collapsed (D5.2 §4); the
+cell is then not a comparison and is marked n/a (the candidate's own number is shown)."""
 
 
 def gate_ok(candidate: e.Quality, baseline: e.Quality) -> bool:
@@ -102,6 +105,8 @@ def verdict(scenario: str, level: int, candidate: e.Quality, baseline: e.Quality
     """Return exempt, ok or FAIL for one gate cell."""
     if exempt(scenario, level):
         return "exempt"
+    if baseline.snr_gain_db < BROKEN_DB:
+        return "n/a"
     return "ok" if gate_ok(candidate, baseline) else "FAIL"
 
 
@@ -376,7 +381,8 @@ def gate_section(cfg: Config) -> list[str]:
             f"`{cand}` against `{base}`. Pass: SNR gain >= {base} - {GATE_GAIN_DB:.0f} dB and "
             f"kurtosis ratio <= {base} x {GATE_KURTOSIS:.2f}. Steady-tone scenarios at levels "
             f"{', '.join(map(str, TONE_EXEMPT_LEVELS))} are exempt (maintainer, 2026-12-02). "
-            "Cell: gain difference dB, then ok / FAIL / exempt."
+            "Cell: gain difference dB, then ok / FAIL / exempt, or n/a where stage A's own "
+            f"gain is below {BROKEN_DB:.0f} dB (it has diverged or collapsed)."
         ),
         "",
     ]
