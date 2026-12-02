@@ -42,6 +42,10 @@ checklist; and every `ft991a build` command below matches a checklist's section 
 - **`smoke-test` after every flash**, and `tx-sanity` into the dummy load after every MAIN
   or DSP image. Transmit only into the dummy load, never with the signal generator
   connected.
+- **TFT checks that need the transmit flag run with the final MAIN.** `scope-layout` 5.9
+  (Classic states 3–5 in transmit) needs `tx-status-bit`, which only MF has, and a passing
+  `tx-sanity`. It is therefore the last transmit step of C-M (`round-c-main` 5.7), not part
+  of C-T.
 - **A stop ends the session.** Roll back that chip (TFT, then DSP, then MAIN, as each
   checklist's section 7 says), log it, and do not go on until the cause is understood.
 
@@ -57,7 +61,7 @@ checklist; and every `ft991a build` command below matches a checklist's section 
 | B-T | TFT | `flash-tft`, `smoke-test`, `round-b-tft` | B-D | `tft-bundle` can be released; release 1 works as a whole | 2 h |
 | C-T | TFT | `flash-tft`, `smoke-test`, `round-c-tft` | B-T | `tft-final` is safe under the release-1 MAIN and DSP | 2 h |
 | C-D | DSP | `flash-dsp`, `smoke-test`, `tx-sanity`, `round-c-dsp` | C-T | `dsp-final` is safe and correct on the LMS path | 3.5 h |
-| C-M | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `round-c-main` | C-D | `main-final` can be released, and the three final images work together | 5 h |
+| C-M | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `round-c-main` | C-D | `main-final` can be released, and the three final images work together, including the TFT in transmit (`scope-layout` 5.9) | 5 h |
 
 ```
 A-M ──► A-D ──► A-T ──► B-M ──► B-D ──► B-T ──► C-T ──► C-D ──► C-M
@@ -116,7 +120,7 @@ with what has landed (the checklists mark the steps of a missing part "not in im
 
 | part | chip | PR |
 |---|---|---|
-| scope-layout S2 states beyond state 1 and S3 (the Classic layout cycle) | TFT | none yet |
+| scope-layout S2 states beyond state 1 and S3 (the Classic layout cycle); its TX step 5.9 runs in C-M | TFT | none yet |
 | spectrum-only layout (menu 158 value 5) | MAIN, TFT | #164 |
 | `tile-keys` (New-layout tiles) | MAIN | #131 |
 | `new-layout` art and its drawing (PR 2); release bundles must first carry the fonts its `[[generated]]` images are drawn with (WS9 tooling) | TFT | none yet |

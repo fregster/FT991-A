@@ -18,7 +18,7 @@ session C-M, last of the round. It merges the checks of every feature procedure 
 this page is all you work from for this image. The feature procedures stay as the
 reference for why each check exists; their own steps are not run separately.
 
-Covers: `menu-dsp`, `dnr-v2b` (5.7), `scope-frame`, `ext-tx`, `tx-status-bit`, `cat-build-id`, `scope-spans`, `cat-conformance` (5.2–5.3), `tx-sanity`, the display-menu, tile and layout procedures (when they land).
+Covers: `menu-dsp`, `dnr-v2b` (5.7), `scope-frame`, `ext-tx`, `tx-status-bit`, `cat-build-id`, `scope-spans`, `cat-conformance` (5.2–5.3), `tx-sanity`, `scope-layout` (5.9, when it lands), the display-menu, tile and layout procedures (when they land).
 
 ## Safety
 
@@ -187,6 +187,21 @@ with the stock numbers from round A (`round-a-stock` 5.1 step 4).
    is a stop condition.
    **Record:** the four tables of `tx-sanity` section 8, for this image.
 
+### 5.7 Scope layout in transmit (`scope-layout` 5.9) *(when S2 states 3–5 land in TF)*
+
+The last transmit check of the round. It is a TFT check, but it needs MAIN to send the
+transmit flag (`tx-status-bit`, in MF), so it runs here and not in session C-T. Run it
+only after 5.5 has shown frame 0x20 still flowing in transmit and the transmit sanity
+above has passed, with item 154 **OFF**. Dummy load connected, generator disconnected,
+5 W.
+
+1. Follow `scope-layout` step 5.9: Classic layout states 3, 4 and 5 in turn, each with a
+   10 s CW carrier and 10 s SSB with PTT and no audio. **Expect:** as `scope-layout` 5.9,
+   and the main screen keeps updating through transmit in every state.
+2. If TF does not hold states 3–5 yet, write "not in TF" in the log row and skip this
+   step. It then runs in the session that flashes the TFT image that holds them, again
+   after an MF session.
+
 ## 6. Stop conditions
 
 Stop, do not continue, and roll back (section 7) if any of these happens:
@@ -224,6 +239,7 @@ Copy into `docs/bench/logs/round-c-main-<YYYY-MM-DD>.md`, under the common heade
 | 5.5 TX video | |
 | 5.6 extended TX: confirmation, indicator, points ON/OFF, reset (or skipped: no indicator) | |
 | `tx-sanity` tables (item 154 OFF) | |
+| 5.7 Classic states 3–5 in transmit (or not in TF yet) | |
 | stop conditions hit | |
 | rollback done and checked (or the image left in the radio for the next session) | |
 | Result | PASS / FAIL / STOPPED |
