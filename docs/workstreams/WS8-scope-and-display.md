@@ -50,4 +50,18 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
 
 ## Status
 
-- TFT/CAT analysis merged (`analysis/tft`, `analysis/cat`). Next: D8.1.
+- TFT/CAT analysis merged (`analysis/tft`, `analysis/cat`).
+- **D8.1 delivered for review** (PR `ws8-display-options`): `analysis/tft/display_options.md`.
+  - Display: 320 × 240 RGB565, double-buffered in on-chip RAM; the waterfall is limited by its
+    29-colour palettes and fixed full-range mapping, not by the colour depth.
+  - Resolved: 201 → 299 px (odd steps drawn twice), TFT link (SCIF channel 2, fixed-length
+    frames, 3 reserved bytes in frame 0x21), MAIN tick (1 ms, inferred). Corrected: the scope
+    sample is not smoothed; palettes are 29 colours; the waterfall is 29 rows.
+  - MAIN data: no meter value crosses the serial link (the bar meter is analogue); no
+    temperature, fan or time-on-air data exists in MAIN.
+  - Update path: MAIN-driven (F + BAND + MODE), receiver in a separate TFT loader; recovery
+    with TFW is expected to work unless a patch writes the NOR flash. WS9 bench checklist in §6.4.
+  - **Proposed selection (awaiting maintainer approval):** (1) 64-step waterfall palettes with a
+    reference-level/range window, (2) 5/10/20 kHz spans, (3) peak-hold/averaged spectrum.
+- Next: maintainer decision on D8.1; then D8.3 patch sets (needs WS1 TFT image support).
+  Open questions for WS3 are listed in `display_options.md` §10.
