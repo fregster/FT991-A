@@ -68,12 +68,19 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
 - **D8.3 item 1 (5/10/20 kHz spans): merged** in #38. `patches/scope-spans/` has 2 guarded
   entries, locked h8300-sx assembler output and a golden pin. Evidence is in
   `analysis/tft/display_options.md` §11, and the bench procedure is `docs/bench/scope-spans.md`
-  (WS9 format; span labels are blank at the new spans). Next: bench run by the maintainer.
-- **D8.3 item 2 (TFT image support): ready for review** (PR `ws8-tft-image`).
+  (span labels are blank at the new spans). Next: bench run by the maintainer.
+- **D8.3 item 2 (TFT image support): merged** in #41.
   - `ft991a build` takes `target = "display"` (`src/ft991a/display_fw.py`).
   - It refuses writes to the reset vectors and the dead NOR-flash driver, and pointers,
     literals or branches into the driver or the flash window (`display_options.md` §12).
   - `assemble.py` gains `sh2a` (binutils 2.43.1).
-- Next: the TFT patch set `patches/tft-waterfall/` (64-step waterfall, window and peak-hold),
-  then MAIN menu control via the reserved frame-0x21 bytes, then D8.4. Open questions for WS3
-  are listed in `display_options.md` §10.
+- **D8.3 item 3 (TFT waterfall and trace): ready for review** (PR `ws8-tft-waterfall`).
+  - `patches/tft-waterfall/` has 64-step palettes from our ramps (`ramps.json`), a
+    reference-level/range window (fixed; settings block at 0x0C001800), and an averaged or
+    peak-hold spectrum trace.
+  - Hand-written SH-2A, locked binutils 2.43.1 output, read back with objdump.
+  - Evidence `display_options.md` §13; host model `tools/display/waterfall.py`; bench
+    procedure `docs/bench/tft-waterfall.md` (needs the maintainer's written go-ahead). Next:
+    bench run by the maintainer.
+- Next: MAIN menu control of the window via the reserved frame-0x21 bytes, then D8.4 (full
+  10-bit ADC). Open questions for WS3 are listed in `display_options.md` §10.
