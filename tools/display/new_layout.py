@@ -117,8 +117,8 @@ BOXES: Final[dict[str, Box]] = {
     "vox-badge": (208, 77, 225, 86),
     "hi-swr": (228, 77, 265, 86),
     "tone-badge": (228, 77, 245, 86),
-    "rec-badge": (248, 77, 265, 86),
-    "gps": (269, 77, 278, 86),
+    "rec-badge": (248, 77, 270, 86),  # widened from 18 px for PLAY (coordinator)
+    "gps": (272, 77, 281, 86),
     "clock": (282, 77, 318, 86),
     "scope-frame": (2, 89, 317, 203),
     "spectrum": (10, 90, 10 + SCOPE_W - 1, 90 + SPECTRUM_ROWS - 1),

@@ -86,19 +86,25 @@ seven accent colours. The soft keys show as placeholders: the stock routine draw
 
 Preflight T6 warns on about 20 `mov.l`-shaped halfwords inside the generated pixel data
 (T6 skips the pixel data of images in the table, and these images have no table slot).
-They are image data, not code.
+They are image data, not code; #157 asks WS1 to skip `[[generated]]` ranges.
 
 ## Open items (tags as in `CLAUDE.md`)
 
 - **Meter calibration [unverified].** The scale labels and their positions, and the needle's
   linear map from the ADC value (0–255) to the sweep, are our placeholders. PR 2 measures
   them against the stock bar meter before any needle ships.
-- **Design point that does not fit:** `PLAY` in the 9 px label font is wider than the
-  18 × 10 REC/PLAY badge of §7.5. Reported to the maintainer; not changed here.
-- **VFO-A digit height:** fitting eight digits and two points to x 172–318 gives 24 px/em,
-  18 rows tall, in the 25-row box (y 4–28). This follows "fitted to the width" in §7.5.
-- **VFO-A digits shown:** the eight stock digits (100 MHz to 10 Hz), as `MMM.kkk.hh`.
-  The second point is our choice, for the maintainer to confirm.
+- **Decided by the coordinator (#155 review):**
+  - The REC/PLAY badge is widened to x 248–270 and the GPS mark moved to x 272–281, so
+    `PLAY` fits.
+  - The memory-state VFO-B text on the status line is right-aligned to end at x 205, clear
+    of the badges.
+- **VFO-A digit height: placeholder face.** `saira-italic` fits eight digits and two points
+  into x 172–318 only at 24 px/em, about 18 rows in the 25-row box (y 4–28). The approved
+  look is about 22–24 rows. That needs Saira Semi Condensed or Condensed Italic, requested
+  from WS1 in #156; if needed, the 10 Hz pair drops to the VFO-B size. Until #156 lands, the
+  current face stays as a placeholder.
+- **VFO-A digits shown:** the eight stock digits (100 MHz to 10 Hz), as `MMM.kkk.hh`
+  (accepted; the maintainer may tweak it, the GPS mark and the knob label at the bench).
 - **Not in PR 1:** the WIRES-X/GM badge (its fb35 meanings are open with WS7), the centre
   and SHIFT/WIDTH bar variants (the stock arithmetic is ported in PR 2), the 18 MULTI
   function names, the peak-hold tick, the lower pages under the New header, and the GPS

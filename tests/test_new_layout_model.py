@@ -281,7 +281,12 @@ def test_every_badge_text_fits_its_badge() -> None:
     for text in texts:
         box = nl.BOXES["badge-mode-a"]
         assert _fits(strip, text, box, box[1] + nl.BADGE_BASELINE_OFFSET), text
-    for name, text in (("hi-swr", "HI-SWR"), ("vox-badge", "VOX"), ("rec-badge", "REC")):
+    for name, text in (
+        ("hi-swr", "HI-SWR"),
+        ("vox-badge", "VOX"),
+        ("rec-badge", "REC"),
+        ("rec-badge", "PLAY"),
+    ):
         box = nl.BOXES[name]
         canvas = nl.Canvas()
         canvas.text_centred(strip, text, box, box[1] + nl.BADGE_BASELINE_OFFSET, rgb=1, role="t")
@@ -291,18 +296,6 @@ def test_every_badge_text_fits_its_badge() -> None:
         canvas = nl.Canvas()
         canvas.text_centred(strip, text, box, box[1] + nl.BADGE_BASELINE_OFFSET, rgb=1, role="t")
         assert inside(canvas.ink["t"], box), text
-
-
-def test_play_does_not_fit_the_designed_18_px_badge() -> None:
-    """A design point that does not fit: reported to the maintainer, not changed here.
-
-    §7.5 gives REC/PLAY an 18 x 10 badge at (248,77); "PLAY" in the 9 px label font is wider.
-    """
-    strip, box = ART.strips["nl-text-9"], nl.BOXES["rec-badge"]
-    canvas = nl.Canvas()
-    canvas.text_centred(strip, "PLAY", box, box[1] + nl.BADGE_BASELINE_OFFSET, rgb=1, role="t")
-    ink = canvas.ink["t"]
-    assert ink[2] - ink[0] + 1 > box[2] - box[0] + 1
 
 
 def test_every_channel_badge_text_fits() -> None:
