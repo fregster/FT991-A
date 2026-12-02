@@ -33,3 +33,15 @@ def test_only_bench_logs_are_missing() -> None:
 def test_documents_exist() -> None:
     for document in release.DOCUMENTS:
         assert (ROOT / document).is_file(), document
+
+
+def test_each_chip_has_a_bundle_holding_every_feature_of_that_chip() -> None:
+    bundles = {p.target: p for p in PRODUCTS if p.name.endswith("-bundle")}
+    assert {p.name for p in bundles.values()} == {"main-bundle", "dsp-bundle", "tft-bundle"}
+    for product in PRODUCTS:
+        if product.name.endswith("-bundle") or product.name == "dnr-v2a":  # v2a: the fallback
+            continue
+        bundle = bundles[product.target]
+        assert set(product.patch_sets) <= set(bundle.patch_sets), product.name
+        assert set(product.bench) <= set(bundle.bench), product.name
+        assert f"bundle-{bundle.name.removesuffix('-bundle')}" in bundle.bench

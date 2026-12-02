@@ -50,8 +50,11 @@ sitting then starts with the drill again.
 | F2 | TFT | `flash-tft`, `smoke-test`, `scope-frame` | F1 | Stage b of `scope-frame`: the patched TFT W under F | 1 h |
 | F3 | MAIN | `flash-main`, `smoke-test`, `scope-frame` | F2 | Stage c of `scope-frame`: scope settings from MAIN reach the TFT; `scope-frame` can be released | 2 h |
 | D3 | DSP | `flash-dsp`, `smoke-test`, `dnr-v2b` | D1, D2 | DNR v2 stage B phase 1 (MAIN stock) is safe and correct | 5 h |
-| M3 | MAIN | `flash-main`, `smoke-test`, WS7's procedure for M (not written yet), then the MAIN-only check of dnr-v2b step 5.7 | D3, M1 | Phase 2 session 1: WS7's MAIN image with the stock DSP changes nothing | 2.5 h |
+| M3 | MAIN | `flash-main`, `smoke-test`, `menu-dsp`, then the MAIN-only check of dnr-v2b step 5.7 | D3, M1 | Phase 2 session 1: WS7's MAIN image with the stock DSP changes nothing | 2.5 h |
 | D4 | DSP | `flash-dsp`, `smoke-test`, `dnr-v2b` | M3 | Phase 2 session 2: Wiener NR, the menu override and the new menus work under WS7's MAIN | 3.5 h |
+| BM | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `bundle-main` | M1, F3, D4 | The MAIN release bundle (every MAIN part in one image) can be released | 3 h |
+| BD | DSP | `flash-dsp`, `smoke-test`, `tx-sanity`, `bundle-dsp` | BM | The DSP release bundle can be released under the MAIN bundle | 2.5 h |
+| BT | TFT | `flash-tft`, `smoke-test`, `bundle-tft` | BD, T1, F2 | The TFT release bundle can be released; all three bundles work together | 2 h |
 
 M1, D1 and T1 can run in any order; the table order is the recommended one (MAIN first,
 because MAIN is the recovery path for the other two and M1 also gates M2 and F1–F3).
@@ -64,6 +67,8 @@ M1 ──► M2
 T1 ──► T2         │
  └────────────────┘
 D1 ──► D2 ──► D3 ──► M3 ──► D4
+
+M1, F3, D4 ──► BM ──► BD ──► BT   (BT also after T1 and F2)
 ```
 
 ## Before the first session
@@ -327,10 +332,15 @@ RAM, the cycle load, the unchanged LMS path and WS5's DNF on the radio.
 Two sessions, in the order the maintainer decided (`dnr-v2b` step 5.7).
 
 **M3 (MAIN only).** WS7's MAIN image M (menu items 160–162 and the new MAIN→DSP IDs,
-PR #94) with the stock DSP. **Blocked:** M has no bench procedure of its own yet, and
-`dnr-v2b` step 5.7 says M must first be proven alone with WS7's procedure. Its build
-command will come from that procedure. Drill, M, `smoke-test`, WS7's procedure, then
-`dnr-v2b` step 5.7 session 1. Leave M in the radio.
+PR #94) with the stock DSP, proven alone by `menu-dsp` (the procedure `dnr-v2b` step 5.7
+calls "WS7's procedure"):
+
+```sh
+uv run ft991a build <stock-main> patches/menu-ext/menu-ext.toml patches/menu-dsp/menu-dsp.toml -o build/menu-dsp-M
+```
+
+Drill, M, `smoke-test`, `menu-dsp`, then `dnr-v2b` step 5.7 session 1. Leave M in the
+radio.
 
 **D4 (DSP only).** Image B (built as in D3) under the proven M: `dnr-v2b` step 5.7
 session 2. Step 9 also needs the canary image C (bench only):
@@ -340,11 +350,39 @@ uv run ft991a build <stock-dsp> patches/dnr-v2b/dnr-v2b-canary.toml patches/dnr-
 ```
 
 M3 lists `dnr-v2b` only in its text, not as a session procedure: the procedure's header
-targets the DSP, and its MAIN-only check in step 5.7 session 1 runs under WS7's
-procedure for M.
+targets the DSP, and its MAIN-only check in step 5.7 session 1 runs straight after
+`menu-dsp`.
 
 **Rollback.** DSP to stock S first (`flash-dsp` section 7), then MAIN to stock S
 (`flash-main` section 7).
+
+## BM, BD and BT: the release bundles
+
+A user installs one image per chip, so a release ships combined products
+(`release/products.toml`): `main-bundle`, `dsp-bundle` and `tft-bundle`. Each part has
+passed its own session first; these three sessions check the combination, in this order,
+and leave the radio with all three bundles, as a user would have it. The release gate
+needs each bundle's log as well as its parts' logs.
+
+```sh
+uv run ft991a build <stock-main> patches/menu-ext/menu-ext.toml patches/scope-spans/scope-spans.toml patches/scope-frame/scope-frame.toml patches/cat-build-id/cat-build-id.toml patches/menu-dsp/menu-dsp.toml -o build/bundle-MB
+uv run ft991a build <stock-dsp> patches/dnr-v2b/dnr-v2b-noborrow.toml patches/dnr-v2a/dnr-v2a-params.toml -o build/bundle-DB
+uv run ft991a build <stock-dsp> patches/dnr-v2a/dnr-v2a.toml -o build/bundle-DV
+uv run ft991a build <stock-tft> patches/tft-waterfall/tft-waterfall.toml -o build/bundle-TB
+```
+
+**BM (MAIN only).** DSP and TFT stock. Drill, MB, `smoke-test`, `bundle-main` (with
+`cat-conformance` 5.2–5.3), `tx-sanity` on MB. Leave MB in the radio.
+
+**BD (DSP only).** Under MB. Drill with stock S through MB, DB, `smoke-test`, `bundle-dsp`,
+`tx-sanity`. If `dnr-v2b` has not passed, run the fallback DV (DNR v2a alone) instead,
+and change `dsp-bundle` in `release/products.toml` to v2a (see `docs/release/README.md`).
+Leave the DSP bundle in the radio.
+
+**BT (TFT only).** Under MB and the DSP bundle. Drill, TB, `smoke-test`, `bundle-tft`.
+
+**Rollback.** TFT, then DSP, then MAIN, each to stock (`flash-tft`, `flash-dsp`,
+`flash-main` section 7). If a DSP or TFT rollback fails through MB, roll MAIN back first.
 
 ## Build exclusions
 
@@ -373,6 +411,5 @@ None: `tx-status-bit` (#85), `scope-frame` (#69) and `dnr-v2b` (#93) have merged
 
 - **WS8's TFT indicator for extended TX** (issue #53). Extended TX is not released
   without it (`SAFETY.md`).
-- **WS7's MAIN image M for the DNR menus** (PR #94), and **items 158 and 159** (PR #86):
-  no bench procedure yet.
+- **Items 158 and 159** (`menu-display`, PR #86): no bench procedure yet.
 - **Scope-layout stages S2 and later**: their procedures come with their images.

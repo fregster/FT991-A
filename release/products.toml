@@ -5,10 +5,24 @@
 # (`uv run ft991a release check`). `output_sha256` is the image the bench procedure
 # flashed; tests/golden/test_release_products.py rebuilds it from the stock file.
 #
-# Not listed yet:
+# A user flashes one image per chip, so the release offers a bundle per chip
+# (main-bundle, dsp-bundle, tft-bundle) as well as the single features. A bundle's
+# `bench` lists every part's procedure and the bundle's own (docs/bench/bundle-*.md);
+# tests/golden/test_release_bundle_builds.py proves each one builds with no overlaps.
+# Each bundle is safe with stock or bundle images in the other chips, so bundles require
+# nothing; the single features carry the `requires` chains.
+#
+# dsp-bundle fallback: if dnr-v2b does not pass its bench, set dsp-bundle's patch_sets to
+# ["patches/dnr-v2a/dnr-v2a.toml"] and its output_sha256 to dnr-v2a's, and run bundle-dsp
+# with image DV (docs/release/README.md). Menus 160-162 then act on nothing, so also drop
+# menu-ext and menu-dsp from main-bundle (and dnr-v2b from its bench), re-pin it and rerun
+# bundle-main.
+#
+# Not listed:
 # - ext-tx: needs WS8's TFT indicator product to require (SAFETY.md, issue #53).
-# - dnr-v2b, scope-frame, tx-status-bit: their patch sets are not on integration yet.
-# - cat-build-id, dsp-noop-hook, scope-layout S1: spikes and stages, not user features.
+# - tx-status-bit: a prerequisite of scope-layout S3, nothing visible on its own.
+# - cat-build-id, menu-ext: no product of their own; both ship inside main-bundle.
+# - dsp-noop-hook, scope-layout S1, every bench overlay: spikes and stages.
 
 format = 1
 
@@ -38,3 +52,66 @@ target = "display"
 patch_sets = ["patches/tft-waterfall/tft-waterfall.toml"]
 output_sha256 = "363789e987ddcd6997ac68ff9a61712b1f096a4f726a1b79e4fc7ca5ff734c06"
 bench = ["tft-waterfall"]
+
+[[product]]
+name = "dnr-v2b"
+version = "1.0.0"
+description = "DNR v2 stage B: Wiener NR for voice, stage-A LMS for CW and data, and a new DNF (DSP). Needs menu-dsp in MAIN."
+target = "dsp"
+patch_sets = ["patches/dnr-v2b/dnr-v2b-noborrow.toml", "patches/dnr-v2a/dnr-v2a-params.toml"]
+output_sha256 = "5f9da9c60abae935d96a0d14bd792da9ea0e457ba74e5380222b8b79979fec74"
+bench = ["dsp-noop-hook", "dnr-v2b"]
+requires = ["menu-dsp"]
+
+[[product]]
+name = "menu-dsp"
+version = "1.0.0"
+description = "Menu items 160 DNR RESPONSE, 161 DNF SPEED and 162 DNR ALGORITHM, sent to the DSP (MAIN). They act only with dnr-v2b in the DSP."
+target = "main"
+patch_sets = ["patches/menu-ext/menu-ext.toml", "patches/menu-dsp/menu-dsp.toml"]
+output_sha256 = "9608ee5220098f85d4ce7766cae6b6b6217abd40cbbf6aa478d3fa47ed0d3eb3"
+bench = ["cat-build-id", "menu-dsp", "dnr-v2b"]
+requires = ["dnr-v2b"]
+
+[[product]]
+name = "scope-frame"
+version = "1.0.0"
+description = "MAIN sends the waterfall reference level, range and trace mode to the TFT in frame 0x21 (MAIN). Values are 0 (stock look) until their menu items 155-157 exist."
+target = "main"
+patch_sets = ["patches/scope-frame/scope-frame.toml"]
+output_sha256 = "eaa6fb05333452c2e867c9adb8fcb9409ec46e9c947b7a08a0b373cf0451886d"
+bench = ["cat-build-id", "scope-frame"]
+requires = ["tft-waterfall"]
+
+[[product]]
+name = "main-bundle"
+version = "1.0.0"
+description = "Every MAIN feature in one image: scope spans 5/10/20 kHz, scope settings to the TFT, vendor CAT YI, and DNR/DNF menu items 160-162 (MAIN)."
+target = "main"
+patch_sets = [
+  "patches/menu-ext/menu-ext.toml",
+  "patches/scope-spans/scope-spans.toml",
+  "patches/scope-frame/scope-frame.toml",
+  "patches/cat-build-id/cat-build-id.toml",
+  "patches/menu-dsp/menu-dsp.toml",
+]
+output_sha256 = "f5868370b115806d73b02480f17a3126a4cf07a08cfcaf0494f1944e3e4925e7"
+bench = ["cat-build-id", "scope-spans", "scope-frame", "menu-dsp", "dnr-v2b", "bundle-main"]
+
+[[product]]
+name = "dsp-bundle"
+version = "1.0.0"
+description = "Every DSP feature in one image: DNR v2 stage B with the stage-A parameters (DSP)."
+target = "dsp"
+patch_sets = ["patches/dnr-v2b/dnr-v2b-noborrow.toml", "patches/dnr-v2a/dnr-v2a-params.toml"]
+output_sha256 = "5f9da9c60abae935d96a0d14bd792da9ea0e457ba74e5380222b8b79979fec74"
+bench = ["dsp-noop-hook", "dnr-v2b", "bundle-dsp"]
+
+[[product]]
+name = "tft-bundle"
+version = "1.0.0"
+description = "Every TFT feature in one image: 64-step waterfall, full-range window, averaged trace and the frame-0x21 settings from MAIN (TFT)."
+target = "display"
+patch_sets = ["patches/tft-waterfall/tft-waterfall.toml"]
+output_sha256 = "363789e987ddcd6997ac68ff9a61712b1f096a4f726a1b79e4fc7ca5ff734c06"
+bench = ["tft-waterfall", "bundle-tft"]

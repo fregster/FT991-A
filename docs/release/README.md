@@ -19,6 +19,21 @@ From the release page on GitHub:
 From the FT-991A product page on yaesu.com (Files tab), the official firmware and
 updater for the chip you want to change. Keep them: they are also your way back.
 
+## Which products
+
+You flash one image per chip, so **choose one product per chip**. For most users that is
+the three bundles:
+
+| product | chip | what it holds |
+|---|---|---|
+| `main-bundle` | MAIN | scope spans 5/10/20 kHz, scope settings sent to the TFT, vendor CAT `YI`, DNR/DNF menu items 160–162 |
+| `dsp-bundle` | DSP | DNR v2 stage B (Wiener NR for voice) with the stage-A parameters, and the new DNF |
+| `tft-bundle` | TFT | 64-step waterfall, full-range window, averaged trace |
+
+Each bundle is safe with the stock image or the bundle in the other two chips. The
+single-feature products (`scope-spans`, `dnr-v2a`, …) are there if you want only one
+change; `release-manifest.json` lists what each one `requires` in the other chips.
+
 ## 1. Check the download
 
 ```sh
@@ -105,3 +120,13 @@ why: a patch set that is missing or invalid, a bench procedure without a committ
 saying `Result: PASS`, or a required product left out. `release bundle` refuses unless
 the products named are ready, checks every evidence link, and writes a reproducible zip
 that holds only `.toml`, `.md` and `.json` text files.
+
+### The bundles and the DSP fallback
+
+Each bundle ships only when its parts' bench logs and its own (`docs/bench/bundle-main.md`,
+`bundle-dsp.md`, `bundle-tft.md`) say `Result: PASS`; `docs/bench/PLAN.md` runs them as
+sessions BM, BD and BT. If `dnr-v2b` does not pass, ship DNR v2a as the DSP bundle: set
+`dsp-bundle` to `patches/dnr-v2a/dnr-v2a.toml` with `dnr-v2a`'s `output_sha256` and
+`bench = ["dnr-v2a", "bundle-dsp"]`, run `bundle-dsp` with image DV, and take
+`menu-ext.toml` and `menu-dsp.toml` (and `dnr-v2b`, `menu-dsp` from its bench) out of
+`main-bundle`, re-pin it, and rerun `bundle-main`.
