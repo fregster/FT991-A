@@ -36,8 +36,11 @@ item registry: `analysis/main/menu.md` §7.
 1. Claim an item number, an EEPROM byte and a code range in `analysis/main/menu.md` §7.3.
 2. Write a descriptor (layout in §7.2) and its seven cases in your own code range.
 3. Fill your slot with a 4-byte `[[section]]` at `0x3F800 + 4 × (item − 154)` holding the
-   descriptor address as `{ u32_be = 0x… }`. Different items write different slots, so
-   any combination of sets builds.
+   descriptor address as an `asm` value, `.long <label>` with the label as a symbol
+   (`assemble.py snippet --arch h8300-sx --address <slot> --symbol d154=0x… ".long d154"`).
+   CI re-assembles it; a section holding plain data is refused
+   (`tools/toolchain/README.md#rebuilding-the-committed-code-in-ci`). Different items write
+   different slots, so any combination of sets builds.
 4. Build together with this set (`ft991a build … menu-ext.toml your-set.toml`) and pin the
    combined image in your golden test. Without `menu-ext` the slot is never read and the
    item is simply absent.
