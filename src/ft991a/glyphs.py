@@ -1,4 +1,4 @@
-"""A TrueType outline reader and an anti-aliased scan-line rasteriser (ADR 0008).
+"""A TrueType outline reader and an anti-aliased scan-line rasteriser (ADR 0009).
 
 Only what the generated TFT images need: ``head``, ``hhea``, ``maxp``, ``hmtx``, ``loca``,
 ``glyf`` (simple glyphs; composite glyphs are refused) and a format-4 ``cmap``. Outlines

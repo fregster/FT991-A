@@ -1,4 +1,4 @@
-"""Generated TFT images: drawn at build time from committed parameters (ADR 0008).
+"""Generated TFT images: drawn at build time from committed parameters (ADR 0009).
 
 Two generators, each a pure function of its parameters and the pinned fonts:
 

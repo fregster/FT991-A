@@ -212,7 +212,7 @@
       }
     },
     "generated": {
-      "description": "Display only. A TFT image the build draws from committed parameters (ADR 0008): `generator` glyph-strip (characters of a pinned OFL font in fixed-width cells) or arc-scale (arc, ticks and labels, checked against the layout rules of analysis/tft/scope_layouts.md §7.5). Placement, encoding, slot, retarget and sha256 work as for [[image]]. See patches/README.md.",
+      "description": "Display only. A TFT image the build draws from committed parameters (ADR 0009): `generator` glyph-strip (characters of a pinned OFL font in fixed-width cells) or arc-scale (arc, ticks and labels, checked against the layout rules of analysis/tft/scope_layouts.md §7.5). Placement, encoding, slot, retarget and sha256 work as for [[image]]. See patches/README.md.",
       "type": "array",
       "minItems": 1,
       "items": {

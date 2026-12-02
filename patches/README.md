@@ -181,7 +181,7 @@ patches is used.
 ## Generated TFT images
 
 A `[[generated]]` record draws an image at build time from committed parameters, rather than
-deriving it from a stock image (ADR 0008). Its placement keys are the same as an
+deriving it from a stock image (ADR 0009). Its placement keys are the same as an
 `[[image]]` record's: `name`, `address`, `sha256`, `encoding` (default `rle`), `key`
 (default 0x00FF00FF for `keyed-rle`), `slot` or `retarget`, `reason` and `evidence`.
 `generator` and `params` replace `source` and `transforms`.

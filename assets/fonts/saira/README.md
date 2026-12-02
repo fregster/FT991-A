@@ -1,7 +1,7 @@
 # Saira (SIL Open Font License 1.1)
 
 These are unmodified copies of two static instances of **Saira**. They are vendored so that
-generated TFT images (`[[generated]]` records, ADR 0008) build offline and reproducibly.
+generated TFT images (`[[generated]]` records, ADR 0009) build offline and reproducibly.
 
 | file | `fonts.py` name | used for | SHA-256 |
 |---|---|---|---|

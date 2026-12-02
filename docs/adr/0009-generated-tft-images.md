@@ -1,6 +1,6 @@
-# ADR 0008: Generated TFT images: a vendored OFL font and a stdlib rasteriser
+# ADR 0009: Generated TFT images: a vendored OFL font and a stdlib rasteriser
 
-- Status: proposed
+- Status: Proposed (not yet accepted by the maintainer)
 - Date: 2026-12-02
 
 ## Context

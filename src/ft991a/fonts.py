@@ -1,4 +1,4 @@
-"""The vendored OFL fonts that generated TFT images draw with (ADR 0008).
+"""The vendored OFL fonts that generated TFT images draw with (ADR 0009).
 
 Each font is pinned by SHA-256. The files live under ``assets/fonts/`` in the repository
 (not in the wheel) with their licence; see ``assets/fonts/saira/README.md``.
