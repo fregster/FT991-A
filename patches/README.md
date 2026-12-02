@@ -41,11 +41,12 @@ evidence = "analysis/dsp/NOTES.md#4-patch-assessment"
   the symbol database (WS1 D1.4).
 - Unknown keys are errors, so a typo cannot silently drop a field.
 
-## New DSP sections
+## New sections (DSP and MAIN)
 
-`[[patch]]` changes bytes the stock file already has. If code or data must go into L2
-memory that the stock `.dat` does not load, use `[[section]]` instead. Sections are
-DSP-only. A patch set needs at least one `[[patch]]` or `[[section]]`.
+`[[patch]]` changes bytes the stock file already has. If code or data must go where the
+stock file has nothing (L2 memory the DSP `.dat` does not load, or MAIN flash no S-record
+covers), use `[[section]]` instead. A patch set needs at least one `[[patch]]` or
+`[[section]]`. DSP sections are described first; [MAIN sections](#main-sections) follow.
 
 ```toml
 [[section]]
@@ -69,6 +70,32 @@ evidence = "analysis/dsp/NOTES.md#71-layout-of-l2-0x118000000x1183ffff-256-kb"
   longer or extra records is [unverified] until the WS6 no-op hook bench test.
 - **Order:** sections are applied after all entries, in address order, so several
   sections can grow the same record one after another.
+
+### MAIN sections
+
+On MAIN, a section places new bytes (typically new code at 0x3E000 and up, see
+`analysis/main/code_placement.md`) in flash that no stock S-record covers:
+
+```toml
+[[section]]
+address = 0x3E000         # must be inside a [[region]]; no `extends` on MAIN
+data = { arch = "h8300-sx", asm = "...", bytes = "...", assembler = "..." }
+reason = "Vendor CAT command handler"
+evidence = "analysis/main/code_placement.md#1-free-flash-verified-unless-tagged"
+```
+
+- The bytes become new data records in the stock geometry: at most 16 bytes per record,
+  never crossing a 16-byte boundary, `S1` below 0x10000 and `S2` above. They are inserted
+  among the data records in address order, so they follow the last stock record and the
+  terminator stays last (`MainFirmware.add_section`).
+- The build refuses a section that overlaps any stock data record or leaves the range the
+  header `CHECK SUM` covers (0x00000–0x5FFFF); the recomputed sum includes the new bytes.
+- **Run-time safety is not checked.** The file cannot show whether the flash is really
+  unused: take the range from WS3's verified free-flash map (`code_placement.md` §1). That
+  the official updater programs records beyond the stock end is [unverified] until the
+  first MAIN section is bench-tested.
+- In the manifest, a MAIN section's `record` is its own address and `record_size` is
+  `[0, size]`.
 
 ## Values
 
@@ -126,7 +153,8 @@ The build **refuses**, with exit status 2 and a message, when:
 | Two entries or sections overlap (in one patch set or across several) | build |
 | A section's `extends` record is missing, or does not end exactly at `address`; a section overlaps loaded bytes, leaves L2, is not word-aligned, or makes the file exceed 256 KiB | build |
 | A **display (TFT)** entry writes the reset vectors or the dead NOR-flash driver, or leaves a 32-bit word pointing into the flash window 0x20000000–0x23FFFFFF or the driver, or a `bra`/`bsr` landing in the driver (`src/ft991a/display_fw.py`, evidence `analysis/tft/display_options.md` §12) | build |
-| A section is outside every declared region, targets MAIN or the display, or names `extends` at or above `address` | patch-set parser |
+| A MAIN section overlaps a stock data record or leaves the header `CHECK SUM` range | build |
+| A section is outside every declared region, targets the display, names `extends` on MAIN, or names `extends` at or above `address` | patch-set parser |
 | An entry lies outside every declared region, or regions overlap | patch-set parser |
 | Any key is missing, unknown or of the wrong type; `expected` and `replacement` differ in length or are identical | patch-set parser |
 | An evidence link points to a missing file or heading, outside the repository, or to a section not tagged verified | `ft991a build` (resolved against `--root`, default `.`) |
@@ -152,6 +180,25 @@ command line does not matter.
 ```
 
 Keys are sorted and there are no timestamps or paths, so the manifest is reproducible too.
+
+## Before flashing: `ft991a preflight`
+
+```sh
+uv run ft991a preflight build/<image> --stock path/to/<stock file> \
+    --manifest build/manifest.json patches/<feature>/<set>.toml [more sets…]
+```
+
+Run this on every built image before a bench flash (`docs/bench/flash-{main,dsp,tft}.md`,
+section 4). It writes nothing and prints a Markdown report for the bench log: one row per
+check, the input hashes and the changed byte ranges. Exit status 0 means every check
+passed (warnings allowed), 1 that a check failed, 2 that the inputs could not be read.
+
+It does not trust the build. It identifies the stock file, rebuilds the image and compares
+it byte for byte, checks the manifest, checks that every changed byte is inside a declared
+region, and then checks the image against stock for its target: the `.SFL` structure,
+preamble, records and vectors for MAIN; the container, entry point and sections for the
+DSP; and, for the TFT, the size, the vectors, the flash driver and a census of new
+pointers, branches and `mov.l` literals (`docs/bench/flash-tft.md` section 4 step 3).
 
 ## Where patch sets live
 

@@ -12,6 +12,9 @@ from ft991a.errors import ChecksumError, FormatError, PatchError
 #: Size of the flash image the Yaesu updater builds (the space outside the records is 0xFF).
 IMAGE_SIZE: Final = 0x80000
 ERASED_BYTE: Final = 0xFF
+#: Stock record geometry: 16 data bytes per record, ``S1`` (16-bit address) below 64 KiB.
+RECORD_DATA: Final = 16
+S1_LIMIT: Final = 0x10000
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,7 +72,8 @@ class MainFirmware:
         """Return a copy with ``data`` written at ``address``.
 
         The range must already be covered by data records. A patch never adds records, so
-        the S-record layout and the diff against stock stay minimal.
+        the S-record layout and the diff against stock stay minimal; new bytes in unused
+        flash go through :meth:`add_section` instead.
 
         Raises:
             PatchError: the patch is empty or touches bytes that no record covers.
@@ -94,6 +98,51 @@ class MainFirmware:
             msg = f"patch 0x{address:X}..0x{end:X} is not fully covered by existing records"
             raise PatchError(msg)
         return MainFirmware(self.sfl_file, tuple(records))
+
+    def add_section(self, address: int, data: bytes) -> MainFirmware:
+        """Return a copy with new data records that place ``data`` at ``address``.
+
+        This is how new code reaches unused flash, which no stock record covers. The bytes
+        must be non-empty, lie inside the address range the header ``[CHECK SUM]`` covers
+        (so the recomputed sum includes them) and must not overlap any existing data
+        record. They are written in the stock record geometry: records of at most
+        :data:`RECORD_DATA` bytes that never cross a 16-byte boundary, ``S1`` below 64 KiB
+        and ``S2`` above, inserted among the data records in address order. Whether the
+        range is really unused at run time is not visible in the file: take it from the
+        verified free-flash map (``analysis/main/code_placement.md``).
+
+        Raises:
+            PatchError: any of the conditions above is not met.
+        """
+        end = address + len(data)
+        what = f"new section 0x{address:X}+{len(data)}"
+        declared = self.sfl_file.header_checksum
+        if not data or address < declared.low or end > declared.high + 1:
+            msg = (
+                f"{what} must be non-empty and inside the CHECK SUM range "
+                f"0x{declared.low:X}-0x{declared.high:X}"
+            )
+            raise PatchError(msg)
+        clash = next(
+            (r for r in self.records if r.is_data and r.address < end and address < r.end), None
+        )
+        if clash is not None:
+            msg = f"{what} overlaps the record at 0x{clash.address:X}"
+            raise PatchError(msg)
+        added: list[srec.Record] = []
+        cursor = address
+        while cursor < end:
+            stop = min(end, (cursor // RECORD_DATA + 1) * RECORD_DATA)
+            kind = "1" if stop <= S1_LIMIT else "2"
+            added.append(srec.Record(kind, cursor, data[cursor - address : stop - address]))
+            cursor = stop
+        # Insert after the last data record that starts below the new bytes (or before the
+        # first data record if there is none), so sorted files stay sorted.
+        before = [i for i, r in enumerate(self.records) if r.is_data and r.address < address]
+        first = next(i for i, r in enumerate(self.records) if r.is_data)
+        at = before[-1] + 1 if before else first
+        records = (*self.records[:at], *added, *self.records[at:])
+        return MainFirmware(self.sfl_file, records)
 
     def to_bytes(self) -> bytes:
         """Encode to ``.SFL`` bytes with the header ``[CHECK SUM]`` recomputed."""
