@@ -1,0 +1,239 @@
+# DNR v2 stage A, complete: the FTDX10 DNR parameter set on the FT-991A DSP V01.12, plus
+# our own -10 dB input / +10 dB output scaling around the stock DNR.
+#
+# NOT FOR RELEASE YET (README.md, "Release gate"): the wrapper range 0x1181EB24-0x1181EBFF is
+# free by static evidence only (analysis/dsp/dnr_v2a.md 4.5); bench step 5.1 promotes it.
+# The maintainer's release gate is relative to stock (headroom >= stock at every level on
+# every signal): it passes in the WS5 model; the bench half is pending.
+#
+# Specification: analysis/dsp/dnr_v2a.md. Rows 1-15 are the [[patch]] entries below (the
+# same 15 as dnr-v2a-params.toml); rows 16-17 are the call-site retarget and the wrapper.
+# Record 0x1181EAC4 grows, in address order: 28 zero bytes from 0x1181EB24, then the wrapper at
+# the fetch-packet boundary 0x1181EB40, assembled there (tools/toolchain/assemble.py,
+# GNU binutils 2.43.1); `assemble.py check` re-assembles it.
+#
+# Wrapper (asm value of the last [[section]]): our own code (CLAUDE.md rule 5); the
+# behaviour, not the code, follows the FTDX10. Entered from the call site with A4 = buf
+# (48 float32 samples, in place), B3 = return address, B15 = SP (8-byte aligned); TI C6000
+# ABI, A10 saved. At DNR level 0 it only calls dnr_process, so DNR off is bit-exact with
+# stock. Otherwise: buf *= 0.31622776 (0x3EA1E89B); dnr_process(buf);
+# buf *= 3.1622777 (0x404A62C2). The decoded listing is in analysis/dsp/dnr_v2a.md 4.3.
+
+format = 1
+name = "dnr-v2a-not-for-release"
+description = "DNR v2 stage A, complete but NOT FOR RELEASE: FTDX10 DNR tables, 15000-sample fast-start, 5e-5 fade-in and our -10/+10 dB wrapper at 0x1181EB40. Release waits for bench step 5.1 (wrapper range free) and the bench half of the relative-to-stock gate."
+target = "dsp"
+base = "56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5"  # AH067_V0112.dat V01.12
+
+[[region]]
+name = "dnr-tables"
+start = 0x1181E8A8  # leak A (0x1181E8A8) and step B (0x1181E8F0), 17 floats each, index = level
+size = 0x90
+evidence = "analysis/dsp/NOTES.md#81-symbols"
+
+[[region]]
+name = "dnr-process"
+start = 0x1180DA0C  # dnr_process, 0x1180DA0C-0x1180DE77
+size = 0x46C
+evidence = "analysis/dsp/NOTES.md#81-symbols"
+
+[[region]]
+name = "dnr-callsite"
+start = 0x11809294  # the only call to dnr_process, in audio_chain
+size = 4
+evidence = "analysis/dsp/NOTES.md#81-symbols"
+
+[[region]]
+name = "dnr-v2a-wrapper"
+start = 0x1181EB24  # start of the unloaded gap; wrapper padded to whole fetch packets
+size = 0xDC         # up to 0x1181EC00
+evidence = "analysis/dsp/dnr_v2a.md#45-static-evidence-for-the-wrapper-range-verified-no-static-reference"
+
+[[patch]]
+address = 0x11809294
+expected = "93f10810"
+replacement = "13182b10"
+reason = "Call site: callp .S2 0x1180DA0C,b3 -> callp .S2 0x1181EB40,b3 (the wrapper); the parallel addaw (A4 = &buf) is untouched"
+evidence = "analysis/dsp/dnr_v2a.md#42-our-wrapper"
+
+[[patch]]
+address = 0x1181E8AC
+expected = "f2417f3f"
+replacement = "9eef7f3f"
+reason = "Leak A, DNR level 1: 0.9971 -> 0.99975 (FTDX10)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E8B0
+expected = "f2417f3f"
+replacement = "57ec7f3f"
+reason = "Leak A, DNR level 2: 0.9971 -> 0.9997 (FTDX10; missed by the third-party backport)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E8B4
+expected = "f2417f3f"
+replacement = "10e97f3f"
+reason = "Leak A, DNR level 3: 0.9971 -> 0.99965 (FTDX10)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E8B8
+expected = "52b87e3f"
+replacement = "c9e57f3f"
+reason = "Leak A, DNR level 4: 0.995 -> 0.9996 (FTDX10)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E8BC
+expected = "dbf97e3f"
+replacement = "82e27f3f"
+reason = "Leak A, DNR level 5: 0.996 -> 0.99955 (FTDX10)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E8C0
+expected = "a01a7f3f"
+replacement = "3bdf7f3f"
+reason = "Leak A, DNR level 6: 0.9965 -> 0.9995 (FTDX10; missed by the third-party backport)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E8C4
+expected = "643b7f3f"
+replacement = "f5db7f3f"
+reason = "Leak A, DNR level 7: 0.997 -> 0.99945 (FTDX10)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E8C8
+expected = "295c7f3f"
+replacement = "aed87f3f"
+reason = "Leak A, DNR level 8: 0.9975 -> 0.9994 (FTDX10)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E8F4
+expected = "85eb513f"
+replacement = "1f856b3f"
+reason = "Step B, DNR level 1: 0.82 -> 0.92 (FTDX10)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E8F8
+expected = "a3703d3f"
+replacement = "52b85e3f"
+reason = "Step B, DNR level 2: 0.74 -> 0.87 (FTDX10; missed by the third-party backport)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E8FC
+expected = "c2f5283f"
+replacement = "85eb513f"
+reason = "Step B, DNR level 3: 0.66 -> 0.82 (FTDX10)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E900
+expected = "51b81e3f"
+replacement = "b81e453f"
+reason = "Step B, DNR level 4: 0.62 -> 0.77 (FTDX10)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1180DBE4
+expected = "2ae02e02"
+replacement = "2a4c1d02"
+reason = "Fast-start limit, compare: mvk .S2 24000,b4 -> mvk .S2 15000,b4 (same word as FTDX10 0x1180AA24)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1180DC34
+expected = "2ae02e00"
+replacement = "2a4c1d00"
+reason = "Fast-start limit, saturate: mvk .S2 24000,b0 -> mvk .S2 15000,b0 (same word as FTDX10 0x1180AA68)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1180DDB0
+expected = "eb681c02"
+replacement = "eb281c02"
+reason = "Fade-in step per sample: mvkh .S2 0x38D1,b4 -> 0x3851 (1e-4 -> 5e-5 with the MVKL 0xB717 at 0x1180DD94, which stays)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[section]]
+address = 0x1181EB24
+extends = 0x1181EAC4  # the 0x60-byte record ending here grows; no new record
+data = "00000000000000000000000000000000000000000000000000000000"
+reason = "Padding up to the fetch-packet boundary 0x1181EB40 (never executed)"
+evidence = "analysis/dsp/dnr_v2a.md#45-static-evidence-for-the-wrapper-range-verified-no-static-reference"
+
+[[section]]
+address = 0x1181EB40
+extends = 0x1181EAC4  # same record, after the padding
+reason = "DNR v2a wrapper: buf *= 0.31622776; dnr_process(buf); buf *= 3.1622777 (skipped at level 0)"
+evidence = "analysis/dsp/dnr_v2a.md#43-machine-code-verified-with-gnu-binutils-2431-tic6x-elf"
+
+[section.data]
+arch = "tic6x"
+symbols = { dnr_process = 0x1180DA0C }
+assembler = "GNU assembler (GNU Binutils) 2.43.1"
+bytes = "f654bc01f4223c052a4b9002eac1880284021401d80f100500400000101200b0aa4d7402ea501f0228188000002000006402900158e0870000400000017e900110feff8f004000007436900100000000d80f280292d1dd1fd80f28022a6131026a252002281880006402900158e0870000400000017e9001100100800040000074369001000000001003000000800000d80f280292c9dd1fe4223c05e652bc010060000062030c00008000000000000000000000000000000000000000000000"
+asm = """
+        .text
+        .global dnr_v2a_wrap
+dnr_v2a_wrap:
+        stw     .d2t2   b3, *b15--(8)           ; push B3; SP stays 8-byte aligned
+        stw     .d2t1   a10, *+b15(4)           ; push A10 (callee-saved)
+        mvkl    .s2     0x11832096, b5          ; &param_dnr_level (s16, 0 = off)
+        mvkh    .s2     0x11832096, b5
+        ldhu    .d2t1   *b5, a2                 ; A2 = DNR level (4 delay slots)
+        mv      .l1     a4, a10                 ; A10 = buf
+        nop     3
+  [!a2] b       .s1     off                     ; level 0: no scaling at all
+        mvkl    .s2     0x3EA1E89B, b4          ; delay slots 1-5 (harmless if taken)
+        mvkh    .s2     0x3EA1E89B, b4          ; B4 = 0.31622776f (-10 dB)
+        mvk     .s1     48, a1                  ; A1 = sample count
+        nop     2
+
+in_loop:                                        ; 11 cycles per sample
+        ldw     .d1t1   *a4, a3
+        sub     .l1     a1, 1, a1
+        nop     3
+        mpysp   .m1x    a3, b4, a3
+||[a1]  b       .s1     in_loop
+        nop     3
+        stw     .d1t1   a3, *a4++
+        nop     1
+
+        mv      .l1     a10, a4
+        callp   .s2     dnr_process, b3         ; stock DNR on the scaled buffer
+        mv      .l1     a10, a4                 ; A10 survives (callee-saved)
+        mvkl    .s2     0x404A62C2, b4
+        mvkh    .s2     0x404A62C2, b4          ; B4 = 3.1622777f (+10 dB)
+        mvk     .s1     48, a1
+
+out_loop:
+        ldw     .d1t1   *a4, a3
+        sub     .l1     a1, 1, a1
+        nop     3
+        mpysp   .m1x    a3, b4, a3
+||[a1]  b       .s1     out_loop
+        nop     3
+        stw     .d1t1   a3, *a4++
+        nop     1
+
+        b       .s1     done
+        nop     5
+
+off:
+        mv      .l1     a10, a4
+        callp   .s2     dnr_process, b3         ; level 0: stock behaviour
+
+done:
+        ldw     .d2t1   *+b15(4), a10           ; pop A10
+        ldw     .d2t2   *++b15(8), b3           ; pop B3, SP restored
+        nop     4
+        b       .s2     b3
+        nop     5
+"""

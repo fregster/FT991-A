@@ -1,0 +1,25 @@
+# Bench overlay for tft-waterfall.toml (WS8 D8.3 item 3): a narrow window and peak-hold.
+#
+# Build it together with tft-waterfall.toml. It writes only the settings bytes the base set
+# leaves at zero: ref = 32, k = 64 (a 128-count window: v 32..159 spread over the 64 colours),
+# trace mode 1 (peak-hold). To try other values, edit the bytes (tools/display/waterfall.py
+# window --ref R --range N prints them); the output hash then differs from the pin.
+
+format = 1
+name = "tft-waterfall-bench-window"
+description = "Bench overlay: waterfall window ref 32, range 128; peak-hold spectrum trace."
+target = "display"
+base = "7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4"  # TFT_AH067M_V02-00.bin
+
+[[region]]
+name = "settings"
+start = 0x0C001800
+size = 4
+evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-tft-v02-00-verified"
+
+[[patch]]
+address = 0x0C001800
+expected = "000000"
+replacement = "204001"  # ref 32, k 64, mode 1 (peak-hold)
+reason = "Bench window and trace mode: settings bytes 0-2 read by the waterfall index code and the trace hook."
+evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-tft-v02-00-verified"

@@ -33,6 +33,7 @@ def _load() -> ModuleType:
 asm = _load()
 needs_tic6x = pytest.mark.skipif(not asm.available("tic6x"), reason="tic6x binutils not built")
 needs_h8sx = pytest.mark.skipif(not asm.available("h8300-sx"), reason="h8300 binutils not built")
+needs_sh2a = pytest.mark.skipif(not asm.available("sh2a"), reason="sh binutils not built")
 
 
 def test_missing_toolchain_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -98,6 +99,19 @@ def test_snippet_is_a_valid_locked_patch_value(tmp_path: Path) -> None:
     assert asm.check([path]) == 1
 
 
+@needs_sh2a
+def test_sh2a_matches_stock_instruction_bytes_and_round_trips() -> None:
+    # The prologue of the TFT routine at 0x0C002A86 (analysis/tft/display_options.md §12),
+    # big-endian, plus SH-2A-only instructions (movi20, rts/n) and a PC-relative branch.
+    source = "\tsts.l pr,@-r15\n\tadd #-16,r15\n\tbsr 1f\n\tnop\n1:\tmovi20 #1,r0\n\trts/n\n"
+    data = asm.assemble("sh2a", source, 0x0C001174)
+    assert data.hex() == "4f227ff0b00000090000" + "0001006b"
+    listing = asm.disassemble("sh2a", data, 0x0C001174)
+    assert listing[:2] == ["sts.l pr,@-r15", "add #-16,r15"]
+    assert listing[2].startswith("bsr 0xc00117c")
+    assert listing[3:] == ["nop", "movi20 #1,r0", "rts/n"]
+
+
 @needs_h8sx
 def test_assembler_errors_carry_the_message() -> None:
     with pytest.raises(asm.ToolchainError, match=r"(?s)^h8300-elf-as failed:.*unknown opcode"):
@@ -132,6 +146,7 @@ ASM_SETS = [
 def test_committed_asm_values_reassemble(path: Path) -> None:
     patch_set = PatchSet.from_bytes(path.read_bytes())
     arches = {a.arch for e in patch_set.entries for a in e.assemblies}
+    arches |= {a.arch for s in patch_set.sections for a in s.assemblies}
     if not all(asm.available(arch) for arch in arches):
         pytest.skip("toolchain not built")
     assert asm.check([path]) == 0

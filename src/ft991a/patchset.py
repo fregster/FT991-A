@@ -23,8 +23,8 @@ if TYPE_CHECKING:
 
 #: The only patch-set format version this tool understands.
 FORMAT_VERSION: Final = 1
-#: Firmware kinds a patch set may target (the display firmware has no image model yet).
-TARGETS: Final = (known_files.Kind.MAIN, known_files.Kind.DSP)
+#: Firmware kinds a patch set may target.
+TARGETS: Final = (known_files.Kind.MAIN, known_files.Kind.DSP, known_files.Kind.DISPLAY)
 #: Addresses are 32-bit on every CPU in the radio.
 ADDRESS_LIMIT: Final = 1 << 32
 
@@ -41,7 +41,11 @@ _ENTRY_KEYS: Final = frozenset({"address", "expected", "replacement", "reason", 
 _SYMBOL_RE: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ASM_KEYS: Final = frozenset({"asm", "arch", "bytes", "assembler"})
 #: GNU assembler targets, and the firmware each one may patch.
-ARCHES: Final = {"tic6x": known_files.Kind.DSP, "h8300-sx": known_files.Kind.MAIN}
+ARCHES: Final = {
+    "tic6x": known_files.Kind.DSP,
+    "h8300-sx": known_files.Kind.MAIN,
+    "sh2a": known_files.Kind.DISPLAY,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,7 +268,7 @@ def _section(
     table: dict[str, object], regions: tuple[Region, ...], target: known_files.Kind, where: str
 ) -> NewSection:
     if target is not known_files.Kind.DSP:
-        msg = f"{where}: only DSP images have sections; MAIN patches existing records"
+        msg = f"{where}: only DSP images have sections; MAIN and display patches overwrite bytes"
         raise PatchSetError(msg)
     _check_keys(table, _SECTION_KEYS, where, optional=frozenset({"extends"}))
     address = _address(table, "address", where)
