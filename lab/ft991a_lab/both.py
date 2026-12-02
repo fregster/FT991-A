@@ -26,11 +26,11 @@ LMS output is framed and windowed the same way as the input (same hop, same wind
 extra latency: the LMS output lags by :data:`LMS_DELAY` samples, which a *steady* tone
 does not notice). Per bin:
 
-1. ``S = c·S + (1 - c)·|D|²``, the LMS output power smoothed over about
-   :data:`DETECT_TAU_S` (``c = exp(-hop / (tau·fs))``), so only a tone that persists counts;
-2. the bin is *tonal* if ``S`` exceeds :data:`PEAK_RATIO` times the mean of ``S`` over the
-   bins ``GUARD+1 .. NEIGHBOURS`` away on each side (a local, not a global, reference:
-   pink noise's slope must not look like a tone);
+1. ``S = c·S + (1 - c)·|D|²``, the LMS output power smoothed over about ``tau_s``
+   (``c = exp(-hop / (tau·fs))``), so only a tone that persists counts;
+2. the bin is *tonal* if ``S`` exceeds ``peak_db`` above the mean of ``S`` over the bins
+   ``GUARD+1 .. neighbours`` away on each side (a local, not a global, reference: pink
+   noise's slope must not look like a tone).
    Only bins inside :data:`DETECT_BAND_HZ`, the LMS pre-filter's passband, can be tonal:
    above it the LMS output is only the elliptic stopband's residue, whose ripple looks
    like tones (the first full run protected about 15 bins of pink noise there);
@@ -65,16 +65,33 @@ if TYPE_CHECKING:
 LMS_DELAY: Final = 35
 """Group delay of the LMS DNR on speech (31-sample ring plus the pre-filter), measured by
 cross-correlation in :mod:`ft991a_lab.both_eval`'s tests for both LMS parents."""
-DETECT_TAU_S: Final = 0.25
-PEAK_RATIO: Final = np.float32(10.0)
-"""10 dB above the local mean."""
-NEIGHBOURS: Final = 8
 GUARD: Final = 1
 PROTECT_GAIN: Final = np.float32(1.0)
 DETECT_BAND_HZ: Final = (100.0, 2800.0)
 """The LMS pre-filter passband (:mod:`ft991a_lab.dnr_lms`); 100 Hz as in the metrics."""
 
 type LmsParent = d.Variant | nlms.NlmsVariant
+
+
+@dataclass(frozen=True)
+class Detector:
+    """The tonal detector's three parameters (steps 1 and 2 of the module docstring)."""
+
+    peak_db: float = 10.0
+    """How far above the local mean a bin must stand to be tonal."""
+    tau_s: float = 0.25
+    """Smoothing time constant of the LMS output power."""
+    neighbours: int = 8
+    """Half-width of the local reference, in bins."""
+
+    @property
+    def label(self) -> str:
+        """Short label, e.g. ``10dB,0.25s,±8``."""
+        return f"{self.peak_db:g}dB,{self.tau_s:g}s,±{self.neighbours}"
+
+
+DEFAULT_DETECTOR: Final = Detector()
+"""The D11.6 first-pass detector: 10 dB, 0.25 s, ±8 bins."""
 
 
 class Topology(Enum):
@@ -96,13 +113,17 @@ class Design:
     """Wiener frame: 512 (NORMAL) or 256 (FAST)."""
     weight: float = 0.5
     """LMS share ``a`` of the parallel sum; ignored by the other topologies."""
+    detector: Detector = DEFAULT_DETECTOR
+    """Tonal detector parameters; ignored by the other topologies."""
 
     @property
     def name(self) -> str:
-        """Short label, e.g. ``parallel(0.25)/512``."""
+        """Short label, e.g. ``parallel(0.25)/512`` or ``tonal[6dB,0.1s,±4]/512``."""
         top = self.topology.value
         if self.topology is Topology.PARALLEL:
             top = f"{top}({self.weight:g})"
+        elif self.topology is Topology.TONAL and self.detector != DEFAULT_DETECTOR:
+            top = f"{top}[{self.detector.label}]"
         return f"{top}/{self.frame}"
 
     @property
@@ -147,13 +168,24 @@ class Delay:
 class TonalWiener(w.WienerNr):
     """The Wiener NR with its gain floor raised in bins the detector marks as tonal."""
 
-    def __init__(self, lay: w.Layout = w.DEFAULT) -> None:
-        """Wiener state plus the detector's frame, pending samples and smoothed power."""
+    def __init__(
+        self,
+        lay: w.Layout = w.DEFAULT,
+        detector: Detector = DEFAULT_DETECTOR,
+        *,
+        record: bool = False,
+    ) -> None:
+        """Wiener state plus the detector's frame, pending samples and smoothed power.
+
+        With ``record``, the protected mask of every frame is kept in :attr:`history`.
+        """
         super().__init__(lay)
+        self.detector = detector
+        self.history: list[npt.NDArray[np.bool_]] | None = [] if record else None
         self.det_frame = np.zeros(lay.frame, dtype=np.float32)
         self.det_pending = np.zeros(0, dtype=np.float32)
         self.det_power = np.zeros(lay.bins, dtype=np.float32)
-        self.det_smooth = np.float32(np.exp(-lay.hop / (DETECT_TAU_S * SAMPLE_RATE_HZ)))
+        self.det_smooth = np.float32(np.exp(-lay.hop / (detector.tau_s * SAMPLE_RATE_HZ)))
         self.protected = np.zeros(lay.bins, dtype=bool)
         hz = np.fft.rfftfreq(lay.frame, 1.0 / SAMPLE_RATE_HZ)
         self.band = (hz >= DETECT_BAND_HZ[0]) & (hz <= DETECT_BAND_HZ[1])
@@ -166,7 +198,9 @@ class TonalWiener(w.WienerNr):
         power = (spectrum.real * spectrum.real + spectrum.imag * spectrum.imag).astype(np.float32)
         c = self.det_smooth
         self.det_power = (c * self.det_power + (np.float32(1.0) - c) * power).astype(np.float32)
-        self.protected = protect_mask(self.det_power, self.band)
+        self.protected = protect_mask(self.det_power, self.band, self.detector)
+        if self.history is not None:
+            self.history.append(self.protected)
 
     def _gain(self, power: F32, s: w.Strength) -> F32:
         self._detect()
@@ -180,15 +214,29 @@ class TonalWiener(w.WienerNr):
             self.det_pending = np.concatenate((self.det_pending, detector.astype(np.float32)))
         return self.process_block(block, level)
 
+    def process_signals(self, signal: npt.NDArray[np.floating], detector: F32, level: int) -> F32:
+        """Process a signal and its LMS output block by block; a short tail is dropped."""
+        count = min(len(signal), len(detector)) // BLOCK_SIZE
+        x = np.asarray(signal[: count * BLOCK_SIZE], dtype=np.float32)
+        out = np.zeros(count * BLOCK_SIZE, dtype=np.float32)
+        for k in range(count):
+            span = slice(k * BLOCK_SIZE, (k + 1) * BLOCK_SIZE)
+            out[span] = self.process_pair(x[span], detector[span], level)
+        return out
 
-def protect_mask(power: F32, band: npt.NDArray[np.bool_]) -> npt.NDArray[np.bool_]:
+
+def protect_mask(
+    power: F32, band: npt.NDArray[np.bool_], detector: Detector = DEFAULT_DETECTOR
+) -> npt.NDArray[np.bool_]:
     """Bins to protect: tonal bins in ``band`` (step 2 of the docstring) widened by ``±GUARD``."""
     bins = len(power)
+    half = detector.neighbours
     p = power.astype(np.float64)
-    pad = np.pad(p, NEIGHBOURS, mode="reflect")
-    offsets = [k for k in range(-NEIGHBOURS, NEIGHBOURS + 1) if abs(k) > GUARD]
-    local = sum(pad[NEIGHBOURS + k : NEIGHBOURS + k + bins] for k in offsets) / len(offsets)
-    tonal = (p > float(PEAK_RATIO) * local) & band
+    pad = np.pad(p, half, mode="reflect")
+    offsets = [k for k in range(-half, half + 1) if abs(k) > GUARD]
+    local = sum(pad[half + k : half + k + bins] for k in offsets) / len(offsets)
+    ratio = 10.0 ** (detector.peak_db / 10.0)
+    tonal: npt.NDArray[np.bool_] = (p > ratio * local) & band
     widened = tonal.copy()
     for k in range(1, GUARD + 1):
         widened[k:] |= tonal[:-k]
@@ -205,7 +253,9 @@ class BothNr:
         lay = design.layout
         self.lms = make_lms(design.lms)
         self.wiener: w.WienerNr = (
-            TonalWiener(lay) if design.topology is Topology.TONAL else w.WienerNr(lay)
+            TonalWiener(lay, design.detector)
+            if design.topology is Topology.TONAL
+            else w.WienerNr(lay)
         )
         self.delay = Delay(lay.latency - LMS_DELAY)
         self.weight = np.float32(design.weight)
