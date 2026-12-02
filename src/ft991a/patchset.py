@@ -15,7 +15,7 @@ import tomllib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
-from ft991a import known_files, tft_images, values
+from ft991a import known_files, tft_generated, tft_images, values
 from ft991a.errors import PatchSetError
 
 if TYPE_CHECKING:
@@ -34,10 +34,10 @@ _SHA256_RE: Final = re.compile(r"[0-9a-f]{64}")
 _EVIDENCE_RE: Final = re.compile(r"([\w.-]+(?:/[\w.-]+)*\.md)#[\w-]+")
 _TOP_KEYS: Final = frozenset({"format", "name", "description", "target", "base", "region"})
 #: At least one of these must be present: guarded changes, new bytes, or derived TFT images.
-_CHANGE_KEYS: Final = frozenset({"patch", "section", "image", "repack"})
-_IMAGE_KEYS: Final = frozenset(
-    {"name", "source", "transforms", "address", "sha256", "reason", "evidence"}
-)
+_CHANGE_KEYS: Final = frozenset({"patch", "section", "image", "generated", "repack"})
+_PLACED_KEYS: Final = frozenset({"name", "address", "sha256", "reason", "evidence"})
+_IMAGE_KEYS: Final = _PLACED_KEYS | {"source", "transforms"}
+_GENERATED_KEYS: Final = _PLACED_KEYS | {"generator", "params"}
 _IMAGE_OPTIONAL: Final = frozenset({"encoding", "key", "slot", "retarget"})
 _REPACK_KEYS: Final = frozenset({"images", "start", "size", "reason", "evidence"})
 _SECTION_KEYS: Final = frozenset({"address", "data", "reason", "evidence"})
@@ -135,17 +135,19 @@ class NewSection:
 
 @dataclass(frozen=True, slots=True)
 class DerivedImage:
-    """A TFT image the build re-derives from the stock file (no image bytes are committed).
+    """A TFT image the build re-derives or draws (no image bytes are committed).
 
-    Stock image ``source`` is decoded, ``transforms`` are applied in order and the result is
-    encoded as ``encoding`` (with colour ``key`` for keyed row-RLE), then laid out at
-    ``address`` as a pointer cell, the data and the header (:func:`ft991a.tft_images.place`).
-    ``sha256`` pins the encoded data. With ``slot`` the header also fills that empty table
-    entry; with ``retarget`` it replaces a used one. The stock image itself is left in place.
+    An ``[[image]]`` decodes stock image ``source`` and applies ``transforms`` in order; a
+    ``[[generated]]`` record draws ``generator`` instead (:mod:`ft991a.tft_generated`, with
+    ``source`` None). The result is encoded as ``encoding`` (with colour ``key`` for keyed
+    row-RLE), then laid out at ``address`` as a pointer cell, the data and the header
+    (:func:`ft991a.tft_images.place`). ``sha256`` pins the encoded data. With ``slot`` the
+    header also fills that empty table entry; with ``retarget`` it replaces a used one. The
+    stock image itself is left in place.
     """
 
     name: str
-    source: int
+    source: int | None
     transforms: tuple[tft_images.Transform, ...]
     encoding: tft_images.ImageType | None
     key: int | None
@@ -155,6 +157,7 @@ class DerivedImage:
     sha256: str
     reason: str
     evidence: str
+    generator: tft_generated.Generator | None = None
 
     @property
     def table_word(self) -> int | None:
@@ -233,7 +236,10 @@ class PatchSet:
             raise PatchSetError(msg) from exc
         _check_keys(doc, _TOP_KEYS, source, optional=_CHANGE_KEYS | {"reserve"})
         if not _CHANGE_KEYS & set(doc):
-            msg = f"{source}: needs at least one [[patch]], [[section]], [[image]] or [[repack]]"
+            msg = (
+                f"{source}: needs at least one [[patch]], [[section]], [[image]], "
+                "[[generated]] or [[repack]]"
+            )
             raise PatchSetError(msg)
         if doc["format"] != FORMAT_VERSION or isinstance(doc["format"], bool):
             msg = f"{source}: format must be {FORMAT_VERSION}, not {doc['format']!r}"
@@ -269,6 +275,11 @@ class PatchSet:
         images = tuple(
             _image(table, regions, kind, f"{source}: image[{index}]")
             for index, table in enumerate(_tables(doc, "image", source) if "image" in doc else ())
+        ) + tuple(
+            _generated(table, regions, kind, f"{source}: generated[{index}]")
+            for index, table in enumerate(
+                _tables(doc, "generated", source) if "generated" in doc else ()
+            )
         )
         repacks = tuple(
             _repack(table, regions, kind, f"{source}: repack[{index}]")
@@ -416,10 +427,6 @@ def _image(
 ) -> DerivedImage:
     _display_only(target, "image", where)
     _check_keys(table, _IMAGE_KEYS, where, optional=_IMAGE_OPTIONAL)
-    name = _text(table, "name", where)
-    if not _NAME_RE.fullmatch(name):
-        msg = f"{where}: name {name!r} must be lower-case letters, digits and hyphens"
-        raise PatchSetError(msg)
     transforms = table["transforms"]
     if not isinstance(transforms, list) or not all(isinstance(t, dict) for t in transforms):
         msg = f"{where}: transforms must be an array of tables (it may be empty)"
@@ -428,6 +435,35 @@ def _image(
         tft_images.parse_transform(step, f"{where}: transforms[{index}]")
         for index, step in enumerate(transforms)
     )
+    return _placed(table, regions, where, _index(table, "source", where), steps, None)
+
+
+def _generated(
+    table: dict[str, object], regions: tuple[Region, ...], target: known_files.Kind, where: str
+) -> DerivedImage:
+    _display_only(target, "generated", where)
+    _check_keys(table, _GENERATED_KEYS, where, optional=_IMAGE_OPTIONAL)
+    params = table["params"]
+    if not isinstance(params, dict):
+        msg = f"{where}: params must be a table"
+        raise PatchSetError(msg)
+    generator = tft_generated.parse(_text(table, "generator", where), params, where)
+    return _placed(table, regions, where, None, (), generator)
+
+
+def _placed(  # noqa: PLR0913, PLR0917 - the record's parsed parts
+    table: dict[str, object],
+    regions: tuple[Region, ...],
+    where: str,
+    source: int | None,
+    steps: tuple[tft_images.Transform, ...],
+    generator: tft_generated.Generator | None,
+) -> DerivedImage:
+    """The keys ``[[image]]`` and ``[[generated]]`` share: name, encoding, placement."""
+    name = _text(table, "name", where)
+    if not _NAME_RE.fullmatch(name):
+        msg = f"{where}: name {name!r} must be lower-case letters, digits and hyphens"
+        raise PatchSetError(msg)
     encoding = None
     if "encoding" in table:
         text = _text(table, "encoding", where)
@@ -452,7 +488,7 @@ def _image(
         raise PatchSetError(msg)
     image = DerivedImage(
         name=name,
-        source=_index(table, "source", where),
+        source=source,
         transforms=steps,
         encoding=encoding,
         key=key,
@@ -462,6 +498,7 @@ def _image(
         sha256=sha256,
         reason=_text(table, "reason", where),
         evidence=_evidence(table, where),
+        generator=generator,
     )
     if image.table_word is not None:
         _in_regions(image.table_word, 4, regions, where)
