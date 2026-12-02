@@ -36,9 +36,15 @@ dev = [
 lab = [
     "numpy>=2.3",
 ]
+# WS5 C kernels (dsp/kernels/): formatter and linter, pinned so every machine formats and
+# lints identically. cppcheck and the compilers come from the system package manager.
+c = [
+    "clang-format==23.1.4",
+    "clang-tidy==23.1.4",
+]
 
 [tool.uv]
-default-groups = ["dev", "lab"]
+default-groups = ["dev", "lab", "c"]
 
 [build-system]
 requires = ["hatchling>=1.26"]
