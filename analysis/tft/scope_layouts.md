@@ -483,7 +483,7 @@ rule is a test on the generator, run on the host:
   is placed at (2,2), so the host test covers what the radio shows.
 
 **Tiles: known states first (v3).** One line per tile: label and value in the **same font
-size** (11 px), centred in the tile. The **label is always red**. The **value is white when
+size** (11 px), centred in the tile. The **label takes the menu 006 accent colour** (§7.12; light grey with the RED accent), superseding the earlier red label. The **value is white when
 the state is active and grey when it is off or not available.** The rule, from the frame
 bytes (`status_block.md` §2.1):
 
@@ -1227,7 +1227,7 @@ outlines take the chosen colour.
 
 - the TX cues ("PO TX", any TX text);
 - HI-SWR;
-- tile labels and values (§7.5 v3 rule);
+- tile values (white or grey, §7.5 v3 rule); tile labels use the label tone in the table below, not the outline accent;
 - the blue memory channel badge and the light-blue tag (§7.10);
 - the level-coloured spectrum (§7.7) and the RF-P zones (§7.9);
 - the R/T markers, needles and scale text.
@@ -1257,13 +1257,59 @@ So the accent can never hide a state.
 - To keep red filled shapes for TX only, the RED accent is **outline-only**: the state badge
   becomes a 1 px red outline with white text on black (21:1), not a red fill.
 - The TX cue keeps both its red colour and the word "TX", so it is still distinct.
-- Flagged for the maintainer: the v3 tile **labels** are also red in receive (§7.5). That
-  predates the "red means TX" rule and may want a second look.
+- The maintainer confirmed the outline-only RED accent (2026-12-02). Red text and filled
+  red shapes appear only for the TX and HI-SWR cues.
+
+**Tile labels take the accent (maintainer, 2026-12-02)** [design].
+
+- Labels are drawn in the accent family on the tile fill #2D2D34; values stay white when
+  active and grey when off.
+- A label needs at least 4.5:1 on the fill.
+- BLUE (2.9:1) and PURPLE (3.9:1) fail that at their outline tone, so the label uses a
+  lighter tone of the same family.
+- With the RED accent, labels fall back to light grey, so red text never appears outside
+  the TX and HI-SWR cues.
+
+| menu 006 | label tone | label vs #2D2D34 |
+|---|---|---|
+| BLUE | #7896FF (lighter than the #3C64FF outline) | 4.95:1 |
+| GRAY | #A0A0A0 | 5.23:1 |
+| GREEN | #00C800 | 6.03:1 |
+| ORANGE | #FF8C28 | 5.88:1 |
+| PURPLE | #D278FF (lighter than the #C850FF outline) | 5.12:1 |
+| RED | #C8C8C8 (grey fallback) | 8.17:1 |
+| SKY BLUE | #78C8FF | 7.49:1 |
+
+- Active value white: 13.7:1.
+- Off value grey: the mock-up's #787880 is only 3.1:1 on the fill, so the design uses
+  **#96969E** (4.66:1). It is still clearly darker than white (2.9:1 between the two), so
+  on and off remain distinct.
+
+**Mode badges must not be filled red** [design].
+
+- The mock-up fills the VFO-A mode badge (134,15)–(168,25) red (210,30,30) with white text,
+  and the VFO-B mode badge (134,37)–(168,46) dark red (110,20,20).
+- Both are filled red shapes outside TX, which breaks "a filled red shape only means TX".
+  Proposal:
+  - **VFO-A mode badge**: neutral fill #4A4A55, white text (8.7:1), and a 1 px accent
+    outline (outline-only also under RED). The accent then frames the main mode without
+    colouring it.
+  - **VFO-B mode badge**: darker neutral fill #3C3C46 with light grey text #DCDCDC (7.95:1)
+    and no outline, so it reads as secondary, like the grey VFO-B digits.
+- The mode is still readable at a glance from the text. No mode is colour-coded, so nothing
+  is lost.
 
 **Host test** (with the WS1 #82 tooling) [design].
 
-- For each of the seven values, compute the contrast of every accent pair in the table and
-  assert the two thresholds.
+- For each of the seven values, compute the contrast of every accent pair in the tables
+  and assert the thresholds:
+  - outline vs black ≥ 3:1;
+  - badge text vs fill ≥ 4.5:1;
+  - tile label vs #2D2D34 ≥ 4.5:1;
+  - tile values (white, #96969E) vs #2D2D34 ≥ 4.5:1;
+  - mode-badge text vs fill ≥ 4.5:1.
+- Assert that no filled red shape and no red text is produced outside the TX and HI-SWR
+  cues, for every accent.
 - Assert that no element in the "never" list takes its colour from the accent table.
 - Assert that nibble values 7–15 fall back to BLUE, as stock does.
 
