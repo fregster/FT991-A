@@ -46,8 +46,9 @@ evidence = "analysis/dsp/NOTES.md#4-patch-assessment"
 `[[patch]]` changes bytes the stock file already has. If code or data must go where the
 stock file has nothing (L2 memory the DSP `.dat` does not load, or MAIN flash no S-record
 covers), use `[[section]]` instead. A patch set needs at least one `[[patch]]`,
-`[[section]]`, `[[image]]` or `[[repack]]` (the last two are for the TFT; see
-[Derived TFT images](#derived-tft-images)). DSP sections are described first;
+`[[section]]`, `[[image]]`, `[[generated]]` or `[[repack]]` (the last three are for the
+TFT; see [Derived TFT images](#derived-tft-images) and
+[Generated TFT images](#generated-tft-images)). DSP sections are described first;
 [MAIN sections](#main-sections) follow.
 
 ```toml
@@ -201,6 +202,52 @@ evidence = "analysis/dsp/NOTES.md#73-free-space-totals"
 - As with sections, run-time freedom of the range is not checked; take it from WS2's
   memory map.
 
+## Generated TFT images
+
+A `[[generated]]` record draws an image at build time from committed parameters, rather than
+deriving it from a stock image (ADR 0009). Its placement keys are the same as an
+`[[image]]` record's: `name`, `address`, `sha256`, `encoding` (default `rle`), `key`
+(default 0x00FF00FF for `keyed-rle`), `slot` or `retarget`, `reason` and `evidence`.
+`generator` and `params` replace `source` and `transforms`.
+
+```toml
+[[generated]]
+name = "vfo-a-digits"
+generator = "glyph-strip"
+params = { font = "saira-italic", size = 34, chars = "0123456789.-", fg = 0xFFFFFF, bg = 0x000000 }
+encoding = "raw"
+address = 0x0C09E9E0
+sha256 = "..."
+reason = "New layout: VFO-A digits"
+evidence = "analysis/tft/scope_layouts.md#7-layout-engine-plan-s2-s3"
+```
+
+- **`glyph-strip`** draws the characters of a pinned font at `size` pixels per em in
+  fixed-width cells, left to right, so code finds glyph `i` at `x = i * cell_width`.
+  `cell_width` defaults to the narrowest width that holds every glyph. `ft991a layout`
+  prints the cell width, the strip size and the baseline row next to `address`.
+  `bg = "key"` (with `encoding = "keyed-rle"`) leaves the background transparent, so one
+  strip draws over any fill or badge colour. Edge pixels then take `fg` when at least half
+  covered and stay transparent otherwise; give `matte = <colour>` to blend them over a
+  known fill instead. The build refuses a strip that would draw a pixel in the key colour.
+- **`arc-scale`** draws an arc-meter scale: an arc of `radius` and `arc.thickness` around
+  (`cx`, `cy`) from `start` to `end` (degrees from vertical, negative to the left), `ticks`
+  (`at` from 0 to 1 along the sweep, `length` in pixels inwards), and `labels` (`text`
+  centred on `label_radius` at `at`, in `label_font` at `label_size`). The needle is drawn
+  by code at run time; `needle.inner` and `needle.outer` are the radii it uses, so they can
+  be checked.
+- **The build refuses an arc scale that breaks a layout rule** of
+  `analysis/tft/scope_layouts.md` §7.5, and names what breaks it:
+  - a label or tick that is not at least 1 px inside the art;
+  - a needle end outside the art at either end of the sweep;
+  - two labels whose boxes overlap.
+- **Fonts** are vendored under `assets/fonts/` with their OFL licence and pinned by SHA-256
+  in `src/ft991a/fonts.py`: `saira-italic` and `saira-medium`. `build`, `layout` and
+  `preflight` read them under `--root` (default `.`, the repository root).
+- Drawing is our own code (`src/ft991a/glyphs.py`): TrueType outlines filled with 4 x 4
+  anti-aliasing and no hinting. It uses only IEEE-754 arithmetic in a fixed order, so the
+  `sha256` is the same on every platform.
+
 ## Values
 
 `expected` and `replacement` must come out the same length. Each one is written in one of
@@ -309,8 +356,10 @@ pointers, branches and `mov.l` literals (`docs/bench/flash-tft.md` section 4 ste
 flash-window and low-window literal censuses (T5, T6) skip `mov.l`-shaped halfwords inside
 image pixel data and headers, including derived images' cells, data and headers, which are
 not code. `ft991a build` likewise writes repacked and derived image bytes as data: their own
-halfwords are not read as instructions, while the pointer-word check still applies. T7 covers derived images: every repacked image must decode to
-its stock pixels, every `[[image]]` must decode to what it derives to, its table entry
+halfwords are not read as instructions, while the pointer-word check still applies. T7
+covers derived images: every repacked image must decode to its stock pixels, every
+`[[image]]` and `[[generated]]` image must decode to what the build derives or draws
+(preflight reads the fonts under `--root`), its table entry
 must be set, and every reference into freed space must land on a derived image's cell or
 header.
 

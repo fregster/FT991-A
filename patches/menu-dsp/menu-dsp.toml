@@ -42,7 +42,7 @@ evidence = "patches/menu-dsp/README.md#how-it-works-verified"
 
 [[section]]
 address = 0x3F818
-data = { u32_be = [0x3FE00, 0x3FE46, 0x3FE8C] }
+data = { arch = "h8300-sx", asm = "\t.long d160, d161, d162\n", symbols = { d160 = 0x3FE00, d161 = 0x3FE46, d162 = 0x3FE8C }, bytes = "0003fe000003fe460003fe8c", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
 reason = "menu-ext slots 6-8 (items 160-162) -> the descriptors below"
 evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
 

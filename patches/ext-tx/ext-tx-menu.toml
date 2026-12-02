@@ -81,7 +81,7 @@ evidence = "patches/ext-tx/README.md#indicator-bit-verified"
 
 [[section]]
 address = 0x3F800
-data = { u32_be = 0x3F840 }
+data = { arch = "h8300-sx", asm = "\t.long desc\n", symbols = { desc = 0x3F840 }, bytes = "0003f840", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
 reason = "menu-ext slot 0 (item 154) -> the descriptor below"
 evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
 
