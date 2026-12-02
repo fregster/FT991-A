@@ -147,3 +147,42 @@ def test_image_bytes_and_binary_patches_are_refused(
 )
 def test_hashes_and_short_hex_pass(tmp_path: Path, data: bytes) -> None:
     assert guard.reasons(_write(tmp_path, "set.toml", data)) == []
+
+
+def _section(size: int) -> bytes:
+    return b'data = "' + b"ab" * size + b'"\n'
+
+
+def test_section_data_is_exempt_only_in_patch_sets_and_only_up_to_the_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "patches" / "x").mkdir(parents=True)
+    (tmp_path / "analysis" / "patches").mkdir(parents=True)
+    cap = guard.SECTION_BYTES_MAX
+    fits = Path("patches/x/set.toml")
+    fits.write_bytes(_section(cap) + b'reason = "code"\n' + _section(1))
+    assert guard.reasons(fits) == []
+    over = Path("patches/x/big.toml")
+    over.write_bytes(b"# head\n\n" + _section(cap + 1))
+    assert guard.reasons(over) == [
+        f"line 3: section data of {cap + 1} bytes, more than the {cap} the hex rule exempts",
+        "holds 512 or more bytes written as hex (commit image hashes, not bytes)",
+    ]
+    indented = Path("patches/x/indented.toml")
+    indented.write_bytes(b"  " + _section(guard.HEX_RUN_BYTES))
+    assert guard.reasons(indented) != []
+    for name in ("analysis/patches/set.toml", "patches/x/set.txt"):
+        Path(name).write_bytes(_section(guard.HEX_RUN_BYTES))
+        assert guard.reasons(Path(name)) != [], name
+    assert guard.reasons(tmp_path / fits) != []
+
+
+def test_the_committed_patch_sets_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    root = Path(__file__).resolve().parents[1]
+    if not (root / "patches").is_dir():  # mutmut's copy of the tree has src/ and tests/ only
+        pytest.skip("no patches/ directory")
+    monkeypatch.chdir(root)
+    sets = sorted(Path("patches").glob("**/*.toml"))
+    assert sets
+    assert {str(p): guard.reasons(p) for p in sets} == {str(p): [] for p in sets}
