@@ -62,6 +62,13 @@ radio automatically.
   its own (interpreter golden test). Registry: item 154 extended TX, 155–157 reserved for
   WS8 (`analysis/main/menu.md` §7). PR #67.
 - `menu-ext` slot table extended to 16 slots (items 154–169) for the DNR/DNF items (#84).
-  PR: ws7-menu-ext-16.
-- In progress: D7.2 build-ID command (#52), D7.5 extended TX (part 1 #55; part 2, item 154
-  on top of `menu-ext`, #74).
+  Merged in #91.
+- D7.2 build-ID command `YI`: merged in #52. D7.5 part 1 (extended TX, MAIN core): merged
+  in #55.
+- D7.5 part 2: `patches/ext-tx/ext-tx-menu.toml`, menu item 154 `EXT TX` on `menu-ext`.
+  OFF → `+` → `SURE? TURN -` → `-` → ON; any step from ON turns it off; `EX154` reads
+  0/1 and refuses every set. While on, MAIN sets bit 0 of frame 0x21 byte 0x52 for WS8's
+  label (issue #53). Bench procedure `docs/bench/ext-tx.md` (dummy load only, clone
+  note). Golden test over all 256 flag values. Waiting for WS8's TFT label and the bench
+  run; no release without both.
+- Next: D7.3 (YN/YL/YP) and D7.4.

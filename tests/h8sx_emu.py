@@ -219,6 +219,12 @@ class Cpu:
             self.set_r8(9, value)
             self._flags(zero=value == 0)
             size = 8
+        elif op == 0x6A and b1 in {0x28, 0x29, 0xA8, 0xA9, 0x30, 0x38}:
+            size = self._absolute(pc, b1)
+        elif op == 0x7D and not lo and self.read8(pc + 2) == 0x70 and not self.read8(pc + 3) & 0x8F:
+            address = self.er[hi & 7] & 0xFFFFFF  # bset #n,@erd
+            self.write(address, self.read8(address) | 1 << (self.read8(pc + 3) >> 4), 1)
+            size = 4
         elif op == 0x01 and b1 == 0x00:  # mov.l push / pop / @(d16,ers)
             size = self._mov_l(pc)
         elif op == 0x6E and not hi & 8:  # mov.b @(d16,ers),rd
@@ -240,6 +246,29 @@ class Cpu:
         else:
             self._unknown()
         self.pc = pc + size
+
+    def _absolute(self, pc: int, b1: int) -> int:
+        """The @aa:32 forms: mov.b load and store, btst #n and cmp.b #imm (6A xx)."""
+        address = self.read(pc + 2, 4) & 0xFFFFFF
+        b6, b7 = self.read8(pc + 6), self.read8(pc + 7)
+        if b1 in {0x28, 0x29}:  # mov.b @aa:32,rnl
+            value = self.read8(address)
+            self.set_r8(b1 & 0x0F, value)
+            self._flags(zero=value == 0, neg=bool(value & 0x80))
+            return 6
+        if b1 in {0xA8, 0xA9}:  # mov.b rnl,@aa:32
+            value = self.r8(b1 & 0x0F)
+            self.write(address, value, 1)
+            self._flags(zero=value == 0, neg=bool(value & 0x80))
+            return 6
+        if b1 == 0x30 and b6 == 0x73 and not b7 & 0x8F:  # btst #n,@aa:32
+            self._flags(zero=not self.read8(address) >> (b7 >> 4) & 1)
+            return 8
+        if b1 == 0x38 and b6 == 0xA0:  # cmp.b #imm,@aa:32
+            self._sub(self.read8(address), b7, 8)
+            return 8
+        self._unknown()
+        return 0
 
     def _mov_l(self, pc: int) -> int:
         b2, b3 = self.read8(pc + 2), self.read8(pc + 3)

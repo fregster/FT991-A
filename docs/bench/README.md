@@ -22,6 +22,7 @@ format is in [`TEMPLATE.md`](TEMPLATE.md); results go in [`logs/`](logs/).
 | [`scope-spans`](scope-spans.md) | WS8 D8.3 | Whether the 5/10/20 kHz scope spans can be released |
 | [`tft-waterfall`](tft-waterfall.md) | WS8 D8.3 | Whether the 64-step waterfall and averaged/peak-hold trace can be released |
 | [`cat-build-id`](cat-build-id.md) | WS7 D7.2 | Whether new MAIN code in unused flash is programmed and runs: vendor CAT `YI` answers, stock answers unchanged |
+| [`ext-tx`](ext-tx.md) | WS7 D7.5 | Whether the MAIN side of opt-in extended TX (menu item 154) behaves as `SAFETY.md` requires |
 
 ## How a bench session runs
 

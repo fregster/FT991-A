@@ -261,7 +261,7 @@ Items:
 
 | Item | Owner | Storage (RAM / EEPROM) | Status |
 |---|---|---|---|
-| 154 EXT TX | WS7 `ext-tx` (opt-in, default off, `SAFETY.md`) | 0xFFB468 / 0x27D | planned (D7.5 part 2) |
+| 154 EXT TX | WS7 `ext-tx-menu` (opt-in, default off, `SAFETY.md`) | 0xFFB468 / 0x27D | `patches/ext-tx/ext-tx-menu.toml`, descriptor 0x3F840 |
 | 155 | WS8: waterfall reference level | 0xFFB469 / 0x27E (proposed by WS8) | reserved |
 | 156 | WS8: waterfall range | 0xFFB46A / 0x27F (proposed by WS8) | reserved |
 | 157 | WS8: waterfall trace mode | 0xFFB46B / 0x280 (proposed by WS8) | reserved |
@@ -279,7 +279,7 @@ Code in free flash (`code_placement.md` §1):
 | 0x3E200–0x3EFFF | WS8 |
 | 0x3F000–0x3F7FF | `menu-ext` core (uses 0x3F000–0x3F22F) |
 | 0x3F800–0x3F83F | slot table (one longword per item 154–169) |
-| 0x3F840–0x3F9FF | `ext-tx` menu item (item 154 descriptor and cases) |
+| 0x3F840–0x3F9FF | `ext-tx` menu item: item 154 descriptor, cases and the indicator helper (uses 0x3F840–0x3F961) |
 
 A new menu item claims a row here and a slot in its patch set's README before it is
 written.
