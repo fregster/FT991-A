@@ -175,8 +175,12 @@ image behaves exactly as stage B does.
 ## Risks and open questions
 
 - **APF baseline.** WS5's "+19 dB" was measured against the resonator, not against the
-  real stock APF. The gain over types 1–3 is unknown until their FIRs are decoded, and it
-  may be smaller.
+  real stock APF. Types 1–3 heterodyne the signal and filter it with FIRs that may be
+  long: `analysis/dsp/NOTES.md` lists 291/189/101/91-tap FIRs built by
+  0x11805F04/0x118061A4 for this stage (inferred). A long linear-phase FIR can already
+  have steeper skirts than three biquads. The case for D11.5 may then shrink to a lower
+  cycle cost or a different ringing, or disappear. D11.5 (a) settles this before any
+  kernel is written, and the maintainer decides whether to continue.
 - **NLMS behaviour.** It changes the DNR's character on weak signals (with a floor, the
   step goes to its maximum on near-silence). The floor and the tables are design choices
   that WS11 owns; they need a listening check.
