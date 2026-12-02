@@ -189,6 +189,10 @@ def convergence_time_s(
     return first_settled * block / fs
 
 
+KURTOSIS_BAND_HZ: Final = (100.0, 3000.0)
+"""Band for the residual-tone indicator: the receive audio passband (as for the LSD)."""
+
+
 def tf_kurtosis(x: Signal) -> float:
     """Kurtosis (not excess) of the short-time power values over the time-frequency plane.
 
@@ -197,8 +201,11 @@ def tf_kurtosis(x: Signal) -> float:
     fluctuations count. For Gaussian noise each normalised value is then exponentially
     distributed, whose kurtosis is 9. Isolated short-lived spectral peaks ("musical
     noise", "watery" residual tones) make the distribution heavier-tailed and raise it.
+    Only bins inside :data:`KURTOSIS_BAND_HZ` count.
     """
-    spec = power_spectrogram(x)[:, 1:-1]
+    freqs = np.fft.rfftfreq(FRAME, 1.0 / SAMPLE_RATE_HZ)
+    band = (freqs >= KURTOSIS_BAND_HZ[0]) & (freqs <= KURTOSIS_BAND_HZ[1])
+    spec = power_spectrogram(x)[:, band]
     p = (spec / (spec.mean(axis=0, keepdims=True) + _EPS)).ravel()
     centred = p - p.mean()
     var = float(np.mean(np.square(centred)))
