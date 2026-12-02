@@ -444,9 +444,9 @@ with a white cap over a 2-D shading; the unfilled pixels are the 0xF81F key [ver
 
 ### 7.5 New layout v2: geometry, tiles, touch areas and the displaced stock items (design)
 
-Maintainer decisions (2026-12-02): **known states first** for the tiles, and the v2 geometry
+Maintainer decisions (2026-12-02): **known states first** for the tiles, the v2 geometry
 below (arc box 4 px shorter, inline tiles, a finer bar, the saved rows given to the
-waterfall). AGC, NB and DNR come later with a MAIN patch (WS8 backlog). Frame bytes and tags
+waterfall), and v3 tile styling (same-size label and value; white active, grey off). AGC, NB and DNR come later with a MAIN patch (WS8 backlog). Frame bytes and tags
 are from `status_block.md` §2; TX from `tx_status_bit.md` (PR #85). Coordinates are
 inclusive pixel ranges on the 320×240 screen.
 
@@ -458,7 +458,7 @@ inclusive pixel ranges on the 320×240 screen.
 | right column | x 132–170, badges 39×10 at y 3, 15, 27, 38; C4FM sub-mode (136,48) 27×5 | state, mode, VFO-B / CLAR |
 | VFO-A digits | x 172–318, y 4–28 | Saira italic, fitted to the width |
 | VFO-B digits | right-aligned to x 318, y 33–49, grey | |
-| tiles (drawn) | 78×20 at x = 2 + 79·i, y 55–74 | label and value on one line, e.g. `ATT OFF` |
+| tiles (drawn) | 78×20 at x = 2 + 79·i, y 55–74 | label and value on one line, same size, e.g. `ATT OFF` |
 | status line | y 76–87, text at y 77 | |
 | scope frame | (2,89)–(317,203) | spectrum 40 rows (y 90–129), divider y 130, waterfall 71 rows (y 131–201) |
 | R/T markers | y 92 | |
@@ -482,14 +482,31 @@ rule is a test on the generator, run on the host:
 - a golden test on the built TFT image then checks that the arc image has the pinned size and
   is placed at (2,2), so the host test covers what the radio shows.
 
-**Tiles: known states first.** Inline label and value; value grey `OFF` when off.
+**Tiles: known states first (v3).** One line per tile: label and value in the **same font
+size** (11 px), centred in the tile. The **label is always red**. The **value is white when
+the state is active and grey when it is off or not available.** The rule, from the frame
+bytes (`status_block.md` §2.1):
 
-| tile | shows | source (frame byte, bits) | tag of the source |
-|---|---|---|---|
-| 1 | ATT ON / OFF | 36 bit 4 | verified |
-| 2 | IPO / AMP1 / AMP2 (label IPO; OFF when none) | 36 bits 3–2 (3 IPO, 1 AMP1, 2 AMP2, 0 none) | verified |
-| 3 | TUNER ON / TUNING (blinking as stock) / ATAS | 36 bits 6–5 | TUNER verified, ATAS inferred |
-| 4 | SPLIT, DUP, [−] or [+] when byte 37 bits 2–0 ≠ 0; otherwise VOX / D.VOX / OFF | 37 bits 2–0; 36 bits 1–0 | SPLIT and VOX verified, the rest inferred |
+| tile | bits | value shown | active (white) | off (grey) | tag of the source |
+|---|---|---|---|---|---|
+| 1 `ATT` | 36 bit 4 | `ON` / `OFF` | bit 4 = 1 | bit 4 = 0 | verified |
+| 2 `IPO` | 36 bits 3–2 | 1 → `AMP1`, 2 → `AMP2`, 3 → `IPO`, 0 → `-` | 1 or 2 (a preamp is in) | 3 (IPO: preamp bypassed, counts as off); 0 (not available: MAIN's `jsr 0x281DA` ≠ 0) | verified |
+| 3 `TUNER` | 36 bits 6–5 | 1 → `ON`, 2 → `ATAS`, 0 → `OFF` | 1 or 2 | 0 (3 is never sent) | TUNER verified, ATAS inferred |
+| 4 | 37 bits 2–0, then 36 bits 1–0 | see below | | | SPLIT and VOX verified, DUP/shift and D.VOX inferred |
+
+Tile 4, in order of precedence:
+
+1. byte 37 bits 2–0 = 1: label `SPLIT`, value `ON`, white;
+2. byte 37 bits 2–0 = 2, 3 or 4: label `RPT`, value `DUP`, `-` or `+`, white;
+3. otherwise byte 36 bits 1–0 = 1 or 2: label `VOX`, value `ON` or `D.VOX`, white;
+4. otherwise: label `SPLIT`, value `OFF`, grey.
+
+- Blinking follows the bits. MAIN already toggles the TUNER bits with its blink phase while
+  tuning (`status_block.md` §2.1), so the tile needs no timer of its own [inferred].
+- The tile redraws only when byte 36 or 37 changes; frame 0x20 is change-driven (§4 of
+  `tx_status_bit.md`).
+- Open, for the maintainer: tile 2 reads `IPO IPO` (grey) in the IPO state. The label could be
+  `PRE` or `AMP` instead; the v3 mock-up uses `IPO`, so the design keeps it.
 
 **Touch areas larger than the drawn tiles.** Touch-table entries are {code u8, u8, x, y, w,
 h u16} and the hit test matches x ≤ tx ≤ x + w and y ≤ ty ≤ y + h, inclusive (§2)
@@ -541,7 +558,7 @@ Notes:
 - [estimate] Extra art: a 10×10 GPS glyph; badge text uses the label font budgeted in §7.4.
 
 **Preview.** A host-side preview (our own drawing; Saira digits, OFL) was rendered from the
-coordinator's v2 mock-up script for three cases: receive with no split (tile 4 = VOX);
+coordinator's v2/v3 mock-up script for three cases: receive with ATT off, AMP2 and the tuner on;
 memory with CLAR and the MULTI knob turning; transmit with SPLIT and HI-SWR, with the touch
 rectangles outlined. It is illustrative and not committed (the preview tool waits for
 WS1 #82's rasteriser). The tables above are the design; the bench compares them with photos.
