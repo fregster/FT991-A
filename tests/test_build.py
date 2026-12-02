@@ -359,3 +359,42 @@ def test_section_refusals(
     pin(monkeypatch)
     with pytest.raises(PatchError, match=match):
         apply_patch_sets(DSP_BASE, [section_set(sections, entries)])
+
+
+DISPLAY_BASE = (0x0C000800).to_bytes(4, "big") + bytes(0x3FFC)
+DISPLAY_SHA = known_files.sha256(DISPLAY_BASE)
+
+
+def display_set(entries: list[tuple[int, str, str]]) -> PatchSet:
+    return PatchSet.from_bytes(
+        patch_set_toml(
+            base=DISPLAY_SHA, target="display", regions=[(0x0C000000, 0x4000)], entries=entries
+        )
+    )
+
+
+def test_builds_a_display_image(monkeypatch: pytest.MonkeyPatch) -> None:
+    pin(monkeypatch, DISPLAY_BASE, kind=Kind.DISPLAY)
+    result = apply_patch_sets(DISPLAY_BASE, [display_set([(0x0C001174, "0000", "f81f")])])
+    assert len(result.image) == len(DISPLAY_BASE)
+    assert result.image[0x1174:0x1176] == b"\xf8\x1f"
+    assert result.image[:0x1174] + result.image[0x1176:] == (
+        DISPLAY_BASE[:0x1174] + DISPLAY_BASE[0x1176:]
+    )
+    assert json.loads(result.manifest)["target"] == "display"
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        ((0x0C000004, "00000000", "fff80400"), "writes the reset PC and stack pointer"),
+        ((0x0C002B00, "0000", "0009"), "writes the dead NOR-flash erase/program driver"),
+        ((0x0C001174, "00000000", "0c002a86"), "points to 0x0C002A86 in the dead NOR-flash"),
+    ],
+)
+def test_refuses_display_patches_into_the_flash_driver(
+    monkeypatch: pytest.MonkeyPatch, entry: tuple[int, str, str], message: str
+) -> None:
+    pin(monkeypatch, DISPLAY_BASE, kind=Kind.DISPLAY)
+    with pytest.raises(PatchError, match=message):
+        apply_patch_sets(DISPLAY_BASE, [display_set([entry])])

@@ -27,7 +27,8 @@
     "target": {
       "enum": [
         "main",
-        "dsp"
+        "dsp",
+        "display"
       ]
     },
     "base": {
@@ -287,7 +288,8 @@
         "arch": {
           "enum": [
             "tic6x",
-            "h8300-sx"
+            "h8300-sx",
+            "sh2a"
           ]
         },
         "asm": {

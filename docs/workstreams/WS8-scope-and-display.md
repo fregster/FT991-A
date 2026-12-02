@@ -65,7 +65,22 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
   - **Selection approved by the maintainer (2026-12-02):** (1) 64-step waterfall palettes with a
     reference-level/range window, (2) 5/10/20 kHz spans, (3) peak-hold/averaged spectrum.
 - **D8.4 added by the maintainer (2026-12-02):** full 10-bit ADC samples, after D8.3 item 1.
-- Next: D8.3 in this order: 5/10/20 kHz spans (MAIN only, ships first); then one TFT patch set
-  with the 64-step waterfall and window plus peak-hold (needs WS1 TFT image support); then MAIN
-  menu control of the window via the reserved frame-0x21 bytes. D8.4 follows item 1.
-  Open questions for WS3 are listed in `display_options.md` §10.
+- **D8.3 item 1 (5/10/20 kHz spans): merged** in #38. `patches/scope-spans/` has 2 guarded
+  entries, locked h8300-sx assembler output and a golden pin. Evidence is in
+  `analysis/tft/display_options.md` §11, and the bench procedure is `docs/bench/scope-spans.md`
+  (span labels are blank at the new spans). Next: bench run by the maintainer.
+- **D8.3 item 2 (TFT image support): merged** in #41.
+  - `ft991a build` takes `target = "display"` (`src/ft991a/display_fw.py`).
+  - It refuses writes to the reset vectors and the dead NOR-flash driver, and pointers,
+    literals or branches into the driver or the flash window (`display_options.md` §12).
+  - `assemble.py` gains `sh2a` (binutils 2.43.1).
+- **D8.3 item 3 (TFT waterfall and trace): ready for review** (PR `ws8-tft-waterfall`).
+  - `patches/tft-waterfall/` has 64-step palettes from our ramps (`ramps.json`), a
+    reference-level/range window (fixed; settings block at 0x0C001800), and an averaged or
+    peak-hold spectrum trace.
+  - Hand-written SH-2A, locked binutils 2.43.1 output, read back with objdump.
+  - Evidence `display_options.md` §13; host model `tools/display/waterfall.py`; bench
+    procedure `docs/bench/tft-waterfall.md` (needs the maintainer's written go-ahead). Next:
+    bench run by the maintainer.
+- Next: MAIN menu control of the window via the reserved frame-0x21 bytes, then D8.4 (full
+  10-bit ADC). Open questions for WS3 are listed in `display_options.md` §10.
