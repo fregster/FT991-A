@@ -32,6 +32,7 @@ when the deliverable you are asking for is marked "can start now".
 | [WS8](WS8-scope-and-display.md) | Scope, TFT and audio spectrum | 3–4 | partly (D8.1 selection) | WS1; WS3; WS2 for audio spectrum |
 | [WS9](WS9-validation-and-release.md) | Validation, bench tests and release | 5 | **yes** (harness) | — |
 | [WS10](WS10-performance.md) | Performance: bit-identical speedups, idle, responsiveness | 3–4 | after firmware access (D10.0) | WS1; WS6 hook; WS8 for TFT items; WS9 |
+| [WS11](WS11-dsp-features.md) | DSP features: NLMS DNR, three-section APF, Wiener + LMS, manual notch | 3 | **yes** (lab and analysis) | WS5; WS6 stage-B image; WS7; WS10 D10.1 method, D10.9 for BOTH; WS9 |
 
 ```mermaid
 graph LR
@@ -50,6 +51,10 @@ graph LR
   WS6 --> WS10[WS10 performance]
   WS8 --> WS10
   WS10 --> WS9
+  WS5 --> WS11[WS11 DSP features]
+  WS6 --> WS11
+  WS10 --> WS11
+  WS11 --> WS9
 ```
 
 ## Rules of engagement
