@@ -90,7 +90,7 @@ jobs:
         with:
           enable-cache: false
       - run: uv sync --locked
-      - run: uv export --locked --all-groups --no-emit-project --format requirements-txt > "$RUNNER_TEMP/requirements.txt"
+      - run: uv export --locked --all-groups --all-extras --no-emit-project --format requirements-txt > "$RUNNER_TEMP/requirements.txt"
       - run: uv run pip-audit --strict --disable-pip --requirement "$RUNNER_TEMP/requirements.txt"
 
   golden:

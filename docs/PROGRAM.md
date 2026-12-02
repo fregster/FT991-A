@@ -77,13 +77,17 @@ and the third-party DNR image is rebuilt from a patch set.
 
 ### Phase 3: DSP features (WS4 stage A, WS5 lab, WS6 integration)
 
-- **3a: DNR v2 stage A** (WS4). The first user-visible release candidate.
+- **3a: DNR v2 stage A** (WS4). The first user-visible release candidate. The complete
+  patch set is merged (`patches/dnr-v2a/`); release waits on the maintainer's bench run.
 - **3b: DNR v2 stage B.** Wiener NR from WS5's lab, integrated by WS6. The no-op hook is
-  bench-tested first.
+  bench-tested first. **Default (maintainer, 2026-12-02):** Wiener for voice modes, LMS
+  (stage A) for CW and data, with a menu override.
 - **3c: auto-notch, AGC, contour and APF upgrades**, through the same pipeline.
 
 **Exit gate (per feature):**
-- the host model shows no divergence at full-scale input and no artefact regressions;
+- the host model shows headroom at least equal to stock at every level on every test signal
+  (maintainer, 2026-12-02: stock itself diverges at full scale, so the gate is relative to
+  stock), and no artefact regressions;
 - the cycle budget is met with margin;
 - the bench procedure is passed against stock and logged.
 
