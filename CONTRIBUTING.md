@@ -28,9 +28,16 @@ uv run pre-commit install --install-hooks   # pre-commit and pre-push hooks
 
 ## Commits and branches
 
-- Work on a branch and merge to `main` through a pull request with CI green; `main` is
-  protected (squash merges only, no force pushes) and a local hook refuses direct
-  commits to it.
+- Work on a branch and open a pull request into **`integration`**. Integration pull
+  requests run the quick checks (pre-commit, tests, dependency audit, golden tests) and
+  are squash-merged without needing to be up to date with the base, so several can land
+  quickly.
+- The coordinator batches `integration` into **`main`** through a pull request that runs
+  every gate, including the mutation score and CodeQL, on the combined code. Batches
+  are merge commits, so the two branches keep a shared history. `main` refuses force
+  pushes and direct commits; a local hook also refuses direct commits to it.
+- The local mutation gate (pre-push) runs only when a push changes `src/ft991a/`, the
+  code it measures.
 - Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`,
   `docs:`, `test:`, `chore:`, `re:` for reverse-engineering notes).
 - One logical change per commit.
