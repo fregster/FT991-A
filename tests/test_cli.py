@@ -187,6 +187,7 @@ def test_help_texts(capsys: pytest.CaptureFixture[str]) -> None:
         " symbols check a symbol table's hashes against its stock image"
         " preflight check a built image before it is flashed; print a Markdown report for the"
         " bench log"
+        " release check, bundle or build released products (docs/release/README.md)"
         " options:"
     ) in top
     with pytest.raises(SystemExit):
