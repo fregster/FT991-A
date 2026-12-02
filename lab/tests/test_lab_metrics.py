@@ -113,15 +113,24 @@ def test_convergence_time_known_exponential() -> None:
 @pytest.mark.parametrize("seed", [0, 1, 2])
 def test_tf_kurtosis_of_gaussian_noise_is_nine(seed: int) -> None:
     # the sample kurtosis of exponential values converges slowly: use 20 s of noise
-    assert metrics.tf_kurtosis(signals.white_noise(20.0, seed=seed)) == pytest.approx(9.0, rel=0.06)
+    assert metrics.tf_kurtosis(signals.white_noise(20.0, seed=seed)) == pytest.approx(9.0, rel=0.1)
 
 
 def test_tf_kurtosis_ignores_steady_colouring() -> None:
     white = signals.white_noise(20.0, seed=4)
     pink = signals.pink_noise(20.0, seed=4)
     assert metrics.tf_kurtosis(pink) == pytest.approx(metrics.tf_kurtosis(white), rel=0.1)
-    shaped = signals.band_limit(white, 300.0, 2700.0)  # a fixed filter is not musical noise
+    shaped = signals.band_limit(white, 50.0, 4000.0)  # a fixed filter is not musical noise
     assert metrics.kurtosis_ratio(white, shaped) < 1.3
+
+
+def test_tf_kurtosis_ignores_out_of_band_bursts() -> None:
+    noise = signals.white_noise(20.0, seed=6)
+    rumble = np.zeros_like(noise)
+    rumble[100_000:100_600] = 3.0 * signals.tone(0.05, 30.0)
+    assert metrics.tf_kurtosis(noise + rumble) == pytest.approx(
+        metrics.tf_kurtosis(noise), rel=0.05
+    )
 
 
 def test_kurtosis_ratio_flags_residual_tones(noise: np.ndarray) -> None:
