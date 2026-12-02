@@ -14,7 +14,7 @@ editors by [`schema/patch-set.schema.json`](schema/patch-set.schema.json).
 format = 1
 name = "dnr-v2a"                       # lower-case letters, digits, hyphens
 description = "What the patch set does, in one or two sentences."
-target = "dsp"                         # "main" (H8SX .SFL) or "dsp" (C674x .dat)
+target = "dsp"                         # "main" (H8SX .SFL), "dsp" (C674x .dat) or "display" (SH-2A TFT .bin)
 base = "56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5"  # SHA-256 of the stock file
 
 [[region]]                             # where this patch set may write; at least one
@@ -89,7 +89,7 @@ these forms:
   - Use hex where you need exact float bits.
 - **Assembled instructions** are produced by `tools/toolchain/assemble.py`, using the
   pinned GNU binutils (`tools/toolchain/README.md`):
-  - `arch` is `tic6x` for the DSP or `h8300-sx` for MAIN.
+  - `arch` is `tic6x` for the DSP, `h8300-sx` for MAIN or `sh2a` for the display (TFT).
   - The source is linked at the entry's address, so PC-relative branches are correct.
   - Absolute targets are named in `symbols`.
   - `bytes` and `assembler` are the locked output. The build uses `bytes` as they are and
@@ -125,7 +125,8 @@ The build **refuses**, with exit status 2 and a message, when:
 | An entry's `expected` bytes are not what the base holds | build |
 | Two entries or sections overlap (in one patch set or across several) | build |
 | A section's `extends` record is missing, or does not end exactly at `address`; a section overlaps loaded bytes, leaves L2, is not word-aligned, or makes the file exceed 256 KiB | build |
-| A section is outside every declared region, targets MAIN, or names `extends` at or above `address` | patch-set parser |
+| A **display (TFT)** entry writes the reset vectors or the dead NOR-flash driver, or leaves a 32-bit word pointing into the flash window 0x20000000–0x23FFFFFF or the driver, or a `bra`/`bsr` landing in the driver (`src/ft991a/display_fw.py`, evidence `analysis/tft/display_options.md` §12) | build |
+| A section is outside every declared region, targets MAIN or the display, or names `extends` at or above `address` | patch-set parser |
 | An entry lies outside every declared region, or regions overlap | patch-set parser |
 | Any key is missing, unknown or of the wrong type; `expected` and `replacement` differ in length or are identical | patch-set parser |
 | An evidence link points to a missing file or heading, outside the repository, or to a section not tagged verified | `ft991a build` (resolved against `--root`, default `.`) |

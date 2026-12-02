@@ -32,7 +32,7 @@ settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "dev"))
 
 def _find_by_hash(sha: str) -> bytes | None:
     root = Path(os.environ.get("FT991A_FIRMWARE_DIR", REPO_ROOT))
-    for pattern in ("*.SFL", "*.sfl", "*.dat"):
+    for pattern in ("*.SFL", "*.sfl", "*.dat", "*.bin"):
         for path in root.rglob(pattern):
             raw = path.read_bytes()
             if known_files.sha256(raw) == sha:

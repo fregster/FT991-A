@@ -573,3 +573,47 @@ changes and why the decrement needs more than a new immediate. [verified]
 - **Not known statically:** whether the swept detector's bandwidth and the synthesiser settle
   well enough for a useful trace at 5–20 kHz. That is the bench procedure's job
   (`docs/bench/scope-spans.md`). [unverified]
+
+## 12. Ranges a TFT patch must never touch [verified]
+
+`ft991a build` refuses these for the display target (`src/ft991a/display_fw.py`). Every item
+below was read from the stock image `TFT_AH067M_V02-00.bin` (SHA-256 `7df2119c…4582fd4`).
+[verified]
+
+- **Reset vectors 0x0C000000–0x0C000007**: the reset PC (0x0C000800) and the initial stack
+  pointer (0xFFF80400). The reset code 0x0C000800–0x0C00084E never loads `r15`, so the
+  application depends on these two words. [verified]
+- **The NOR flash command driver 0x0C002A84–0x0C002F33**: a lone `rts/n` at 0x0C002A84, the
+  driver code 0x0C002A86–0x0C002F11, and its literal pool 0x0C002F12–0x0C002F33 (0x20000AAA,
+  0x20000554 and pointers to its variables at 0x0C2A00xx). It implements sector erase, chip
+  erase, word program and 512-byte buffer program, using the AMD unlock sequence 0xAA →
+  0x20000AAA, 0x55 → 0x20000554, with base 0x20000000 (literal at 0x0C002D4C). It is dead
+  code: no aligned word anywhere in the image holds an address in 0x0C002A80–0x0C002F33, and
+  no `bra`/`bsr`/`bt`/`bf` outside it lands in it. Any call into it could erase the flash that
+  holds the TFT loader, which is the only unrecoverable failure identified in §6.3. [verified
+  code and reference census]
+- **The non-cached CS0 window 0x20000000–0x23FFFFFF**, where that driver writes: a patch must
+  not make a PC-relative `mov.l` load a value in this range. The build checks literals, not
+  every word, because ordinary instructions (`0x20xx`–`0x23xx`: `mov.l Rm,@Rn`, `tst`, `and`,
+  `or`...) form aligned words in this range thousands of times. Outside the driver, live code
+  loads 0x20000000 only as a **bit mask** (`tst r1,r2` at 0x0C06CFE8 and 0x0C06D166, literal at
+  0x0C06D1A8), never as an address. A patch that needs that mask must build it another way
+  (for example `mov #1,Rn` and shifts). [verified]
+- **Pointers or branches into the driver**: a patch must not leave an aligned word, a
+  `mov.l` literal or a `bra`/`bsr`/`bt`/`bf` (with or without `/s`) that points into
+  0x0C002A84–0x0C002F33. The branch rule is conservative: data that happens to decode as such
+  a branch is refused too and must move. [verified driver range]
+
+The cached CS0 window 0x00000000–0x03FFFFFF (§6.4 item 3) is not a refused literal target.
+Small constants (sizes, masks, counts) are literals in that range all over the code, so
+refusing it would block ordinary patches. A NOR flash ignores plain writes: only the
+unlock-and-command sequence the driver issues can erase or program it [inferred, AMD
+command-set NOR behaviour]. That driver and its command addresses are refused above. A
+patch that builds such a sequence itself would be caught in review, not by the build.
+
+These checks catch accidental references only. They cannot see an address computed at run
+time, so every TFT patch is still reviewed by hand. SH-2A `movi20`/`movi20s` cannot reach
+either target (their range ends below 0x08000000). [verified, SH-2A encoding]
+
+The image has no whole-image checksum and TFW sends it unchanged, so the build changes only
+the patched bytes; the file size (0x2A0010) never changes. [verified, §6.2]
