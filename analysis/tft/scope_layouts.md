@@ -505,8 +505,8 @@ Tile 4, in order of precedence:
   tuning (`status_block.md` §2.1), so the tile needs no timer of its own [inferred].
 - The tile redraws only when byte 36 or 37 changes; frame 0x20 is change-driven (§4 of
   `tx_status_bit.md`).
-- Open, for the maintainer: tile 2 reads `IPO IPO` (grey) in the IPO state. The label could be
-  `PRE` or `AMP` instead; the v3 mock-up uses `IPO`, so the design keeps it.
+- Tile 2 reads `IPO IPO` (grey) in the IPO state. The maintainer decided to keep the label
+  `IPO` (2026-12-02).
 
 **Touch areas larger than the drawn tiles.** Touch-table entries are {code u8, u8, x, y, w,
 h u16} and the hit test matches x ≤ tx ≤ x + w and y ≤ ty ≤ y + h, inclusive (§2)
