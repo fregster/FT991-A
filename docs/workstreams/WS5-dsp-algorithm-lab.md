@@ -123,4 +123,12 @@ Nothing.
   `WNR_MODE_DEFAULT` in the kernel and will be the menu default. The GCC tic6x build
   measures 5,248 B of Wiener code (estimate 7.3 to 9.0 KB), so it fits WS2's region B
   alone.
-- Next: D5.5 AGC, then contour and APF; the optional A/B listening set.
+- **D5.5 contour compared** (PR, ws5-contour; the DNF and AGC entries come with
+  #59, #65 and #71): `lab/ft991a_lab/contour.py` and `contour_eval.py`,
+  `lab/reports/d5.5-contour.md`. The stock 0x11811E8C/0x11811C00 is a single
+  Regalia–Mitra peaking section (K = 10^(dB/20), −40..+40 dB, width 0 → 0.5, tan(x) ≈ x),
+  not RBJ. Its bandwidth widens with level (×1.6 from ±10 to ±20 dB), whereas the
+  FTX-1's RBJ form keeps it constant. Gain accuracy, cost and change behaviour are
+  equal. Verdict: keep the stock, with no kernel. A width remap in MAIN would be the
+  lever.
+- Next: D5.5 APF; the optional A/B listening set.
