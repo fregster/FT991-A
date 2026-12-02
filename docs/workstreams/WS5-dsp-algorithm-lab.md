@@ -92,4 +92,14 @@ Nothing.
   spread) is estimated at 36k cycles worst-case per block (2.5 %), with 12.2 KB state,
   4.2 KB tables and 57 ms latency. Unspread is 41 ms; 256 frames give 20 to 24 ms for
   1 to 1.5 dB less gain. Report: `lab/reports/d5.4-wiener-c-kernel.md`.
-- Next: D5.5 (DNF, AGC, contour and APF) in value order; the optional A/B listening set.
+- **D5.4 modes done** (PR, ws5-wiener-modes, on ws5-wiener-c): the maintainer asked for
+  the latency/CPU trade-off as a menu option, so the kernel now has three run-time modes
+  in one build: `512` (41.3 ms, 5.6 % worst block), `512_SPREAD` (57.3 ms, 2.5 %) and
+  `256` (20.0 ms, 2.8 %), set with `wnr_set_mode()`. A change fades the current block
+  out, restarts the kernel in the new mode and fades in after its latency (a cross-fade
+  would need two states, which do not fit). Every mode matches the model within the
+  D5.4 tolerances, and mode changes are tested mid-stream against a click bound. State
+  is 10,204 B and tables 2,216 B for all modes (shared buffers and tables; the power and
+  gain arrays are gone). Code is estimated at 7.3 to 9.0 KB, so the build fits WS2's free
+  L2 (13,312 + 8,256 B) but tightly; a C6000 compiler build should confirm it.
+- Next: D5.5 (DNF, AGC, contour and APF) in value order.

@@ -1,4 +1,4 @@
-"""Generate the D5.4 results: C kernel layouts and cost, C-vs-model agreement, 256 vs 512.
+"""Generate the D5.4 results: modes, cost, memory, C-vs-model agreement, switching, 256 vs 512.
 
 Run ``PYTHONPATH=lab uv run python -m ft991a_lab.wnr_report --out <file>`` (the committed
 output is ``lab/reports/d5.4-wiener-c-results.md``). It needs a C compiler
@@ -8,22 +8,25 @@ output is ``lab/reports/d5.4-wiener-c-results.md``). It needs a C compiler
 from __future__ import annotations
 
 import argparse
+import itertools
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 import numpy as np
 
+from ft991a_lab import BLOCK_SIZE, signals, wnr_c, wnr_cost
 from ft991a_lab import dnr_eval as ev
-from ft991a_lab import signals, wnr_c, wnr_cost
 from ft991a_lab import wiener as w
 from ft991a_lab import wiener_eval as we
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-CONFIGS: Final = ((512, 1), (512, 2), (512, 3), (512, 5), (256, 3), (256, 5))
-"""(frame, steps per block) pairs the kernel supports and the C gates build."""
+MODES: Final = tuple(range(len(w.MODES)))
+"""The kernel's run-time modes (``WNR_MODE_*``), indices into :data:`wiener.MODES`."""
+SWITCH_BLOCK: Final = 150
+"""Mode changes in the switching section are requested before this block (1.8 s)."""
 TOLERANCE_PEAK: Final = 1e-4
 """Agreement gate: max |C - model| at most this fraction of the model output's peak.
 
@@ -40,7 +43,7 @@ TOLERANCE_RMS_DB: Final = -90.0
 class Config:
     """What to run. Tests use a small config."""
 
-    configs: tuple[tuple[int, int], ...] = CONFIGS
+    modes: tuple[int, ...] = MODES
     agree_levels: tuple[int, ...] = (1, 8, 15)
     agree_s: float = 10.0
     quality_levels: tuple[int, ...] = tuple(range(1, 16))
@@ -82,10 +85,10 @@ def agreement_signals(duration_s: float) -> dict[str, ev.Signal]:
     return found
 
 
-def agree(frame: int, steps: int, level: int, x: ev.Signal) -> Agreement:
-    """Run the C kernel and the model on ``x`` and compare them sample by sample."""
-    lay = w.layout(frame, steps)
-    kernel = wnr_c.CKernel(frame, steps)
+def agree(mode: int, level: int, x: ev.Signal) -> Agreement:
+    """Run the C kernel and the model in ``mode`` on ``x`` and compare them sample by sample."""
+    lay = w.MODES[mode]
+    kernel = wnr_c.CKernel(mode)
     model = w.WienerNr(lay).process(x, level).astype(np.float64)
     c = kernel.process(x, level).astype(np.float64)
     diff = c - model
@@ -93,13 +96,13 @@ def agree(frame: int, steps: int, level: int, x: ev.Signal) -> Agreement:
     return Agreement(
         peak_ratio=float(np.max(np.abs(diff)) / np.max(np.abs(model))),
         rms_db=20.0 * float(np.log10(max(rms, 1e-30))),
-        same_latency=kernel.info("wnr_latency") == lay.latency,
+        same_latency=kernel.latency() == lay.latency,
     )
 
 
-def _agree_job(job: tuple[int, int, int, str, float]) -> Agreement:
-    frame, steps, level, name, duration = job
-    return agree(frame, steps, level, agreement_signals(duration)[name])
+def _agree_job(job: tuple[int, int, str, float]) -> Agreement:
+    mode, level, name, duration = job
+    return agree(mode, level, agreement_signals(duration)[name])
 
 
 def _quality_job(job: tuple[int, int, ev.Scenario]) -> ev.Quality:
@@ -108,21 +111,20 @@ def _quality_job(job: tuple[int, int, ev.Scenario]) -> ev.Quality:
 
 
 def layout_section(cfg: Config) -> list[str]:
-    """Latency, cycle and memory estimate for every configuration."""
+    """Latency and cycle estimate for every mode."""
     rows = []
-    for frame, steps in cfg.configs:
-        e = wnr_cost.estimate(w.layout(frame, steps))
+    for mode in cfg.modes:
+        e = wnr_cost.estimate(w.MODES[mode])
         lay = e.layout
         rows.append(
             [
-                str(frame),
-                str(steps),
+                w.MODE_NAMES[mode],
+                str(lay.frame),
+                str(lay.steps_per_block),
                 f"{lay.latency} ({1000 * lay.latency / ev.FS:.1f} ms)",
                 f"{e.worst_block:,} ({100 * e.worst_fraction:.2f} %)",
                 f"{e.mean_block:,.0f}",
                 f"{e.frame_cycles:,}",
-                f"{e.state_bytes:,}",
-                f"{e.table_bytes:,}",
             ]
         )
     steps_rows = [
@@ -130,25 +132,23 @@ def layout_section(cfg: Config) -> list[str]:
         for i, name in enumerate(wnr_cost.STEP_NAMES)
     ]
     return [
-        "## Configurations",
+        "## Modes",
         "",
         (
             "Estimated C674x cycles (pessimistic; assumptions in `wnr_cost.py`). Budget "
             f"{wnr_cost.BLOCK_BUDGET:,} cycles per 4 ms block, about "
-            f"{wnr_cost.SSB_USED:,} used in SSB. State is `sizeof(wnr_state)`; tables are "
-            "read-only."
+            f"{wnr_cost.SSB_USED:,} used in SSB."
         ),
         "",
         *ev.table(
             [
+                "mode",
                 "frame",
                 "steps/block",
                 "latency samples",
                 "worst block cycles",
                 "mean block",
                 "per frame",
-                "state bytes",
-                "table bytes",
             ],
             rows,
         ),
@@ -158,23 +158,50 @@ def layout_section(cfg: Config) -> list[str]:
     ]
 
 
+def memory_section() -> list[str]:
+    """State, tables and estimated code of the all-modes build against WS2's free L2."""
+    state = wnr_cost.state_bytes()
+    tables = wnr_cost.table_bytes()
+    low, high = wnr_cost.code_bytes()
+    a, b = wnr_cost.REGIONS
+    spare_a = a.size - state - tables
+    total = a.size + b.size
+    rows = [
+        ["state (`sizeof(wnr_state)`, all modes)", f"{state:,}", a.name.split(":")[0]],
+        ["tables (read-only, all modes)", f"{tables:,}", a.name.split(":")[0]],
+        ["code, estimated C674x", f"{low:,} to {high:,}", f"{b.name.split(':')[0]} (+ A)"],
+        ["total", f"{state + tables + low:,} to {state + tables + high:,}", f"{total:,}"],
+    ]
+    region_rows = [[r.name, f"{r.size:,}"] for r in wnr_cost.REGIONS]
+    return [
+        "## Memory (all modes in one build)",
+        "",
+        *ev.table(["region", "bytes"], region_rows),
+        *ev.table(["item", "bytes", "placed in"], rows),
+        (
+            f"Region A keeps {spare_a:,} bytes spare after the state and tables; region B "
+            f"plus that spare leaves {b.size + spare_a:,} bytes for code, against an "
+            f"estimate of {low:,} to {high:,} (ARM build {wnr_cost.HOST_CODE_BYTES:,} bytes "
+            f"x {wnr_cost.C674X_CODE_FACTOR[0]} to {wnr_cost.C674X_CODE_FACTOR[1]}, plus "
+            f"{wnr_cost.RTS_BYTES} for `expf` and division)."
+        ),
+        "",
+    ]
+
+
 def agreement_section(cfg: Config) -> list[str]:
     """Worst C-vs-model agreement per configuration over every signal and level."""
     names = list(agreement_signals(0.1))
     jobs = [
-        (f, s, level, n, cfg.agree_s)
-        for f, s in cfg.configs
-        for level in cfg.agree_levels
-        for n in names
+        (m, level, n, cfg.agree_s) for m in cfg.modes for level in cfg.agree_levels for n in names
     ]
     found = ev.parallel_map(_agree_job, jobs, cfg.workers)
     rows = []
-    for f, s in cfg.configs:
-        mine = [a for j, a in zip(jobs, found, strict=True) if j[:2] == (f, s)]
+    for m in cfg.modes:
+        mine = [a for j, a in zip(jobs, found, strict=True) if j[0] == m]
         rows.append(
             [
-                str(f),
-                str(s),
+                w.MODE_NAMES[m],
                 f"{max(a.peak_ratio for a in mine):.1e}",
                 f"{max(a.rms_db for a in mine):.0f}",
                 "yes" if all(a.same_latency for a in mine) else "NO",
@@ -185,16 +212,89 @@ def agreement_section(cfg: Config) -> list[str]:
         "## C kernel against the model",
         "",
         (
-            f"Each configuration on {len(names)} signals at levels "
+            f"Each mode on {len(names)} signals at levels "
             f"{', '.join(map(str, cfg.agree_levels))}, sample by sample. Worst case shown. "
             f"Tolerances: max |C - model| <= {TOLERANCE_PEAK:.0e} of the model's peak and "
             f"RMS error <= {TOLERANCE_RMS_DB:.0f} dB."
         ),
         "",
         *ev.table(
-            ["frame", "steps/block", "max error / peak", "RMS error dB", "latency", "gate"],
+            ["mode", "max error / peak", "RMS error dB", "latency", "gate"],
             rows,
         ),
+    ]
+
+
+@dataclass(frozen=True)
+class Switch:
+    """One mid-stream mode change, measured on the C kernel."""
+
+    largest_step: float
+    """Largest sample-to-sample step from the block before the change to the end."""
+    bound: float
+    """Largest steady step of either mode on the same signal plus peak / (RAMP + 1)."""
+    finite: bool
+    gap_ms: float
+    """Silence between the faded-out block and the start of the new mode's fade-in."""
+
+
+def _max_step(y: w.F32) -> float:
+    return float(np.max(np.abs(np.diff(y.astype(np.float64)))))
+
+
+def measure_switch(old: int, new: int, x: ev.Signal, level: int = 10) -> Switch:
+    """Change from ``old`` to ``new`` before :data:`SWITCH_BLOCK` and measure the result."""
+    blocks = len(x) // BLOCK_SIZE
+    k = wnr_c.CKernel(old)
+    y = np.zeros(blocks * BLOCK_SIZE, dtype=np.float32)
+    for b in range(blocks):
+        if b == SWITCH_BLOCK:
+            k.set_mode(new)
+        _, y[b * BLOCK_SIZE : (b + 1) * BLOCK_SIZE] = k.process_block(
+            x[b * BLOCK_SIZE : (b + 1) * BLOCK_SIZE], level
+        )
+    at = SWITCH_BLOCK * BLOCK_SIZE
+    settled = at // 2  # past the old mode's start-up
+    before = wnr_c.CKernel(old).process(x, level)[settled:at]
+    after = wnr_c.CKernel(new).process(x[at:], level)
+    steady = max(_max_step(before), _max_step(after))
+    peak = float(max(np.max(np.abs(before)), np.max(np.abs(after))))
+    return Switch(
+        largest_step=_max_step(y[at - 1 :]),
+        bound=steady + peak / (wnr_c.RAMP + 1),
+        finite=bool(np.all(np.isfinite(y))),
+        gap_ms=1000.0 * w.MODES[new].latency / ev.FS,
+    )
+
+
+def switching_section(cfg: Config) -> list[str]:
+    """Every ordered pair of modes switched mid-stream on voice in noise."""
+    scenario = ev.scenarios(cfg.agree_s)[0]
+    x = scenario.mix(ev.REFERENCE_DBFS)[2]
+    rows = []
+    for old, new in itertools.permutations(cfg.modes, 2):
+        m = measure_switch(old, new, x)
+        rows.append(
+            [
+                f"{w.MODE_NAMES[old]} -> {w.MODE_NAMES[new]}",
+                f"{m.largest_step:.4f}",
+                f"{m.bound:.4f}",
+                f"{m.gap_ms:.1f}",
+                "pass" if m.finite and m.largest_step <= m.bound else "FAIL",
+            ]
+        )
+    return [
+        "## Mode switching",
+        "",
+        (
+            f"C kernel, {scenario.name} at {ev.REFERENCE_DBFS:.0f} dBFS, level 10, change "
+            f"requested before block {SWITCH_BLOCK}. The block it is applied in fades out "
+            "linearly, the kernel restarts, and the new mode fades in over 48 samples once "
+            "its latency has passed. Bound: the larger steady step of either mode on this "
+            "signal plus peak / 49 (the most a linear 48-step fade can add)."
+        ),
+        "",
+        *ev.table(["change", "largest step", "bound", "silent gap ms", "gate"], rows),
     ]
 
 
@@ -254,7 +354,9 @@ def report(cfg: Config) -> str:
         ),
         "",
         *layout_section(cfg),
+        *memory_section(),
         *agreement_section(cfg),
+        *switching_section(cfg),
         *quality_section(cfg),
     ]
     return "\n".join(lines).rstrip() + "\n"

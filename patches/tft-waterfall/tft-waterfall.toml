@@ -1,18 +1,23 @@
-# TFT waterfall and trace (WS8 D8.3 item 3) on stock TFT V02-00.
+# TFT waterfall and trace (WS8 D8.3 item 3, D8.4) on stock TFT V02-00.
 #
 # 1. 64-step waterfall palettes (our own ramps, ramps.json -> tools/display/waterfall.py).
-# 2. A reference-level/range window on the waterfall: index = clamp(((v - ref) * (64 + k)) >> 8,
-#    0, 63), with ref and k in settings bytes 0 and 1 at 0x0C001800. Both are zero here, which is
-#    the full detector range (v >> 2); overlay sets such as bench-window.toml change them.
-# 3. An averaged (settings byte 2 = 0, the default here) or peak-hold (1) spectrum trace.
+# 2. Full 10-bit detector samples (D8.4): the scope ISR calls a wrapper that reads the 10-bit
+#    getter, keeps the value, and hands the ISR v10 >> 2, exactly what the stock 8-bit getter
+#    returned. Only the waterfall uses the 10 bits; the trace and the sample array stay 8-bit.
+# 3. A reference-level/range window on the waterfall: index = clamp(((w - 4 ref) * (16 + k))
+#    >> 8, 0, 63), w the 10-bit sample, ref and k in settings bytes 0 and 1 at 0x0C001800.
+#    Both are zero here, which is the full detector range (v >> 2, as in D8.3 alone); overlay
+#    sets such as bench-window.toml change them.
+# 4. An averaged (settings byte 2 = 0, the default here) or peak-hold (1) spectrum trace.
 #
-# Evidence: analysis/tft/display_options.md section 13. All code is hand-written SH-2A, locked
-# GNU binutils 2.43.1 output (assemble.py check), and was read back with sh-elf-objdump -m sh2a.
-# Bench procedure: docs/bench/tft-waterfall.md. Keep MAIN stock while testing.
+# Evidence: analysis/tft/display_options.md sections 13 and 14. All code is hand-written SH-2A,
+# locked GNU binutils 2.43.1 output (assemble.py check), and was read back with
+# sh-elf-objdump -m sh2a. Bench procedure: docs/bench/tft-waterfall.md. Keep MAIN stock while
+# testing.
 
 format = 1
 name = "tft-waterfall"
-description = "64-step waterfall palettes with a reference-level/range window, and an averaged or peak-hold spectrum trace."
+description = "64-step waterfall palettes with a reference-level/range window on full 10-bit samples, and an averaged or peak-hold spectrum trace."
 target = "display"
 base = "7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4"  # TFT_AH067M_V02-00.bin
 
@@ -25,7 +30,7 @@ evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-t
 [[region]]
 name = "waterfall-index"
 start = 0x0C015F88
-size = 52
+size = 12
 evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-tft-v02-00-verified"
 
 [[region]]
@@ -39,6 +44,24 @@ name = "pad-trace-hook"
 start = 0x0C001180
 size = 0x94
 evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-tft-v02-00-verified"
+
+[[region]]
+name = "isr-sample-getter"
+start = 0x0C0034D8
+size = 4
+evidence = "analysis/tft/display_options.md#14-full-10-bit-samples-tft-v02-00-verified"
+
+[[region]]
+name = "pad-sampler"
+start = 0x0C001220
+size = 0x18
+evidence = "analysis/tft/display_options.md#14-full-10-bit-samples-tft-v02-00-verified"
+
+[[region]]
+name = "pad-waterfall-index"
+start = 0x0C001240
+size = 0x4C
+evidence = "analysis/tft/display_options.md#14-full-10-bit-samples-tft-v02-00-verified"
 
 [[region]]
 name = "pad-palettes"
@@ -55,10 +78,31 @@ evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-t
 
 [[patch]]
 address = 0x0C015F88
-expected = "84f46703667ce41d604362634280d61c362d060a6563352ce7f9457c66534604e70126796253326c72ffd716272232438b2ae71c"
-replacement = { arch = "sh2a", asm = "\tmov.b @(4,r15),r0\n\textu.b r0,r6\n\tmov.l 9f,r7\n\tmov.b @r7,r1\n\textu.b r1,r1\n\tsub r1,r6\n\tmov.b @(1,r7),r0\n\textu.b r0,r0\n\tadd #64,r0\n\tmul.l r0,r6\n\tsts macl,r6\n\tmov #-8,r1\n\tshad r1,r6\n\tcmp/pz r6\n\tbt 1f\n\tmov #0,r6\n1:\tmov #63,r1\n\tcmp/gt r1,r6\n\tbf 2f\n\tmov r1,r6\n2:\tshll r6\n\tmov r6,r0\n\tbra .+0x84\n\tnop\n\t.align 2\n9:\t.long 0x0C001800\n", bytes = "84f4660cd70a6170611c36188471600c70400607061ae1f8461c46118900e600e13f36178b00661346006063a04000090c001800", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
-reason = "Waterfall painter: replace the 29-step index with the window clamp(((v - ref) * (64 + k)) >> 8, 0, 63) read from the settings block, then continue at 0x0C016038 (mov.w @(r0,r12),r4) with a 64-entry palette."
-evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-tft-v02-00-verified"
+expected = "84f46703667ce41d60436263"
+replacement = { arch = "sh2a", asm = "\tmov.l 9f,r3\n\tjsr/n @r3\n\tbra .+0xac\n\tnop\n\t.align 2\n\t9:\t.long 0x0C001240\n", bytes = "d301434ba05400090c001240", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Waterfall painter: call the window routine in the pad (r0 = palette byte offset), then continue at 0x0C016038 (mov.w @(r0,r12),r4) with a 64-entry palette. The stock index code after this call is no longer reached."
+evidence = "analysis/tft/display_options.md#14-full-10-bit-samples-tft-v02-00-verified"
+
+[[patch]]
+address = 0x0C0034D8
+expected = "0c0024f0"
+replacement = { u32_be = [0x0C001220] }
+reason = "Scope ISR: its getter literal now points at the 10-bit sampler wrapper instead of the 8-bit getter 0x0C0024F0. The wrapper returns the same 8-bit value."
+evidence = "analysis/tft/display_options.md#14-full-10-bit-samples-tft-v02-00-verified"
+
+[[patch]]
+address = 0x0C001220
+expected = "000000000000000000000000000000000000000000000000"
+replacement = { arch = "sh2a", asm = "\tsts.l pr,@-r15\n\tmov.l 1f,r3\n\tjsr/n @r3\n\tmov.l 1f+4,r1\n\tmov.w r0,@r1\n\tshlr2 r0\n\tlds.l @r15+,pr\n\trts/n\n\t.align 2\n\t1:\t.long 0x0C00250A, 0x0C001B04\n", bytes = "4f22d303434bd103210140094f26006b0c00250a0c001b04", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Sampler wrapper: read the 10-bit getter 0x0C00250A (r4 = channel 1, as set by the ISR), keep the value at 0x0C001B04 for the waterfall, and return v10 >> 2, which equals the stock 8-bit getter's (u16 >> 8) & 0xFF on the same conversion register."
+evidence = "analysis/tft/display_options.md#14-full-10-bit-samples-tft-v02-00-verified"
+
+[[patch]]
+address = 0x0C001240
+expected = "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+replacement = { arch = "sh2a", asm = "\tmov.l 9f,r7\n\tmov.l 9f+4,r1\n\tmov.w @r1,r6\n\textu.w r6,r6\n\tmov.b @(4,r15),r0\n\textu.b r0,r0\n\tmov r6,r1\n\tshlr2 r1\n\tcmp/eq r0,r1\n\tbt 1f\n\tshll2 r0\n\tmov r0,r6\n\t1:\tmov.b @r7,r1\n\textu.b r1,r1\n\tshll2 r1\n\tsub r1,r6\n\tmov.b @(1,r7),r0\n\textu.b r0,r0\n\tadd #16,r0\n\tmul.l r0,r6\n\tsts macl,r6\n\tmov #-8,r1\n\tshad r1,r6\n\tcmp/pz r6\n\tbt 2f\n\tmov #0,r6\n\t2:\tmov #63,r1\n\tcmp/gt r1,r6\n\tbf 3f\n\tmov r1,r6\n\t3:\tshll r6\n\trts\n\tmov r6,r0\n\t.align 2\n\t9:\t.long 0x0C001800, 0x0C001B04\n", bytes = "d710d1116611666d84f4600c6163410931008901400866036170611c410836188471600c70100607061ae1f8461c46118900e600e13f36178b0066134600000b606300090c0018000c001b04", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Window routine: w = the kept 10-bit sample, or 4 v if its top 8 bits differ from the painter's sample v (a guard; the ISR pairs them), then clamp(((w - 4 ref) * (16 + k)) >> 8, 0, 63) from settings bytes 0 and 1, returned doubled as the palette byte offset. With k = 0 this is v >> 2 for every ref, as in D8.3 alone."
+evidence = "analysis/tft/display_options.md#14-full-10-bit-samples-tft-v02-00-verified"
 
 [[patch]]
 address = 0x0C001180
