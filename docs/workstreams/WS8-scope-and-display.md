@@ -133,3 +133,10 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
   bits or a spare byte of the block, with the same census as `tx_status_bit.md` to show the
   stock TFT ignores the bits. Sources: NB 0xFF206C bit 1, DNR 0xFF2070 bit 4 [verified]; AGC
   per-mode bits 6–4 [inferred]. Not started.
+- **MAIN "tile-keys" (needed for tap-to-toggle tiles; design in `scope_layouts.md` §7.5).**
+  Stock MAIN has no touch code for TUNER or SPLIT, and reaches ATT/IPO/VOX only through
+  user-assigned soft keys or stale F-menu codes (one of which is MOX). The patch points spare
+  touch keys 53–57 at existing handlers, with every long/held slot left as `rts` so a hold can
+  never tune (`tile_codes.md`). Without it the tiles are display-only. Not started.
+- **MAIN: PO serially in transmit (needed for the New layout's split needles, §7.8).** Only
+  one meter value reaches the TFT (the D/A); PO is not in any frame. Not started.

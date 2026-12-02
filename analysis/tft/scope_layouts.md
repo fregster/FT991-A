@@ -521,9 +521,64 @@ function-menu keys use 71×28 and 104×34 entries [verified, tables 3–8 at 0x0
 
 - Nine entries in table 0 with the four tiles; a table holds up to 40 (408-byte stride)
   [verified]. The New-layout record selects its own entries (§7.1 `touch`).
-- What a tile tap does is open: reuse the code that the stock function-menu key for ATT,
-  IPO, TUNER or SPLIT sends, so MAIN needs no change [unverified: those codes are not yet
-  identified], or make the tiles display-only.
+- What a tap does is below ("Tap to toggle").
+
+**Tap to toggle (maintainer requirement).** Evidence: `tile_codes.md`.
+
+- **What stock MAIN accepts from the touch screen [verified].**
+  - A touch frame `[0xE0, type, code]` becomes MAIN key index 48 + code. Only type 1 counts
+    as pressed, and a long press is MAIN's own timer between (1, code) and the (0, 0)
+    release.
+  - **No stock touch code means ATT, IPO, TUNER or SPLIT on the main screen.**
+    - ATT, IPO and VOX are reachable only through a user-assigned SWAP soft key (codes 0–3),
+      or through the F-menu codes 80–87. Those codes run whatever function the *last shown*
+      F page left in RAM. On F page 2, code 80 is **MOX and keys the transmitter**.
+    - **TUNER and SPLIT have no touch path at all**: only front-panel keys 9 and 26, and
+      CAT AC / FT.
+  - So, under the rule "no new MAIN command without a MAIN patch", the tiles cannot be
+    fixed-function with a stock MAIN. **The F-menu codes must never be sent by a tile.**
+- **TUNER safety [verified for the touch path].**
+  - On the panel, a short press of TUNER toggles the tuner on and off (0xA938, no transmit).
+    A **hold starts a tune cycle and transmits** (long slot 0xAA64, which sets 0xFF2021
+    bit 7 via 0x33638 / 0x34820). CAT AC2 is the only other route to it.
+  - No touch code reaches 0xAA64 today.
+- **Proposal: MAIN patch "tile-keys" (data only, five key indices) [design; slots verified,
+  `tile_codes.md` §8].** Point the spare touch codes 5–9 (MAIN keys 53–57, which are a bare
+  `rts` in all six key tables) at the existing front-panel and function handlers:
+
+  | tile | touch code | press | short release | long / held / multi / release |
+  |---|---|---|---|---|
+  | ATT | 5 | ATT function handler 0xEC64 (`bnot #0,@0xFF206D`) | `rts` | `rts` |
+  | IPO | 6 | IPO function handler 0xECF4 (steps IPO → AMP1 → AMP2) | `rts` | `rts` |
+  | TUNER | 7 | 0xA856 (panel TUNER checks) | 0xA938 (tuner on/off) | **`rts`: a hold can never tune** |
+  | tile 4 | 8 | as the role shown: SPLIT → 0xB8DC; VOX → the VOX handler 0xFBC8 | SPLIT → 0xB954 | **`rts`** (no quick split) |
+
+  - Tile 4's action follows the role it shows: SPLIT (and RPT) toggles split; VOX toggles
+    VOX. It can't use one code for two actions, so tile 4 uses code 8 for SPLIT and code 9
+    for VOX. The TFT picks the code from the role on screen.
+  - [unverified] Whether the function handlers 0xEC64 / 0xECF4 / 0xFBC8 can be called
+    directly as key-press handlers. They are normally reached through the function
+    dispatcher 0xE588, which may set up state. If not, a small stub (in WS8's MAIN block)
+    calls them the way 0xE588 does.
+  - [unverified] Whether the panel lock (0xFFB312 bit 5) and the gates 0xFF2048 bit 7 /
+    0xFF2014 bit 6 also block touch keys. The tile keys inherit whatever the panel keys do,
+    since they share the key state machine.
+  - **Golden test:**
+    - the long, held, multi and release entries of keys 53–57 stay `rts`;
+    - 0xAA64 and 0xB990 remain referenced only from keys 9 and 26 and CAT;
+    - no other table entry changes.
+  - **Without this MAIN patch** the New layout ships with display-only tiles. ATT, IPO and
+    VOX stay on the stock SWAP soft keys.
+- **Bench plan (New-layout procedure, later).**
+  - Tap each tile and check that the right function toggles (ATT, IPO steps
+    IPO → AMP1 → AMP2, TUNER on/off, SPLIT, VOX), with the tile and the stock indicators
+    agreeing.
+  - **TUNER safety, transmit into a dummy load only, wattmeter on:** hold the TUNER tile for
+    5 s, and slide onto it and hold. Expect **no tune and 0 W**. A front-panel TUNER hold
+    still tunes, as stock.
+  - Hold every tile for 5 s and expect nothing beyond the tap action. Slide between tiles and
+    the scope and expect no action on release.
+  - With MOX assigned to a SWAP soft key, check that no tile transmits.
 
 **Bar: finer gradation.** The RF-P / MULTI bar in the status line is 32 segments, each 2 px
 wide with a 1 px gap (x 28 + 3·k, k = 0..31, so x 28–123), y 79–84. Lit segments =
@@ -695,6 +750,83 @@ ref/range window.
 - Check that changing items 155/156 or the menu 118 palette rebuilds the fill at once, with
   no change in the sweep rate (the sweep-count check in `tft-waterfall`).
 - Check that Classic's spectrum still matches stock exactly.
+
+### 7.8 New layout in transmit: trigger, meter source and split needles (design)
+
+Maintainer's mock-up (`new_layout(tx=True)`):
+
+- the PO label turns red, with " TX" after it;
+- the upper arc swaps from S to a TX meter;
+- the upper and lower bands have **separate needles**, each with its own sweep position.
+
+**What reaches the TFT in transmit [verified MAIN; wire inferred].**
+
+- **One analogue value only.** Every 10 ticks MAIN writes one meter value to its D/A DA0
+  (0xFFFF68), and the TFT reads it on ADC channel 0 (`display_options.md` §8.2). The value is
+  chosen at 0x30B78–0x30BC6:
+  - in receive (0xFF200B bit 7 clear), the S-meter (0x30CA2, 0xFF24D9);
+  - in transmit, the meter chosen with the METER soft key, 0xFFB35F (0x30C10 → 0x30C24 table):
+
+    | value | meter | source |
+    |---|---|---|
+    | 0 | PO | 0xFF242A |
+    | 1 | ALC | 0xFF24DA |
+    | 2 | SWR | 0xFF24DB |
+    | 3 | COMP | 0x30C76 |
+    | 4 | ID | 0xFF24DD |
+    | 5 | VDD | 0xFF24DC |
+
+  - **forced to SWR** while the ATAS (0xFF204E bit 5) or the internal tuner (0xFF2021 bit 7)
+    is tuning (0x30C10–0x30C22).
+- **The TFT is told which meter it is.** The selection reaches the TFT as frame byte 3, high
+  nibble (`status_block.md` §2.6), forced to SWR while tuning, the same rule as the D/A.
+- **PO is not sent serially.** No frame builder (0x2C000–0x2FFFF) references 0xFF242A. So in
+  transmit the TFT has PO only when PO is the selected meter.
+- **Frame 0x21 stops in transmit** (§4). Frame 0x20 is assumed to keep flowing; that is
+  inferred, and bench `tx-status-bit` step 5.4 checks it.
+
+**Trigger.** The swap to the TX look happens on **frame byte 2 bit 1** (PR #85, a copy of
+0xFF200B bit 7, the flag that also switches the D/A source), never on a heuristic. The bit and
+the D/A switch come from the same flag. The TFT sees the bit when frame 0x20 arrives, so the
+needle may lag the label by up to one frame interval at key-up and key-down. That is checked
+on the bench. [design]
+
+**What stock shows in transmit.**
+
+- The stock bar meter keeps both scales on screen, S/PO on top and the selected meter
+  underneath.
+- One bar shows the D/A value. In transmit that is the selected meter, so with METER = SWR the
+  bar shows SWR.
+- The stock meter routine 0x0C014EBE reads the selector nibble [verified] to label the
+  scale. Stock has no transmit bit (§4).
+
+**Proposal for the New layout.**
+
+- **Upper (outer) band.** In receive it is the S scale with the S needle. In transmit it is
+  the selected meter's own scale, from frame byte 3's high nibble: PO, ALC, SWR, COMP, ID or
+  VDD. The needle shows the D/A value. This is exactly what stock measures, so every
+  selection works. SWR is the example in the mock-up, and the forced-SWR rule while tuning
+  comes for free. The arc generator (WS1 #82) draws six TX scales plus S, all under the
+  labels-inside-the-box rule (§7.5).
+- **Lower (inner) band: PO.** The label turns red with " TX" on the TX bit.
+  - **Stage N2, no MAIN change.** In transmit the PO needle is drawn only when the selected
+    meter is PO, from the D/A value. The outer band then shows PO as well, or stays on the
+    last S reading, whichever the maintainer prefers. With any other selection the inner
+    needle is hidden or parked at 0, because the TFT has no PO value. **This is a parity gap
+    against the mock-up.**
+  - **Stage N3, a small MAIN patch (proposed).** Send PO (0xFF242A) serially during
+    transmit so both needles always move. The candidate place is a common-block byte that
+    the stock TFT ignores in that state, for example bytes 80–81, which the TFT draws only
+    when frame byte 2 bit 4 is set (`status_block.md` §2.2). It needs the same census as
+    `tx_status_bit.md` before it is relied on [unverified].
+    - Cost: PO changes continuously, so frame 0x20 would be resent at about the meter rate
+      during transmit. Frame 0x21's slot is free in transmit, so the link has room
+      (`display_options.md` §8.3) [inferred].
+    - Rate limiting (only resend when PO moves by more than one step, or at most every
+      100 ms) keeps the load small. [design]
+- **Split needles are drawn by code.** Each band has its own needle: a line from the inner
+  to the outer radius of its band, drawn over a copy of the scale art. Sweep angles come from
+  the band's own scale. There is one sin/cos table for both bands (§7.4 budget). [design]
 
 ## 8. Requests to other workstreams
 
