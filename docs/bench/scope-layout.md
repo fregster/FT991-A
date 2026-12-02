@@ -1,10 +1,10 @@
-# Bench procedure: scope layouts, stage S1 (WS8, tap catching)
+# Bench procedure: scope layouts, stages S1 and S2 (WS8, tap catching and the layout engine)
 
 | field | value |
 |---|---|
 | ID | scope-layout |
-| Version | 2 |
-| Owner | WS8 scope layouts S1 |
+| Version | 3 |
+| Owner | WS8 scope layouts S1, S2 |
 | Targets | TFT |
 | Radio activity | flash, receive only |
 | Needs first | `flash-tft` (stock-to-stock rollback drill), `smoke-test` |
@@ -50,6 +50,12 @@ procedure checks the layout cycling. The golden test
 `tests/golden/test_scope_layout.py` already checks that a scope tap reaches the new code
 and that every soft key still reaches its own.
 
+**S2 (section 5.6 onwards)** adds the layout engine. With piece (c1) it still has state 1
+only: the run checks that the engine draws exactly as stock (5.6). Once piece (c2) makes
+state 2 selectable, 5.7 checks the switch. It starts with a **writability gate**: the state
+byte 0x0C001B80 lies in the image pad, which is only inferred to be writable
+(`analysis/tft/layout_state2.md` §7).
+
 **Keep MAIN and DSP stock for the whole run.**
 
 ## 2. Images under test
@@ -62,6 +68,8 @@ TFT only. Build locally and check the SHA-256 before flashing. Never commit imag
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
 | **L** | S1 scope layout alone | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml -o build-L` | `a2f825c608d7fb26c0755bddfaa7077e4ec59dd7451c5b092ef9997f64baa7db` |
 | **LW** | S1 with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/tft-waterfall/tft-waterfall.toml -o build-LW` | `3c1cae694188379b5799e3f37056d3f72cfa7818cb3195897dfa547bdbfec440` |
+| **L2W** | S1, S2 (piece c1: engine with state 1 only) and `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/tft-waterfall/tft-waterfall.toml -o build-L2W` | `9bb698c6764dd817a75f3a182040be89ab8b3b2a0cf5daac5aa22b7850047c3a` |
+| **C2W** | as L2W with state 2 selectable (piece c2) | not built yet: piece (c2) adds the command and the hash | not pinned yet |
 | **LT** | bench only, never released: S1 counter on the trace mode, with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/bench-trace.toml patches/tft-waterfall/tft-waterfall.toml -o build-LT` | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
@@ -92,6 +100,12 @@ Run `uv run ft991a preflight <image> --stock <stock> --manifest <build dir>/mani
 4. Record the firmware versions: hold [A=B] + [A/B] and press [POWER].
 5. Run the preflight on **L** and **LW** and check the SHA-256 values in section 2.
    Flash a modified TFT image only with the maintainer's written go-ahead in the log.
+6. **Needs first for the S2 steps** (for WS9's `PLAN.md`):
+   - 5.6 needs 5.1-5.4 passed with **L** and **LW** in the same or an earlier session;
+   - 5.7 needs 5.6 passed, and a pinned **C2W** (piece c2 merged);
+   - on stock **S**, a photo of the main screen in WATER FALL and in SPECTRUM mode, receive
+     only, with the meter on S, and the same with menu 117 (spectrum colour) set to two
+     other colours. These are the reference for 5.6.
 
 ## 5. Steps
 
@@ -155,6 +169,56 @@ LT sets the `tft-waterfall` settings lock, so the trace mode is not taken from M
 3. **Record:** the sequence seen, and any tap that stepped twice or not at all.
 4. Flash **LW** or **S** afterwards. **LT** is never left on the radio.
 
+### 5.6 S2 engine, state 1 only (L2W)
+
+1. Flash **L2W**, then run `smoke-test`.
+2. Take the same photos as the reference in 4.6, in both modes and with the same menu 117
+   colours.
+   - **Expect:** every photo identical to stock: the meter, the box, the frame, the
+     spectrum fill and colours, the waterfall, the span labels and the R/T markers.
+3. Tap the scope 10 times in each mode.
+   - **Expect:** nothing changes on screen. With piece (c1) every state byte value selects
+     state 1.
+4. Change mode (menu 115) back and forth five times while sweeping.
+   - **Expect:** each mode looks as on stock within one sweep.
+5. Leave it sweeping for 30 minutes.
+   - **Expect:** no freeze and no garbage on the screen.
+6. **Record:** the photos, side by side with the stock ones, and any difference.
+
+### 5.7 State 2 (C2W, after piece c2)
+
+1. Flash **C2W**, then run `smoke-test`. Start in WATER FALL mode.
+2. **Writability gate.** Tap the scope once.
+   - **Expect:** within about a second the screen changes to the compact layout: a shorter
+     meter (30 rows), a taller scope frame from y 129 to y 201, a 20-row spectrum over a
+     50-row waterfall.
+   - **If nothing changes, stop here:** the pad is not writable at run time, so state 2
+     cannot be selected. Record it, roll back (section 7), and report it to WS8. It is a
+     safe failure: the radio stays stock.
+3. Tap again, and again, eight times in all, about once every 5 seconds.
+   - **Expect:** the layouts cycle stock, compact, stock, stock, and so on (the S1 counter
+     has four values and the engine knows two).
+   - **Record:** the sequence, and the time from a tap to the new layout. The redraw timer's
+     unit is unverified, so measure it: the expected delay is one redraw period.
+4. In state 2, check the geometry against `analysis/tft/layout_state2.md` §4: meter 90-119,
+   R/T markers at y 121, frame 129-201, WATER FALL spectrum 130-149, waterfall 151-200,
+   span labels at y 191. **Record:** photos.
+5. Switch to SPECTRUM mode (menu 115) in state 2.
+   - **Expect:** the SPECTRUM layout the WS8 director chose for piece c2
+     (`analysis/tft/layout_state2.md` §12.4). With option (b): the 73-row frame, and the
+     spectrum's floor at the frame bottom, with 12 rows of headroom at the top that the
+     trace never reaches.
+6. In state 2, set menu 117 to three different colours in turn.
+   - **Expect:** the fill uses the chosen colour in both modes.
+7. In state 2, watch the meter's bar zone while the S-meter moves.
+   - **Expect:** the bar clears and redraws cleanly between y 103 and y 107. The scale
+     text in rows 11, 26 and 28 of the stock meter is thinned. This is a known cosmetic
+     loss; record whether it is readable.
+8. Open MENU, a pop-up and the memory list from state 2, then close them.
+   - **Expect:** the other screens' meters and boxes look as on stock (WS8 decision:
+     only the scope main screen is compact), and the main screen comes back in state 2.
+9. Do not transmit. Transmit behaviour is checked by S3's procedure.
+
 ## 6. Stop conditions
 
 Stop and go to section 7 (rollback) if any of these happens:
@@ -163,7 +227,10 @@ Stop and go to section 7 (rollback) if any of these happens:
 - a tap or slide on the scope changes the frequency, mode or a setting, opens anything,
   or beeps where stock did not;
 - a soft key or any touch screen stops responding or does something different from stock;
-- TFW reports an error or stalls (follow `tft-waterfall.md` section 6).
+- TFW reports an error or stalls (follow `tft-waterfall.md` section 6);
+- 5.6: any photo differs from stock;
+- 5.7 step 2: a tap changes nothing (the writability gate), or the screen shows a mix of
+  the two layouts that does not clear within a few seconds.
 
 ## 7. Rollback
 
@@ -188,6 +255,9 @@ Copy into `docs/bench/logs/scope-layout-<YYYY-MM-DD>.md`.
 | 5.2 taps, fast taps, hold, slides (WATER FALL and SPECTRUM): same as stock? | |
 | 5.3 soft keys, MODE, BAND, F menu, MENU, memory list, clock, pop-ups: same as stock? | |
 | 5.4 LW: waterfall as expected; taps; 30-minute run | |
+| 5.6 L2W: photos identical to stock (both modes, three colours); taps; mode changes; 30-minute run | |
+| 5.7 C2W: writability gate passed? tap sequence; delay from tap to new layout | |
+| 5.7 C2W: state-2 geometry; SPECTRUM mode; colours; bar zone; meter rows readable; other screens stock | |
 | stop conditions hit | |
 | rollback done and checked | |
 | notes | |

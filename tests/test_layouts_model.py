@@ -549,12 +549,52 @@ def test_painter_params_hold_the_stock_constants() -> None:
         lm.painter_params(spectrum, STATE_2)
 
 
+def test_params_block_layout_and_limits() -> None:
+    words = tuple(range(1, 11))
+    block = lm.params_block(lm.WATERFALL_ONLY, 20, 29, words, 0x0C0B0000)
+    assert len(block) == lm.PARAMS_SIZE
+    assert block[:4] == bytes((1, 20, 0, 29))
+    assert int.from_bytes(block[44:], "big") == 0x0C0B0000
+    with pytest.raises(ValueError, match="six sprites"):
+        lm.params_block(lm.ALWAYS, 20, 29, words[:9], 0)
+    for mode, rows, stride in ((3, 20, 29), (-1, 20, 29), (0, 0, 29), (0, 256, 29), (0, 20, 0)):
+        with pytest.raises(ValueError, match="out of range"):
+            lm.params_block(mode, rows, stride, words, 0)
+    assert [p.mode for p in lm.PAINTERS] == [lm.SPECTRUM_ONLY, lm.WATERFALL_ONLY]
+
+
+def test_sprite_row_and_column_maps() -> None:
+    rows = lm.sprite_rows(29, 20)
+    assert (len(rows), rows[0], rows[-1]) == (20, 0, 28)
+    assert rows == sorted(set(rows))
+    assert lm.sprite_rows(29, 29) == list(range(29))
+    assert list(lm.column_map(20, 29)) == rows
+    assert lm.column_map(59, 59) == bytes(range(59))
+    # halves round up: 1 * 28 / 19 = 1.47 -> 1, 2 * 28 / 19 = 2.95 -> 3
+    assert [lm.nearest(i, 29, 20) for i in (1, 2)] == [1, 3]
+    assert lm.nearest(1, 3, 5) == 1  # 0.5 rounds up
+
+
+def test_waterfall_sprite_images_are_the_row_maps() -> None:
+    path = REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml"
+    with path.open("rb") as handle:
+        images = {i["name"]: i for i in tomllib.load(handle)["image"]}
+    _, waterfall = lm.PAINTERS
+    for index in waterfall.images:
+        image = images[f"wf-sprite-{index}-20"]
+        assert image["source"] == index
+        assert image["encoding"] == "raw"
+        assert image["transforms"] == [{"op": "row-map", "rows": lm.sprite_rows(29, 20)}]
+
+
 def test_painter_asm_text() -> None:
     entry = lm.entry_asm(0x0C001E90)
     assert entry.splitlines()[-1] == f"2:\t.long 0x{lm.PAINT:08X}"
     assert "1:\t.long 0x0C001E90" in entry
     paint = lm.paint_asm(2)
     assert "\tmov #2,r2" in paint
+    assert "4:\tmov.b @(1,r14),r0" in paint
+    assert "12:\tmov.l @(16,r14),r12" in paint
     assert f"\tmov #{lm.PARAMS_SIZE},r0" in paint.replace("1:\t", "\t")
     assert paint.count(f"\tmovi20 #{lm.COLUMNS},r2") == 2
 
@@ -573,8 +613,10 @@ def test_painter_patches_match_the_model() -> None:
         return "".join(f"{x if x.startswith(chr(9)) else chr(9) + x}\n" for x in lines)
 
     assert asm[lm.PAINT] == tabbed(lm.paint_asm(1))
-    paint_end = lm.PAINT + len(entries[lm.PAINT].replacement)
-    blocks = paint_end
+    assert lm.PAINT + len(entries[lm.PAINT].replacement) <= lm.SCROLL
+    scroll_end = lm.SCROLL + len(entries[lm.SCROLL].replacement) + 4  # + the rows table
+    assert scroll_end <= lm.BLOCKS
+    blocks = lm.BLOCKS
     for painter in lm.PAINTERS:
         table = lm.params_table(painter, lm.STATES[:1])
         assert entries[blocks].replacement == table
