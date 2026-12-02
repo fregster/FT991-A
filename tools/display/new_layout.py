@@ -34,7 +34,7 @@ import importlib.util
 import math
 import sys
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -88,6 +88,16 @@ BAR_SEGMENTS, BAR_X0, BAR_PITCH, BAR_W = 32, 28, 3, 2
 BAR_Y0, BAR_Y1 = 79, 84
 TICK_Y0, TICK_Y1 = 85, 86
 SPECTRUM_ROWS, WATERFALL_ROWS, SCOPE_W = 40, 71, 299
+#: SPECTRUM ONLY: the level-coloured fill takes the whole scope interior, y 90-202.
+SPECTRUM_ONLY_ROWS: Final = 113
+#: The scope sub-states of the New layout (§7.13): a scope tap toggles them.
+SPLIT, SPECTRUM_ONLY = "split", "spectrum"
+#: Menu 158's value that starts the New layout in SPECTRUM ONLY (every other value: SPLIT).
+MENU_158_SPECTRUM: Final = 5
+#: The verified-writable scope buffers (``layout_state2.md`` §12): A+B and C, 598-byte rows.
+BUFFER_A, BUFFER_A_ROWS = 0x0C3146B8, 58
+BUFFER_C, BUFFER_C_ROWS = 0x0C374888, 59
+ROW_BYTES: Final = 2 * SCOPE_W
 #: Where the two arc images go: the outer band (126 x 31) and the inner PO band (126 x 19).
 ARC_OUTER_AT: Final = (2, 2)
 ARC_INNER_AT: Final = (2, 33)
@@ -123,6 +133,7 @@ BOXES: Final[dict[str, Box]] = {
     "scope-frame": (2, 89, 317, 203),
     "spectrum": (10, 90, 10 + SCOPE_W - 1, 90 + SPECTRUM_ROWS - 1),
     "waterfall": (10, 131, 10 + SCOPE_W - 1, 131 + WATERFALL_ROWS - 1),
+    "spectrum-only": (10, 90, 10 + SCOPE_W - 1, 90 + SPECTRUM_ONLY_ROWS - 1),
     "soft-keys": (0, 206, 319, 239),
 }
 DIVIDER_Y: Final = 130
@@ -252,12 +263,77 @@ class Screen:
     ref: int = 0
     k: int = 0
     palette: str = "blue"
+    scope: str = SPLIT
 
     def __post_init__(self) -> None:
-        """Refuse a frame of the wrong size."""
+        """Refuse a frame of the wrong size or an unknown scope sub-state."""
         if len(self.frame) != FRAME_SIZE:
             msg = f"frame 0x20 has {FRAME_SIZE} bytes, not {len(self.frame)}"
             raise ValueError(msg)
+        if self.scope not in (SPLIT, SPECTRUM_ONLY):
+            msg = f"unknown scope sub-state {self.scope!r}"
+            raise ValueError(msg)
+
+
+# ------------------------------------------------------------------------- scope sub-states (§7.13)
+
+
+def power_on_scope(menu_158: int) -> str:
+    """The sub-state the New layout starts in: SPECTRUM ONLY for 158 = 5, else SPLIT.
+
+    The stock SPECTRUM/WATER FALL bit (frame 0x21 byte 0 bit 6) is ignored in the New layout.
+    """
+    return SPECTRUM_ONLY if menu_158 == MENU_158_SPECTRUM else SPLIT
+
+
+def after_scope_tap(scope: str, *, transmitting: bool) -> str:
+    """The sub-state after a tap on the scope: a toggle in receive, a no-op in transmit."""
+    if transmitting:
+        return scope
+    return SPECTRUM_ONLY if scope == SPLIT else SPLIT
+
+
+@dataclass(frozen=True)
+class Segment:
+    """``rows`` screen rows from ``screen_y`` held in buffer rows ``first``... of ``base``."""
+
+    what: str
+    base: int
+    first: int
+    rows: int
+    screen_y: int
+
+    @property
+    def start(self) -> int:
+        """The address of the segment's first byte."""
+        return self.base + self.first * ROW_BYTES
+
+    @property
+    def end(self) -> int:
+        """The address one past the segment's last byte."""
+        return self.start + self.rows * ROW_BYTES
+
+
+def buffer_map(scope: str) -> tuple[Segment, ...]:
+    """Where each sub-state's rows live in A+B and C (one blit per segment, §7.13).
+
+    SPLIT: the waterfall's first 58 rows in A+B (row 0 is the stock line painter's row), its
+    last 13 rows in C rows 40-52, the spectrum in C rows 0-39. SPECTRUM ONLY: A row 0 is
+    left to the stock line painter, so the fill uses A+B rows 1-57 and C rows 0-55.
+    """
+    spectrum_y, fall_y = BOXES["spectrum"][1], BOXES["waterfall"][1]
+    if scope == SPLIT:
+        head = BUFFER_A_ROWS
+        return (
+            Segment("spectrum", BUFFER_C, 0, SPECTRUM_ROWS, spectrum_y),
+            Segment("waterfall", BUFFER_A, 0, head, fall_y),
+            Segment("waterfall", BUFFER_C, SPECTRUM_ROWS, WATERFALL_ROWS - head, fall_y + head),
+        )
+    head = BUFFER_A_ROWS - 1
+    return (
+        Segment("spectrum", BUFFER_A, 1, head, spectrum_y),
+        Segment("spectrum", BUFFER_C, 0, SPECTRUM_ONLY_ROWS - head, spectrum_y + head),
+    )
 
 
 def make_frame(fields: dict[int, int | bytes]) -> bytes:
@@ -894,14 +970,18 @@ def _scope(canvas: Canvas, screen: Screen, colours: Accent) -> None:
     frame_box = BOXES["scope-frame"]
     canvas.outline(frame_box, colours.outline, "accent-outline")
     palette = palettes()[screen.palette]
-    sprite = level_sprite(SPECTRUM_ROWS, screen.ref, screen.k, palette)
-    key = tft_images.rgb565(tft_images.DEFAULT_KEY)
-    spectrum = BOXES["spectrum"]
+    only = screen.scope == SPECTRUM_ONLY
+    rows = SPECTRUM_ONLY_ROWS if only else SPECTRUM_ROWS
+    spectrum = BOXES["spectrum-only" if only else "spectrum"]
+    role = "spectrum:full" if only else "spectrum"
+    # The per-row colour table that replaces the H x H sprite (§7.7): row h is lit when h <= level.
+    colour = row_colours(rows, screen.ref, screen.k, palette)
     for x, value in enumerate(screen.trace or sample_trace()):
-        lvl = level(value, SPECTRUM_ROWS)
-        for h in range(SPECTRUM_ROWS):
-            word = sprite[h][lvl]
-            canvas.put(spectrum[0] + x, spectrum[3] - h, 0 if word == key else word, "spectrum")
+        lvl = level(value, rows)
+        for h in range(rows):
+            canvas.put(spectrum[0] + x, spectrum[3] - h, colour[h] if h <= lvl else 0, role)
+    if only:
+        return
     divider = (frame_box[0] + 1, DIVIDER_Y, frame_box[2] - 1, DIVIDER_Y)
     canvas.fill(divider, DIVIDER, "divider")
     fall = BOXES["waterfall"]
@@ -947,6 +1027,7 @@ MEMORY: Final = make_frame({
 })  # fmt: skip
 SAMPLES: Final = {
     "rx": Screen(RX, meter=150),
+    "rx-spectrum": Screen(RX, meter=150, scope=SPECTRUM_ONLY),
     "tx": Screen(TX, meter=60),
     "tx-po": Screen(make_frame({**dict(enumerate(TX)), 3: 0x00}), meter=200),
     "memory": Screen(MEMORY, meter=40),
@@ -957,7 +1038,7 @@ def with_accent(screen: Screen, nibble: int) -> Screen:
     """``screen`` with frame byte 3 bits 3-0 (menu 006) set to ``nibble``."""
     frame = bytearray(screen.frame)
     frame[3] = (frame[3] & 0xF0) | nibble
-    return Screen(bytes(frame), screen.meter, screen.trace, screen.ref, screen.k, screen.palette)
+    return replace(screen, frame=bytes(frame))
 
 
 # ------------------------------------------------------------------------- output

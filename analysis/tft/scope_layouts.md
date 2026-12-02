@@ -800,6 +800,14 @@ ref/range window.
   painter (index = f(row) for each pixel) gives the same pixels, at up to 299 × 40 =
   11 960 lookups per sweep. That costs about the same as the stock copy, but it needs new
   painter code. Per-row is chosen while the floor is fixed.
+- **Superseded by a per-row colour table (WS8 director, 2026-12-02).** The H×H sprite needs
+  RAM: 3.2 KB at H = 40 and 25.5 KB at H = 113 (SPECTRUM ONLY, §7.13). The verified-writable
+  buffers A+B and C are fully used by the scope rows, so no verified RAM is left for a
+  sprite. The New layout's painter therefore reads a **row colour table** instead: row h of a
+  column is `colour[h]` when h ≤ level, else 0. That gives exactly the sprite's pixels (host
+  test `test_the_row_table_painter_matches_the_sprite`) at the same cost per pixel, one read
+  and one write. The tables are 2 bytes per row (80 + 226 bytes) and live in the spare buffer
+  rows of §7.13 [verified writable]. `level_sprite` stays in the host model as the reference.
 - **The cap.** The stock white cap (§7.6) would hide the matching colour at the top of the
   bar, so the New layout draws **no cap**. A 1 px light cap is a bench option. [proposal]
 - **Accuracy.** A spectrum row covers 255/H counts of the 8-bit sample, so the top-pixel
@@ -1223,7 +1231,9 @@ rows still to resolve.
 | PO needle in RX | — | — | hidden (parked), not drawn at zero (§7.8) |
 | Stale bit fb2 b0 | never set by stock [verified] | dead "S" style | never used |
 | **Scope** | | | |
-| Spectrum/waterfall, colours, fill | 0x21 bytes 0x52, 0x61 [verified] | 59 or 29+29 rows | 40 + 71 rows, level-coloured fill (§7.5–§7.7) |
+| Spectrum/waterfall, colours, fill | 0x21 bytes 0x52, 0x61 [verified] | 59 or 29+29 rows | SPLIT: 40 + 71 rows, level-coloured fill (§7.5–§7.7); SPECTRUM ONLY: 113-row level-coloured fill (§7.13) |
+| SPECTRUM / WATER FALL mode | 0x21 byte 0 bit 6 [verified] | frame 159 + 59 rows, or frames 825–832 + 29 + 29 rows | **Approved deviation candidate (coordinator to confirm):** the New layout ignores bit 6. Its sub-state comes from a scope tap and, at power-on, menu 158 (§7.13) |
+| Scope tap | TFT-local, the S1 catch [verified §5] | Classic: the four (five) tap states | toggles SPLIT / SPECTRUM ONLY in receive; a no-op in transmit (§7.13) |
 | Span labels | 0x21 bytes 0x53–54 [verified] | (10,187), (280,187) | status line from x 128 outside memory states (§7.5), and at the frame corners |
 | RX / TX markers and off-span arrows | 0x21 frequencies [verified / TX inferred] | R/T at y 129, lines, edge arrows | markers at y 92; the **off-span arrows are kept** at the frame edges |
 | No scope before the first 0x21 | 0x0C008A04 guard [verified] | area blank | same guard |
@@ -1395,6 +1405,113 @@ So the accent can never hide a state.
 **Bench.** Step through all seven colours in menu 006 on the New layout and photograph each
 one. Check the outlines are visible and the badge text is readable in daylight at the
 lowest backlight setting (menu 008 = 0).
+
+### 7.13 New layout: scope tap toggles SPLIT / SPECTRUM ONLY (design, accepted)
+
+Maintainer requirement (2026-12-02). In the New layout a tap on the scope area toggles the
+waterfall:
+
+- **SPLIT** (default): spectrum 40 rows (y 90–129), divider y 130, waterfall 71 rows
+  (y 131–201).
+- **SPECTRUM ONLY:** the level-coloured fill (§7.7) takes the whole scope interior,
+  113 rows (y 90–202).
+
+**Control.**
+
+- The tap is the S1 catch (§5, touch code 0xF0, the same area). The sub-state is a **state of
+  the New-layout record** (state count 2) in the S1 state byte 0x0C001B80, so it needs no
+  new RAM. The `tft-waterfall` settings block 0x0C001800 and the trace state are untouched.
+- **In transmit the tap is a no-op.** Frame 0x21 is suppressed in TX (§4), so the scope is
+  frozen, and a toggle would blank the waterfall until receive. The meter swap (§7.8) is
+  drawn only in the arc and bar areas, outside the scope box, so it is the same in both
+  sub-states.
+- **History is cleared on every toggle.** SPECTRUM ONLY overwrites the waterfall rows, so
+  the engine clears both buffers on a toggle and the waterfall restarts on re-show.
+- **The stock SPECTRUM / WATER FALL bit (frame 0x21 byte 0 bit 6) is ignored** in the New
+  layout: the engine blits by sub-state. Parity table §7.11: an approved deviation candidate
+  for the coordinator to confirm.
+- **Menu 158 (power-on).** When 159 = NEW, 158 = 5 starts in SPECTRUM ONLY; every other
+  value starts in SPLIT (values 2–4 are Classic-only states). There are no New-specific
+  values, so one 158 encoding (1–5, value 5 also being Classic's SPECTRUM ONLY state 5)
+  covers both looks. The single WS7 proposal for that encoding is owned by the S2b piece (c)
+  work; WS8 raises no separate WS7 issue.
+
+**Buffers: only RAM that stock writes [mixed; tagged per line].** Rows are 598 bytes
+(299 pixels). This replaces §7.4's run-time buffer plan for the New layout, which placed the
+buffers in the freed frame block (only inferred writable).
+
+- **Verified writable** (`layout_state2.md` §12.2–§12.3): A+B, 58 rows (0x0C3146B8–
+  0x0C31CE34), and C, 59 rows (0x0C374888–0x0C37D25A): 117 rows. Neither can grow.
+  [verified]
+- **A row 0 is never free.** The stock line painter 0x0C015E98, which `tft-waterfall`
+  patches and the engine does not gate, writes it on every sweep point in every mode, and
+  the waterfall's base is fixed at A by its literals (`layout_state2.md` §9, §12.1).
+  [verified]
+
+| sub-state | segment | buffer rows | screen y | rows |
+|---|---|---|---|---|
+| SPLIT | spectrum | C 0–39 | 90–129 | 40 |
+| SPLIT | waterfall head (row 0 = the stock line) | A+B 0–57 | 131–188 | 58 |
+| SPLIT | waterfall tail | C 40–52 | 189–201 | 13 |
+| SPLIT | spare (colour tables) | C 53–58 | — | 6 |
+| SPECTRUM ONLY | fill, top | A+B 1–57 | 90–146 | 57 |
+| SPECTRUM ONLY | fill, bottom | C 0–55 | 147–202 | 56 |
+| SPECTRUM ONLY | spare (colour tables) | C 56–58 | — | 3 |
+
+The host model computes this map (`buffer_map` in `tools/display/new_layout.py`). Its test
+checks that every segment lies in A+B or C, that none overlap, that SPECTRUM ONLY leaves
+A row 0 alone, and that the colour tables fit in the spare rows.
+
+**The run-time part (PR 2) uses the engine's split-buffer mechanism; it does not build its
+own.** The mechanism (split painter, scroll across the join, extra blit, descriptors written
+at blit time) is one engine feature for Classic states 4 and 5 and the New layout, built in
+S2b piece (c2) / S3. Its interface is `layout_state2.md` §15–§15.2 on branch
+`ws8-scope-layout-s2c`. The New layout supplies data for it:
+
+| New sub-state | painter block (§15.2) | scroll record | blits (cells) |
+|---|---|---|---|
+| SPLIT, spectrum | rows 40, split 0, buffer C row 0 | — | C rows 0–39 (0x0C37D2AC) |
+| SPLIT, waterfall | the stock line painter | rows 70, split 58, tail C + 40·598 | A+B 0–57 (0x0C37D2A8), C 40–52 (0x0C37D2A4, inferred) |
+| SPECTRUM ONLY | rows 113, split 57, buffer A + 598, second C | rows 0 (no scroll) | A+B 1–57, C 0–55 (0x0C37D2A4, inferred, and one more idle cell) |
+| either | the other painters off (mode 3) | | |
+
+**Two additions to that interface for the New layout** (accepted by the WS8 director; the
+engine owner builds both in c2):
+
+1. **The row colour table is a painter mode, not a sprite.** §15.2's pixel is
+   `sprite[row_map[r]][colmap[level]]`. The New fill's pixel is `table[r]` when r ≤ level,
+   else 0. That depends on r and the level together, which a column map cannot express
+   without an N×N sprite, and there is no verified RAM for one (§7.7). Proposal: the
+   reserved byte `row_step` (+49) becomes `fill`. 0 = sprite (as now). 1 = row table: the
+   default-sprite word points at N RGB565 words in a spare buffer row, and the level uses
+   N = rows (113 steps), not `source_rows`.
+2. **The New layout picks the blit path by its sub-state, not by bit 6.** §15.1 writes the
+   descriptors at blit time because the menu can change the mode under Classic. The New
+   records need the hook to take the WATER FALL path for SPLIT and the SPECTRUM path for
+   SPECTRUM ONLY, whatever bit 6 says. Its painter blocks use modes 0 and 3 only. This
+   becomes a per-state path field: auto, force WATER FALL or force SPECTRUM. Classic
+   state 5 needs force SPECTRUM as well.
+
+The §15 table's two New rows are corrected in PR 2. SPLIT uses A+B rows 0–57, because the
+waterfall's newest line is row 0. SPECTRUM ONLY uses C rows 0–55, and rows 56–58 hold the
+colour tables.
+
+- **Rejected:** painting the fill per column with no stored rows. It would need writes to
+  the compose surface or the display RAM, which are not verified.
+
+**Classic SPECTRUM ONLY (state 5) and the stock path.** Stock SPECTRUM mode is the painter
+0x0C015A12 at N = 59 into C, frame 159, cell 0x0C37D2A4 [verified, `layout_state2.md` §8,
+§12.1]. The New layout reuses C, that cell and the blit routine, but not the 59-row height
+or the stock sprites: stock alone gives at most 59 rows, which would shrink the approved
+design. The extra rows come from A+B rows 1–57.
+
+**Host model.** `Screen.scope` (`split` / `spectrum`), `power_on_scope`, `after_scope_tap`
+and `buffer_map`; the preview set adds `rx-spectrum`.
+
+**Bench (with the New-layout procedure).** Tap the scope in receive: it toggles and the
+waterfall restarts empty. Tap it in transmit: nothing changes, and the meter swap works in
+both sub-states. Power on with 158 = 5 and 159 = NEW: SPECTRUM ONLY. Change the scope mode
+from MAIN: the New layout does not change.
 
 ## 8. Requests to other workstreams
 

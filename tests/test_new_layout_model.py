@@ -9,6 +9,7 @@ is needed: the art is drawn from the patch set's parameters and the vendored fon
 
 import functools
 import importlib.util
+import itertools
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -199,6 +200,7 @@ def test_every_element_is_inside_its_box(sample: str) -> None:
         "tx-cue:po": "arc-art",
         "tx-cue:tx": "arc-art",
         "spectrum": "spectrum",
+        "spectrum:full": "spectrum-only",
         "waterfall": "waterfall",
         "stock": "soft-keys",
     }
@@ -610,6 +612,80 @@ def test_keyed_strips_use_the_default_key() -> None:
             assert image.key is None
             assert image.generator.background is None
             assert image.generator.foreground == nl.WHITE
+
+
+# ------------------------------------------------------------------- scope sub-states (§7.13)
+
+
+def test_power_on_sub_state_comes_from_menu_158_only() -> None:
+    assert nl.power_on_scope(5) == nl.SPECTRUM_ONLY
+    assert [nl.power_on_scope(v) for v in (1, 2, 3, 4)] == [nl.SPLIT] * 4
+
+
+def test_a_scope_tap_toggles_in_receive_and_is_a_no_op_in_transmit() -> None:
+    assert nl.after_scope_tap(nl.SPLIT, transmitting=False) == nl.SPECTRUM_ONLY
+    assert nl.after_scope_tap(nl.SPECTRUM_ONLY, transmitting=False) == nl.SPLIT
+    for scope in (nl.SPLIT, nl.SPECTRUM_ONLY):
+        assert nl.after_scope_tap(scope, transmitting=True) == scope
+
+
+def test_unknown_sub_state_is_refused() -> None:
+    with pytest.raises(ValueError, match="sub-state"):
+        nl.Screen(nl.RX, scope="full")
+
+
+@pytest.mark.parametrize("scope", [nl.SPLIT, nl.SPECTRUM_ONLY])
+def test_buffer_map_uses_only_the_verified_buffers(scope: str) -> None:
+    buffers = {
+        nl.BUFFER_A: nl.BUFFER_A + nl.BUFFER_A_ROWS * nl.ROW_BYTES,
+        nl.BUFFER_C: nl.BUFFER_C + nl.BUFFER_C_ROWS * nl.ROW_BYTES,
+    }
+    assert buffers == {0x0C3146B8: 0x0C31CE34, 0x0C374888: 0x0C37D25A}  # §12.2-§12.3
+    segments = nl.buffer_map(scope)
+    for seg in segments:
+        assert seg.start >= nl.BUFFER_A or seg.start >= nl.BUFFER_C
+        assert seg.end <= buffers[seg.base], seg
+    spans = sorted((s.start, s.end) for s in segments)
+    assert all(a[1] <= b[0] for a, b in itertools.pairwise(spans))  # no overlap
+    for what in ("spectrum", "waterfall"):
+        parts = [s for s in segments if s.what == what]
+        for a, b in itertools.pairwise(parts):
+            assert b.screen_y == a.screen_y + a.rows  # one picture, top to bottom
+    rows = {s.what: sum(t.rows for t in segments if t.what == s.what) for s in segments}
+    if scope == nl.SPLIT:
+        assert rows == {"spectrum": 40, "waterfall": 71}
+        fall = [s for s in segments if s.what == "waterfall"]
+        assert (fall[0].base, fall[0].first) == (nl.BUFFER_A, 0)  # the stock line is row 0
+        spare = nl.BUFFER_A_ROWS + nl.BUFFER_C_ROWS - 111
+    else:
+        assert rows == {"spectrum": nl.SPECTRUM_ONLY_ROWS}
+        assert all(s.start != nl.BUFFER_A for s in segments)  # the stock line painter's row
+        spare = nl.BUFFER_A_ROWS - 1 + nl.BUFFER_C_ROWS - nl.SPECTRUM_ONLY_ROWS
+    # The per-row colour tables (2 bytes per row, both heights) fit in the spare rows.
+    assert spare * nl.ROW_BYTES >= 2 * (nl.SPECTRUM_ROWS + nl.SPECTRUM_ONLY_ROWS)
+    assert spare == (6 if scope == nl.SPLIT else 3)
+
+
+@pytest.mark.parametrize("height", [nl.SPECTRUM_ROWS, nl.SPECTRUM_ONLY_ROWS])
+def test_the_row_table_painter_matches_the_sprite(height: int) -> None:
+    palette = nl.palettes()["blue"]
+    sprite = nl.level_sprite(height, 40, 8, palette)
+    colours = nl.row_colours(height, 40, 8, palette)
+    key = tft_images.rgb565(tft_images.DEFAULT_KEY)
+    for lvl in range(height):
+        for h in range(height):
+            word = sprite[h][lvl]
+            assert (colours[h] if h <= lvl else 0) == (0 if word == key else word)
+
+
+def test_spectrum_only_fills_the_scope_and_drops_the_waterfall() -> None:
+    canvas = rendered("rx-spectrum", 0)
+    kinds = {nl.kind(r) for row in canvas.roles for r in row}
+    assert "waterfall" not in kinds
+    assert "divider" not in kinds
+    assert canvas.ink["spectrum:full"][3] == nl.BOXES["scope-frame"][3] - 1
+    split = rendered("rx", 0)
+    assert split.ink["spectrum"][3] == nl.BOXES["spectrum"][3]
 
 
 # ------------------------------------------------------------------- output
