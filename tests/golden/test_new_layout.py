@@ -8,6 +8,7 @@ frames, and ``tft-waterfall``'s bytes are exactly those of ``tft-waterfall`` bui
 The pins are in ``patches/scope-layout/new-layout.md``.
 """
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -59,6 +60,15 @@ def test_builds_pass_preflight_and_match_their_pins(
     t7 = next(c for c in report.checks if c.ident == "T7")
     assert t7.status is Status.PASS
     assert "13 derived image(s) decode as derived" in t7.detail
+    # issue #157: T5/T6 skip the cells, headers and pixel data of every derived image,
+    # slotted or not, so no mov.l-shaped pixel in the frame block is reported as code
+    for ident in ("T5", "T6"):
+        check = next(c for c in report.checks if c.ident == ident)
+        sites = [int(word, 16) for word in re.findall(r"literal at (0x[0-9A-F]{8})", check.detail)]
+        frame = range(*tft_images.FRAME_BLOCK)
+        assert not [hex(site) for site in sites if site in frame], ident
+    if paths == (NEW_LAYOUT,):
+        assert next(c for c in report.checks if c.ident == "T6").status is Status.PASS
 
 
 def test_only_the_frame_block_and_its_table_entries_change(
