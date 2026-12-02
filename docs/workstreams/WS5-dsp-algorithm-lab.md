@@ -123,4 +123,45 @@ Nothing.
   `WNR_MODE_DEFAULT` in the kernel and will be the menu default. The GCC tic6x build
   measures 5,248 B of Wiener code (estimate 7.3 to 9.0 KB), so it fits WS2's region B
   alone.
-- Next: D5.5 AGC, then contour and APF; the optional A/B listening set.
+- **D5.5 AGC compared** (PR, ws5-agc): `lab/ft991a_lab/agc.py` and `agc_eval.py`,
+  `lab/reports/d5.5-agc.md`. 0x11807A48 is confirmed as the receive AGC (96 kHz INT5
+  path, 32-sample blocks: instant attack, 20 ms hang, release exponential in dB towards
+  Gmax), and 0x118077A0 is only the level meter. The FTX-1 law (linear-in-dB release, no
+  hang) is not better at the same recovery time. Verdict: keep the stock AGC, with no
+  kernel. A release change would be a MAIN-side P3 retune (WS3). A quirk (attacks above
+  60 dB are undone) is unreachable at default settings.
+- **D5.5 contour compared** (PR, ws5-contour; the DNF and AGC entries come with
+  #59, #65 and #71): `lab/ft991a_lab/contour.py` and `contour_eval.py`,
+  `lab/reports/d5.5-contour.md`. The stock 0x11811E8C/0x11811C00 is a single
+  Regalia–Mitra peaking section (K = 10^(dB/20), −40..+40 dB, width 0 → 0.5, tan(x) ≈ x),
+  not RBJ. Its bandwidth widens with level (×1.6 from ±10 to ±20 dB), whereas the
+  FTX-1's RBJ form keeps it constant. Gain accuracy, cost and change behaviour are
+  equal. Verdict: keep the stock, with no kernel. A width remap in MAIN would be the
+  lever.
+- **Wiener menu decision** (maintainer, 2026-12-02): the menu item is `DNR RESPONSE:
+  NORMAL / FAST`. NORMAL is the 512-point unspread mode (41 ms) and the default; FAST is
+  the 256-point mode (20 ms). The internal 57 ms spread mode was later dropped
+  entirely (maintainer decision, #95). WS7 implements the menu item.
+- **D5.5 APF done** (PR, ws5-apf): `lab/ft991a_lab/apf.py` (the stock type-0 band-pass
+  of stage 0x1180692C modelled from the disassembly: one bilinear peaking section with a
+  pole Q of 30, scaled to unity, then +6 dB; and a WS5 three-section RBJ band-pass),
+  `apf_eval.py`, `lab/reports/d5.5-apf.md`. Verdict: keep the stock and build no kernel
+  yet. Three sections at the stock's width reject 100 Hz away by 19 dB more, but there
+  is no FTX-1 APF to port: FTX-1 0x221288 is a three-section notch, not the APF that
+  NOTES records. The stock's role needs WS3. A width menu (f/30 or 50 Hz) is the option
+  if wanted later.
+- **Wiener NR state split (#95)** (PR, ws5-wnr-split): the state is now two caller-placed
+  objects, so Wiener NR and the DNF fit WS2's two cleared regions without the stock DNF's
+  RAM: `wnr_state` (core, 6,224 B with GCC 16.2 tic6x; budget 7,020 B next to `dnf_state`
+  in region B) and `wnr_buffers` (output ring, 1,152 B; budget 2,040 B in region A),
+  linked only by a pointer set in `wnr_init(&st, &buf, mode)`. Before: one 10,204-B
+  object. The internal 57 ms `512_SPREAD` mode is dropped (maintainer decision; the menu
+  offers only NORMAL = 512 and FAST = 256, now `WNR_MODE_512` = 0 and `WNR_MODE_256` = 1),
+  which shrinks the ring from 480 to 288 floats; and the FFT work area now holds the new
+  input and the overlap between frames, which removes 512 floats of frame and overlap
+  buffers. Output is bit-identical to the pre-#95 kernel in both modes (frozen copy in
+  `dsp/kernels/tests/wnr_ref.c`, C and lab tests). Compile-time budget checks are in
+  `src/wnr.c`. A local trial link of WS6's `dnr_v2b` image with this kernel and no stock
+  RAM fits with 888 B spare in A and 796 B in B (`lab/reports/d5.4-wiener-c-kernel.md`
+  §6a). WS6 owns the link script.
+- Next: the optional A/B listening set.

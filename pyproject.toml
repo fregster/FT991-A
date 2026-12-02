@@ -136,7 +136,7 @@ type = "layers"
 # the firmware-building layers, nor cli or guard, may import it.
 layers = [
     "ft991a.cli | ft991a.guard | ft991a.cat",
-    "ft991a.preflight",
+    "ft991a.preflight | ft991a.release",
     "ft991a.build",
     "ft991a.main_fw | ft991a.dsp_fw | ft991a.display_fw | ft991a.patchset | ft991a.evidence",
     "ft991a.sfl | ft991a.srec | ft991a.known_files",

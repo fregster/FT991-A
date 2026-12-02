@@ -265,15 +265,16 @@ Items:
 | 155 | WS8: waterfall reference level | 0xFFB469 / 0x27E (proposed by WS8) | reserved |
 | 156 | WS8: waterfall range | 0xFFB46A / 0x27F (proposed by WS8) | reserved |
 | 157 | WS8: waterfall trace mode | 0xFFB46B / 0x280 (proposed by WS8) | reserved |
-| 158–159 | WS8 display items (issue #81, PR #86) | 0xFFB46C / 0x281 | see #86 |
+| 158 SCOPE LAYOUT | WS7 `menu-display` for WS8 (issue #81) | 0xFFB46C bits 0–1 / 0x281 | `patches/menu-display/`; frame 0x21 byte 0x52 bits 1–2 |
+| 159 DISPLAY STYLE | WS7 `menu-display` for WS8 (issue #81) | 0xFFB46C bit 2 / 0x281 | `patches/menu-display/`; frame 0x21 byte 0x52 bit 3 |
 | 160 DNR RESPONSE | WS7 `menu-dsp` for WS6 (issue #84) | 0xFFB46D bit 0 / 0x282 | `patches/menu-dsp/`; DSP ID 0x7C |
 | 161 DNF SPEED | WS7 `menu-dsp` for WS6 (issue #84) | 0xFFB46D bits 1–2 / 0x282 | `patches/menu-dsp/`; DSP ID 0x7D |
 | 162 DNR ALGORITHM | WS7 `menu-dsp` for WS6 (issue #84) | 0xFFB46D bits 3–4 / 0x282 | `patches/menu-dsp/`; DSP ID 0x7B |
 | 163–169 | unallocated | — | free |
 
 The storage bytes are the end of the 200-byte menu block (§4.2 step 6), so the stock
-EEPROM save and load carry them without change. 0xFFB46C is #86's; 0xFFB46D is the last
-spare byte, shared by items 160–162.
+EEPROM save and load carry them without change. Items 158 and 159 share 0xFFB46C;
+0xFFB46D, the last spare byte, is shared by items 160–162.
 
 Run-time RAM (not saved), in the unused tail of the dirty bitmap (§7.2):
 
@@ -282,6 +283,15 @@ Run-time RAM (not saved), in the unused tail of the dirty bitmap (§7.2):
 | 0xFF2D98–0xFF2D9A | `menu-dsp` | shadows of DSP IDs 0x7C, 0x7D, 0x7A |
 | 0xFF2D9B | `menu-dsp` | shadow of DSP ID 0x7B (item 162) |
 | 0xFF2D9C–0xFF2D9F | unallocated | |
+
+Frame 0x21 (and `p`) byte 0x52, built at 0x2F8C2 (stock: bit 6 = menu 115):
+
+| Bit | Meaning | Set by |
+|---|---|---|
+| 0 | extended TX on (indicator) | `ext-tx-menu`, hook at 0x2F8C2 |
+| 1–2 | item 158 value − 1 | `menu-display`, hook at 0x2F8D0 |
+| 3 | item 159 (1 = NEW) | `menu-display`, hook at 0x2F8D0 |
+| 6 | menu 115 (stock) | stock code, kept by both hooks |
 
 Code in free flash (`code_placement.md` §1):
 
@@ -293,6 +303,7 @@ Code in free flash (`code_placement.md` §1):
 | 0x3F000–0x3F7FF | `menu-ext` core (uses 0x3F000–0x3F22F) |
 | 0x3F800–0x3F83F | slot table (one longword per item 154–169) |
 | 0x3F840–0x3F9FF | `ext-tx` menu item: item 154 descriptor, cases, indicator helper and disarm hooks (uses 0x3F840–0x3F993) |
+| 0x3FA00–0x3FDFF | `menu-display`, items 158 and 159 (uses 0x3FA00–0x3FC41) |
 | 0x3FE00–0x401FF | `menu-dsp`, items 160–162 and the DSP senders (uses 0x3FE00–0x401E1) |
 
 A new menu item claims a row here and a slot in its patch set's README before it is

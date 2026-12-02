@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from builders import make_dat, make_sfl, patch_set_toml
-from ft991a import __version__, cli, known_files
+from ft991a import __version__, cli, known_files, sfl2
 from ft991a.dsp_fw import L2_END, L2_START
 from ft991a.main_fw import IMAGE_SIZE, MainFirmware
 
@@ -41,7 +41,7 @@ def test_identify_unknown_and_known(
     assert cli.main(["identify", str(sfl_path)]) == 0
     out = capsys.readouterr().out
     assert "unknown" in out
-    assert pinned.version in out
+    assert f": yaesu FT-991A main {pinned.name} {pinned.version} - " in out
 
 
 def test_verify_main_and_dsp(
@@ -58,6 +58,25 @@ def test_verify_main_and_dsp(
 def test_verify_reports_roundtrip_failure(sfl_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(MainFirmware, "to_bytes", lambda _self: b"different")
     assert cli.main(["verify", str(sfl_path)]) == 1
+
+
+def test_verify_a_newer_sfl(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    header = b"".join(b"*".ljust(62) + b"\r\n" for _ in range(8))
+    path = tmp_path / "FTX-1_MAIN.SFL"
+    raw = sfl2.encode(sfl2.Sfl2File(header, "MC", b"S0\r\n"), sfl2.SALTS[1])
+    path.write_bytes(raw)
+    assert cli.main(["verify", str(path)]) == 0
+    value = sfl2.parse_id_line(raw)[2]
+    assert capsys.readouterr().out == (
+        f"{path}: FTX-1 MC ok (newer .SFL), CRC {value:08X}, 4 payload bytes, roundtrip True\n"
+    )
+    monkeypatch.setattr(sfl2, "encode", lambda _file, _salt: b"")
+    assert cli.main(["verify", str(path)]) == 1
+    path.write_bytes(raw[:-1] + b"\x00")
+    assert cli.main(["verify", str(path)]) == 2
+    assert "no known salt gives the stored CRC" in capsys.readouterr().err
 
 
 def test_extract_main_and_dsp(sfl_path: Path, dat_path: Path, tmp_path: Path) -> None:
@@ -168,6 +187,7 @@ def test_help_texts(capsys: pytest.CaptureFixture[str]) -> None:
         " symbols check a symbol table's hashes against its stock image"
         " preflight check a built image before it is flashed; print a Markdown report for the"
         " bench log"
+        " release check, bundle or build released products (docs/release/README.md)"
         " options:"
     ) in top
     with pytest.raises(SystemExit):
