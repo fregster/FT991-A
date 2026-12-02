@@ -996,9 +996,19 @@ step on the user's image (found by hash, skipped when absent).
   colour, fill one rect per span, then reset the clip with rect = 0. Stock leaves the clip
   on its bar-zone rect, so our routine always sets its own clip first.
 - **Why not plot pixels directly:** the fills go through the same path and ordering as
-  every stock draw, so they cannot race a blit. Whether 0x0C053AC8 fills inclusively at
-  the rect's far edges is inferred. The emulation test pins it by running the stock fill
-  on a one-row rect.
+  every stock draw, so they cannot race a blit.
+- **The rect's far edges: exclusive [inferred].** The stock bar clear's rect (y 106–112)
+  covers bar art rows 16–21 (y 106–111). `band_block` keeps the edge as one parameter
+  (`RECT_FAR_EDGE`). Emulating the stock fill (0x0C025B1C) to pin it stops at
+  0x0C056C7A: the clip helper uses SH-2A 32-bit `@(disp12,Rn)` moves, which
+  `tests/sh2a_emu.py` does not model yet. Pinning it needs that emulator extension
+  (shared with the layout engine), or the bench.
+- **The routine** is `needle_asm` (our code; r4 = band block, r5 = step, clamped to 0..72).
+  It saves r10–r14 and PR and applies stock's FPSCR mask after every call.
+  `tests/test_new_layout_needle.py` runs it in `tests/sh2a_emu.py` with the three stock
+  calls stubbed: every step of both bands makes exactly the model's calls, in order
+  (clip, colour, one fill per span, clip reset), and keeps r8–r15. Placement in the freed
+  tail (`[[section]]`, #151) comes with PR 2.
 - **PO in transmit.** The inner needle takes its position from one accessor, `po_step`:
   1. MAIN's po-in-tx value (#172, `analysis/tft/po_in_tx.md`) when frame byte 2 bit 1 (TX)
      and byte 10 bit 4 (marker) are both set: PO7 = (byte 10 bits 7–5) << 4 | byte 14
@@ -1314,7 +1324,7 @@ rows still to resolve.
 | ENC / DEC / DCS | fb37 b4–3 [inferred] | (64,74) | status line badge (228,77) (§7.5) |
 | REC (blinks) / PLAY | fb38 b7–6 [inferred] | (88,74) | status line badge (248,77) (§7.5) |
 | BUSY, LOCK | not in any frame builder (0xFF2011 b1, 0xFFB312 b5) [verified absence] | not on screen (front-panel LEDs) | nothing needed |
-| NB, DNR, DNF, NAR, CONTOUR, APF, AGC | no dedicated bits in stock [verified]; WS7 adds AGC byte 35 bits 2–0, NB byte 38 bit 5, DNR byte 38 bit 4 (#99; AGC 0 = no data; byte 37 bit 5 is now the ext-TX indicator, provisional) | SWAP keys and the MULTI label | **Provisional (coordinator to confirm):** AGC/NB/DNR badges on the status line, right-aligned in x 128–205, only when AGC ≠ 0 (AGC 0 = no data: nothing shown, as stock). In memory states the VFO-B text keeps that space and the badges are not shown. The AGC code table is #99's proposal, **unverified** until WS7 checks it against CAT `GT`. One decode (`dsp_state`) feeds tiles later; no touch codes beyond 5–9 |
+| NB, DNR, DNF, NAR, CONTOUR, APF, AGC | no dedicated bits in stock [verified]; WS7 adds AGC byte 35 bits 2–0, NB byte 38 bit 5, DNR byte 38 bit 4 (#99; AGC 0 = no data; byte 37 bit 5 is now the ext-TX indicator, provisional) | SWAP keys and the MULTI label | **Provisional (coordinator to confirm):** AGC/NB/DNR badges on the status line, right-aligned in x 128–205, only when AGC ≠ 0 (AGC 0 = no data: nothing shown, as stock). **Known gap for this release (accepted provisionally by the WS8 director):** in memory states the VFO-B text keeps that space and the badges are not shown. The AGC code table is #99's proposal, **unverified** until WS7 checks it against CAT `GT`. One decode (`dsp_state`) feeds tiles later; no touch codes beyond 5–9 |
 | **Sub display** | | | |
 | VFO-B (split) | fb8 = 0; fb9 b3–0; fb15–19 (0xFF23A2) [verified] | (110,62)–(304,84) | grey VFO-B row, digits to x 318; mode badge (§7.5) |
 | CLAR (default sub display) | fb8 = 1; fb2 b3/b2; `±dddd` [verified] | CLAR, RX/TX, offset | badges plus offset in the VFO-B row (§7.5) |

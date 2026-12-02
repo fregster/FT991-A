@@ -826,6 +826,116 @@ def needle_spans(
     return tuple((y, min(xs), max(xs)) for y, xs in sorted(rows.items()))
 
 
+# ------------------------------------------------------------------------- needle routine (§7.8)
+
+#: The stock drawing calls the routine uses, as the meter routine's bar clear does
+#: (0x0C015128-0x0C015182): set clip, set colour, fill rect; ctx is the word at CTX_CELL.
+CTX_CELL: Final = 0x0C31CEA0
+SET_CLIP, SET_COLOUR, FILL_RECT = 0x0C0287BC, 0x0C0288B0, 0x0C025B1C
+#: The FPSCR mask stock applies after every call (``and`` 0xFFE7FFFF).
+FPSCR_MASK: Final = 0xFFE7FFFF
+#: A rect is (x min, y min, x max, y max), s16 each. Its far edges are exclusive (1) or
+#: inclusive (0): inferred exclusive from the bar clear (rows 106-112 over art rows 16-21),
+#: to be pinned by emulating the stock fill.
+RECT_FAR_EDGE: Final = 1
+RECT_BYTES: Final = 8
+#: Band block: clip rect (8), colour (4), then one u16 offset per needle step.
+BLOCK_HEADER: Final = 12
+
+
+def rect(x0: int, y0: int, x1: int, y1: int, far: int = RECT_FAR_EDGE) -> bytes:
+    """The stock rect covering pixels x0..x1, y0..y1 (both included)."""
+    return b"".join(v.to_bytes(2, "big", signed=True) for v in (x0, y0, x1 + far, y1 + far))
+
+
+def band_block(
+    spec: tft_generated.ArcScale, at: tuple[int, int], rgb: int, far: int = RECT_FAR_EDGE
+) -> bytes:
+    """The needle routine's data for one band, art placed at ``at`` on the screen.
+
+    Clip rect (the art's box), colour 0x00RRGGBB, then per step an offset to its span list:
+    a u16 count and that many rects (one per row of the needle).
+    """
+    x, y = at
+    head = rect(x, y, x + spec.width - 1, y + spec.height - 1, far) + rgb.to_bytes(4, "big")
+    lists = []
+    for step in range(NEEDLE_STEPS):
+        spans = needle_spans(needle(spec, step))
+        body = b"".join(rect(a + x, row + y, b + x, row + y, far) for row, a, b in spans)
+        lists.append(len(spans).to_bytes(2, "big") + body)
+    offsets, cursor = [], BLOCK_HEADER + 2 * NEEDLE_STEPS
+    for item in lists:
+        offsets.append(cursor.to_bytes(2, "big"))
+        cursor += len(item)
+    return head + b"".join(offsets) + b"".join(lists)
+
+
+def needle_asm() -> str:
+    """SH-2A source of the needle routine (our own code).
+
+    Called with r4 = a band block (:func:`band_block`) and r5 = the step (clamped to 0..72).
+    It sets the clip to the band's box and the needle colour, fills one rect per span, and
+    resets the clip to the whole surface. It saves r10-r14 and PR, and applies stock's FPSCR
+    mask after every call, as the stock meter routine does.
+    """
+    fix = ("\tsts fpscr,r2", "\tmov.l 95f,r1", "\tand r1,r2", "\tlds r2,fpscr")
+    return "\n".join(
+        (
+            "\tmovmu.l r10,@-r15",
+            "\tmov r4,r14",
+            "\tmov r5,r10",
+            f"\tmov #{NEEDLE_STEPS - 1},r1",
+            "\tcmp/hi r1,r10",
+            "\tbf 3f",
+            "\tmov r1,r10",
+            "3:\tmov.l 91f,r13",
+            "\tmov.l @r13,r13",
+            "\tmov r13,r4",
+            "\tmov r14,r5",
+            "\tmov.l 92f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            "\tmov r13,r4",
+            "\tmov.l @(8,r14),r5",
+            "\tmov.l 93f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            "\tmov r10,r0",
+            "\tadd r0,r0",
+            f"\tadd #{BLOCK_HEADER},r0",
+            "\tmov.w @(r0,r14),r12",
+            "\textu.w r12,r12",
+            "\tadd r14,r12",
+            "\tmov.w @r12+,r11",
+            "\textu.w r11,r11",
+            "\ttst r11,r11",
+            "\tbt 2f",
+            "1:\tmov r13,r4",
+            "\tmov r12,r5",
+            "\tmov.l 94f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            f"\tadd #{RECT_BYTES},r12",
+            "\tdt r11",
+            "\tbf 1b",
+            "2:\tmov r13,r4",
+            "\tmov #0,r5",
+            "\tmov.l 92f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            "\tmovmu.l @r15+,r10",
+            "\trts/n",
+            "\t.align 2",
+            f"91:\t.long 0x{CTX_CELL:08X}",
+            f"92:\t.long 0x{SET_CLIP:08X}",
+            f"93:\t.long 0x{SET_COLOUR:08X}",
+            f"94:\t.long 0x{FILL_RECT:08X}",
+            f"95:\t.long 0x{FPSCR_MASK:08X}",
+            "",
+        )
+    )
+
+
 #: Frame byte 10 bit 4: MAIN's po-in-tx marker (#172, ``analysis/tft/po_in_tx.md``).
 PO_MARKER: Final = 0x10
 
