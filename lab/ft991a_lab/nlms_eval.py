@@ -84,6 +84,8 @@ class Config:
 FULL: Final = Config()
 GATE_BASELINE: Final = Model(d.STAGE_A)
 GATE_CANDIDATE: Final = Model(nlms.NLMS_FTDX10)
+GATE_PREVIOUS: Final = Model(nlms.NLMS_FTDX10)
+"""The D11.1 candidate; the gate section counts its failures too ("before", D11.1b)."""
 GATE_GAIN_DB: Final = 1.0
 GATE_KURTOSIS: Final = 1.10
 TONE_SCENARIOS: Final = ("CW 700 Hz + white 0 dB", "carrier 1 kHz + white 0 dB")
@@ -101,18 +103,45 @@ def gate_ok(candidate: e.Quality, baseline: e.Quality) -> bool:
     )
 
 
-def verdict(scenario: str, level: int, candidate: e.Quality, baseline: e.Quality) -> str:
-    """Return exempt, ok or FAIL for one gate cell."""
-    if exempt(scenario, level):
+def verdict(
+    scenario: str,
+    level: int,
+    candidate: e.Quality,
+    baseline: e.Quality,
+    *,
+    tones: Sequence[str] = TONE_SCENARIOS,
+) -> str:
+    """Return exempt, n/a, ok or FAIL for one gate cell (``tones``: steady-tone scenarios)."""
+    if exempt(scenario, level, tones):
         return "exempt"
     if baseline.snr_gain_db < BROKEN_DB:
         return "n/a"
     return "ok" if gate_ok(candidate, baseline) else "FAIL"
 
 
-def exempt(scenario: str, level: int) -> bool:
+def exempt(scenario: str, level: int, tones: Sequence[str] = TONE_SCENARIOS) -> bool:
     """Steady tones at levels 1-3: the weaker tone enhancement the maintainer accepted."""
-    return scenario in TONE_SCENARIOS and level in TONE_EXEMPT_LEVELS
+    return scenario in tones and level in TONE_EXEMPT_LEVELS
+
+
+REGIONS: Final = (
+    "voice <= -30 dBFS",
+    "voice -20 dBFS",
+    "voice >= -10 dBFS",
+    "tones <= -30 dBFS",
+    "tones >= -20 dBFS",
+)
+"""D11.1b reporting regions of the gate (frozen with the tuning ranges)."""
+
+
+def region(scenario: str, dbfs: float, tones: Sequence[str] = TONE_SCENARIOS) -> str:
+    """The :data:`REGIONS` entry of one gate cell."""
+    kind = "tones" if scenario in tones else "voice"
+    if dbfs <= -30.0:  # noqa: PLR2004 - region edge
+        return f"{kind} <= -30 dBFS"
+    if kind == "voice" and dbfs <= -20.0:  # noqa: PLR2004 - region edge
+        return "voice -20 dBFS"
+    return f"{kind} >= -{10 if kind == 'voice' else 20} dBFS"
 
 
 def diverges(model: Model, level: int, x: Signal) -> metrics.Stability:
@@ -359,9 +388,10 @@ def quality_section(cfg: Config) -> list[str]:
 def gate_section(cfg: Config) -> list[str]:
     """The D11.1 quality gate: the chosen NLMS against stage A, every scenario and level."""
     scen = e.scenarios(cfg.quality_s)
+    models = list(dict.fromkeys((GATE_BASELINE, GATE_PREVIOUS, GATE_CANDIDATE)))
     jobs = [
         (m, level, sc, db)
-        for m in (GATE_BASELINE, GATE_CANDIDATE)
+        for m in models
         for sc in scen
         for level in cfg.gate_levels
         for db in cfg.gate_dbfs
@@ -386,7 +416,10 @@ def gate_section(cfg: Config) -> list[str]:
         ),
         "",
     ]
+    prev = GATE_PREVIOUS.name
     failures = 0
+    before = dict.fromkeys(REGIONS, 0)
+    after = dict.fromkeys(REGIONS, 0)
     for sc in scen:
         rows = []
         for level in cfg.gate_levels:
@@ -395,11 +428,20 @@ def gate_section(cfg: Config) -> list[str]:
                 c, b = found[cand, level, sc.name, db], found[base, level, sc.name, db]
                 outcome = verdict(sc.name, level, c, b)
                 failures += outcome == "FAIL"
+                after[region(sc.name, db)] += outcome == "FAIL"
+                was = verdict(sc.name, level, found[prev, level, sc.name, db], b)
+                before[region(sc.name, db)] += was == "FAIL"
                 row.append(f"{c.snr_gain_db - b.snr_gain_db:+.1f} {outcome}")
             rows.append(row)
         lines += [f"### {sc.name}", ""]
         lines += e.table(["level", *(f"{db:.0f} dBFS" for db in cfg.gate_dbfs)], rows)
     lines += [f"Gate failures: {failures}.", ""]
+    lines += [f"### Failures by region: `{prev}` (before) and `{cand}` (after)", ""]
+    lines += e.table(
+        ["region", "before", "after"],
+        [[r, str(before[r]), str(after[r])] for r in REGIONS]
+        + [["total", str(sum(before.values())), str(failures)]],
+    )
     return lines
 
 
