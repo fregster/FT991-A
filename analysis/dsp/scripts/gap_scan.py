@@ -19,7 +19,9 @@ code. Nothing from the firmware is executed. Checks, each over the whole loaded 
     below DP (0x11835E08) is reachable through it;
  6. the nearest formed bases below the gap, so their indexed uses can be read by hand.
 
-Usage: python3 -I gap_scan.py AH067_V0112.dat /path/to/tic6x-elf-objdump
+Usage: python3 -I gap_scan.py AH067_V0112.dat /path/to/tic6x-elf-objdump [LO HI]
+(LO and HI in hex scan [LO, HI) instead; NOTES 7.4 uses 1181EB24 11822000 and
+11835FC0 11838000.)
 Exit status 0 when nothing reaches the range, 1 otherwise. Lab-notebook code.
 """
 
@@ -32,6 +34,9 @@ import tempfile
 L2 = 0x11800000
 LO, HI = 0x1181EB24, 0x1181EC00          # bytes the patch set loads
 GAP_HI = 0x11822000                      # end of the whole unloaded gap
+if len(sys.argv) == 5:                   # optional: scan another range [LO, HI) instead
+    LO = int(sys.argv[3], 16)
+    HI = GAP_HI = int(sys.argv[4], 16)
 ALIAS = 0x11000000                       # local L2 alias 0x008xxxxx = global - 0x11000000
 
 
