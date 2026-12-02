@@ -19,7 +19,7 @@ side (which bits of the common block the TFT never reads) is WS8's census,
   - **forced FAST** when 0xFF2026 bit 1 is set, or 0xFF2020 bit 7 is set with bit 0 clear
     (0x66EE–0x670C → 0x6776). What those flags mean is not known [unverified].
   - So bits 2–0 hold 0 OFF, 1 FAST, 2 MID, 3 SLOW, 5 AUTO-FAST, 6 AUTO-MID, 7 AUTO-SLOW;
-    4 cannot occur.
+    4 cannot occur (bit 2 is set only on the AUTO path, which then sets a speed).
 - **Stock readers treat it as the AGC state.** The CAT `GT` read (handler 0x21B1E) decodes
   AUTO from bits 1–0 of 0xFF2044 (0x21BB0–0x21BC6), and the auto-information watcher
   compares bits 2–0 with its shadow and sends `GT0` on a change (`bld` at 0x1FC84–0x1FCDA).

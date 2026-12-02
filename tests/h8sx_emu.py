@@ -302,12 +302,13 @@ class Cpu:
             self.write(address, value, 1)
             self._flags(zero=value == 0, neg=bool(value & 0x80))
             return 6
-        if b1 == 0x30 and b6 in {0x73, 0x77} and not b7 & 0x8F:  # btst (Z) / bld (C) #n,@aa:32
+        if b1 == 0x30 and b6 in {0x73, 0x74, 0x77} and not b7 & 0x8F:  # btst / bor / bld @aa:32
             value = self.read8(address) >> (b7 >> 4) & 1
-            if b6 == 0x73:
+            if b6 == 0x73:  # btst: Z only
                 self._flags(zero=not value)
-            else:
-                self.ccr = (self.ccr | C) if value else (self.ccr & ~C)
+            else:  # bld: C = bit; bor: C |= bit
+                carry = bool(value) or (b6 == 0x74 and self.c)
+                self.ccr = (self.ccr | C) if carry else (self.ccr & ~C)
             return 8
         if b1 == 0x38 and b6 == 0xA0:  # cmp.b #imm,@aa:32
             self._sub(self.read8(address), b7, 8)

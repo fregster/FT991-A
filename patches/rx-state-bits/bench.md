@@ -58,7 +58,7 @@ flashing. Never commit images.
 | label | what | how to get it | expected SHA-256 |
 |---|---|---|---|
 | **S** | stock MAIN V02-07 | official download | `17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd` |
-| **R** | rx-state-bits | `uv run ft991a build <stock> patches/rx-state-bits/rx-state-bits.toml -o build-R` | `a624c1fd0e789b8b55421681cc099d400562ba3574f9485f79ef783a9a0a8165` |
+| **R** | rx-state-bits | `uv run ft991a build <stock> patches/rx-state-bits/rx-state-bits.toml -o build-R` | `ee64a4cd724cf59a8934c479fd15a030931fcd160618d5a52c14cbbb650de1b0` |
 
 Updater: the official `YFSW024.exe`, SHA-256
 `039f6b51e2ea71465a0e6be5346b867fa057450fed440a85110bc4b1075bbb24`. The TFT and the DSP stay

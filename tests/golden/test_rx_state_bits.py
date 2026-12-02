@@ -9,8 +9,9 @@ clearing it):
 - byte 39 and every other buffer byte are as stock; er1-er7 are as stock. r0l and C may
   differ: 0x2D274 reloads r0l, and nothing reads C before 0x9858, which sets it on every
   return (the stock bytes from 0x2D274 to that call are pinned below);
-- byte 35 bits 2-0 = 0xFF2044 bits 2-0, byte 37 bit 5 = 1, byte 38 bit 5 = NB, byte 38 bit 4 =
-  DNR, every one written both ways, and every other bit of those bytes as stock.
+- byte 35 bits 2-0 = 0xFF2044 bits 2-0, with OFF (0) sent as 4 so 0 means "no data"; byte 38
+  bit 5 = NB, byte 38 bit 4 = DNR; every one written both ways, and every other bit of those
+  bytes, byte 37 included, as stock.
 """
 
 from collections.abc import Callable
@@ -28,7 +29,7 @@ pytestmark = pytest.mark.firmware
 Loader = Callable[[str, str], bytes]
 REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "patches").is_dir())
 SETS = [REPO_ROOT / "patches" / "rx-state-bits" / "rx-state-bits.toml"]
-PIN = ("a624c1fd0e789b8b55421681cc099d400562ba3574f9485f79ef783a9a0a8165", 716_772)
+PIN = ("ee64a4cd724cf59a8934c479fd15a030931fcd160618d5a52c14cbbb650de1b0", 716_822)
 
 HOOK, NEXT = 0x2D270, 0x2D274
 AGC, NB, DNR = 0xFF2044, 0xFF206C, 0xFF2070
@@ -80,8 +81,7 @@ def test_bits_against_stock(stock: bytes, image: bytes) -> None:
                 assert new.er[1:] == old.er[1:]
                 assert new.er[0] >> 8 == old.er[0] >> 8
                 want = dict(old.ram)
-                want[FRAME + 35] = (want[FRAME + 35] & ~7) | (agc & 7)
-                want[FRAME + 37] |= 0x20
+                want[FRAME + 35] = (want[FRAME + 35] & ~7) | (agc & 7 or 4)
                 want[FRAME + 38] = (want[FRAME + 38] & ~0x30) | nb << 5 | dnr << 4
                 assert {k: v for k, v in new.ram.items() if k < STACK - 8} == {
                     k: v for k, v in want.items() if k < STACK - 8
