@@ -54,4 +54,12 @@ scaling. Without that scaling the larger step sizes risk instability.
 
 ## Status
 
-- Not started. Next: D4.1.
+- **D4.1 in review** (branch `ws4-dnr-v2a-spec`): `analysis/dsp/dnr_v2a.md`, checked by
+  `analysis/dsp/scripts/dnr_v2a_check.py` against both images (ALL OK). 17 differences:
+  12 table words, 3 instruction immediates, and the −10/+10 dB scaling, designed as a
+  wrapper at 0x1181EB40 reached from the call site 0x11809294 (machine code checked with
+  GNU binutils 2.43.1). Levels 9–15 are confirmed identical in both radios.
+- **D4.2 blocked in part:** `ft991a build` cannot write the wrapper into unloaded L2
+  ([#24](https://github.com/fregster/FT991-A/issues/24), WS4→WS1). The WS5 divergence
+  model is a pending gate item. The patch set ships marked not-for-release until both clear.
+- Next: D4.2 patch set (rows 1–15), D4.3 bench procedure.
