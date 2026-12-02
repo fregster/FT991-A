@@ -1,0 +1,2 @@
+- Done: vendored and pinned Saira Semi Condensed Italic (`saira-semicondensed-italic`) and Saira Condensed Italic (`saira-condensed-italic`) for the New-layout VFO-A digits (issue #156). Both are unmodified files from googlefonts/Saira `1916f2a5`, the same commit and OFL as the existing two; the existing files' hashes match upstream byte for byte. Measured with our rasteriser: Semi Condensed at 30 px/em gives 22-row digits and 140.8 px for eight digits and two points (fits the 147 px box); Condensed fits at 34 px/em (25 rows, 121.1 px).
+- Next: #157 preflight T6 check.
