@@ -54,4 +54,11 @@ scaling. Without that scaling the larger step sizes risk instability.
 
 ## Status
 
-- Not started. Next: D4.1.
+- **D4.2, partial, not for release** (branch `ws4-dnr-v2a-patchset`):
+  `patches/dnr-v2a/dnr-v2a-params.toml` (spec rows 1–15, 15 guarded entries; builds
+  reproducibly and differs from stock only at the declared words) and `wrapper.s` (the
+  −10/+10 dB scaling, our own code). **Blocked:** the wrapper cannot be built until
+  `ft991a build` can grow DSP record 0x1181EAC4
+  ([#24](https://github.com/fregster/FT991-A/issues/24), WS4→WS1). **Pending:** the WS5
+  full-scale divergence model, and a golden test (asked in #24).
+- D4.1 spec: see its PR (`ws4-dnr-v2a-spec`). Next: D4.3 bench procedure.
