@@ -74,8 +74,7 @@ radio automatically.
   run; no release without WS8's TFT label (maintainer's release condition).
 - Menu items 158 SCOPE LAYOUT and 159 DISPLAY STYLE for WS8 (issue #81):
   `patches/menu-display/`, setting byte 0xFFB46C, sent in frame 0x21 byte 0x52 bits 1–3.
-  PR #86. Item 158 value 5 SPECTRUM ONLY (issue #159): setting bit 3, frame bit 4; values
-  1–4 unchanged, and a TFT that ignores bit 4 shows 5 as 1. PR: ws7-menu-display-5.
+  PR #86.
 - Items 160 DNR RESPONSE, 161 DNF SPEED and 162 DNR ALGORITHM and the MAIN→DSP IDs 0x7A
   (mode class), 0x7B, 0x7C, 0x7D for WS6's DNR v2b (issue #84): `patches/menu-dsp/`, PR
   #94.
