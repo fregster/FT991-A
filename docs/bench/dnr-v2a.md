@@ -22,6 +22,13 @@ rate that is inferred in `analysis/dsp/NOTES.md` §9.
 
 **Receive only. Do not transmit at any point in this procedure.**
 
+**Protect the signal generator.** An accidental transmit (PTT, VOX, a CAT `TX` command or a
+data app keying the radio) puts up to 100 W into whatever is on the antenna socket, which
+destroys most signal generators. Before connecting the generator: set TX power to minimum
+(menu), turn VOX off, close any PC software that can key the radio, and put a power
+attenuator or a TX-protected sampler rated for at least 100 W between the radio and the
+generator's step attenuator.
+
 ## 2. Images under test (DSP only; MAIN and TFT stay stock)
 
 Build each image locally and check its SHA-256 before flashing. Never commit images.
