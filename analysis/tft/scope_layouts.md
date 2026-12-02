@@ -367,8 +367,9 @@ The four records (§6):
       `tft-waterfall` and the engine meet in one place.
 - **The descriptors at 0x0C37D25C are RAM.** On a switch the engine rewrites their height,
   size and buffer pointer.
-- **The frame image is composed at run time.** Each stock frame (825–832, 159) is made of
-  seven distinct row patterns:
+- **The frames are derived whole at build time (S2b, accepted by WS8).** Each stock frame
+  (825–832, 159) is made of a few distinct row patterns [verified, counted on all eight
+  825–832; 159 checked by decoding]:
   - top border;
   - second row;
   - interior;
@@ -377,17 +378,15 @@ The four records (§6):
   - waterfall interior;
   - bottom border.
 
-  On a switch the engine writes a frame of the record's height into one RAM image
-  (type 12) and blits that. This holds for frames 825–832 and is **inferred** for 159;
-  Patch C's assertions encode it.
-- **The row patterns are derived at build time.** The derived-image transform (§8)
-  extracts the seven row patterns per frame from the user's stock file, so nothing of
-  Yaesu's is committed. The same transform builds the compact meter (Patch C's row maps,
-  done our way).
+  Instead of composing a frame in RAM on a switch, `scope-layout-s2.toml` derives each
+  frame at the record's height as an `[[image]]` row map of the user's stock file, and the
+  engine blits it like any other image. Preflight T7 checks the pixels. Nothing of Yaesu's
+  is committed. The same transform builds the compact meter (Patch C's row maps, done our
+  way). This replaces the earlier plan to compose frames at run time: there is no
+  composition code and no frame buffer.
 - **TX fallback (S3)** uses the MAIN bit from §4.
 - **Redraw on switch.** The next main-screen draw uses the new record. Before it, the
-  engine clears the waterfall buffer, resets our trace accumulators (0x0C001804), and
-  marks the frame for recomposition.
+  engine clears the waterfall buffer, and resets our trace accumulators (0x0C001804).
   - **No flag is needed [verified, `layout_state2.md` §6].** The dispatcher 0x0C007778 calls
     the whole-screen routine 0x0C008A04 on every tick of the periodic timer 0x1234 (period
     40, armed at 0x0C007F6C) while the screen frame is 0x20 or 0x21. There is no "changed"
@@ -402,7 +401,7 @@ The buffer plan and the space budget for both looks are in §7.4. In short:
   switch.
 - The fill sprites are rebuilt at run time for the current height and colour from two
   pieces of data: a per-row colour gradient and a white cap that grows with the bar (§7.6).
-- The frame is composed at run time from its 7 row patterns.
+- The frames are derived whole at build time (§7.2); no frame buffer is needed.
 
 ### 7.4 One image: Classic and New layout, with a space budget
 
@@ -427,8 +426,8 @@ line.
 | Pad 0x0C001B80–0x0C001FFF (`scope-layout`'s share) | 1 152 | verified zeros, inferred free (`display_options.md` §5) |
 | SDRAM above 0x0C3B3ED0 | unknown | unverified: no references, size unknown; not counted |
 
-Each stock frame has exactly 7 distinct rows [verified, counted on all eight], so the engine
-composes any height from them.
+Each stock frame has exactly 7 distinct rows [verified, counted on all eight], so any
+height can be derived from them (S2b derives the frames whole at build time, §7.2).
 
 #### Classic needs
 
