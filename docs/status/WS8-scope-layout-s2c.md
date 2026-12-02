@@ -1,4 +1,19 @@
-- Done: S2b piece (c1): the painter's scope-mode gate, the parameter blocks moved to the end of the pad, and seven 20-row WATER FALL fill sprites; PR not opened yet (it waits for #141). Verified by differential emulation: state 1 still paints as stock for any state byte; a gated block paints as stock in its own mode and writes nothing otherwise; a 20-row block matches the host model.
-- Next: piece (c2), state 2 selectable. Then state 5 SPECTRUM ONLY (analysis in analysis/tft/layout_state2.md §14; menu 158 value 5 in #159).
-- Blocked: (c2) waits for #141 and #151. Decided: option (b), 59 rows in C, for SPECTRUM mode; our own tables go in the repack's freed tail. A full-screen state 5 needs S3's split SPECTRUM buffer; 5-lite (state 1 geometry, SPECTRUM forced) does not.
-- Bench: docs/bench/scope-layout.md v3 adds 5.6 (L2W, state 1 identical to stock) and 5.7 (C2W, state 2 with the writability gate). It needs no new rows in docs/bench/README.md; PLAN.md's T2 session may add 5.6 when this merges.
+- Done: S2b piece (c1).
+  - What it adds: the painter's scope-mode gate, the parameter blocks moved to the end of the pad, and seven 20-row WATER FALL fill sprites.
+  - Verified by differential emulation against the hash-pinned stock image:
+    - state 1 still paints as stock, whatever the state byte;
+    - a gated block paints as stock in its own mode, and writes nothing otherwise;
+    - a 20-row block matches the host model.
+  - Analysis in analysis/tft/layout_state2.md:
+    - §12: buffer fit;
+    - §13: pad map, 219 free bytes, with no stock reference into them;
+    - §14: state 5, SPECTRUM ONLY;
+    - §15: buffer map by state and the split-buffer engine interface.
+- Next:
+  - 5-lite, its own PR: Classic state 5 is the stock SPECTRUM path forced, with the meter kept. It uses 48 pad bytes, and the interim tap cycle is 1↔5.
+  - Then piece (c2): state 2 selectable, with the split-buffer mechanism.
+  - Then S3: states 3, 4 and full-screen state 5.
+- Blocked: (c2) waits for #151, display sections in a repack's freed tail, which WS1 is reviewing. Menu 158 value 5 is WS7's (#159); until it lands, state 5 is reachable by tap only.
+- Bench: docs/bench/scope-layout.md v3 adds 5.6 (L2W, state 1 identical to stock) and 5.7 (C2W, state 2 with the writability gate).
+  - It needs no new rows in docs/bench/README.md.
+  - PLAN.md's T2 session may add 5.6 when this merges.
