@@ -530,6 +530,9 @@ static void test_c674x_div_ulps(void)
     CHECK(c674x_div_config(C674X_SEED_EXACT, -2) == 0);
     CHECK(wnr_c674x_div(1.0f, 3.0f) < 1.0f / 3.0f);
     CHECK(ulps_apart(wnr_c674x_div(-1.0f, 3.0f), -1.0f / 3.0f) == 2);
+    /* A power of two stays exact under every model and margin. */
+    CHECK(c674x_div_config(C674X_SEED_MIN, -2) == 0);
+    CHECK(wnr_c674x_div(1.0f, 1.0f) == 1.0f && wnr_c674x_div(5.0f, 0.25f) == 20.0f);
     (void)c674x_div_config(C674X_SEED_EXACT, 0);
 }
 

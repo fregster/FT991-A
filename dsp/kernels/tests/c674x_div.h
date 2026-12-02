@@ -17,19 +17,28 @@
 #define C674X_DIV_H
 
 /* Models of the RCPSP estimate. Each has the exact result's exponent and a mantissa
- * within 2^-8 of the exact mantissa, as SPRUFE8B promises. */
+ * within 2^-8 of the exact mantissa, as SPRUFE8B promises. For a power of two every
+ * model gives the exact reciprocal: SPRUFE8B's example has RCPSP(4.0) = 0.25 (0x3E800000),
+ * and the estimate is taken to depend on the mantissa only (it has "the correct
+ * exponent"), so every power of two shares that table entry. */
 enum {
     C674X_SEED_EXACT = 0, /* the correctly rounded reciprocal */
     C674X_SEED_HIGH = 1,  /* the mantissa 2^-8 - 2^-23 too large (clamped below 2) */
     C674X_SEED_LOW = 2,   /* the mantissa 2^-8 - 2^-23 too small (clamped at 1) */
     C674X_SEED_TRUNC = 3, /* the exact mantissa truncated to 8 fraction bits */
     C674X_SEED_HASH = 4,  /* a pseudo-random error in (-2^-8, 2^-8), fixed per divisor */
-    C674X_SEEDS = 5
+    /* Adversarial: of 127 estimates spread over the allowed window (mantissa errors
+     * j * 2^-14, |j| <= 63), the one whose refined reciprocal is largest (MAX) or
+     * smallest (MIN) in magnitude. The worst a table inside the specification can do. */
+    C674X_SEED_MAX = 5,
+    C674X_SEED_MIN = 6,
+    C674X_SEEDS = 7
 };
 
 /* Choose the seed model and the extra ulp added to the refined reciprocal x2 (signed:
- * -3 moves it three floats toward zero). Returns -1 (and changes nothing) for an
- * unknown seed model, 0 otherwise. The default is C674X_SEED_EXACT, 0 ulp. */
+ * -3 moves it three floats toward zero) of every divisor that is not a power of two. Returns -1
+ * (and changes nothing) for an unknown seed model, 0 otherwise. The default is C674X_SEED_EXACT, 0
+ * ulp. */
 int c674x_div_config(int seed, int ulp);
 
 /* The RCPSP estimate of 1 / b under the current seed model, with RCPSP's special cases:

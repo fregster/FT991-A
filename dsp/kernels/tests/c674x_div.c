@@ -11,6 +11,7 @@
 #define GRID  8388608.0 /* 2^23: steps of a float mantissa */
 #define STEP8 256.0     /* 2^8 */
 #define SPAN  32767     /* HASH errors are -SPAN..SPAN steps of 2^-23 (< 2^-8) */
+#define SWEEP 63        /* MAX and MIN try mantissa errors j * 2^-14, |j| <= SWEEP */
 
 static int seed_model = C674X_SEED_EXACT;
 static int extra_ulp = 0;
@@ -68,6 +69,43 @@ static double seed_mantissa(double m, uint32_t u)
     }
 }
 
+/* The estimate with mantissa m + j * 2^-14 (clamped to [1, 2)) times 2^(e - 1). */
+static float swept(double m, int e, int j)
+{
+    double s = m + (double)j / 16384.0;
+    const double top = 2.0 - 1.0 / GRID;
+    s = floor(s * GRID + 0.5) / GRID;
+    if (s < 1.0) {
+        s = 1.0;
+    }
+    return (float)ldexp(s > top ? top : s, e - 1);
+}
+
+/* Two Newton-Raphson steps from estimate x of 1 / b, as GCC's divsf3 expansion. */
+static float refine(float b, float x)
+{
+    const float two = 2.0f;
+    x = x * (two - b * x);
+    return x * (two - b * x);
+}
+
+/* MAX and MIN: the swept estimate whose refined reciprocal is largest or smallest. */
+static float adversarial(float b, double m, int e)
+{
+    float best = swept(m, e, 0);
+    float best_x2 = refine(b, best);
+    int j;
+    for (j = -SWEEP; j <= SWEEP; j++) {
+        float x0 = swept(m, e, j);
+        float x2 = refine(b, x0);
+        if (seed_model == C674X_SEED_MAX ? x2 > best_x2 : x2 < best_x2) {
+            best = x0;
+            best_x2 = x2;
+        }
+    }
+    return best;
+}
+
 float c674x_rcpsp(float b)
 {
     const float mag = fabsf(b);
@@ -85,20 +123,23 @@ float c674x_rcpsp(float b)
         return sign * 0.0f; /* the reciprocal is zero or underflows */
     }
     r = 1.0 / (double)mag;
-    if (seed_model == C674X_SEED_EXACT) {
+    if (seed_model == C674X_SEED_EXACT || (bits_of(mag) & 0x7FFFFFU) == 0U) {
         return sign * (float)r;
     }
     m = 2.0 * frexp(r, &e); /* r = m * 2^(e - 1), 1 <= m < 2 */
+    if (seed_model >= C674X_SEED_MAX) {
+        return sign * adversarial(mag, m, e);
+    }
     return sign * (float)ldexp(seed_mantissa(m, bits_of(mag)), e - 1);
 }
 
 float wnr_c674x_div(float a, float b)
 {
-    const float two = 2.0f;
-    float x = c674x_rcpsp(b);
+    float x = refine(b, c674x_rcpsp(b));
     int k;
-    x = x * (two - b * x);
-    x = x * (two - b * x);
+    if ((bits_of(b) & 0x7FFFFFU) == 0U) {
+        return a * x; /* a power of two: exact (c674x_div.h), no margin */
+    }
     for (k = 0; k < extra_ulp; k++) {
         x = nextafterf(x, copysignf(INFINITY, x));
     }
