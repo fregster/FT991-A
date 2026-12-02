@@ -6,7 +6,9 @@ checks content as well as names. See ``docs/adr/0001-no-vendor-binaries.md``.
 
 from __future__ import annotations
 
+import re
 import sys
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -17,6 +19,30 @@ if TYPE_CHECKING:
 
 FORBIDDEN_SUFFIXES: Final = frozenset(
     {".sfl", ".dat", ".exe", ".dll", ".mot", ".srec", ".s19", ".s28", ".s37", ".bin", ".hex"}
+    | {".ips", ".bps", ".ups"}
+)
+#: Binary patch formats: a patch for Yaesu firmware carries Yaesu bytes.
+_PATCH_MAGIC: Final = (b"PATCH", b"BPS1", b"UPS1")
+#: 512 or more bytes written as hex: firmware or image bytes, not a reviewable change. Image
+#: hashes (64 hex digits) and short instruction patches stay well below this.
+HEX_RUN_BYTES: Final = 512
+_HEX_RUN: Final = re.compile(rb"(?:[0-9A-Fa-f]{2}[ \t]?){%d}" % HEX_RUN_BYTES)
+#: Except the ``bytes`` of an assembly record (``{ arch, asm, ..., bytes }`` on one line) in a
+#: patch set (``patches/**/*.toml``): our own code, which tests/test_assembler.py re-assembles
+#: from its asm where binutils is installed. The exemption is capped, so a record cannot
+#: smuggle a firmware-sized blob past the hex rule where that test is skipped (as in CI).
+_ASSEMBLED: Final = re.compile(rb'(\basm = "[^\n]*?\bbytes = ")([0-9A-Fa-f]*)"')
+#: The largest assembly record the exemption covers (menu-ext's 560 bytes is the largest now).
+ASM_BYTES_MAX: Final = 4096
+#: And a new section's ``data = "<hex>"`` in a patch set: our own compiled C (ADR 0007), whose
+#: bytes ``dsp/target/build.sh`` re-derives against a pinned SHA-256. Capped the same way.
+_SECTION_DATA: Final = re.compile(rb'(?m)^(data = ")([0-9A-Fa-f]*)"')
+#: The largest section ``data`` exempted (dnr-v2b-canary's 11,748 bytes is the largest now).
+SECTION_BYTES_MAX: Final = 32 * 1024
+#: ``(pattern, cap in bytes, what)``: the hex a patch set may hold, each kind up to its cap.
+_EXEMPT: Final = (
+    (_ASSEMBLED, ASM_BYTES_MAX, "an assembly record"),
+    (_SECTION_DATA, SECTION_BYTES_MAX, "section data"),
 )
 MAX_BYTES: Final = 256 * 1024
 #: Generated text files that may legitimately exceed MAX_BYTES (content checks still apply).
@@ -41,7 +67,40 @@ def reasons(path: Path) -> list[str]:
         found.append("looks like a Yaesu .SFL firmware file")
     if _looks_like_dsp_container(raw):
         found.append("looks like a DSP .dat container")
+    if head.startswith(_PATCH_MAGIC):
+        found.append("looks like an IPS, BPS or UPS binary patch")
+    found += _hex_reasons(path, raw)
     return found
+
+
+def _hex_reasons(path: Path, raw: bytes) -> list[str]:
+    found = []
+    if _is_patch_set(path):
+        for pattern, cap, what in _EXEMPT:
+            for match in pattern.finditer(raw):
+                size = len(match[2]) // 2
+                if size > cap:
+                    line = raw.count(b"\n", 0, match.start()) + 1
+                    found.append(
+                        f"line {line}: {what} of {size} bytes, more than the {cap} the hex "
+                        "rule exempts"
+                    )
+            raw = pattern.sub(partial(_strip, cap), raw)
+    if _HEX_RUN.search(raw):
+        found.append(
+            f"holds {HEX_RUN_BYTES} or more bytes written as hex (commit image hashes, not bytes)"
+        )
+    return found
+
+
+def _strip(cap: int, match: re.Match[bytes]) -> bytes:
+    """Drop the hex of a record within ``cap`` bytes; keep a larger one for the hex rule."""
+    return match[0] if len(match[2]) > 2 * cap else match[1] + b'"'
+
+
+def _is_patch_set(path: Path) -> bool:
+    """A ``.toml`` under ``patches/`` at the repository root (pre-commit passes such paths)."""
+    return not path.is_absolute() and path.parts[0] == "patches" and path.suffix == ".toml"
 
 
 def _looks_like_dsp_container(raw: bytes) -> bool:
