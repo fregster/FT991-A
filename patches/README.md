@@ -291,6 +291,10 @@ these forms:
     installed.
   - On the C674x, `.text` is padded to whole 32-byte fetch packets, and that padding is
     part of `bytes`.
+  - The first byte of `asm` must land at the entry's address. An `.align` stricter than
+    the address (for example `.align 2` at an address that is 2 mod 4 on the SH-2A) would
+    make the linker pad in front of the code, so `snippet` and `check` refuse it (issue
+    #140). Start such code at an aligned address, or pad with an explicit `nop`.
 
   ```sh
   uv run python tools/toolchain/assemble.py snippet --arch h8300-sx --address 0x3D808 \
