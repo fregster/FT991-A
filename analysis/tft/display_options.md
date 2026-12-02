@@ -288,7 +288,7 @@ Built in 0xFF263C by 0x2F8AE; the scope part comes from the shared routine 0x2F8
 
 | resource | free | tag |
 |---|---|---|
-| Flash inside the image | 0x0C001174–0x0C001FFF (3 724 bytes of zeros between the last `rte` stub and the code at 0x0C002000) | verified zeros; no literal-pool or aligned pointer into it (11 unaligned byte matches are instruction or artwork bytes); inferred free |
+| Flash inside the image | 0x0C001174–0x0C001FFF (3 724 bytes of zeros between the last `rte` stub and the code at 0x0C002000) | verified zeros; no literal-pool or aligned pointer into it (11 unaligned byte matches are instruction or artwork bytes). Three aligned words do hold pad values, and none is a pointer: `movi20` instructions at 0x0C024F84 and 0x0C04B030 (immediates 0x1302 and 0x1802, used as 16-bit arguments) and pixel data at 0x0C16F850 (`layout_state2.md` §13) [verified]; inferred free |
 | Flash beyond the image | the image is 0x2A0010 bytes; NOR size and how many bytes the loader copies are unknown | unverified |
 | .data/BSS | .data ROM 0x0C260920–0x0C2A0010 → RAM 0x0C3747E0; BSS 0x0C2A0010–0x0C3747E0; the 35 KB zero run at 0x0C2609AC is the initial value of the spectrum buffer, not free | verified |
 | SDRAM above 0x0C3B3ED0 (end of .data in RAM) | no code references to it (one stray constant) | verified absence of references; size of SDRAM unverified |

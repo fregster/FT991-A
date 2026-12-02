@@ -848,6 +848,17 @@ all are zero in stock and in the S1 + S2 build) [verified]:
   - 0x0C001FE4-0x0C001FFF, 28 bytes.
   An earlier version of this section counted only the last range. 219 bytes are still short
   of c2's ≈ 500, so §12.5 applies to c2.
+- **No stock reference into these ranges.**
+  - No aligned 32-bit word in the stock image holds a value in them.
+  - No `movi20` or `movi20s` immediate lands anywhere in the pad. [verified]
+  - Computed references stay inferred absent, as for the rest of the pad
+    (`display_options.md` §5).
+  - In the whole pad (0x0C001174-0x0C001FFF), only three aligned words hold pad values, and
+    none is a pointer [verified]:
+    - 0x0C024F84 (`0c001302`) and 0x0C04B030 (`0c001802`) are `movi20 #0x1302,r12` and
+      `movi20 #0x1802,r12`. Each value then goes to a `jsr/n` as a 16-bit argument in r5,
+      and nothing loads either word as a literal.
+    - 0x0C16F850 (`0c001973`) lies inside the pixel data 0x0C16F220-0x0C170030.
 
 ### 13.1 Decisions for (c2) (WS8 director, provisional pending the coordinator)
 
