@@ -1,0 +1,2 @@
+- Done: integration fix after #141 and #150 crossed. `scope-layout-s2.toml` had six `expected` values over the 32-byte cap (48–256 B), which the guard and parser now refuse. They are converted to `expected_sha256`. Verified: same address, stock digest and replacement for all 18 entries, and the golden scope-layout-s2 builds still match their pinned image hashes.
+- Next: #151 review, #156 condensed Saira, #157 preflight T6.
