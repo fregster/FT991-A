@@ -14,6 +14,9 @@ assembled code, with:
   into the epilog. Only post-loop code that starts after the epilog is modelled. A branch
   issued before the loop that lands while it runs idles the buffer and continues at the
   target (SPRUFE8B 7.14);
+- control registers: MVC reads CSR and IER from :class:`Machine` fields; IDLE is counted
+  and then taken to end at once, as when an interrupt is serviced (SPRUFE8B); CALLP is a
+  branch whose 5 delay slots are NOPs and which writes the return register;
 - per-cycle checks: two instructions on one functional unit, two writes to one register in
   one cycle, two loads or stores on one data path (T1/T2), a loop-buffer instruction that
   reads a register over the cross path one cycle after it was written (SPRUFE8B 7.16), a
@@ -178,6 +181,8 @@ class Packet:
                 base = max(base, int(insn.operands[0]) if insn.operands else 1)
             elif insn.op == "bnop":  # BNOP target,n: n delay slots are NOPs
                 base = max(base, 1 + int(insn.operands[1]))
+            elif insn.op == "callp":  # CALLP: its 5 delay slots are implicit NOPs
+                base = max(base, 1 + BRANCH_DELAY)
         stall = PROT_STALL if any(i.prot and i.op.startswith("ld") for i in self.insns) else 0
         return base + stall
 
@@ -269,6 +274,9 @@ class Machine:
     ilc: int | None = None
     ilc_written: int | None = None
     branch: tuple[int, int] | None = None  # (cycle the target issues, target)
+    csr: int = 0  # read by MVC; bit 0 is GIE
+    ier: int = 0  # read by MVC; bit n enables INTn
+    idles: int = 0  # IDLE instructions executed (each taken to end at an interrupt)
     _symbolic_pred: tuple[Value | None, bool] = (None, False)
 
     # ------------------------------------------------------------------ state
@@ -465,16 +473,31 @@ class Machine:
             self.store(self._address(insn, ops[1]), self.operand(ops[0]))
         elif op in {"b", "bnop"}:
             target = int(ops[0], 16) if ops[0].startswith("0x") else self.integer(ops[0])
-            if self.branch is not None:
-                msg = f"0x{insn.address:08X}: branch issued while another is pending"
-                raise ModelError(msg)
-            self.branch = (self.cycle + 1 + BRANCH_DELAY, target)
+            self.issue_branch(insn, target)
+        elif op == "and":
+            self.schedule(insn, ops[2], self.integer(ops[0]) & self.integer(ops[1]), 0)
+        elif op == "extu":  # EXTU src,csta,cstb,dst: (src << csta) >> cstb, unsigned
+            shifted = (self.integer(ops[0]) << int(ops[1])) & MASK32
+            self.schedule(insn, ops[3], shifted >> int(ops[2]), 0)
+        elif op == "mvc" and ops[0] in {"csr", "ier"}:
+            self.schedule(insn, ops[1], self.csr if ops[0] == "csr" else self.ier, 0)
+        elif op == "idle":  # SPRUFE8B: a NOP that ends when an interrupt is serviced
+            self.idles += 1
+        elif op == "callp":  # CALLP target,ret: ret = the next execute packet (one-word packet)
+            self.schedule(insn, ops[1], insn.address + 4, 0)
+            self.issue_branch(insn, int(ops[0], 16))
         elif op == "mvc" and ops[1] == "ilc":
             self.ilc_written = self.cycle
             self.schedule(insn, "ilc", self.integer(ops[0]), ILC_LATENCY - 1)
         else:
             msg = f"0x{insn.address:08X}: {insn.text!r} is outside the model"
             raise ModelError(msg)
+
+    def issue_branch(self, insn: Insn, target: int) -> None:
+        if self.branch is not None:
+            msg = f"0x{insn.address:08X}: branch issued while another is pending"
+            raise ModelError(msg)
+        self.branch = (self.cycle + 1 + BRANCH_DELAY, target)
 
     def load_half(self, insn: Insn, address: int) -> int:
         """An unsigned halfword (little-endian); the word holding it must be concrete."""

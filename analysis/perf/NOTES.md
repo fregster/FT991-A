@@ -303,8 +303,9 @@ transmit), INT4, INT7 and INT8.
 - **Lost wake-up.** If an interrupt lands between the test and the IDLE, the next INT5
   wakes the CPU at most 333 µs later. The chain has more than 2 ms of slack, and a UART
   byte would wait at most 333 µs, so this can be tolerated [inferred].
-- **Unknown.** Whether IDLE with GIE = 0 is left on an IER-enabled interrupt (which would
-  allow a strictly race-free test) is from TI's CPU guide and **unverified** here.
+- **Resolved (D10.2).** IDLE "terminates upon servicing an interrupt" (SPRUFE8B, IDLE).
+  With GIE = 0 no interrupt is serviced, so IDLE never ends and a strictly race-free form
+  does not exist [verified: SPRUFE8B]. The lost-wake-up bound above therefore stands.
 
 ### 4.3 Passes per block [inferred]
 
@@ -312,6 +313,31 @@ The chain itself takes about 370k cycles of main-loop time (575k minus ~204k in 
 D2.3), roughly 1.0–1.2 ms of wall time with interrupts, and up to about 2 ms in CW worst
 case. During that time no byte is taken. For the rest of the 4 ms the handler is polled
 continuously.
+
+### 4.4 D10.2 result: `patches/perf-idle/`
+
+- **Hook point** [verified]. This is the receive task's flag-0 exit
+  (`[!a0] bnop 0x11804cc0,5` at 0x11804A98), retargeted, not the main-loop call. Only
+  that branch's displacement changes.
+- **Code space** [verified: `tests/golden/test_perf_idle.py`]. The code sits in two 28-byte
+  compiler-alignment pads after tail calls to the restore helper 0x11817240, at
+  0x11804CC4 and 0x1180FC24. They are dead in stock: the helper returns through the
+  reloaded B3, never A3, and the NOTES §7.4 reference scan finds nothing reaching them
+  (positive controls included).
+  - Every pad in `.text` is at most 7 words, and the check is 10 instructions, hence two pads.
+  - No `.dat` record is added or grown.
+- **Condition** [verified]. IDLE only when the UART receive count is 0, CSR.GIE = 1 and
+  IER bit 5 (INT5) = 1. Otherwise it takes the stock restore tail. The model checks all
+  48 combinations, with the block flag, from the built image.
+- **UART** [verified: §5.1–5.3]. The read routine 0x1180F3F4 reads only the RAM ring and
+  count, and the FIFO trigger is 1 byte, so every byte raises INT6.
+- **SPRUFE8B rules used** [verified]: IDLE ends when an interrupt is serviced; it returns to
+  the next packet unless the interrupt hits IDLE's first cycle; BNOP's NOPs are inserted
+  whatever its predicate; branch delay slots cannot be interrupted.
+- **Lost wake-up** [inferred]: at most one INT5 period (about 333 µs) of extra latency,
+  for the chain or for a command byte. No byte is lost.
+- **Cost** [inferred]: about 12 cycles more per idle pass, against sleeping for the rest
+  of the 4 ms block.
 
 ## 5. DSP UART link
 
