@@ -23,6 +23,7 @@ from ft991a.cat.denylist import DENIED_CODES, RULES
 from ft991a.cat.errors import CatError
 from ft991a.cat.sim import SimulatedRadio
 from ft991a.cat.transport import CatClient
+from ft991a.cat.vendor import VENDOR_READS
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -58,6 +59,9 @@ def build_parser() -> argparse.ArgumentParser:
     diff.add_argument("old", type=Path)
     diff.add_argument("new", type=Path)
     diff.add_argument("--include-volatile", action="store_true", help="also compare meters etc.")
+    diff.add_argument(
+        "--include-vendor", action="store_true", help="also compare the vendor reads (YI, YX)"
+    )
 
     commands.add_parser("deny-list", help="print the deny-list")
     return parser
@@ -89,7 +93,9 @@ def _run_suite(client: CatClient, args: argparse.Namespace) -> int:
 def _diff(args: argparse.Namespace) -> int:
     old = regression.load(args.old.read_text(encoding="utf-8"))
     new = regression.load(args.new.read_text(encoding="utf-8"))
-    differences = regression.diff(old, new, include_volatile=args.include_volatile)
+    differences = regression.diff(
+        old, new, include_volatile=args.include_volatile, include_vendor=args.include_vendor
+    )
     for d in differences:
         _out(f"{d.frame}: {old.label or 'old'} {d.old} -> {new.label or 'new'} {d.new}")
     _out(f"{len(differences)} difference(s)")
@@ -100,6 +106,7 @@ def _deny_list() -> int:
     for code, reason in DENIED_CODES.items():
         _out(f"{code} (every form): {reason}")
     _out("any code not in the official CAT manual: undocumented")
+    _out(f"vendor codes {', '.join(VENDOR_READS)}: every form except the plain read (YI;)")
     for rule in RULES:
         _out(f"{rule.code}: {rule.reason}")
     return 0

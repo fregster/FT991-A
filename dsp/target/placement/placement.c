@@ -2,7 +2,8 @@
  * D6.2 placement image: links WS5's Wiener NR and DNF kernels, our runtime (dsp/target/rt)
  * and libgcc into the L2 layout of placement.ld, so the sizes, addresses and overlap
  * checks are real. It is a link-only image: no patch set loads it. Stage B (dnr-v2b)
- * replaces this entry with the real dispatcher and keeps the link script.
+ * replaces this entry with the real dispatcher; placement.ld is the no-borrow layout
+ * (dnr_v2b_noborrow.ld): WS2's two cleared regions only.
  */
 #include "dnf.h"
 #include "wnr.h"
@@ -12,6 +13,7 @@
  * at boot, so its contents start undefined; the kernels' init functions set it up.
  */
 static wnr_state wnr __attribute__((section(".far.wnr")));
+static wnr_buffers wnr_buf __attribute__((section(".far.wnrbuf")));
 static dnf_state dnf __attribute__((section(".far.dnf")));
 /* Must start at 0, so it is loaded (with the image), not reserved. */
 static int ready __attribute__((section(".fardata.hook"))) = 0;
@@ -20,7 +22,7 @@ static int ready __attribute__((section(".fardata.hook"))) = 0;
 __attribute__((section(".text.hook"))) void placement_hook(float *buf)
 {
     if (!ready) {
-        (void)wnr_init(&wnr, WNR_MODE_512);
+        (void)wnr_init(&wnr, &wnr_buf, WNR_MODE_512);
         dnf_init(&dnf);
         ready = 1;
     }

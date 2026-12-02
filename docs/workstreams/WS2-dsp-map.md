@@ -76,6 +76,13 @@ Nothing for D2.1–D2.4. D2.5 needs WS1 D1.4.
   CTCSS, manual notch, DNF, DNR, contour, band-pass, AF high/low-cut), the phasing SSB
   demodulator, the TX path, IF filter designers and every table set. No scope FFT runs on
   the DSP. Noise blanker, AGC and squelch are not located yet.
+- **Issues #31, #72, #76, #78 answered** (PR from branch `ws2-ws5-facts`): NOTES §13,
+  WS5's model findings, each tagged by how far WS2 re-checked it. **AGC located**:
+  0x11807A48 in the INT5 path, with 0x118077A0 as the meter. Contour is Regalia–Mitra, not
+  RBJ. 0x11813D40 is `tanf`. The APF candidate is +0x0DE type 0 (a Q 30 resonator). The
+  DNR history copy is 127 floats (FTDX10: 128), and the DNR pre-filter is a 12th-order
+  elliptic low-pass shared with the DNF. Still open: WS5's FTX-1 corrections (#78 items
+  3–4), not re-checked.
 - **D2.5:** chain call sites for every stage added (NOTES §8.5); DNR run context is the
   main loop with interrupts enabled.
 - **D2.3 delivered** (same PR): NOTES §11. A static count gives ≈575k of 1,474,560
@@ -93,3 +100,8 @@ Nothing for D2.1–D2.4. D2.5 needs WS1 D1.4.
   symbols to `re/symbols/dsp.toml` when WS1 D1.4 lands.
 - Open for WS6/WS9: whether the DSP boot loader accepts a longer or new `.dat` record is
   unverified; it belongs in the no-op hook bench test.
+- **Issue #78, items 3–4 (FTX-1) answered** (PR from branch `ws2-ftx1-notch`):
+  `analysis/ftx1/NOTES.md` §5.6. FTX-1 0x221288 is a three-section RBJ **notch**, not the
+  APF band-pass. The coefficient values are verified from the listing; the manual-notch
+  role is inferred. The FTX-1 APF is not located, and the porting table is corrected. This
+  supersedes the "not re-checked" note in PR #104.

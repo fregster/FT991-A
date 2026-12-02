@@ -70,7 +70,7 @@ def test_the_patch_set_holds_exactly_our_palettes_at_the_menu_slots() -> None:
         entry = by_address[wf.PALETTE_BASE + 0x80 * slot]
         words = wf.palette(RAMPS[name])
         assert entry.replacement == b"".join(w.to_bytes(2, "big") for w in words)
-        assert entry.expected == bytes(0x80)
+        assert entry.holds(bytes(0x80))  # stock zero fill, given by its SHA-256
     literals = by_address[0x0C015FD8].replacement
     slots = [
         (int.from_bytes(literals[i : i + 4], "big") - wf.PALETTE_BASE) // 0x80
@@ -147,8 +147,18 @@ def test_peak_hold_trace_holds_then_decays_4_counts_per_sweep() -> None:
     assert wf.trace_step(wf.PEAK_HOLD, 0, 0) == (0, 0)  # never below zero
 
 
-def test_other_modes_draw_the_raw_sample() -> None:
-    assert wf.trace_step(2, 0x1234, 77) == (0x1234, 77)
+@pytest.mark.parametrize("mode", [0, 3, 255])
+def test_mode_0_and_unknown_modes_draw_the_raw_sample(mode: int) -> None:
+    assert wf.trace_step(mode, 0x1234, 77) == (0x1234, 77)
+    assert wf.RAW == 0
+
+
+def test_sweep_start_takes_ref_k_and_mode_from_frame_0x21() -> None:
+    record = bytes(16) + bytes([32, 16, wf.PEAK_HOLD])  # frame bytes 0x62, 0x63, 0x64
+    assert wf.refresh(bytes(4), record) == bytes([32, 16, wf.PEAK_HOLD, 0])
+    assert wf.refresh(bytes([32, 16, 2, 0]), bytes(19)) == bytes(4)  # stock MAIN: stock look
+    locked = bytes([32, 16, wf.AVERAGED, 1])
+    assert wf.refresh(locked, record) == locked  # a bench overlay keeps its build-time values
 
 
 def test_command_line(capsys: pytest.CaptureFixture[str]) -> None:

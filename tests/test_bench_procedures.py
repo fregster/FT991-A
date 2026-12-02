@@ -13,7 +13,7 @@ BENCH = next(
     for p in Path(__file__).resolve().parents
     if (p / "docs" / "bench" / "TEMPLATE.md").is_file()
 )
-NOT_PROCEDURES = frozenset({"TEMPLATE.md", "README.md"})
+NOT_PROCEDURES = frozenset({"TEMPLATE.md", "README.md", "PLAN.md"})
 PROCEDURES = sorted(p for p in BENCH.glob("*.md") if p.name not in NOT_PROCEDURES)
 
 HEADER_FIELDS = (

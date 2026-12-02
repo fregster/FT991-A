@@ -37,7 +37,7 @@ it. The checked facts are:
 - the image header (type, w, h, size, data pointer);
 - the frame-image chain 0x0C098A20–0x0C0E3F80;
 - the scope buffers and their descriptors;
-- all 65 opcode and literal sites their patch edits (§3);
+- all 75 opcode and literal sites their patch edits (§3; 58 immediates, 17 pool words);
 - the digit routine 0x0C0136AC and its glyph table.
 
 Two claims are still **unverified (third-party)**:
@@ -77,7 +77,8 @@ sends content, not geometry. This comes from a census of all 309 calls to the bl
   RAM image) sit in ROM .data at 0x0C26939C (SPECTRUM mode, h = 59), 0x0C2693B4 (waterfall,
   h = 29) and 0x0C2693CC (WATER FALL mode spectrum, h = 29). They are copied to RAM at
   0x0C37D25C.
-  - The waterfall scrolls in 0x0C015E98 with a loop of 28 = rows − 1.
+  - The waterfall line painter 0x0C015E98 scrolls with a loop of 28 = rows − 1
+    (`layout_state2.md` §9).
   - The painters use the row counts as immediates: 29 in 0x0C015C54, 59 and 58 in
     0x0C015A12.
 
@@ -131,7 +132,8 @@ sends content, not geometry. This comes from a census of all 309 calls to the bl
 ## 3. Compact layout sites (Waterfall-Envy Patch C) [verified]
 
 We checked every site Patch C edits against stock V02-00: 42 `mov #imm` sites, 16 `movi20`
-sites and 7 literal-pool words, all with the expected stock values (0 mismatches).
+sites and 17 literal-pool words (this note first said 7; `layout_state2.md` §1), all with the
+expected stock values (0 mismatches). The per-site state-2 values are in `layout_state2.md`.
 
 They fall into these groups:
 
@@ -280,8 +282,88 @@ A new style is a new record plus any new drawing primitive it needs.
 The current record is selected by the state byte (0x0C001B80). In transmit it is replaced
 by `tx_layout`.
 
+**Binary record (S2a) [design; host model `tools/display/layouts.py`, tests
+`tests/test_layouts_model.py`].** The SH-2A engine reads one 20-byte record per state. The
+records sit back to back, indexed by the state byte (record n = state n + 1). Every y and h is
+below 256, so each field is one unsigned byte. The frame's x = 2 and w = 316, and the buffers'
+x = 10 and w = 299, are fixed and not stored.
+
+| offset | field | meaning |
+|---|---|---|
+| 0 | `meter_style` | 0 stock bar (38 rows), 1 compact bar (row maps), 2 hidden; 3 arc reserved |
+| 1 | `meter_y` | meter top (0 when hidden) |
+| 2 | `meter_h` | meter rows (0 when hidden) |
+| 3 | `box_y` | background box 124 top |
+| 4 | `box_h` | background box height |
+| 5 | `rt_y` | R/T marker row (markers are 7 high) |
+| 6 | `frame_y` | scope frame top |
+| 7 | `frame_h` | frame height H |
+| 8 | `spec_y` | WATER FALL mode spectrum buffer top |
+| 9 | `spec_h` | spectrum rows S |
+| 10 | `wf_y` | waterfall buffer top |
+| 11 | `wf_h` | waterfall rows W |
+| 12 | `full_y` | SPECTRUM mode buffer top (also the centre marker lines) |
+| 13 | `full_h` | SPECTRUM rows N (also the centre marker line length) |
+| 14 | `label_y` | span labels |
+| 15 | `touch_y` | scope hit-area y |
+| 16 | `touch_h` | scope hit-area h (inclusive hit test, so H − 1) |
+| 17 | `tx_layout` | record index to show while transmitting |
+| 18 | `digits_style` | 0 stock; others reserved for the New layout |
+| 19 | pad | 0 |
+
+- **Derived, not stored:**
+  - off-span arrows at frame y + 3;
+  - painter level counts and clamps (S − 1, N − 1);
+  - the waterfall scroll count W − 1;
+  - the hit area's x = 2, w = 315.
+- **Meter-art sites** (scale-label overlays, the bar-zone clear) follow `meter_style` and its
+  row maps, not the record (`layout_state2.md` §3.1).
+- **Not in the record:** the `digits_y`/`info_y` fields above and the `touch` list. They wait
+  for the New layout, which will need a longer record or a second table.
+
+The four records (§6):
+
+| state | bytes (hex) |
+|---|---|
+| 1 Original | `00 5a 26 57 73 81 89 3d 8a 1d a8 1d 8a 3b bb 89 3c 00 00 00` |
+| 2 Compact | `01 5a 1e 57 76 79 81 49 82 14 97 32 82 47 bf 81 48 01 00 00` |
+| 3 Full screen | `02 00 00 57 76 58 60 6a 61 33 95 34 61 68 bf 60 69 00 00 00` |
+| 4 Full screen, compact | `02 00 00 57 76 58 60 6a 61 1d 7f 4a 61 68 bf 60 69 01 00 00` |
+
+| state | meter style, y, h | box y, h | R/T y | frame y, H | spectrum y, S | waterfall y, W | SPECTRUM y, N | labels y | touch y, h | TX record |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 0, 90, 38 | 87, 115 | 129 | 137, 61 | 138, 29 | 168, 29 | 138, 59 | 187 | 137, 60 | 0 (itself) |
+| 2 | 1, 90, 30 | 87, 118 | 121 | 129, 73 | 130, 20 | 151, 50 | 130, 71 | 191 | 129, 72 | 1 (itself) |
+| 3 | 2, 0, 0 | 87, 118 | 88 | 96, 106 | 97, 51 | 149, 52 | 97, 104 | 191 | 96, 105 | 0 (state 1) |
+| 4 | 2, 0, 0 | 87, 118 | 88 | 96, 106 | 97, 29 | 127, 74 | 97, 104 | 191 | 96, 105 | 1 (state 2) |
+
+- States 1 and 2 are verified: stock, and Patch C checked site by site in `layout_state2.md`.
+- States 3 and 4 are the §6 proposal. Their box (87, 118) is the background to clear down to
+  the frame bottom + 3, as in state 2. [design]
+- **The model tests these invariants for every record:**
+  - H = S + W + 3;
+  - N = H − 2;
+  - spectrum y = SPECTRUM y = frame y + 1;
+  - waterfall y = spectrum y + S + 1;
+  - label y = frame y + H − 11;
+  - the touch rectangle is the frame;
+  - frame and box end at or above y 206 and start below the info row;
+  - the frame lies in its box;
+  - the R/T markers sit between the meter and the frame;
+  - a hidden meter has y = h = 0;
+  - `tx_layout` is a valid index, and states 3 and 4 map to 1 and 2.
+- State 1's record reproduces every stock immediate Patch C edits; this is checked against
+  the real image when it is present. State 2's reproduces every published Patch C value.
+
 ### 7.2 How the engine draws
 
+- **Blit arguments go through one hook (S2b piece b1).** The frame, buffer, label, marker,
+  meter, box and overlay sites are all arguments of the stock blit 0x0C025A00. The engine
+  points the seven literal-pool words that call it at a hook of our own, which writes the
+  record's y, w and h for the call it finds by return address
+  (`layout_state2.md` §7). The routines that set these sites are therefore not rewritten.
+  Only the painters and the waterfall line painter's scroll, whose row counts are loop
+  bounds, need our own code (`layout_state2.md` §8-§9).
 - **Our own routines take over the scope drawing.** They replace frame/buffer drawing,
   labels and markers, and the three painters. They take every y and h from the record.
   - They are re-implementations of what the stock routines do (§1, §3), written by us. The
@@ -293,8 +375,9 @@ by `tx_layout`.
       `tft-waterfall` and the engine meet in one place.
 - **The descriptors at 0x0C37D25C are RAM.** On a switch the engine rewrites their height,
   size and buffer pointer.
-- **The frame image is composed at run time.** Each stock frame (825–832, 159) is made of
-  seven distinct row patterns:
+- **The frames are derived whole at build time (S2b, accepted by WS8).** Each stock frame
+  (825–832, 159) is made of a few distinct row patterns [verified, counted on all eight
+  825–832; 159 checked by decoding]:
   - top border;
   - second row;
   - interior;
@@ -303,20 +386,19 @@ by `tx_layout`.
   - waterfall interior;
   - bottom border.
 
-  On a switch the engine writes a frame of the record's height into one RAM image
-  (type 12) and blits that. This holds for frames 825–832 and is **inferred** for 159;
-  Patch C's assertions encode it.
-- **The row patterns are derived at build time.** The derived-image transform (§8)
-  extracts the seven row patterns per frame from the user's stock file, so nothing of
-  Yaesu's is committed. The same transform builds the compact meter (Patch C's row maps,
-  done our way).
+  Instead of composing a frame in RAM on a switch, `scope-layout-s2.toml` derives each
+  frame at the record's height as an `[[image]]` row map of the user's stock file, and the
+  engine blits it like any other image. Preflight T7 checks the pixels. Nothing of Yaesu's
+  is committed. The same transform builds the compact meter (Patch C's row maps, done our
+  way). This replaces the earlier plan to compose frames at run time: there is no
+  composition code and no frame buffer.
 - **TX fallback (S3)** uses the MAIN bit from §4.
 - **Redraw on switch.** The next main-screen draw uses the new record. Before it, the
-  engine clears the waterfall buffer, resets our trace accumulators (0x0C001804), and
-  marks the frame for recomposition.
-  - Which stock flag forces a full main-screen redraw is **unverified**; S2 must find it.
-  - If none exists, the change can wait for the next frame ' ' redraw, which is
-    change-driven on MAIN and frequent.
+  engine clears the waterfall buffer, and resets our trace accumulators (0x0C001804).
+  - **No flag is needed [verified, `layout_state2.md` §6].** The dispatcher 0x0C007778 calls
+    the whole-screen routine 0x0C008A04 on every tick of the periodic timer 0x1234 (period
+    40, armed at 0x0C007F6C) while the screen frame is 0x20 or 0x21. There is no "changed"
+    test, so the next tick draws the new record. The timer's time unit is unverified.
 
 ### 7.3 Buffer plan
 
@@ -325,10 +407,9 @@ The buffer plan and the space budget for both looks are in §7.4. In short:
 - The buffers live in the freed frame block and in the stock scope buffers.
 - One scope area is shared by both scope modes and both looks, and is cleared on every
   switch.
-- The fill sprites are resampled at run time for the current height and colour. The stock
-  sprites have 2-D shading [verified], so a single column per height would not reproduce
-  them.
-- The frame is composed at run time from its 7 row patterns.
+- The fill sprites are rebuilt at run time for the current height and colour from two
+  pieces of data: a per-row colour gradient and a white cap that grows with the bar (§7.6).
+- The frames are derived whole at build time (§7.2); no frame buffer is needed.
 
 ### 7.4 One image: Classic and New layout, with a space budget
 
@@ -353,8 +434,8 @@ line.
 | Pad 0x0C001B80–0x0C001FFF (`scope-layout`'s share) | 1 152 | verified zeros, inferred free (`display_options.md` §5) |
 | SDRAM above 0x0C3B3ED0 | unknown | unverified: no references, size unknown; not counted |
 
-Each stock frame has exactly 7 distinct rows [verified, counted on all eight], so the engine
-composes any height from them.
+Each stock frame has exactly 7 distinct rows [verified, counted on all eight], so any
+height can be derived from them (S2b derives the frames whole at build time, §7.2).
 
 #### Classic needs
 
@@ -386,12 +467,13 @@ is typically several times smaller.
 |---|---|---|
 | Scope buffers: the larger of WATER FALL mode (spectrum 51 + waterfall 74 rows = 74 750) and SPECTRUM mode (108 rows = 64 584). The two modes and the two layouts share one area, cleared on every switch | 74 750 | arithmetic on §6 and the New-layout figures |
 | Composed frame image: the larger of 316×106 and 316×110, ×2 bytes | 69 520 | arithmetic |
-| Fill sprites at the current height and colour, resampled at run time by our code from the stock sprites already in the image (one variant at a time, because menu 117 picks one) | 104² + 51² pixels × 2 ≈ 26 800 | the sprites hold 2-D shading, not one column per height [verified]; run-time resampling: design |
+| Fill sprites at the current height and colour, resampled at run time by our code from the stock sprites already in the image (one variant at a time, because menu 117 picks one) | 104² + 51² pixels × 2 ≈ 26 800 | upper bound; §7.6 shows the sprites reduce to a gradient plus a cap rule, so a 40-row sprite is 3.2 KB [verified structure; build: design] |
 | **Total** | **≈ 171 000** | |
 
 Fill sprites are built at run time, not stored, because storing all of them at the new
-heights would take about 264 KB. Each column c of a stock sprite is a bar of height c + 1
-with a white cap over a 2-D shading; the unfilled pixels are the 0xF81F key [verified].
+heights would take about 264 KB. Each column c of a stock sprite is a bar of height c + 1:
+a white cap over a colour that depends only on the row; the unfilled pixels are the 0xF81F
+key [verified; details in §7.6].
 
 #### Result
 
@@ -432,16 +514,903 @@ with a white cap over a 2-D shading; the unfilled pixels are the 0xF81F key [ver
 - **Tap states in the New layout.** The four tap states belong to Classic. In the New
   layout a scope tap can toggle a full-height scope (one more record) or do nothing; this
   is for the maintainer to decide.
-- **New-layout data the TFT may lack.** Whether the AGC, NB and DNR states reach the TFT is
-  open. It needs a map of the 81-byte common block (built by 0x2CBAA, §4).
-- **Research figures** for the New layout came from the coordinator and are not yet
-  checked by WS8:
-  - arc meter about 128×56 at top left;
-  - VFO-A digits at x 172–318, y 4–28, with VFO-B grey about 16 px below;
-  - four tiles 78×22 at y 59–80, and a status line at y 82–93;
-  - scope frame 316×110 at (2, 94), with about 40 spectrum rows and 66 waterfall rows.
+- **New-layout data the TFT may lack.** Answered by the common-block map
+  (`status_block.md`, PR #88): AGC, NB and DNR have no dedicated bits; they reach the TFT only
+  as SWAP-key values when assigned to a key. The tiles therefore show known states first
+  (§7.5).
+- **Geometry.** The coordinator's research figures (arc 128×56, tiles y 59–80, status line
+  y 82–93, waterfall 66 rows) are superseded by the maintainer's v2 in §7.5 (arc box to y 53,
+  tiles drawn at y 55–74, status line y 76–87, scope (2,89)–(317,203) with 40 + 71 rows).
 - The New-layout digits are rasterised at build time from an open font (Saira or a close
   SIL OFL 1.1 font), shipped with its licence. Yaesu glyphs are never traced.
+
+### 7.5 New layout v2: geometry, tiles, touch areas and the displaced stock items (design)
+
+Maintainer decisions (2026-12-02): **known states first** for the tiles, the v2 geometry
+below (arc box 4 px shorter, inline tiles, a finer bar, the saved rows given to the
+waterfall), and v3 tile styling (same-size label and value; white active, grey off). AGC, NB and DNR come later with a MAIN patch (WS8 backlog). Frame bytes and tags
+are from `status_block.md` §2; TX from `tx_status_bit.md` (PR #85). Coordinates are
+inclusive pixel ranges on the 320×240 screen.
+
+**Geometry (v2).**
+
+| element | position | notes |
+|---|---|---|
+| arc meter box | (1,1)–(129,53) | art 126×50 at (2,2); radius about 104 px, sweep narrowed until every label fits (rule below) |
+| right column | x 132–170, badges 39×10 at y 3, 15, 27, 38; C4FM sub-mode (136,48) 27×5 | state, mode, VFO-B / CLAR |
+| VFO-A digits | x 172–318, y 4–28 | Saira italic, fitted to the width |
+| VFO-B digits | right-aligned to x 318, y 33–49, grey | |
+| tiles (drawn) | 78×20 at x = 2 + 79·i, y 55–74 | label and value on one line, same size, e.g. `ATT OFF` |
+| status line | y 76–87, text at y 77 | |
+| scope frame | (2,89)–(317,203) | spectrum 40 rows (y 90–129), divider y 130, waterfall 71 rows (y 131–201) |
+| R/T markers | y 92 | |
+| soft keys | stock, y 206 / 209 | unchanged |
+
+- **The stock clear of y 201–205 must go.** The routine 0x0C00AC28 clears those rows
+  (`status_block.md` §3). In v2 they hold waterfall rows 201 and the frame, so ending the
+  frame at y 200 is no longer the alternative: the New-layout record skips that clear.
+
+**Rule: every arc-scale label inside the box.** The maintainer found v1's `+60` and `150`
+outside it. The arc art is generated at build time (WS1 #82, arc-scale generator), so the
+rule is a test on the generator, run on the host:
+
+- for every scale label and tick, the rendered glyph bounding box lies inside the art
+  (126×50) with at least 1 px margin, so nothing is clipped and nothing reaches the box
+  border at (1,1)–(129,53);
+- the needle's two end points stay inside the art at both ends of the sweep;
+- no two label bounding boxes overlap. In the v2 mock-up `+20`, `+40` and `+60` touch once
+  the sweep is narrowed, so this rule may force a smaller label font or fewer labels
+  (for example `+20` and `+60` only);
+- a golden test on the built TFT image then checks that the arc image has the pinned size and
+  is placed at (2,2), so the host test covers what the radio shows.
+
+**Tiles: known states first (v3).** One line per tile: label and value in the **same font
+size** (11 px), centred in the tile. The **label takes the menu 006 accent colour** (§7.12; light grey with the RED accent), superseding the earlier red label. The **value is white when
+the state is active and grey when it is off or not available.** The rule, from the frame
+bytes (`status_block.md` §2.1):
+
+| tile | bits | value shown | active (white) | off (grey) | tag of the source |
+|---|---|---|---|---|---|
+| 1 `ATT` | 36 bit 4 | `ON` / `OFF` | bit 4 = 1 | bit 4 = 0 | verified |
+| 2 `IPO` | 36 bits 3–2 | 1 → `AMP1`, 2 → `AMP2`, 3 → `IPO`, 0 → `-` | 1 or 2 (a preamp is in) | 3 (IPO: preamp bypassed, counts as off); 0 (not available: MAIN's `jsr 0x281DA` ≠ 0) | verified |
+| 3 `TUNER` | 36 bits 6–5 | 1 → `ON`, 2 → `ATAS`, 0 → `OFF` | 1 or 2 | 0 (3 is never sent) | TUNER verified, ATAS inferred |
+| 4 | 37 bits 2–0, then 36 bits 1–0 | see below | | | SPLIT and VOX verified, DUP/shift and D.VOX inferred |
+
+Tile 4, in order of precedence:
+
+1. byte 37 bits 2–0 = 1: label `SPLIT`, value `ON`, white;
+2. byte 37 bits 2–0 = 2, 3 or 4: label `RPT`, value `DUP`, `-` or `+`, white;
+3. otherwise byte 36 bits 1–0 = 1 or 2: label `VOX`, value `ON` or `D.VOX`, white;
+4. otherwise: label `SPLIT`, value `OFF`, grey.
+
+- Blinking follows the bits. MAIN already toggles the TUNER bits with its blink phase while
+  tuning (`status_block.md` §2.1), so the tile needs no timer of its own [inferred].
+- The tile redraws only when byte 36 or 37 changes; frame 0x20 is change-driven (§4 of
+  `tx_status_bit.md`).
+- Tile 2 reads `IPO IPO` (grey) in the IPO state. The maintainer decided to keep the label
+  `IPO` (2026-12-02).
+
+**Touch areas larger than the drawn tiles.** Touch-table entries are {code u8, u8, x, y, w,
+h u16} and the hit test matches x ≤ tx ≤ x + w and y ≤ ty ≤ y + h, inclusive (§2)
+[verified]. The stock soft keys are entries (3 + 81·i, 209, 71, 28), so 72×29 px; the stock
+function-menu keys use 71×28 and 104×34 entries [verified, tables 3–8 at 0x0C258E50].
+
+| area | entry (x, y, w, h) | covers | |
+|---|---|---|---|
+| tile i (i = 0..3) | (1 + 79·i, 52, 78, 27) | x 1+79i … 79+79i, y 52–79: 79×28 px, spanning the 1 px gaps and 3 px above and 5 px below the drawn tile | no overlap with each other, the scope area or the soft keys |
+| scope (New layout) | (2, 89, 315, 114) | the v2 frame | replaces S1's (2,137,315,60) entry in the New look |
+| soft keys | stock | | unchanged |
+
+- Nine entries in table 0 with the four tiles; a table holds up to 40 (408-byte stride)
+  [verified]. The New-layout record selects its own entries (§7.1 `touch`).
+- What a tap does is below ("Tap to toggle").
+
+**Tap to toggle (maintainer requirement).** Evidence: `tile_codes.md`.
+
+- **What stock MAIN accepts from the touch screen [verified].**
+  - A touch frame `[0xE0, type, code]` becomes MAIN key index 48 + code. Only type 1 counts
+    as pressed, and a long press is MAIN's own timer between (1, code) and the (0, 0)
+    release.
+  - **No stock touch code means ATT, IPO, TUNER or SPLIT on the main screen.**
+    - ATT, IPO and VOX are reachable only through a user-assigned SWAP soft key (codes 0–3),
+      or through the F-menu codes 80–87. Those codes run whatever function the *last shown*
+      F page left in RAM. On F page 2, code 80 is **MOX and keys the transmitter**.
+    - **TUNER and SPLIT have no touch path at all**: only front-panel keys 9 and 26, and
+      CAT AC / FT.
+  - So, under the rule "no new MAIN command without a MAIN patch", the tiles cannot be
+    fixed-function with a stock MAIN. **The F-menu codes must never be sent by a tile.**
+- **TUNER safety [verified for the touch path].**
+  - On the panel, a short press of TUNER toggles the tuner on and off (0xA938, no transmit).
+    A **hold starts a tune cycle and transmits** (long slot 0xAA64, which sets 0xFF2021
+    bit 7 via 0x33638 / 0x34820). CAT AC2 is the only other route to it.
+  - No touch code reaches 0xAA64 today.
+- **Proposal: MAIN patch "tile-keys" (data only, five key indices) [design; slots verified,
+  `tile_codes.md` §8].** Point the spare touch codes 5–9 (MAIN keys 53–57, which are a bare
+  `rts` in all six key tables) at the existing front-panel and function handlers:
+
+  | tile | touch code | press | short release | long / held / multi / release |
+  |---|---|---|---|---|
+  | ATT | 5 | ATT function handler 0xEC64 (`bnot #0,@0xFF206D`) | `rts` | `rts` |
+  | IPO | 6 | IPO function handler 0xECF4 (steps IPO → AMP1 → AMP2) | `rts` | `rts` |
+  | TUNER | 7 | 0xA856 (panel TUNER checks) | 0xA938 (tuner on/off) | **`rts`: a hold can never tune** |
+  | tile 4 | 8 | as the role shown: SPLIT → 0xB8DC; VOX → the VOX handler 0xFBC8 | SPLIT → 0xB954 | **`rts`** (no quick split) |
+
+  - Tile 4's action follows the role it shows: SPLIT (and RPT) toggles split; VOX toggles
+    VOX. It can't use one code for two actions, so tile 4 uses code 8 for SPLIT and code 9
+    for VOX. The TFT picks the code from the role on screen.
+  - [unverified] Whether the function handlers 0xEC64 / 0xECF4 / 0xFBC8 can be called
+    directly as key-press handlers. They are normally reached through the function
+    dispatcher 0xE588, which may set up state. If not, a small stub (in WS8's MAIN block)
+    calls them the way 0xE588 does.
+  - [unverified] Whether the panel lock (0xFFB312 bit 5) and the gates 0xFF2048 bit 7 /
+    0xFF2014 bit 6 also block touch keys. The tile keys inherit whatever the panel keys do,
+    since they share the key state machine.
+  - **Golden test:**
+    - the long, held, multi and release entries of keys 53–57 stay `rts`;
+    - 0xAA64 and 0xB990 remain referenced only from keys 9 and 26 and CAT;
+    - no other table entry changes.
+  - **Without this MAIN patch** the New layout ships with display-only tiles. ATT, IPO and
+    VOX stay on the stock SWAP soft keys.
+- **Bench plan (New-layout procedure, later).**
+  - Tap each tile and check that the right function toggles (ATT, IPO steps
+    IPO → AMP1 → AMP2, TUNER on/off, SPLIT, VOX), with the tile and the stock indicators
+    agreeing.
+  - **TUNER safety, transmit into a dummy load only, wattmeter on:** hold the TUNER tile for
+    5 s, and slide onto it and hold. Expect **no tune and 0 W**. A front-panel TUNER hold
+    still tunes, as stock.
+  - Hold every tile for 5 s and expect nothing beyond the tap action. Slide between tiles and
+    the scope and expect no action on release.
+  - With MOX assigned to a SWAP soft key, check that no tile transmits.
+
+**Bar: finer gradation.** The RF-P / MULTI bar in the status line is 32 segments, each 2 px
+wide with a 1 px gap (x 28 + 3·k, k = 0..31, so x 28–123), y 79–84. Lit segments =
+round(32 · value / 100) from frame byte 7 (MULTI value 0–100) [the scale of byte 7 is
+inferred].
+
+**Where the displaced stock items go (re-checked for v2).**
+
+| stock item (stock position) | v2 position | source |
+|---|---|---|
+| VFO/memory state label (0,0) | right column badge (132,3) | byte 5 |
+| VFO-A mode label (0,18) | right column badge (132,15) | byte 9 high nibble |
+| VFO-B label and mode (110,62), (110,72) | right column (132,27) and (132,38), grey; CLAR and RX / TX / RX TX in the same badges when byte 8 low nibble = 1 | bytes 8, 9; byte 2 bits 3–2 |
+| VFO-B digits (147–304, 63–84) | grey digits to x 318, y 33–49; the clarifier offset `±dddd` there in CLAR; C4FM station text there in C4FM | bytes 15–19, 20–29 |
+| C4FM sub-mode icon (260,18) | (136,48) 27×5, below the right column, above the tiles (y 55) | byte 2 bits 7–5 |
+| MULTI-knob label and bar (0,45), (45,53) | status line left: label at (4,77), bar x 28–123; shows RF-P when idle | bytes 6–7 |
+| memory channel and tag (41,0), (102,0) | superseded by §7.10: blue channel badge at x 134–168, y 31–47; tag large, light blue, right-aligned to x 318 in the VFO-B row; VFO-B moves to the status line | bytes 5, 41–55 |
+| HI-SWR (0,33) | status line, red badge (228,77) 38×10, in place of the tone/REC badges while set | byte 36 bit 7 |
+| ENC / DEC / DCS, REC / PLAY (64,74), (88,74) | status line, 18×10 badges at (228,77) and (248,77) | byte 37 bits 4–3; byte 38 bits 7–6 |
+| GPS icon (302,10) 18×18 | status line, our own 10×10 glyph at (269,77) | byte 38 bit 3 |
+| clock (270–312, y 1) | status line right, x 282–318, y 77 | bytes 39–40; byte 38 bits 2–0 |
+| meter selection, peak hold | arc meter's lower scale label (PO, ALC, SWR, …) | byte 3 high nibble; byte 4 bits 5–4 |
+
+Notes:
+
+- Every stock item keeps a home; none is dropped. Every status-line item sits in y 77–86,
+  inside y 76–87.
+- The status line is the crowded part: in memory states with HI-SWR it holds about 18
+  characters of 8 px text plus a badge and the clock (fits at about 5 px a character).
+- In transmit the arc meter shows the TX meter and the tiles stay; TX comes from frame byte
+  2 bit 1 (PR #85).
+- [estimate] Extra art: a 10×10 GPS glyph; badge text uses the label font budgeted in §7.4.
+
+**Preview.** A host-side preview (our own drawing; Saira digits, OFL) was rendered from the
+coordinator's v2/v3 mock-up script for three cases: receive with ATT off, AMP2 and the tuner on;
+memory with CLAR and the MULTI knob turning; transmit with SPLIT and HI-SWR, with the touch
+rectangles outlined. It is illustrative and not committed (the preview tool waits for
+WS1 #82's rasteriser). The tables above are the design; the bench compares them with photos.
+
+### 7.6 Spectrum fill: how stock draws it, and the New layout's 40 rows
+
+Maintainer requirement (both looks): the **spectrum keeps the stock shaded fill**. The waterfall
+uses our 64-step palettes and the ref-level window (`patches/tft-waterfall/`).
+
+**How stock draws it [verified].**
+
+- **The painter.** The full-height painter is 0x0C015A12 (59 rows); the half-height painter is
+  0x0C015C54 (29 rows, WATER FALL mode). Each computes
+  `level = clamp(round(H·v/255) − 1, 0, H − 1)` for H = 59 or 29, then copies column `level`
+  of an H×H RGB565 sprite into the scope column: row r takes `sprite[r][level]`, and 0xF81F
+  is written as 0 (`display_options.md` §2.4).
+- **Seven sprites per height**, one per menu 117 colour:
+  - 59 rows: 0x0C08B4B4 (blue) and six more;
+  - 29 rows: from 0x0C0E3F80, through the literals 0x0C015D54–0x0C015D6C.
+- **The sprites are not free 2-D art.** Measured on all seven 59-row sprites and the blue
+  29-row one, each sprite is exactly two pieces of data:
+  1. **A colour per row, by height above the floor.** Below the cap, every filled pixel in
+     row r has the same colour in every column. So the colour depends on the **absolute row**
+     (height above the scope floor), not on the fraction of the bar. In blue it runs from
+     dark blue (RGB565 components 10,20,27) at the floor to light blue (26,53,31) about 45
+     rows up. The top 13 rows of the 59-row sprite are white in every column (5 rows in the
+     29-row one).
+  2. **A white cap that grows with the bar.** The top k pixels of a bar of level l are white:
+     - 59 rows: k = 1 at level 0, otherwise k = 2 + ⌊l/5⌋ (2 for levels 1–4, 3 for 5–9,
+       … up to 13);
+     - 29 rows: k = 1 at level 0, otherwise k = 2 + ⌊(l − 1)/8⌋ (2 for 1–8, … up to 5).
+     The cap is not proportional to the height: its maximum is 13/59 of the height in one
+     and 5/29 in the other.
+     All seven colours use the same cap rule.
+- **The 29-row gradient spans the same range as the 59-row one; it is not cut off.**
+  - It runs from the same dark blue at the floor to light blue (25,50,31) about 22 rows up,
+    with white above. So stock scales the gradient with the **painter height**, roughly as
+    colour = f(row / H). Within one height it is an absolute-row gradient. [verified
+    endpoints and shape]
+  - It is **not an exact index resample** of the 59-row gradient: the best simple rule,
+    `G_59[⌊r·59/29⌋]`, matches only 17 of the 29 rows. The white band is also relatively
+    smaller (5/29 against 13/59). [verified] The two were probably drawn separately.
+    [inferred]
+
+**New layout (40 rows) and Classic states 2–4 (20, 51, 29, 71 and 104 rows).**
+
+- **Reuse the stock painter algorithm, with a sprite built for the height.** The engine's
+  painter takes H from the layout record, computes `level` with H, and copies from an H×H
+  sprite built at run time when the layout or menu 117 changes:
+  - `G_H[r] = G_59[round(r · 58 / (H − 1))]`, the stock gradient by fraction of the height;
+  - the cap is a step rule per height. It is the stock rule for H = 59 and H = 29. For other
+    heights the step is interpolated between the two stock steps (5 at 59, 8 at 29). For
+    H = 40 that gives k = 1 at level 0, otherwise 2 + ⌊(l − 1)/7⌋, up to 7. This is a design
+    choice for the maintainer to tune on the bench [proposal];
+  - pixels above the bar stay 0xF81F, written as 0, as in stock.
+- **So the gradient scales with the taller spectrum.** It is neither clipped nor stretched:
+  - Taking the bottom 40 rows of the 59-row sprite would clip it, losing the light blue and
+    the white top.
+  - Stretching the 29-row sprite to 40 rows would repeat rows.
+  - Both are avoided by resampling `G_59` by fraction, which is exactly what stock does
+    between 59 and 29.
+- **Cost.** One 40×40 sprite is 3.2 KB in RAM, rebuilt in well under a frame. The source is
+  the stock 59-row sprite already in the image; no new art.
+- **Heights 59 and 29 keep the stock sprites unchanged**, since the 29-row one is not an
+  exact resample. Every other height is built from `G_59` by fraction.
+- **Host test (with WS1 #82 tooling):**
+  - the builder reproduces the 59-row stock sprites exactly for H = 59 (identity);
+  - for H = 40 and the Classic heights, the gradient is monotonic from floor to top, ends at
+    the stock top colour, and the cap stays within the stock maximum fraction;
+  - a golden test pins the painter's H and its sprite address per layout record.
+
+**S2b decision (WS8, 2026-12-02): row-mapped sprites, no run-time builder for now.**
+State 2's sprites are build-time `[[image]]` row maps of the stock sprites: 71 rows × 59
+columns for SPECTRUM, and 20 × 29 for WATER FALL. The painter picks a column at run time,
+nearest-neighbour, through a column map in its parameter block (`layout_state2.md` §8).
+The reason is that a run-time builder needs a writable sprite buffer. The pad and the freed
+block are only inferred writable, and the stock-written RAM is already used for the scope
+buffers. The cost is the same nearest-neighbour look as Patch C. The gradient-plus-cap
+builder above stays the design for the New layout, once writable space is verified.
+
+### 7.7 New layout: level-coloured spectrum fill (design, not built)
+
+Maintainer decision (2026-12-02). In the **New layout only**, each filled spectrum pixel is
+coloured by its own level, the level its row represents:
+
+- **Below the floor:** plain blue, the floor colour of the stock BLUE gradient.
+- **Above the floor:** the same 64-step waterfall palette and mapping as the waterfall. A
+  peak's top pixel then has the colour of that signal's waterfall trace.
+
+The fill is **always on in the New layout, with no menu option**. **Classic keeps the stock
+spectrum shading, untouched**: H = 59 and H = 29 use the stock sprites, other Classic heights
+use the §7.6 builder. The waterfall is the same in both looks: our 64-step palettes and the
+ref/range window.
+
+**Why it fits the stock painter at no cost per sweep [verified painter; design].**
+
+- **The stock fill routine is the painter (0x0C015A12 / 0x0C015C54), and it already copies
+  one pixel per row.** For a bar of level l it writes `sprite[r][l]` into each row r (§7.6).
+- **The new colour depends only on the row.** A level-coloured fill colours each pixel by the
+  height of its row, not by its column, so it is again a per-row table. For row height
+  h = 0 … H − 1 above the floor, the row stands for the 8-bit sample
+  `v_h ≈ (h + 1) · 255 / H`, the inverse of `level = round(H·v/255) − 1`. Its colour is
+  `palette[clamp(((4·v_h − 4·ref) · (16 + k)) >> 8, 0, 63)]`, the waterfall formula from
+  `patches/tft-waterfall/` (`display_options.md` §13–§14), with 4·v_h in place of the 10-bit
+  sample. Index 0, which covers everything below `ref`, uses the plain floor colour.
+- **So the feature is just a different H×H sprite.** Column l holds the row colours for rows
+  0 … l, and 0xF81F above. The painter itself is unchanged; the New-layout record points it at
+  this sprite with H = 40.
+  - Per-sweep cost: **the same as stock**, one table read and one pixel write per filled
+    pixel.
+  - Rebuild cost: 40 × 40 = 1 600 pixel writes, done only when ref, k or the palette
+    (menu 118) changes, or when the New layout is entered. That is well under a millisecond
+    [estimate]. Classic's stock sprites are never touched.
+  - Memory: none extra. It is the same run-time sprite buffer as §7.6, since one style and one
+    height are live at a time.
+- **Per-pixel or per-row lookup.** A per-row table (40 colours) fits the stock painter as
+  the sprite above, with zero added cost per sweep. A per-pixel palette lookup in a custom
+  painter (index = f(row) for each pixel) gives the same pixels, at up to 299 × 40 =
+  11 960 lookups per sweep. That costs about the same as the stock copy, but it needs new
+  painter code. Per-row is chosen while the floor is fixed.
+- **The cap.** The stock white cap (§7.6) would hide the matching colour at the top of the
+  bar, so the New layout draws **no cap**. A 1 px light cap is a bench option. [proposal]
+- **Accuracy.** A spectrum row covers 255/H counts of the 8-bit sample, so the top-pixel
+  colour matches the waterfall colour of the same sample to within one row's step. At
+  H = 40 and the full range (k = 0) that is about 1.6 palette steps. In a narrow window
+  (large k) one row spans more palette steps, so the match is coarser in colour though still
+  one row in level. [design; to be judged on the bench]
+
+**The floor.**
+
+- **The waterfall window's low edge**, `ref` (item 155; the window comes from items 155–157
+  through frame 0x21 bytes 0x62–0x64, PRs #69 and #62). The spectrum and the waterfall share
+  one mapping, and no extra computation is needed. With `ref` = 0 and `k` = 0 (the defaults)
+  every filled pixel takes the palette, from index 0 up.
+- **Later variant (not planned): an auto floor**, the median of the current sweep. The
+  40-entry table would then change every sweep. Rebuilding the sprite (1 600 writes per
+  sweep), or the per-pixel painter above, would cover it.
+
+**Bench plan (later, with the New-layout procedure).**
+
+- Check the colour match with a steady carrier at several levels, comparing the peak top
+  pixel with its waterfall trace in a photo.
+- Check that changing items 155/156 or the menu 118 palette rebuilds the fill at once, with
+  no change in the sweep rate (the sweep-count check in `tft-waterfall`).
+- Check that Classic's spectrum still matches stock exactly.
+
+### 7.8 New layout in transmit: trigger, meter source and split needles (design)
+
+Maintainer's mock-up (`new_layout(tx=True)`):
+
+- the PO label turns red, with " TX" after it;
+- the upper arc swaps from S to a TX meter;
+- the upper and lower bands have **separate needles**, each with its own sweep position.
+
+**What reaches the TFT in transmit [verified MAIN; wire inferred].**
+
+- **One analogue value only.** Every 10 ticks MAIN writes one meter value to its D/A DA0
+  (0xFFFF68), and the TFT reads it on ADC channel 0 (`display_options.md` §8.2). The value is
+  chosen at 0x30B78–0x30BC6:
+  - in receive (0xFF200B bit 7 clear), the S-meter (0x30CA2, 0xFF24D9);
+  - in transmit, the meter chosen with the METER soft key, 0xFFB35F (0x30C10 → 0x30C24 table):
+
+    | value | meter | source |
+    |---|---|---|
+    | 0 | PO | 0xFF242A |
+    | 1 | ALC | 0xFF24DA |
+    | 2 | SWR | 0xFF24DB |
+    | 3 | COMP | 0x30C76 |
+    | 4 | ID | 0xFF24DD |
+    | 5 | VDD | 0xFF24DC |
+
+  - **forced to SWR** while the ATAS (0xFF204E bit 5) or the internal tuner (0xFF2021 bit 7)
+    is tuning (0x30C10–0x30C22).
+- **The TFT is told which meter it is.** The selection reaches the TFT as frame byte 3, high
+  nibble (`status_block.md` §2.6), forced to SWR while tuning, the same rule as the D/A.
+- **PO is not sent serially.** No frame builder (0x2C000–0x2FFFF) references 0xFF242A. So in
+  transmit the TFT has PO only when PO is the selected meter.
+- **Frame 0x21 stops in transmit** (§4). Frame 0x20 is assumed to keep flowing; that is
+  inferred, and bench `tx-status-bit` step 5.4 checks it.
+
+**Trigger.** The swap to the TX look happens on **frame byte 2 bit 1** (PR #85, a copy of
+0xFF200B bit 7, the flag that also switches the D/A source), never on a heuristic. The bit and
+the D/A switch come from the same flag. The TFT sees the bit when frame 0x20 arrives, so the
+needle may lag the label by up to one frame interval at key-up and key-down. That is checked
+on the bench. [design]
+
+**What stock shows in transmit.**
+
+- The stock bar meter keeps both scales on screen, S/PO on top and the selected meter
+  underneath.
+- One bar shows the D/A value. In transmit that is the selected meter, so with METER = SWR the
+  bar shows SWR.
+- The stock meter routine 0x0C014EBE reads the selector nibble [verified] to label the
+  scale. Stock has no transmit bit (§4).
+
+**Proposal for the New layout.**
+
+- **Upper (outer) band.** In receive it is the S scale with the S needle. In transmit it is
+  the selected meter's own scale, from frame byte 3's high nibble: PO, ALC, SWR, COMP, ID or
+  VDD. The needle shows the D/A value. This is exactly what stock measures, so every
+  selection works. SWR is the example in the mock-up, and the forced-SWR rule while tuning
+  comes for free. The arc generator (WS1 #82) draws six TX scales plus S, all under the
+  labels-inside-the-box rule (§7.5).
+- **Lower (inner) band: PO.** The label turns red with " TX" on the TX bit.
+  - **Stage N2, no MAIN change.** In transmit the PO needle is drawn only when the selected
+    meter is PO, from the D/A value. The outer band then shows PO as well, or stays on the
+    last S reading, whichever the maintainer prefers. With any other selection the inner
+    needle is hidden or parked at 0, because the TFT has no PO value. **This is a parity gap
+    against the mock-up.**
+  - **In receive the PO needle is hidden (parked), not drawn at zero** (maintainer decision).
+    It appears only while the TX bit is set. [design]
+  - **Stage N3, a small MAIN patch (proposed).** Send PO (0xFF242A) serially during
+    transmit so both needles always move. The candidate place is a common-block byte that
+    the stock TFT ignores in that state, for example bytes 80–81, which the TFT draws only
+    when frame byte 2 bit 4 is set (`status_block.md` §2.2). It needs the same census as
+    `tx_status_bit.md` before it is relied on [unverified].
+    - Cost: PO changes continuously, so frame 0x20 would be resent at about the meter rate
+      during transmit. Frame 0x21's slot is free in transmit, so the link has room
+      (`display_options.md` §8.3) [inferred].
+    - Rate limiting (only resend when PO moves by more than one step, or at most every
+      100 ms) keeps the load small. [design]
+- **Split needles are drawn by code.** Each band has its own needle: a line from the inner
+  to the outer radius of its band, drawn over a copy of the scale art. Sweep angles come from
+  the band's own scale. There is one sin/cos table for both bands (§7.4 budget). [design]
+
+### 7.9 New layout RF-P bar: what stock shows, and band/mode zones (design)
+
+Maintainer-approved targets:
+
+- zones on HF/50 MHz: normal up to 80 W, yellow 80–90 W, red 90–100 W;
+- ticks at 5 W, 25 W and 50 W;
+- in AM, anything above 25 W is red;
+- 144/430 MHz full scale is 50 W.
+
+The optional "licence limit" marker is **dropped**, because menu items 137–140 (TX MAX
+POWER) already cover it.
+
+**What the stock bar shows [verified unless tagged].**
+
+- **It shows the setting, not measured output.** Frame byte 6 is the MULTI-knob function
+  (0x14408) and byte 7 its value (0x2DF08, switch via 0x2C38E). Function 1 goes to 0x2E050:
+  - `jsr 0x3140C` picks the stored power byte for the current band and mode;
+  - `jsr 0x31460` returns min(that byte, the TX MAX POWER byte for the band).
+
+  So byte 7 is the RF PWR setting in watts, already capped by the band's TX MAX POWER. No
+  meter or ADC value is involved.
+- **Per-band and per-mode store.** 0x3140C chooses the band group from 0xFF2072 bits 0–2:
+  - none set: HF, 0xFFB345;
+  - bit 0: 50 MHz, 0xFFB348;
+  - bit 1: 144 MHz, 0xFFB34B;
+  - bit 2: 430 MHz, 0xFFB34E.
+
+  Each group holds three bytes for three modes:
+  - +0 for modes 0/1 (LSB/USB; predicate 0x996E);
+  - +1 for mode 4 (AM; predicate 0x99A6);
+  - +2 for all other modes.
+
+  The mode coding is the one in `status_block.md` (frame byte 9: 4 = AM). Which 0xFF2072 bit
+  is which band is inferred from the limit table below, where only the bit 1 and bit 2
+  groups top out at 50 W.
+- **Knob limits: table 0x1457C.** Each entry is a (min, max) pair in watts, indexed by band
+  group × 9 + mode slot × 3 + variant. Code 0x14528 reads the table and caps max with
+  0x31460 again.
+
+  | band | SSB | AM | other modes |
+  |---|---|---|---|
+  | HF | 5–100 | 5–40 | 5–100 |
+  | 50 MHz | 5–100 | 5–40 | 5–100 |
+  | 144 MHz | 5–50 | 5–20 | 5–50 |
+  | 430 MHz | 5–50 | 5–20 | 5–50 |
+
+  The table above is variant 0, selected when 0xFF2005 bits 6–5 = 11. The other two
+  variants cap at 50 and 10/20 W; presumably lower-power models [inferred].
+- **The AM cap is 40, not 25.** The knob allows up to 40 in AM on HF/50 MHz. The published
+  spec says 25 W AM carrier. Whether 40 is a carrier figure, a PEP figure or a raw drive
+  scale is **unverified**; it is a bench item.
+- **TX MAX POWER (menus 137–140)** is held at 0xFFB40A (HF), 0xFFB40B (50), 0xFFB40C (144)
+  and 0xFFB40D (430), selected by the same 0xFF2072 bits. The clamp itself is verified; that
+  these bytes are menu items 137–140 is **inferred** (it fits the per-band order and the
+  menu block at 0xFFB310).
+- **The stock bar scale is fixed at 100 [verified, TFT 0x0C013DF4–0x0C013EBE].**
+  - The frame value v (record byte 6) is clamped to 100.
+  - The fill width is round(251·v/100) px (multiply by 251, then divide by 100 through
+    0x51EB851F with a shift of 5).
+  - It is one white fill rectangle from x 46–47 to 47 + width, at y 54–55, over the bar
+    image 52 at (45,53).
+  - Nothing depends on band, mode or TX MAX POWER.
+
+  So stock does **not** follow the per-band maximum. On 144/430 MHz a full 50 W fills half
+  the bar. With TX MAX POWER at 50 on HF, the knob stops at half the bar.
+
+**Proposal for the New layout bar** (32 segments, §7.5) [design].
+
+The zones apply only when frame byte 6 = 1 (RF PWR). For any other MULTI function the bar
+is plain, as now.
+
+- **Full scale by band.** The TFT gets the band from the VFO-A frequency (frame bytes 10–14,
+  BCD) and the mode from byte 9. Both are already sent, so no MAIN change is needed.
+  - HF/50 MHz: full scale 100 W.
+  - 144/430 MHz: full scale 50 W.
+  - Lit segments are round(32·v/FS), with v ≤ FS.
+- **Zones.**
+  - HF/50 MHz non-AM: up to 80 W normal, 80–90 W yellow, 90–100 W red.
+  - Any band in AM: segments above 25 W are red. On 144/430 MHz the AM cap is 20 W, so red
+    never lights there.
+  - 144/430 MHz non-AM: no 80/90 zones. The maintainer decision is that full scale is 50 W.
+- **Ticks** at 5 W, 25 W and 50 W. On 144/430 MHz the 50 W tick is the end of the bar.
+- **Honouring TX MAX POWER (menus 137–140).**
+  - The value is already capped by MAIN, so the bar can never show more than the menu allows
+    [verified].
+  - Stock does not scale to the menu, and the TFT never receives the TX MAX POWER byte.
+    No frame builder sends 0xFFB40A–D [inferred: not in the `status_block.md` map].
+  - So the zones scale with the **band ceiling** (100 or 50 W), not with the menu value.
+  - Scaling the zones to the menu value needs a MAIN patch that sends the effective maximum
+    (one byte). Proposed for the backlog only; nothing is invented on the MAIN side now.
+  - The model variant (0xFF2005) is not sent either. On a 50 W or 10/20 W variant the bar
+    uses the 100/50 W ceilings and simply never fills [inferred].
+- **Per-segment colour costs about the same as stock.**
+  - Stock draws one fill rectangle each time frame 0x20 changes (`fill` via 0x0C02886C and
+    0x0C0288B0).
+  - The New bar draws 32 small rectangles. Each takes its colour from a 32-entry table that
+    is rebuilt only when the band, mode or function changes.
+  - Frame 0x20 is change-driven, so this happens only when the value moves.
+  - This is the same pattern as the §7.7 per-row spectrum table, with no per-sweep cost.
+
+**Bench items.**
+
+- In AM on HF, set RF PWR to 25 and to 40, and measure the carrier into a dummy load. This
+  settles what the AM value means.
+- Set menu 137 to 50 and confirm that the knob and the bar stop at 50. This confirms the
+  0xFFB40A mapping.
+- On 144 MHz, confirm that the stock bar fills half at 50 W.
+
+### 7.10 New layout in memory states: channel badge and large tag (design)
+
+This replaces the earlier plan to put `M001 TAG…` in 8 px on the status line. It follows the
+maintainer's mock-up (`new_layout(mem=…)`).
+
+**What stock sends and draws [verified unless tagged].**
+
+- **Bytes 41–43: channel text** (MAIN 0x2D27E–0x2D2DE). It starts as three spaces. It is
+  filled only when 0x9858 returns carry, which happens for 0xFFB310 bit 6 (memory) with none
+  of bits 1–5 set. Channel 0xFFB471:
+
+  | 0xFFB471 | text | built by |
+  |---|---|---|
+  | 0x00–0x62 | two digits of channel + 1, then a space (`01 `…`99 `) | 0x2E696 |
+  | 0x63–0x74 | PMS `1L`…`9U`, then a space | 0x2D2C4 |
+  | 0x75–0x81 | two digits from 0x9032 (`01`…`09`, `10`) | 0x2D2AA |
+  | 0x82 and above | spaces | |
+
+  - Which state each range belongs to is inferred from the frame byte 5 coding (≥ 0x75 is
+    state 8 "5MHz", ≥ 0x82 is state 9 "EMG").
+  - In the MT, QMB, PMS and HOME states the bytes stay spaces, so stock sends **no QMB slot
+    number**.
+- **Bytes 44–55: tag** (MAIN 0x2D2E2–0x2D366).
+  - In C4FM (0xFF202A bit 0 and 0xFF2053 bit 4) they hold `R:` + 10 bytes from 0xFF9B46.
+  - Otherwise, when 0xFFB310 bit 6 or bit 4 is set, they hold a 12-byte copy of the tag at
+    0xFF20BE.
+  - Otherwise the bytes are not written; what they then hold is inferred to be stale.
+  - The copy, 0x2C41A, is a plain byte loop with **no filtering**.
+- **Stock drawing** (TFT 0x0C009A26–0x0C009A8A).
+  - Channel: 3 characters in font 4 (12 px advance), white, at (41,0), drawn only if byte 41
+    ≠ 0.
+  - Tag: 12 characters at (102,0), drawn only if byte 44 ≠ 0.
+  - All 12 characters are drawn, so trailing spaces are just blank cells.
+- **Character set.**
+  - MAIN passes any byte through.
+  - CAT manual 1711-D, MT command: "TAG Characters (up to 12 characters) (ASCII)".
+  - Operating manual p. 106 ("Labeling Memories"): 12 characters of "letters, numbers, or
+    symbols", entered on an alphabet screen and a `123#$` number-and-symbol screen.
+  - So the glyph set must cover **printable ASCII 0x20–0x7E (95 glyphs)**. Any other byte
+    draws a fallback box.
+  - Lower case: the front-panel alphabet screen may be upper case only, but CAT MT can write
+    lower case, so it stays in the set. Whether the panel offers lower case is unverified.
+- **No tag.** Stock still shows the channel at (41,0); the tag cells are blank. The memory
+  frequency stays in the main digits (frame 10–14).
+  - Is a blank tag 0x20 spaces or 0x00? The TFT skips the whole tag on 0x00 but draws
+    spaces on 0x20; which one a blank tag holds is **unverified**.
+- **Stock sub display in memory states** (frame byte 8 = 2) shows frame 15–19. In that
+  state MAIN fills them from **0xFF23A8, not the VFO-B buffer 0xFF23A2** (0x2CF08–0x2CF16).
+  - 0xFF23A8 is a BCD display buffer built from a different frequency than 0xFF23A2:
+    0x279C0 takes 0xFFB1F8 after 0xFF23B8/0xFF23D0 are loaded from 0xFF2398, while 0xFF23A2
+    is built after 0xFF23C4.
+  - That it is the VFO frequency behind the memory channel is **inferred**, and it may not be
+    VFO-B. Bench item below.
+- **SPLIT beats memory in stock.** 0x2CD5E picks sub display 0 (VFO-B) for split
+  (0xFFB313 bit 4) **before** 2 (memory) (`status_block.md` §2.3). So stock shows VFO-B while
+  split is on, even in memory mode.
+
+**New layout design** (coordinates from the mock-up) [design].
+
+- **State badge** (top right, (132,3)) reads `MEM` for frame byte 5 = 2, 8 or 9. The other
+  states keep their names: MT, QMB, PMS, HOME, MCK.
+- **Blue channel badge** at x 134–168, y 31–47, in place of the VFO-B label and mode badge.
+  Its text comes from byte 5 and bytes 41–43, with trailing spaces trimmed:
+
+  | state | example |
+  |---|---|
+  | memory, channel 01–99 | `M-12` |
+  | memory, PMS channel | `P-1L` / `P-1U` |
+  | 5 MHz channel (byte 5 = 8) | `5M-01` |
+  | EMG (byte 5 = 9) | `EMG` |
+  | QMB (byte 5 = 6) | `QMB`, no slot number, because stock does not send one |
+  | HOME | `HOME` |
+  | MT (byte 5 = 3 or 7) | `MT` |
+
+  The text must fit inside the badge, checked by the same host test as the arc labels (§7.5).
+- **Tag** from bytes 44–55, trailing spaces trimmed, up to 12 characters.
+  - Drawn light blue, about 16–17 px tall, **right-aligned to x 318** in the grey VFO-B row
+    (box x 178–318, y 31–49), fitted to 140 px.
+  - The font comes from the same OFL rasteriser as the digits and labels (WS1 #82), with the
+    95-glyph printable-ASCII set.
+  - [estimate] The glyph set at 17 px is about 95 × 10 × 17 px: about 2 KB at 1 bpp, about
+    8 KB with 4-bit anti-aliasing. It is shared with any other large text.
+- **No tag** (all 12 bytes 0x20 or 0x00): the channel badge only.
+  - The VFO-B row shows frame 15–19 in grey, exactly as stock does in memory states. Nothing
+    stock shows is lost.
+  - The digits are labelled only once the bench has settled what 0xFF23A8 is.
+- **VFO-B moves to the status line** (`B 14.200.000`, grey, at about x 194, y 77) in memory
+  states.
+  - **Parity caveat:** in memory states without split, frame 15–19 carries 0xFF23A8, not
+    0xFF23A2 (see above). If the bench shows 0xFF23A8 is not VFO-B, the TFT has **no VFO-B
+    frequency in memory states**. The status-line text is then labelled for what it is, or a
+    MAIN patch sends VFO-B (backlog).
+  - Stock has the same limit, so this is not a regression; it is only a gap against the
+    mock-up.
+- **SPLIT in memory mode: VFO-B wins the VFO-B row**, matching the stock order (split before
+  memory).
+  - The frame then carries VFO-B in bytes 15–19 (byte 8 = 0), so the row shows the VFO-B
+    digits and mode badge, as in VFO mode.
+  - The channel badge stays at x 134–168, now above the VFO-B mode badge, compressed to
+    y 31–38 [to be checked in the preview].
+  - The tag moves to the status line: 8 px text from x 128, truncated to fit before the
+    badges.
+- **C4FM.** When byte 8 = 3, the C4FM station text owns the VFO-B row (§7.5 table). In that
+  state bytes 44–55 hold `R:` + ID rather than a tag. They go to the status line in the same
+  8 px style, as the stock (102,0) text does.
+
+**Bench items.**
+
+- Recall a memory with a 12-character tag that uses `-` and `/`; check every character is
+  drawn.
+- Write a tag with lower case and symbols over CAT MT. This is a maintainer step: no agent
+  sends CAT to a radio.
+- Clear a tag and check whether stock draws spaces or nothing (0x20 vs 0x00).
+- In memory mode, without split, set VFO-B to a distinct frequency and note what the stock
+  sub display shows. This settles what 0xFF23A8 is.
+- Turn on SPLIT in memory mode and confirm the sub display switches to VFO-B.
+
+### 7.11 Parity: every stock state and where the New layout shows it
+
+**Maintainer requirement.** Everything the stock (Classic) screen shows or changes, in any
+state, appears on the New layout in some form. A row with no New-layout equivalent is a
+**gap** and must be resolved before release.
+
+**How the list was built.** It comes from the TFT code: every frame ID in the length table
+0x0C0F4EE0, every reader of the common block, and every whole-screen routine. It is not
+taken from the manual. MAIN's frame choice was traced through its priority chain.
+
+"fb n" means frame 0x20 byte n. Bit and address evidence is in `status_block.md` (PR #88)
+unless the row gives it.
+
+**How stock draws [verified].**
+
+- **One whole-screen routine per frame ID.** The TFT dispatcher 0x0C007778 calls it from the
+  last screen-frame ID (0x0C37D30C). There is no overlay layer, so every stock "popup" is a
+  separate frame that redraws the whole screen.
+- **MAIN chooses the frame** with a priority chain at 0x2C4DC. It runs at most every 50 loop
+  ticks, and the first set condition wins:
+  - 0x74 panel test;
+  - 0x71 version;
+  - 0x72 service list;
+  - 0x70 opening;
+  - 0x75 clock set;
+  - WIRES-X 0x34/0x35;
+  - GM 0x32/0x33;
+  - DP-ID 0x36;
+  - DG-ID 0x37;
+  - text entry 0x50–0x5B;
+  - MENU 0x40;
+  - memory list 0x41;
+  - CW TEXT 0x42 and GPS 0x43;
+  - F menu 0x30;
+  - otherwise the main screen: 0x21, then 0x20.
+- **Shared routines.** The header (0x0C009562) is drawn by every page frame except
+  0x70/0x71/0x73/0x74. The icon band (0x0C009B50), the sub display (0x0C00A082) and the meter
+  strip (0x0C00A4F6) are also drawn by frames 0x30, 0x34, 0x40–0x43 and 0x72.
+
+**Design rule P0** [design]. The New layout replaces drawing **only for frame IDs 0x20 and
+0x21**. Every other page keeps the Classic header, icons, sub display and meter strip, exactly
+as stock. The New-layout hooks test the current frame ID (0x0C37D30C) first. Without this
+gate, patching the shared routines would change the MENU, memory list, F menu and other pages
+too.
+
+**Parity table.** The New-layout column points to the design sections; **GAP** marks the
+rows still to resolve.
+
+| stock event / state | frame / bit source [tag] | Classic shows | New layout shows |
+|---|---|---|---|
+| **Header and frequency** | | | |
+| VFO/memory state (VFO-A, MEM, MT, HOME, PMS, QMB, 5MHz, EMG, MCK) | fb5 (0x2CCD6) [verified] | 41×15 label at (0,0) | state badge (132,3); `MEM` for 2/8/9 (§7.10) |
+| Memory channel | fb41–43 [verified MAIN; §7.10] | text (41,0) | blue channel badge x 134–168, y 31–47 (§7.10) |
+| Memory tag / C4FM `R:`+ID | fb44–55 [verified MAIN] | text (102,0) | large light-blue tag in the VFO-B row; `R:` on the status line (§7.10) |
+| VFO-A mode (12 modes) | fb9 b7–4 [verified] | label (0,18) | mode badge (132,15) |
+| VFO-A frequency | fb10–14 BCD [verified draw] | 32×31 digits, y 18 | OFL digits to x 318, y 4–28 |
+| Scan paused on a signal: MHz dot blinks | fb8 b7, cleared on the blink phase (0x2CD96–0x2CDBE: 0xFF2020 b7, b5, not b0; 0xFF200B b0) [verified] | dot 35 drawn only when b7 | the New MHz dot is drawn only when fb8 b7 is set; MAIN supplies the blink |
+| Keypad frequency entry | 0xFF2016 b6: fb10–14 = keypad buffer, nibble 0xA = blank; cursor digit blanked on the blink phase (0x2CE34) [verified] | digits blank or blink in place | New digit renderer draws nibble 0xA as blank |
+| Leading-zero / digit flags | fb8 b6 (VFO-A), b5/b4 (VFO-B) [inferred] | leading-zero rule (0x0C01378C) | copy the rule; bench |
+| DG-ID memory tag replaces the frequency every 3 s | fb2 b4 (0xFF2065 b3, toggled at 0x3BF68 in C4FM when a DG-ID memory is set); 8 chars fb72–79 + 2 digits fb80–81 [verified code + manual] | 0x0C013B86 draws text instead of the digits | **GAP → proposal:** when fb2 b4 is set, the VFO-A digit box shows the 8 characters and 2 digits in the tag font (§7.10), light blue, right-aligned to x 318 |
+| C4FM sub-mode DN / VW / AN | fb2 b7–5 [verified] | 27×7 at (260,18) | (136,48) (§7.5) |
+| WIRES-X / GM header icons | fb35 b7–4 [inferred; meanings open] | WIRES-X logo 39×32 over the state and mode labels; "X", "P", "(R)" at (45,5) | **GAP → proposal:** a `WX` / `GM` badge in place of the state badge (132,3) while fb35 is non-zero, plus the small X/P/(R) marks to its right. Meanings are to be settled with WS7. |
+| MULTI-knob function (18 codes) | fb6 [verified TFT switch] | label (0,45) | status line label (4,77) (§7.5) |
+| MULTI level, three bar styles | fb7 [verified] | level bar (1,2,9,16,19,23,30,32,34,39); centre-style for NOTCH/CONT/APF (0x0C013EC2); SHIFT/WIDTH style (0x0C014038); no bar for CH-D, MCH, GRP | level style: 32-segment bar (§7.5, §7.9). **GAP → proposal:** a centre-marker variant of the segment bar for NOTCH/CONT/APF and SHIFT/WIDTH, using the stock arithmetic, and no bar for CH-D/MCH/GRP |
+| RF-P setting | fb6 = 1, fb7 = watts [verified] | fixed 100 W bar | band/mode zones (§7.9) |
+| HI-SWR (steady) | fb36 b7 [verified] | 39×10 at (0,33) | red badge on the status line (228,77) (§7.5); stays visible in TX |
+| Clock and suffix | fb39–40, fb38 b2–0; clock set by frame 0x75 [inferred] | x 270–318, y 1 | status line right, x 282–318 (§7.5); copy the suffix rule (bench) |
+| GPS fix | fb38 b3 [inferred] | 18×18 at (302,10) | 10×10 glyph (269,77) (§7.5) |
+| Header colour (menu 006) | fb3 b3–0 → image 12/13/14/15/16/17/11 (0x0C009568–0x0C00960E) [verified TFT] | header gradient | **Honoured as an accent colour** (maintainer sign-off): badges and outlines are tinted, §7.12 |
+| Backlight (menu 008) | fb4 b3–0 → 0x0C018EDA, called from the header [inferred] | brightness | **Requirement:** the New header path still calls 0x0C018EDA |
+| **Icon band** | | | |
+| TUNER / ATAS (blinks while tuning) | fb36 b6–5 [verified / ATAS inferred] | (0,62) | tile 3 (§7.5); the blink comes from MAIN |
+| ATT | fb36 b4 [verified] | (41,62) | tile 1 |
+| IPO / AMP1 / AMP2 | fb36 b3–2 [verified] | (0,74) | tile 2 |
+| SPLIT / DUP / − / + | fb37 b2–0 [verified / inferred] | (64,62) | tile 4 |
+| VOX / D.VOX | fb36 b1–0 [verified / inferred] | (31,74), shown together with SPLIT | tile 4 only when no split/shift. **GAP → proposal:** while tile 4 shows SPLIT/DUP and VOX is on, a `VOX` badge on the status line next to the tone badge |
+| ENC / DEC / DCS | fb37 b4–3 [inferred] | (64,74) | status line badge (228,77) (§7.5) |
+| REC (blinks) / PLAY | fb38 b7–6 [inferred] | (88,74) | status line badge (248,77) (§7.5) |
+| BUSY, LOCK | not in any frame builder (0xFF2011 b1, 0xFFB312 b5) [verified absence] | not on screen (front-panel LEDs) | nothing needed |
+| NB, DNR, DNF, NAR, CONTOUR, APF, AGC | no dedicated bits [verified] | SWAP keys and the MULTI label | unchanged soft keys and the MULTI label; AGC/NB/DNR tiles are backlog |
+| **Sub display** | | | |
+| VFO-B (split) | fb8 = 0; fb9 b3–0; fb15–19 (0xFF23A2) [verified] | (110,62)–(304,84) | grey VFO-B row, digits to x 318; mode badge (§7.5) |
+| CLAR (default sub display) | fb8 = 1; fb2 b3/b2; `±dddd` [verified] | CLAR, RX/TX, offset | badges plus offset in the VFO-B row (§7.5) |
+| Memory states | fb8 = 2; fb15–19 from 0xFF23A8 [inferred meaning] | frequency only | grey VFO-B row when there is no tag; VFO-B text on the status line. Caveat in §7.10 |
+| C4FM station info | fb8 = 3; callsign fb20–29; distance fb30–34; unit fb37 b7 shown if b6; EMERGENCY if fb35 b7 and b3 [inferred] | box (118,62), distance, km/mile, EMERGENCY | VFO-B row: callsign left, distance and unit right; EMERGENCY as a red badge in the same row. This adds distance, unit and EMERGENCY to the §7.5 entry |
+| **Meter** | | | |
+| TX meter selection, forced to SWR while tuning | fb3 b7–4 [verified] | S scale + selected TX scale | arc outer band swaps on the TX bit (§7.8) |
+| Meter value | analogue, TFT ADC ch 0 [verified] | one bar | needle from the same ADC value (§7.8) |
+| PO-selected colour rule | fb3 hi = 0 → bar red and "PO" label red, also in RX [verified code; colours by eye] | red bar / label | the inner band label is red with " TX" on the TX bit (§7.8). The stock RX-red-when-PO rule is **dropped** (maintainer sign-off): red PO only while transmitting, so red always means TX |
+| Peak hold (menu 009) | fb4 b5–4 × 500 ms [inferred] | held bar segment | **GAP → proposal:** a 1 px peak tick on the arc, held for the same time |
+| PO needle in RX | — | — | hidden (parked), not drawn at zero (§7.8) |
+| Stale bit fb2 b0 | never set by stock [verified] | dead "S" style | never used |
+| **Scope** | | | |
+| Spectrum/waterfall, colours, fill | 0x21 bytes 0x52, 0x61 [verified] | 59 or 29+29 rows | 40 + 71 rows, level-coloured fill (§7.5–§7.7) |
+| Span labels | 0x21 bytes 0x53–54 [verified] | (10,187), (280,187) | status line from x 128 outside memory states (§7.5), and at the frame corners |
+| RX / TX markers and off-span arrows | 0x21 frequencies [verified / TX inferred] | R/T at y 129, lines, edge arrows | markers at y 92; the **off-span arrows are kept** at the frame edges |
+| No scope before the first 0x21 | 0x0C008A04 guard [verified] | area blank | same guard |
+| Frozen in TX / ATAS tune | 0x21 suppressed (0x2C0D2) [verified MAIN] | last trace stays | same; optional "TX" over the scope on the TX bit |
+| Scope HOLD / off | does not exist in stock [verified absence] | — | nothing needed |
+| **Soft keys and lower pages** | | | |
+| SWAP keys, value lines, unavailable overlay, `1234` keys, pressed feedback | fb56–71; code b7; 0xFF201E b7; TFT-local [verified / `1234` inferred] | strip (0,206) | unchanged (stock routine) |
+| Band list / mode list / keypad page | fb1 = 1/2/3 [inferred / verified / inferred] | lower page from y 87, with the icon band and sub display still drawn | **GAP → proposal:** while fb1 ≠ 0 the New layout keeps its header rows (y 0–49). The stock lower page is drawn in place of the tiles, status line and scope (y 50–205), moved up by 37 px, and its touch table is offset to match. The stock page draw routine is reused; only its origin changes. Bench check of the touch offsets |
+| **Other frames** | | | |
+| F menu, MENU, memory list, CW TEXT, GPS, service list | 0x30, 0x40–0x43, 0x72 [verified / inferred] | header + icons + sub + meter + page | stay Classic by rule P0 |
+| GM, WIRES-X, DP-ID, DG-ID, text entry and their message boxes | 0x32–0x37, 0x50–0x5B [inferred] | header + page; 254×76 boxes | stay Classic by rule P0 |
+| Opening, version, panel test, clock set | 0x70, 0x71, 0x74, 0x75 [inferred / 0x75 verified] | full screen or header | unchanged; 0x75 feeds the clock |
+| Main-screen error / "please wait" messages | none in stock [verified by image census] | — | nothing needed |
+| **Transmit** | | | |
+| TX state | no stock bit; fb2 b1 with PR #85 [verified] | front-panel LED only | "PO TX" red, arc swap (§7.8) |
+| Frame 0x20 during TX | change-driven [inferred] | — | do not rely on a steady flow; bench (`tx-status-bit` 5.4) |
+| Tuner tune | TUNER blink, SWR forced [verified] | blinking icon, SWR | tile 3 blinks; arc on SWR |
+| Split TX | 0x970E copies the VFO-B record in TX [verified]; effect on fb10–14 and icons [unverified] | — | bench item; the New layout draws whatever the frame carries |
+
+**Gaps to resolve before release.** Each has a proposal above, and the maintainer **approved all seven as written** (2026-12-02):
+
+1. DG-ID tag text mode in the VFO-A box.
+2. WIRES-X / GM header badge.
+3. MULTI centre-style and SHIFT/WIDTH bar variants.
+4. VOX badge while split.
+5. Arc peak-hold tick.
+6. Lower pages 1–3 moved under the New header.
+7. The frame-ID gate (rule P0) in every New-layout hook.
+
+Signed off by the maintainer: menu 006 is honoured as an accent colour (§7.12), and the stock
+receive-time red PO is dropped.
+
+**Open items carried to the bench:**
+
+- the frame 0x20 flow in TX;
+- split TX values;
+- the clock suffix flags;
+- the leading-zero rule;
+- what 0xFF23A8 holds;
+- frames 0xF0–0xF2 (not traced);
+- frame 0x73, which no MAIN sender was found for.
+
+### 7.12 Menu 006 DISPLAY COLOR as the New layout's accent colour (design)
+
+**Maintainer decision:** honour menu 006 on the New layout as an accent colour. Badges and
+outlines take the chosen colour.
+
+**Stock [verified TFT 0x0C009568–0x0C00960E].**
+
+- The header routine reads frame byte 3 bits 3–0 and picks one 320×59 gradient image:
+
+  | fb3 b3–0 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | other |
+  |---|---|---|---|---|---|---|---|---|
+  | image | 12 | 13 | 14 | 15 | 16 | 17 | 11 | 12 |
+  | gradient, mid → bottom row | #000048 → #0000F8 | #282828 → #888888 | #003800 → #00C800 | #280C08 → #883018 | #300030 → #F800F8 | #300000 → #F80000 | #202458 → #E0E4F8 | as 0 |
+
+- The colours were sampled from the decoded images; nothing is copied into the repository.
+- The value order matches the manual list exactly: BLUE (default), GRAY, GREEN, ORANGE,
+  PURPLE, RED, SKY BLUE.
+- That the menu value maps straight to the nibble is **inferred**: the order and the
+  default agree, and MAIN's source is 0xFFB3CD (`status_block.md`).
+- The same routine reads frame byte 4 bits 3–0 for the backlight (0x0C018EDA). The New
+  header path keeps that call (§7.11).
+
+**Which New-layout elements use the accent** [design]:
+
+| element | use |
+|---|---|
+| state badge (132,3) (`VFO-A`, `MEM`, `QMB`…; `WX`/`GM` in WIRES-X/GM states) | filled with the accent, text in the accent's text colour |
+| tile outlines (four tiles, 1 px) | accent |
+| arc meter box outline (1,1)–(129,53) | accent |
+| scope frame outline | accent |
+| status line top rule (1 px, y 76) | accent |
+
+**What never uses the accent:**
+
+- the TX cues ("PO TX", any TX text);
+- HI-SWR;
+- tile values (white or grey, §7.5 v3 rule); tile labels use the label tone in the table below, not the outline accent;
+- the blue memory channel badge and the light-blue tag (§7.10);
+- the level-coloured spectrum (§7.7) and the RF-P zones (§7.9);
+- the R/T markers, needles and scale text.
+
+So the accent can never hide a state.
+
+**Our accent values and contrast [design; WCAG 2.x contrast, computed].**
+
+- The stock bottom-row colours are not all usable as accents. Dark blue and orange reach
+  only 2.4–2.5:1 against black, so we define our own tones in the same hue family.
+- Rule: an outline must reach ≥ 3:1 against the black background (non-text contrast), and
+  badge text ≥ 4.5:1 against the accent fill.
+
+| menu 006 | accent | outline vs black | badge text | text vs fill |
+|---|---|---|---|---|
+| BLUE | #3C64FF | 4.5:1 | white | 4.7:1 |
+| GRAY | #A0A0A0 | 8.0:1 | black | 8.0:1 |
+| GREEN | #00C800 | 9.3:1 | black | 9.3:1 |
+| ORANGE | #FF8C28 | 9.0:1 | black | 9.0:1 |
+| PURPLE | #C850FF | 6.0:1 | black | 6.0:1 |
+| RED | #FF4040 | 6.1:1 | see below | — |
+| SKY BLUE | #78C8FF | 11.5:1 | black | 11.5:1 |
+
+**RED and "red always means TX".**
+
+- With RED selected the accent outlines are red in receive.
+- To keep red filled shapes for TX only, the RED accent is **outline-only**: the state badge
+  becomes a 1 px red outline with white text on black (21:1), not a red fill.
+- The TX cue keeps both its red colour and the word "TX", so it is still distinct.
+- The maintainer confirmed the outline-only RED accent (2026-12-02). Red text and filled
+  red shapes appear only for the TX and HI-SWR cues.
+- **One documented exception** (maintainer, 2026-12-02): the RF-P bar's red zone segments
+  (§7.9) may be red in receive. That covers 90–100 W on HF/50 MHz, and above 25 W in AM.
+  They concern transmit power, so the red keeps its meaning.
+
+**Tile labels take the accent (maintainer, 2026-12-02)** [design].
+
+- Labels are drawn in the accent family on the tile fill #2D2D34; values stay white when
+  active and grey when off.
+- A label needs at least 4.5:1 on the fill.
+- BLUE (2.9:1) and PURPLE (3.9:1) fail that at their outline tone, so the label uses a
+  lighter tone of the same family.
+- With the RED accent, labels fall back to light grey, so red text never appears outside
+  the TX and HI-SWR cues.
+
+| menu 006 | label tone | label vs #2D2D34 |
+|---|---|---|
+| BLUE | #7896FF (lighter than the #3C64FF outline) | 4.95:1 |
+| GRAY | #A0A0A0 | 5.23:1 |
+| GREEN | #00C800 | 6.03:1 |
+| ORANGE | #FF8C28 | 5.88:1 |
+| PURPLE | #D278FF (lighter than the #C850FF outline) | 5.12:1 |
+| RED | #C8C8C8 (grey fallback) | 8.17:1 |
+| SKY BLUE | #78C8FF | 7.49:1 |
+
+- Active value white: 13.7:1.
+- Off value grey: the mock-up's #787880 is only 3.1:1 on the fill, so the design uses
+  **#96969E** (4.66:1). It is still clearly darker than white (2.9:1 between the two), so
+  on and off remain distinct.
+
+**Mode badges must not be filled red** [design].
+
+- The mock-up fills the VFO-A mode badge (134,15)–(168,25) red (210,30,30) with white text,
+  and the VFO-B mode badge (134,37)–(168,46) dark red (110,20,20).
+- Both are filled red shapes outside TX, which breaks "a filled red shape only means TX".
+  Proposal:
+  - **VFO-A mode badge**: neutral fill #4A4A55, white text (8.7:1), and a 1 px accent
+    outline (outline-only also under RED). The accent then frames the main mode without
+    colouring it.
+  - **VFO-B mode badge**: darker neutral fill #3C3C46 with light grey text #DCDCDC (7.95:1)
+    and no outline, so it reads as secondary, like the grey VFO-B digits.
+- The mode is still readable at a glance from the text. No mode is colour-coded, so nothing
+  is lost.
+
+**Host test** (with the WS1 #82 tooling) [design].
+
+- For each of the seven values, compute the contrast of every accent pair in the tables
+  and assert the thresholds:
+  - outline vs black ≥ 3:1;
+  - badge text vs fill ≥ 4.5:1;
+  - tile label vs #2D2D34 ≥ 4.5:1;
+  - tile values (white, #96969E) vs #2D2D34 ≥ 4.5:1;
+  - mode-badge text vs fill ≥ 4.5:1.
+- Assert that no filled red shape and no red text is produced outside the TX and HI-SWR
+  cues, for every accent. The only whitelisted exception is the RF-P zone segments of
+  §7.9, and only for the red-zone segment indices. Any other red pixel fails.
+- Assert that no element in the "never" list takes its colour from the accent table.
+- Assert that nibble values 7–15 fall back to BLUE, as stock does.
+
+**Bench.** Step through all seven colours in menu 006 on the New layout and photograph each
+one. Check the outlines are visible and the badge text is readable in daylight at the
+lowest backlight setting (menu 008 = 0).
 
 ## 8. Requests to other workstreams
 

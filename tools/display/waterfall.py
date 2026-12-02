@@ -10,7 +10,9 @@ shown on a PC:
   the full range). :func:`colour_index_d83` is D8.3's 8-bit mapping, kept to show that the
   full-range output did not change, and :func:`colours_used` counts what 10 bits gain;
 * :func:`trace_step` is the per-point spectrum trace filter (averaged or peak-hold) in 8.8
-  fixed point, as the hand-written routine does it.
+  fixed point, as the hand-written routine does it;
+* :func:`refresh` is what happens at point 0 of every sweep: settings bytes 0-2 are taken
+  from the scope record bytes 16-18 (frame 0x21 bytes 0x62-0x64) unless byte 3 locks them.
 
 Usage::
 
@@ -23,6 +25,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -39,8 +42,11 @@ PALETTE_BASE: Final = 0x0C001400
 #: Menu 118 order (also the order of ``ramps.json``).
 MENU_ORDER: Final = ("blue", "gray", "green", "orange", "purple", "red", "sky-blue", "multi")
 #: Trace modes (byte 2 of the settings block at 0x0C001800: byte 0 ref, byte 1 k, byte 2
-#: trace mode, byte 3 reserved).
-AVERAGED, PEAK_HOLD = 0, 1
+#: trace mode, byte 3 build-time lock). 0 and values above 2 draw the raw sample (stock).
+RAW, AVERAGED, PEAK_HOLD = 0, 1, 2
+#: Where frame 0x21 bytes 0x62-0x64 sit in the TFT's 19-byte scope record (frame byte 0x52 is
+#: record byte 0).
+RECORD_SETTINGS: Final = slice(16, 19)
 #: Peak-hold decay per sweep, 8.8 fixed point (4 detector counts).
 PEAK_DECAY: Final = 0x400
 EVIDENCE: Final = (
@@ -126,15 +132,24 @@ def trace_step(mode: int, acc: int, v: int) -> tuple[int, int]:
     return acc, acc >> 8
 
 
+def refresh(settings: bytes, record: bytes) -> bytes:
+    """Settings after the sweep-start refresh: record bytes 16-18 unless byte 3 is non-zero."""
+    if settings[3]:
+        return settings
+    return record[RECORD_SETTINGS] + settings[3:]
+
+
 def palette_entries(ramps: dict[str, list[Point]]) -> str:
     """The TOML ``[[patch]]`` entries for the eight palettes, as in the patch set."""
     blocks = []
+    stock = bytes(2 * STEPS)  # the slots are zero fill in stock V02-00
+    digest = hashlib.sha256(stock).hexdigest()
     for slot, name in enumerate(MENU_ORDER):
         words = ", ".join(f"0x{w:04X}" for w in palette(ramps[name]))
         blocks.append(
             "[[patch]]\n"
             f"address = 0x{PALETTE_BASE + 0x80 * slot:08X}  # {name}\n"
-            f'expected = "{"00" * 2 * STEPS}"\n'
+            f'expected_sha256 = "{digest}"  # the {len(stock)} stock bytes this replaces\n'
             f"replacement = {{ u16_be = [{words}] }}\n"
             f'reason = "64-step waterfall palette for menu 118 value {slot} ({name})."\n'
             f'evidence = "{EVIDENCE}"\n'

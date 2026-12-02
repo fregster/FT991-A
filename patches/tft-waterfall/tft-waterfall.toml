@@ -8,16 +8,20 @@
 #    >> 8, 0, 63), w the 10-bit sample, ref and k in settings bytes 0 and 1 at 0x0C001800.
 #    Both are zero here, which is the full detector range (v >> 2, as in D8.3 alone); overlay
 #    sets such as bench-window.toml change them.
-# 4. An averaged (settings byte 2 = 0, the default here) or peak-hold (1) spectrum trace.
+# 4. A raw (settings byte 2 = 0, stock), averaged (1) or peak-hold (2) spectrum trace.
+# 5. Settings from MAIN (D8.3 item 4): at point 0 of every sweep, settings bytes 0-2 are copied
+#    from frame 0x21 bytes 0x62-0x64 (scope record bytes 16-18), unless settings byte 3 (a
+#    build-time lock, used by the bench overlays) is non-zero. A stock MAIN sends zeros: full
+#    range and a raw trace.
 #
-# Evidence: analysis/tft/display_options.md sections 13 and 14. All code is hand-written SH-2A,
+# Evidence: analysis/tft/display_options.md sections 13 to 15. All code is hand-written SH-2A,
 # locked GNU binutils 2.43.1 output (assemble.py check), and was read back with
 # sh-elf-objdump -m sh2a. Bench procedure: docs/bench/tft-waterfall.md. Keep MAIN stock while
 # testing.
 
 format = 1
 name = "tft-waterfall"
-description = "64-step waterfall palettes with a reference-level/range window on full 10-bit samples, and an averaged or peak-hold spectrum trace."
+description = "64-step waterfall palettes with a reference-level/range window on full 10-bit samples, and an averaged or peak-hold spectrum trace, set from MAIN through frame 0x21."
 target = "display"
 base = "7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4"  # TFT_AH067M_V02-00.bin
 
@@ -64,6 +68,12 @@ size = 0x4C
 evidence = "analysis/tft/display_options.md#14-full-10-bit-samples-tft-v02-00-verified"
 
 [[region]]
+name = "pad-settings-refresh"
+start = 0x0C001290
+size = 0x2C
+evidence = "analysis/tft/display_options.md#15-settings-from-main-frame-0x21-bytes-0x620x64-tft-v02-00-verified"
+
+[[region]]
 name = "pad-palettes"
 start = 0x0C001400
 size = 0x400
@@ -72,8 +82,8 @@ evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-t
 [[patch]]
 address = 0x0C0159E4
 expected = "6d4364d365e3b0120009026a"
-replacement = { arch = "sh2a", asm = "\tmov r4,r13\n\tmov.l 9f,r3\n\tjsr/n @r3\n\tnop\n\t.align 2\n9:\t.long 0x0C001180\n", bytes = "6d43d301434b00090c001180", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
-reason = "Renderer: call the trace hook instead of the full-height spectrum painter (0x0C0159E4 is kept as it is: mov r4,r13). The hook paints both spectra and jumps on to the waterfall call at 0x0C015A06."
+replacement = { arch = "sh2a", asm = "\tmov r4,r13\n\tmov.l 9f,r3\n\tjsr/n @r3\n\tnop\n\t.align 2\n\t9:\t.long 0x0C001290\n", bytes = "6d43d301434b00090c001290", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Renderer: call the settings refresh and then the trace hook instead of the full-height spectrum painter (0x0C0159E4 is kept as it is: mov r4,r13). The hook paints both spectra and jumps on to the waterfall call at 0x0C015A06."
 evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-tft-v02-00-verified"
 
 [[patch]]
@@ -99,17 +109,24 @@ evidence = "analysis/tft/display_options.md#14-full-10-bit-samples-tft-v02-00-ve
 
 [[patch]]
 address = 0x0C001240
-expected = "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+expected_sha256 = "f2c0d5456a983ecd12e314fcfa19879179fc8424343baeb1325457472ae85601"  # the 76 stock bytes this replaces
 replacement = { arch = "sh2a", asm = "\tmov.l 9f,r7\n\tmov.l 9f+4,r1\n\tmov.w @r1,r6\n\textu.w r6,r6\n\tmov.b @(4,r15),r0\n\textu.b r0,r0\n\tmov r6,r1\n\tshlr2 r1\n\tcmp/eq r0,r1\n\tbt 1f\n\tshll2 r0\n\tmov r0,r6\n\t1:\tmov.b @r7,r1\n\textu.b r1,r1\n\tshll2 r1\n\tsub r1,r6\n\tmov.b @(1,r7),r0\n\textu.b r0,r0\n\tadd #16,r0\n\tmul.l r0,r6\n\tsts macl,r6\n\tmov #-8,r1\n\tshad r1,r6\n\tcmp/pz r6\n\tbt 2f\n\tmov #0,r6\n\t2:\tmov #63,r1\n\tcmp/gt r1,r6\n\tbf 3f\n\tmov r1,r6\n\t3:\tshll r6\n\trts\n\tmov r6,r0\n\t.align 2\n\t9:\t.long 0x0C001800, 0x0C001B04\n", bytes = "d710d1116611666d84f4600c6163410931008901400866036170611c410836188471600c70100607061ae1f8461c46118900e600e13f36178b0066134600000b606300090c0018000c001b04", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
 reason = "Window routine: w = the kept 10-bit sample, or 4 v if its top 8 bits differ from the painter's sample v (a guard; the ISR pairs them), then clamp(((w - 4 ref) * (16 + k)) >> 8, 0, 63) from settings bytes 0 and 1, returned doubled as the palette byte offset. With k = 0 this is v >> 2 for every ref, as in D8.3 alone."
 evidence = "analysis/tft/display_options.md#14-full-10-bit-samples-tft-v02-00-verified"
 
 [[patch]]
 address = 0x0C001180
-expected = "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
-replacement = { arch = "sh2a", asm = "\tmov r14,r2\n\tmov r2,r0\n\tmov.b @(r0,r13),r1\n\textu.b r1,r1\n\tmov.l 7f,r6\n\tmov #1,r7\n\tshll8 r7\n\tcmp/hs r7,r2\n\tbt 5f\n\tmov r2,r3\n\tshll r3\n\tadd r6,r3\n\tmov.w @(4,r3),r0\n\textu.w r0,r4\n\tmov r1,r5\n\tshll8 r5\n\tmov.b @(2,r6),r0\n\ttst r0,r0\n\tbt 2f\n\tcmp/eq #1,r0\n\tbf 4f\n\tmov.w 8f,r0\n\tsub r0,r4\n\tcmp/ge r5,r4\n\tbt 3f\n\tmov r5,r4\n\tbra 3f\n\tnop\n2:\tsub r4,r5\n\tshar r5\n\tshar r5\n\tadd r5,r4\n3:\tmov r4,r0\n\tmov.w r0,@(4,r3)\n\tmov r4,r1\n\tshlr8 r1\n4:\tmov.w 9f,r4\n\tadd r6,r4\n\tmov r2,r0\n\tmov.b r1,@(r0,r4)\n\tbra 6f\n\tnop\n5:\tmov r13,r4\n6:\tmov.l r4,@-r15\n\tmov r14,r5\n\tmov.l 7f+4,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 7f+12,r7\n\tand r7,r2\n\tlds r2,fpscr\n\tmov.l @r15+,r4\n\tmov r14,r5\n\tmov.l 7f+8,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 7f+12,r7\n\tand r7,r2\n\tlds r2,fpscr\n\tmov.l 7f+16,r0\n\tjmp @r0\n\tnop\n8:\t.word 0x0400\n9:\t.word 0x0204\n\t.align 2\n7:\t.long 0x0C001800, 0x0C015A12, 0x0C015C54, 0xFFE7FFFF, 0x0C015A06\n", bytes = "62e3602301dc611cd61de70147183272892063234300336c8532640d6513451884622008890888018b0e90273408345389066453a0040009354845214521345c60438132614341199419346c60230414a001000964d32f4665e3d30a434b026ad70a2279426a64f665e3d307434b026ad7062279426ad006402b0009040002040c0018000c015a120c015c54ffe7ffff0c015a06", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
-reason = "Trace hook in the free pad: per-point averaged (mode 0) or peak-hold (mode 1) value in 8.8 fixed point, drawn by both spectrum painters; mode 2 or more, or a point index of 256 or more, draws the raw sample."
+expected_sha256 = "3b18c58c739716e76429634a61375c45b3b5cd470c22ab6d3e14cee23dd992e1"  # the 148 stock bytes this replaces
+replacement = { arch = "sh2a", asm = "\tmov r14,r2\n\tmov r2,r0\n\tmov.b @(r0,r13),r1\n\textu.b r1,r1\n\tmov.l 7f,r6\n\tmov #1,r7\n\tshll8 r7\n\tcmp/hs r7,r2\n\tbt 5f\n\tmov r2,r3\n\tshll r3\n\tadd r6,r3\n\tmov.w @(4,r3),r0\n\textu.w r0,r4\n\tmov r1,r5\n\tshll8 r5\n\tmov.b @(2,r6),r0\n\tcmp/eq #1,r0\n\tbt 2f\n\tcmp/eq #2,r0\n\tbf 4f\n\tmov.w 8f,r0\n\tsub r0,r4\n\tcmp/ge r5,r4\n\tbt 3f\n\tmov r5,r4\n\tbra 3f\n\tnop\n\t2:\tsub r4,r5\n\tshar r5\n\tshar r5\n\tadd r5,r4\n\t3:\tmov r4,r0\n\tmov.w r0,@(4,r3)\n\tmov r4,r1\n\tshlr8 r1\n\t4:\tmov.w 9f,r4\n\tadd r6,r4\n\tmov r2,r0\n\tmov.b r1,@(r0,r4)\n\tbra 6f\n\tnop\n\t5:\tmov r13,r4\n\t6:\tmov.l r4,@-r15\n\tmov r14,r5\n\tmov.l 7f+4,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 7f+12,r7\n\tand r7,r2\n\tlds r2,fpscr\n\tmov.l @r15+,r4\n\tmov r14,r5\n\tmov.l 7f+8,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 7f+12,r7\n\tand r7,r2\n\tlds r2,fpscr\n\tmov.l 7f+16,r0\n\tjmp @r0\n\tnop\n\t8:\t.word 0x0400\n\t9:\t.word 0x0204\n\t.align 2\n\t7:\t.long 0x0C001800, 0x0C015A12, 0x0C015C54, 0xFFE7FFFF, 0x0C015A06\n", bytes = "62e3602301dc611cd61de70147183272892063234300336c8532640d6513451884628801890888028b0e90273408345389066453a0040009354845214521345c60438132614341199419346c60230414a001000964d32f4665e3d30a434b026ad70a2279426a64f665e3d307434b026ad7062279426ad006402b0009040002040c0018000c015a120c015c54ffe7ffff0c015a06", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Trace hook in the free pad: per-point averaged (mode 1) or peak-hold (mode 2) value in 8.8 fixed point, drawn by both spectrum painters; mode 0 (stock) or 3 and more, or a point index of 256 or more, draws the raw sample."
 evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-tft-v02-00-verified"
+
+[[patch]]
+address = 0x0C001290
+expected_sha256 = "85759b3811ff7dc47b03792ac85317be51431a3f9e01dcafce317ed736a391b0"  # the 44 stock bytes this replaces
+replacement = { arch = "sh2a", asm = "\ttst r14,r14\n\tbf 1f\n\tmov.l 9f,r6\n\tmov.b @(3,r6),r0\n\ttst r0,r0\n\tbf 1f\n\tmov.l 9f+4,r7\n\tmov.b @r7,r0\n\tmov.b r0,@r6\n\tmov.b @(1,r7),r0\n\tmov.b r0,@(1,r6)\n\tmov.b @(2,r7),r0\n\tmov.b r0,@(2,r6)\n\t1:\tmov.l 9f+8,r0\n\tjmp @r0\n\tnop\n\t.align 2\n\t9:\t.long 0x0C001800, 0x0C31CFD9, 0x0C001180\n", bytes = "2ee88b0ad606846320088b06d705607026008471806184728062d003402b00090c0018000c31cfd90c001180", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Settings refresh: at point 0 of each sweep, unless settings byte 3 (build-time lock) is set, copy scope record bytes 16-18 (frame 0x21 bytes 0x62-0x64: ref, k, trace mode) into settings bytes 0-2, then go on to the trace hook."
+evidence = "analysis/tft/display_options.md#15-settings-from-main-frame-0x21-bytes-0x620x64-tft-v02-00-verified"
 
 [[patch]]
 address = 0x0C015FD8
@@ -120,56 +137,56 @@ evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-t
 
 [[patch]]
 address = 0x0C001400  # blue
-expected = "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+expected_sha256 = "38723a2e5e8a17aa7950dc008209944e898f69a7bd10a23c839d341e935fd5ca"  # the 128 stock bytes this replaces
 replacement = { u16_be = [0x0000, 0x0001, 0x0021, 0x0022, 0x0023, 0x0043, 0x0044, 0x0045, 0x0065, 0x0066, 0x0067, 0x0087, 0x0088, 0x0089, 0x00A9, 0x00AA, 0x00AB, 0x00CB, 0x00CC, 0x00CD, 0x00ED, 0x00EE, 0x00EF, 0x010F, 0x0130, 0x0951, 0x0972, 0x0992, 0x09B3, 0x11D4, 0x11F5, 0x11F5, 0x1216, 0x1237, 0x1A57, 0x1A78, 0x1A99, 0x1ABA, 0x22DB, 0x22DB, 0x22FC, 0x231D, 0x233D, 0x2B5E, 0x2B7F, 0x33BF, 0x441F, 0x4C5F, 0x549F, 0x64FF, 0x6D3F, 0x7D7F, 0x85DF, 0x961F, 0x9E5F, 0xAEBF, 0xB6FF, 0xBF3F, 0xCF5F, 0xD77F, 0xDF9F, 0xE7BF, 0xF7DF, 0xFFFF] }
 reason = "64-step waterfall palette for menu 118 value 0 (blue)."
 evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-tft-v02-00-verified"
 
 [[patch]]
 address = 0x0C001480  # gray
-expected = "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+expected_sha256 = "38723a2e5e8a17aa7950dc008209944e898f69a7bd10a23c839d341e935fd5ca"  # the 128 stock bytes this replaces
 replacement = { u16_be = [0x0000, 0x0020, 0x0841, 0x0861, 0x1082, 0x10A2, 0x18C3, 0x18E3, 0x2104, 0x2124, 0x2945, 0x2965, 0x3186, 0x31A6, 0x39C7, 0x39E7, 0x4208, 0x4228, 0x4A49, 0x4A69, 0x528A, 0x52AA, 0x5ACB, 0x5AEB, 0x630C, 0x632C, 0x6B4D, 0x6B6D, 0x738E, 0x73AE, 0x7BCF, 0x7BEF, 0x8410, 0x8430, 0x8C51, 0x8C71, 0x9492, 0x94B2, 0x9CD3, 0x9CF3, 0xA514, 0xA534, 0xAD55, 0xAD75, 0xB596, 0xB5B6, 0xBDD7, 0xBDF7, 0xC618, 0xC638, 0xCE59, 0xCE79, 0xD69A, 0xD6BA, 0xDEDB, 0xDEFB, 0xE71C, 0xE73C, 0xEF5D, 0xEF7D, 0xF79E, 0xF7BE, 0xFFDF, 0xFFFF] }
 reason = "64-step waterfall palette for menu 118 value 1 (gray)."
 evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-tft-v02-00-verified"
 
 [[patch]]
 address = 0x0C001500  # green
-expected = "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+expected_sha256 = "38723a2e5e8a17aa7950dc008209944e898f69a7bd10a23c839d341e935fd5ca"  # the 128 stock bytes this replaces
 replacement = { u16_be = [0x0000, 0x0020, 0x0020, 0x0040, 0x0060, 0x0081, 0x00A1, 0x00A1, 0x00C1, 0x00E1, 0x0101, 0x0121, 0x0121, 0x0141, 0x0162, 0x0182, 0x01A2, 0x01A2, 0x01C2, 0x01E2, 0x0202, 0x0222, 0x0222, 0x0263, 0x0283, 0x0AA3, 0x0AC3, 0x0B04, 0x0B24, 0x1364, 0x1384, 0x13A4, 0x13E5, 0x1405, 0x1C25, 0x1C65, 0x1C85, 0x1CA6, 0x24E6, 0x2506, 0x2546, 0x2567, 0x2587, 0x2DA7, 0x2DE7, 0x3608, 0x3E29, 0x462A, 0x4E4B, 0x5E6B, 0x668C, 0x6EAD, 0x76CE, 0x7EEF, 0x86F0, 0x9710, 0x9F31, 0xA752, 0xAF73, 0xB794, 0xBFB5, 0xC7B5, 0xD7D6, 0xDFF7] }
 reason = "64-step waterfall palette for menu 118 value 2 (green)."
 evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-tft-v02-00-verified"
 
 [[patch]]
 address = 0x0C001580  # orange
-expected = "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+expected_sha256 = "38723a2e5e8a17aa7950dc008209944e898f69a7bd10a23c839d341e935fd5ca"  # the 128 stock bytes this replaces
 replacement = { u16_be = [0x0000, 0x0000, 0x0820, 0x0820, 0x1020, 0x1040, 0x1840, 0x2040, 0x2060, 0x2060, 0x2860, 0x2880, 0x3080, 0x3080, 0x38A0, 0x38A0, 0x40A0, 0x40C0, 0x48C0, 0x48C0, 0x50E0, 0x50E0, 0x58E0, 0x6100, 0x6940, 0x6960, 0x7180, 0x79A0, 0x81C0, 0x89E0, 0x9200, 0x9240, 0x9A60, 0xA280, 0xAAA0, 0xB2C0, 0xB2E0, 0xBB00, 0xC320, 0xCB40, 0xD360, 0xDBA0, 0xDBC0, 0xE3E0, 0xEC00, 0xEC21, 0xEC62, 0xEC83, 0xF4C4, 0xF4E5, 0xF506, 0xF547, 0xF568, 0xF589, 0xF5CA, 0xF5EB, 0xF60C, 0xF64D, 0xFE6E, 0xFEAF, 0xFED0, 0xFEF1, 0xFF32, 0xFF53] }
 reason = "64-step waterfall palette for menu 118 value 3 (orange)."
 evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-tft-v02-00-verified"
 
 [[patch]]
 address = 0x0C001600  # purple
-expected = "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+expected_sha256 = "38723a2e5e8a17aa7950dc008209944e898f69a7bd10a23c839d341e935fd5ca"  # the 128 stock bytes this replaces
 replacement = { u16_be = [0x0000, 0x0000, 0x0801, 0x0801, 0x0802, 0x1002, 0x1003, 0x1004, 0x1804, 0x1804, 0x1805, 0x2005, 0x2006, 0x2006, 0x2807, 0x2807, 0x2808, 0x3008, 0x3009, 0x3009, 0x380A, 0x380A, 0x380B, 0x402C, 0x482C, 0x484D, 0x506E, 0x506F, 0x5890, 0x60B0, 0x60B1, 0x68D2, 0x68F3, 0x70F3, 0x7914, 0x7935, 0x8136, 0x8156, 0x8977, 0x9178, 0x9199, 0x99BA, 0x99BA, 0xA1DB, 0xA9FC, 0xAA3C, 0xB27C, 0xB2BC, 0xB2DD, 0xBB1D, 0xBB5D, 0xC39D, 0xC3DD, 0xCC1D, 0xCC5E, 0xD49E, 0xD4DE, 0xDD1E, 0xDD5E, 0xE59E, 0xE5DF, 0xEE1F, 0xEE5F, 0xF69F] }
 reason = "64-step waterfall palette for menu 118 value 4 (purple)."
 evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-tft-v02-00-verified"
 
 [[patch]]
 address = 0x0C001680  # red
-expected = "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+expected_sha256 = "38723a2e5e8a17aa7950dc008209944e898f69a7bd10a23c839d341e935fd5ca"  # the 128 stock bytes this replaces
 replacement = { u16_be = [0x0000, 0x0800, 0x0800, 0x1000, 0x1000, 0x1800, 0x1800, 0x2000, 0x2000, 0x2800, 0x2800, 0x3000, 0x3800, 0x3800, 0x4000, 0x4000, 0x4800, 0x4800, 0x5000, 0x5000, 0x5800, 0x6000, 0x6000, 0x6800, 0x7020, 0x7020, 0x7840, 0x8040, 0x8861, 0x9061, 0x9061, 0x9881, 0xA081, 0xA8A1, 0xA8A1, 0xB0C1, 0xB8C2, 0xC0E2, 0xC0E2, 0xC902, 0xD102, 0xD902, 0xE122, 0xE122, 0xE942, 0xE983, 0xE9C4, 0xEA25, 0xF267, 0xF2A8, 0xF2E9, 0xF34A, 0xF38B, 0xF3CC, 0xF42D, 0xF46E, 0xF4AF, 0xF4F0, 0xFD51, 0xFD92, 0xFDD3, 0xFE14, 0xFE75, 0xFEB6] }
 reason = "64-step waterfall palette for menu 118 value 5 (red)."
 evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-tft-v02-00-verified"
 
 [[patch]]
 address = 0x0C001700  # sky-blue
-expected = "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+expected_sha256 = "38723a2e5e8a17aa7950dc008209944e898f69a7bd10a23c839d341e935fd5ca"  # the 128 stock bytes this replaces
 replacement = { u16_be = [0x0000, 0x0020, 0x0021, 0x0041, 0x0062, 0x0062, 0x0083, 0x00A4, 0x00A4, 0x00C4, 0x00E5, 0x00E5, 0x0106, 0x0126, 0x0127, 0x0147, 0x0168, 0x0168, 0x0189, 0x01A9, 0x01AA, 0x01CA, 0x01EB, 0x020C, 0x022C, 0x0A6D, 0x0A8E, 0x0AAF, 0x0AD0, 0x12F0, 0x1331, 0x1352, 0x1373, 0x1393, 0x1BD4, 0x1BF5, 0x1C16, 0x1C36, 0x2477, 0x2498, 0x24B9, 0x24DA, 0x251A, 0x2D3B, 0x2D5C, 0x357C, 0x3D9C, 0x45BC, 0x4DDD, 0x55FD, 0x661D, 0x6E3D, 0x765D, 0x7E7D, 0x869E, 0x8EBE, 0x96DE, 0x9EFE, 0xAF1E, 0xB73E, 0xBF5F, 0xC77F, 0xCF9F, 0xD7BF] }
 reason = "64-step waterfall palette for menu 118 value 6 (sky-blue)."
 evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-tft-v02-00-verified"
 
 [[patch]]
 address = 0x0C001780  # multi
-expected = "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+expected_sha256 = "38723a2e5e8a17aa7950dc008209944e898f69a7bd10a23c839d341e935fd5ca"  # the 128 stock bytes this replaces
 replacement = { u16_be = [0x0000, 0x0001, 0x0003, 0x0004, 0x0006, 0x0007, 0x0009, 0x000A, 0x000B, 0x000D, 0x002E, 0x0090, 0x00D1, 0x0113, 0x0174, 0x01B6, 0x01F7, 0x0259, 0x029B, 0x02DC, 0x033C, 0x039B, 0x03FB, 0x045A, 0x04BA, 0x051A, 0x0579, 0x05B9, 0x0618, 0x0657, 0x0E55, 0x1674, 0x1E72, 0x2690, 0x268E, 0x2EAC, 0x36AB, 0x3EC9, 0x46C7, 0x56E7, 0x6EE6, 0x7EE6, 0x96E6, 0xA705, 0xB705, 0xCF04, 0xDF24, 0xF724, 0xF6C4, 0xF643, 0xF5C3, 0xF543, 0xF4C3, 0xF443, 0xF3C3, 0xF343, 0xF2C3, 0xF2C4, 0xFBA8, 0xFC8D, 0xFD51, 0xFE36, 0xFF1B, 0xFFFF] }
 reason = "64-step waterfall palette for menu 118 value 7 (multi)."
 evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-tft-v02-00-verified"

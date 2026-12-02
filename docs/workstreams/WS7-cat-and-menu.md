@@ -75,4 +75,7 @@ radio automatically.
 - Menu items 158 SCOPE LAYOUT and 159 DISPLAY STYLE for WS8 (issue #81):
   `patches/menu-display/`, setting byte 0xFFB46C, sent in frame 0x21 byte 0x52 bits 1–3.
   PR #86.
+- Items 160 DNR RESPONSE, 161 DNF SPEED and 162 DNR ALGORITHM and the MAIN→DSP IDs 0x7A
+  (mode class), 0x7B, 0x7C, 0x7D for WS6's DNR v2b (issue #84): `patches/menu-dsp/`, PR
+  #94.
 - Next: D7.3 (YN/YL/YP) and D7.4.

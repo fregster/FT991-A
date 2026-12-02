@@ -21,6 +21,11 @@ refused (:class:`~ft991a.errors.PatchError`) if it
   without ``/s``) whose target lands in the driver. This is conservative: data that happens
   to decode as such a branch is refused too.
 
+A patch written with ``code=False`` (image pixel data and headers, which the CPU never
+executes) skips the two instruction checks on its own halfwords: a pixel that happens to look
+like a ``mov.l`` or a branch is not one. The word check, and the check of existing ``mov.l``
+loads before the patch that read a word it writes, still apply.
+
 These checks catch accidental or careless references. They cannot see an address computed
 at run time, so review of every TFT patch is still required. (SH-2A ``movi20``/``movi20s``
 cannot reach either refused target: their range is below 0x08000000.)
@@ -121,8 +126,11 @@ class DisplayFirmware:
         offset = address - LOAD_ADDRESS
         return self.data[offset : offset + length]
 
-    def patch(self, address: int, data: bytes) -> DisplayFirmware:
+    def patch(self, address: int, data: bytes, *, code: bool = True) -> DisplayFirmware:
         """Return a copy with ``data`` written at ``address``.
+
+        ``code=False`` marks ``data`` as never executed (image data), so its own halfwords
+        are not read as instructions (see the module docstring).
 
         Raises:
             PatchError: the patch is empty, leaves the image, writes a protected range, or
@@ -142,11 +150,13 @@ class DisplayFirmware:
         buf = bytearray(self.data)
         buf[address - LOAD_ADDRESS : end - LOAD_ADDRESS] = data
         patched = DisplayFirmware(bytes(buf))
-        patched.refuse_references(address, end)
+        patched.refuse_references(address, end, code=code)
         return patched
 
-    def refuse_references(self, start: int, end: int) -> None:
+    def refuse_references(self, start: int, end: int, *, code: bool = True) -> None:
         """Refuse pointers, literals or branches into refused targets around ``start..end``.
+
+        With ``code=False`` the halfwords inside the range are data, not instructions.
 
         Raises:
             PatchError: a word, literal load or branch that overlaps the range reaches a
@@ -154,18 +164,17 @@ class DisplayFirmware:
         """
         for word in range(start & ~3, end, 4):
             self._refuse_value(word, POINTER_TARGETS, f"the word at 0x{word:X}")
-        literals = {self._literal(half) for half in range(start & ~1, end, 2)}
-        literals |= {
-            word
-            for word in range(start & ~3, end, 4)
-            if any(
-                self._literal(half) == word
-                for half in range(max(word - _LITERAL_REACH, LOAD_ADDRESS), word, 2)
-            )
-        }
-        for literal in sorted(x for x in literals if x is not None):
+        # A literal is aligned and lies at most _LITERAL_REACH bytes after its load, so one
+        # pass from _LITERAL_REACH before the range finds every load that reads a word in it.
+        literals = set()
+        last = end if code else start & ~1
+        for half in range(max((start & ~3) - _LITERAL_REACH, LOAD_ADDRESS), last, 2):
+            literal = self._literal(half)
+            if literal is not None and (half >= start & ~1 or start & ~3 <= literal < end):
+                literals.add(literal)
+        for literal in sorted(literals):
             self._refuse_value(literal, LITERAL_TARGETS, f"the literal at 0x{literal:X}")
-        for half in range(start & ~1, end, 2):
+        for half in range(start & ~1, end if code else start & ~1, 2):
             op = int.from_bytes(self.read(half, 2), "big")
             if op >> 12 in _LONG_BRANCHES:
                 displacement = (op & 0xFFF) - ((op & 0x800) << 1)

@@ -83,15 +83,35 @@ Nothing.
     must be pinned. It builds to the output SHA-256 in that README, and changes only the
     bytes it declares.
 - **D1.4 in review** (PR #30): symbol database and drift tests.
-- **D1.5 in review:** the newer `.SFL` codec (`src/ft991a/sfl2.py`): decode, encode,
+- **D1.5 done** (#70): the newer `.SFL` codec (`src/ft991a/sfl2.py`): decode, encode,
   ID-line layout and salted CRC-32 checks, with the FTDX10, FTX-1 and SPA-1 salts as data.
   `ft991a verify` reads the newer files. The FTDX10 and FTX-1 files are pinned under a new
-  `model` field (shared-file PR #68) with provenance not yet re-verified. `build` and the
-  symbol tables refuse every model but the FT-991A. The golden test validates and
+  `model` field (shared-file PR #68) with provenance not yet re-verified. `build`, the
+  symbol tables and preflight G1 refuse every model but the FT-991A. The golden test validates and
   re-encodes all ten files byte for byte.
 - **Pre-flight command in review:** `ft991a preflight` (`src/ft991a/preflight.py`) re-checks
   a built image before a bench flash and prints a Markdown report for the log. It runs the
   checks in `docs/bench/flash-{main,dsp,tft}.md` section 4, and those procedures now call it.
   Per the maintainer's decision of 2026-12-02, a new TFT literal in 0x00000000–0x03FFFFFF
   is a warning listed for review, not a failure (`analysis/tft/display_options.md` §12).
+- **Derived TFT images in review** (for WS8's layouts): `src/ft991a/tft_images.py`.
+  - Codec for image types 1, 3 and 10. It re-encodes every stock type-1/3/10 image byte for
+    byte.
+  - `[[repack]]` and `[[image]]` patch records: recipes plus hashes, never image bytes.
+  - A first-fit allocator (`ft991a layout`), and preflight T7.
+  - Guard refusals for hex-encoded bytes and binary patch files.
+  - Evidence: `analysis/tft/images.md`.
+- **Generated TFT images in review** (ADR 0009, for WS8's New layout, issue #82):
+  `[[generated]]` records draw images at build time from committed parameters.
+  - `glyph-strip` uses vendored Saira (OFL 1.1, pinned by hash in `src/ft991a/fonts.py`).
+  - `arc-scale` draws an arc-meter scale. The build enforces WS8's layout rules: labels and
+    ticks 1 px inside the art, needle ends inside, no overlapping labels.
+  - The TrueType reader and rasteriser are our own stdlib code (`src/ft991a/glyphs.py`),
+    deterministic on every platform.
+- **Rebuild check in review:** the `Rebuild` workflow builds and caches the pinned
+  binutils and GCC for tic6x, rebuilds every `dsp/target` image against its pin,
+  re-assembles every `asm` value, and refuses any other `[[section]]` that is not a rebuilt
+  image or zero fill (`tools/toolchain/rebuild-check.sh`). The three MAIN menu-ext slot
+  tables became `.long` `asm` values for this. Not yet a
+  required check; the coordinator makes it one once it is green on integration.
 - Issue #17 (WS3): golden test pinning the stock TX-limit selection, merged in #20.

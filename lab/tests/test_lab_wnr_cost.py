@@ -18,11 +18,14 @@ def test_spreading_bounds_the_worst_block() -> None:
 
 
 def test_memory_of_the_all_modes_build() -> None:
-    assert c.QUEUE_CAP == 480
-    assert c.state_bytes() == 10_204
-    assert c.table_bytes() == 4 * (257 + 258 + 30 + 9)
+    assert c.QUEUE_CAP == 288
+    # sizeof with GCC 16.2.0 tic6x -O2 (include/wnr.h); 10,204 B in one object before #95
+    assert (c.state_bytes(), c.buffers_bytes()) == (6_224, 1_152)
+    assert c.state_bytes() <= c.STATE_BUDGET
+    assert c.buffers_bytes() <= c.BUFFERS_BUDGET
+    assert c.estimate(w.MODES[0]).state_bytes == 7_376
+    assert c.table_bytes() == 4 * (257 + 258 + 30 + 4)
     low, high = c.code_bytes()
     assert c.RTS_BYTES < low < high
     a, b = c.REGIONS
     assert (a.size, b.size) == (13_312, 8_256)
-    assert c.state_bytes() + c.table_bytes() <= a.size

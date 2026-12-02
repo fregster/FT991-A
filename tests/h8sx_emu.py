@@ -147,6 +147,18 @@ class Cpu:
         elif op == 0x0B and hi == 0xF:  # inc.l #2,erd
             self.er[lo & 7] = (self.er[lo & 7] + 2) & 0xFFFFFFFF
             self._flags(zero=self.er[lo & 7] == 0)
+        elif op in {0x10, 0x11} and hi == 0:  # shll.b / shlr.b rd
+            value = self.r8(lo) << 1 & 0xFF if op == 0x10 else self.r8(lo) >> 1
+            self.set_r8(lo, value)
+            self._flags(zero=value == 0, neg=bool(value & 0x80))
+        elif op == 0x68:  # mov.b @ers,rd / mov.b rs,@erd
+            address = self.er[hi & 7] & 0xFFFFFF
+            value = self.r8(lo) if hi & 8 else self.read8(address)
+            if hi & 8:
+                self.write(address, value, 1)
+            else:
+                self.set_r8(lo, value)
+            self._flags(zero=value == 0, neg=bool(value & 0x80))
         elif op == 0x10 and hi == 5:  # shll.w #2,rd
             self.set_r16(lo, self.r16(lo) << 2)
             self._flags(zero=self.r16(lo) == 0)
@@ -221,12 +233,12 @@ class Cpu:
         elif op == 0x7C and self.read(pc + 2, 2) == 0x7370 and lo == 0:  # btst #7,@ern
             self._flags(zero=not self.read8(self.er[hi & 7] & 0xFFFFFF) & 0x80)
             size = 4
-        elif op == 0x78 and lo == 0 and self.read(pc + 2, 2) == 0x6A29:  # mov.b @(d32,ern),r1l
+        elif op == 0x78 and lo == 0 and self.read(pc + 2, 2) in {0x6A28, 0x6A29}:
             value = self.read8((self.er[hi & 7] + self.read(pc + 4, 4)) & 0xFFFFFF)
-            self.set_r8(9, value)
+            self.set_r8(self.read8(pc + 3) & 0x0F, value)  # mov.b @(d32,ern),r0l / r1l
             self._flags(zero=value == 0)
             size = 8
-        elif op == 0x6A and b1 in {0x28, 0x29, 0xA8, 0xA9, 0x30, 0x38}:
+        elif op == 0x6A and (b1 >> 4 in {0x2, 0xA} or b1 in {0x30, 0x38}):
             size = self._absolute(pc, b1)
         elif op == 0x7D and not lo and self.read8(pc + 2) == 0x70 and not self.read8(pc + 3) & 0x8F:
             address = self.er[hi & 7] & 0xFFFFFF  # bset #n,@erd
@@ -262,12 +274,12 @@ class Cpu:
         """The @aa:32 forms: mov.b load and store, btst, bset, bclr #n and cmp.b #imm (6A xx)."""
         address = self.read(pc + 2, 4) & 0xFFFFFF
         b6, b7 = self.read8(pc + 6), self.read8(pc + 7)
-        if b1 in {0x28, 0x29}:  # mov.b @aa:32,rnl
+        if b1 >> 4 == 0x2:  # mov.b @aa:32,rd
             value = self.read8(address)
             self.set_r8(b1 & 0x0F, value)
             self._flags(zero=value == 0, neg=bool(value & 0x80))
             return 6
-        if b1 in {0xA8, 0xA9}:  # mov.b rnl,@aa:32
+        if b1 >> 4 == 0xA:  # mov.b rs,@aa:32
             value = self.r8(b1 & 0x0F)
             self.write(address, value, 1)
             self._flags(zero=value == 0, neg=bool(value & 0x80))
