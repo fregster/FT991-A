@@ -64,4 +64,9 @@ Nothing.
 
 - Lab infrastructure (ADR 0004: models in `lab/`, numpy `lab` group, `pytest-lab` hook):
   PR "chore(lab)", ws5-lab-infra. Must merge before D5.1.
-- Next: D5.1 (metrics and signals), then D5.2 (DNR models and evaluation; unblocks WS4).
+- **D5.1 done** (PR, ws5-metrics-signals): `lab/ft991a_lab/signals.py` (voice-like SSB,
+  CW, AM carrier, white, pink and impulsive noise, Rayleigh fading; all seeded and
+  synthetic) and `lab/ft991a_lab/metrics.py` (aligned SNR and SNR gain, segmental SNR,
+  log-spectral distance, convergence time, kurtosis-ratio residual-tone indicator,
+  full-scale stability check), each with known-answer tests.
+- Next: D5.2 (DNR models and evaluation; unblocks WS4).
