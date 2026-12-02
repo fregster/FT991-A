@@ -10,6 +10,10 @@ interface as :class:`ft991a_lab.wiener.WienerNr`; its mode index is the index in
 :class:`RefKernel` runs ``dsp/kernels/tests/wnr_ref.c``, the frozen kernel from before
 issue #95 split its state, for the bit-identity test. Its mode numbers are its own
 (:data:`REF_MODES`).
+
+:class:`TargetKernel` is the kernel with the DSP build's arithmetic (WS10 D10.9 (a)):
+every division as the C674x computes it (``dsp/kernels/tests/c674x_div.c``, with a chosen
+model of the RCPSP estimate) and the DSP's own ``expf`` (``dsp/target/rt/expf.c``).
 """
 
 from __future__ import annotations
@@ -43,6 +47,18 @@ REF_HEADERS: Final = (KERNEL_DIR / "tests" / "wnr_ref.h", *HEADERS[1:])
 REF_MODES: Final = (0, 2)
 """The pre-#95 kernel's numbers for the modes in :data:`ft991a_lab.wiener.MODES` (its
 mode 1 was the dropped 512-point spread mode)."""
+RT_EXPF: Final = KERNEL_DIR.parent / "target" / "rt" / "expf.c"
+TARGET_SOURCES: Final = (*SOURCES, KERNEL_DIR / "tests" / "c674x_div.c", RT_EXPF)
+TARGET_HEADERS: Final = (
+    *HEADERS,
+    KERNEL_DIR / "src" / "wnr_div.h",
+    KERNEL_DIR / "tests" / "c674x_div.h",
+)
+TARGET_FLAGS: Final = ("-DWNR_C674X_DIV", "-Dexpf=wnr_rt_expf")
+"""Route the kernel's divisions through the C674x model and its ``expf`` to the DSP's own
+(renamed, so the host's ``expf`` cannot take its place)."""
+SEEDS: Final = ("exact", "high", "low", "trunc", "hash", "max", "min")
+"""The RCPSP seed models of ``c674x_div.h`` (``C674X_SEED_*``), by index."""
 CFLAGS: Final = ("-std=c99", "-O2", "-ffp-contract=off", "-fPIC", "-shared")
 RAMP: Final = 48
 """``WNR_RAMP``: samples of fade-in after a mode change."""
@@ -55,9 +71,11 @@ def build(
     cache_dir: Path = CACHE_DIR,
     sources: tuple[Path, ...] = SOURCES,
     headers: tuple[Path, ...] = HEADERS,
+    flags: tuple[str, ...] = (),
 ) -> Path:
     """Compile (or reuse) a kernel library from ``sources`` and return its path."""
     digest = hashlib.sha256(sys.platform.encode())
+    digest.update("\0".join(flags).encode())
     for path in (*sources, *headers):
         digest.update(path.read_bytes())
     lib = cache_dir / f"wnr-{digest.hexdigest()[:16]}.so"
@@ -67,6 +85,7 @@ def build(
         cmd = [
             os.environ.get("CC", "cc"),
             *CFLAGS,
+            *flags,
             f"-I{KERNEL_DIR / 'include'}",
             f"-I{KERNEL_DIR / 'src'}",
             f"-I{KERNEL_DIR / 'tests'}",
@@ -135,9 +154,9 @@ class _Kernel:
 class CKernel(_Kernel):
     """One C kernel instance: its ``wnr_state`` and its ``wnr_buffers``."""
 
-    def __init__(self, mode: int = 0) -> None:
-        """Load the library and initialise the two objects in ``mode``."""
-        super().__init__(build())
+    def __init__(self, mode: int = 0, lib_path: Path | None = None) -> None:
+        """Load the library (default: the plain build) and start both objects in ``mode``."""
+        super().__init__(build() if lib_path is None else lib_path)
         self.lib.wnr_init.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int]
         self.lib.wnr_init.restype = ctypes.c_int
         for name in ("wnr_mode_frame", "wnr_mode_queue"):
@@ -167,3 +186,21 @@ class RefKernel(_Kernel):
         self.lib.wnr_ref_init.argtypes = [ctypes.c_void_p, ctypes.c_int]
         self.lib.wnr_ref_init.restype = ctypes.c_int
         self.init_status = int(self.lib.wnr_ref_init(self.state, ref_mode))
+
+
+class TargetKernel(CKernel):
+    """The kernel with the DSP's division and ``expf`` (see the module docstring)."""
+
+    def __init__(self, mode: int = 0, seed: int = 0, ulp: int = 0) -> None:
+        """Load the target-semantics library, choose the division model, start in ``mode``.
+
+        ``seed`` indexes :data:`SEEDS`; ``ulp`` moves the refined reciprocal that many
+        floats away from zero (toward zero if negative). The choice is global to the
+        library, so it holds for every instance until the next one is made.
+        """
+        super().__init__(
+            mode, build(sources=TARGET_SOURCES, headers=TARGET_HEADERS, flags=TARGET_FLAGS)
+        )
+        self.lib.c674x_div_config.argtypes = [ctypes.c_int, ctypes.c_int]
+        self.lib.c674x_div_config.restype = ctypes.c_int
+        self.config_status = int(self.lib.c674x_div_config(seed, ulp))

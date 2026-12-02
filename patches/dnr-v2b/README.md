@@ -189,6 +189,11 @@ These are inferred or unknown. The bench procedure covers the first four.
 - **The cycle load.** See below. Cache misses are not modelled.
 - **ID 0x70.** What bits 12–15 mean, and so when the INT5 reset fires, is unknown
   (NOTES §7.4). Our behaviour matches stock either way.
+- **The DSP's division.** GCC's c6x port computes `a / b` as RCPSP plus two Newton steps,
+  so the image's Wiener output is not bit-identical to the host build that `test_wnr.c`
+  checks. A host model of that division meets the WS10 accuracy rule for every RCPSP
+  inside TI's specification, if RCPSP of a power of two is exact (inferred);
+  `analysis/perf/NOTES.md` §9.4 (WS10 D10.9 (a)), which also proposes a bench self-check.
 - **Unsent IDs.** What the parameter array holds before MAIN writes 0x7A–0x7D: 0, because
   the stock initialiser clears it (NOTES §12.3, verified), and 0 maps to every default.
 

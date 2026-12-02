@@ -535,7 +535,7 @@ pipelining, and did not model bit reversal.
 - **The divides are already inlined.** The c6x port enables `-freciprocal-math` at every
   level, so `a/b` compiles to RCPSP plus two Newton steps, and there is no `__c6xabi_divf`.
   **The target build is therefore not bit-identical to the host build** that `test_wnr.c`
-  checks; the target's output against the model is not yet established.
+  checks; §9.4 bounds the target's output against the model (D10.9 (a)).
 - **`expf` is called out of line.** Each call costs 8 stack stores and 8 loads per bin, plus a
   latency-bound 7-term Horner chain.
 
@@ -546,7 +546,7 @@ pipelining, and did not model bit reversal.
 | A | hand-scheduled SPLOOP radix-2 FFT, same twiddles and per-butterfly op order; BITR bit reversal | 120–128k | identical | high |
 | B | hand-scheduled `update_noise`/`apply_gain`, as 2 SPLOOPs over about 32-bin chunks (about 46 MPYSP per bin exceeds ii 14) with a 128 B temporary | about 75k | identical | highest |
 | C | C-level FFT restructure: load before store, split the twiddle branch, shifts for divides. Butterfly 26 cycles; 20,000 host rfft/irfft calls bit-identical; +288 B | about 50k | identical | low |
-| D | spread one frame's work over 2–3 blocks (the 240-sample queue gives slack) | worst block 250k → 90–125k | identical | low–medium |
+| D | spread one frame's work over 2–3 blocks. **Refuted as identical (§9.5):** the queue has no whole block of slack, so this adds 4–8 ms of latency | worst block 250k → 90–125k | not identical (latency) | low–medium |
 | E | SPLOOP the window, copy and overlap-add loops | about 15k | identical | medium |
 | G | one Newton step and a shorter `exp`: about 1.5e-5 relative error in the gain, which the lab metrics could detect | 10–12k | near-identical | low |
 
@@ -555,3 +555,141 @@ Realistic target with A + B + E: **about 40k worst block (+20k / −10k)** [infe
 Not settled by static analysis: L1P/L1D misses and L2 bank conflicts (perhaps 2–15k), the clock,
 and the reason for the 371k figure. A D10.5 bench variant that logs TSCL around
 `wnr_process` would settle them.
+
+### 9.4 The accuracy rule, and D10.9 (a): the target's output against the model
+
+**Accuracy rule for an optimised Wiener build** (set by the WS10 director under the
+maintainer's delegation, 2026-12-02). Output need not be bit-identical, but:
+
+1. against the lab model, on the D5.4 agreement set (the 8 signals of
+   `wnr_report.agreement_signals`, levels 1, 8 and 15, every mode): max |target − model|
+   ≤ 1e-4 of the model's peak and RMS(target − model) ≤ −90 dB;
+2. the D5.3 quality metrics move by no more than measurement noise: |Δ SNR gain| ≤ 0.02 dB,
+   |Δ segmental SNR| ≤ 0.02 dB, |Δ LSD| ≤ 0.04 dB, |Δ kurtosis ratio| ≤ 0.02, on the six
+   D5.3 scenarios at −30 dBFS, the same levels, every mode. Justification: these are the
+   smallest standard deviations of each metric over 8 noise realisations (voice + white
+   5 dB, 10 s, frame 512, levels 1, 8, 15), rounded down: SNR gain 0.019–0.12 dB,
+   segmental SNR 0.025–0.10 dB, LSD 0.041–0.056 dB, kurtosis ratio 0.023–0.11. They are
+   tighter than the brief's examples (±0.2 dB, ±0.02);
+3. every change that is not bit-identical is listed for a bench listening check (§9.6);
+4. where a bit-identical version costs the same, it is used.
+
+Code: `lab/ft991a_lab/wnr_target.py` (`QUALITY_TOLERANCE`; the agreement limits are D5.4's
+`wnr_report.TOLERANCE_PEAK` and `TOLERANCE_RMS_DB`).
+
+**RCPSP is not specified bit for bit** [verified, SPRUFE8B "RCPSP": "provides the correct
+exponent, and the mantissa is accurate to the eighth binary position (therefore, mantissa
+error is less than 2^-8)"; RCPDP, RSQRSP and RSQRDP are specified the same way]. The only
+exact values in the text are its examples, RCPSP(4.0) = 0.25 (0x40800000 → 0x3E800000) and
+RCPDP(4.0) = 0.25. MPYSP, ADDSP and SUBSP round to nearest under FADCR/FMCR RMODE 0, read
+denormal sources as signed zero and flush underflow to zero [verified, SPRUFE8B; RMODE left
+at its reset value 0 by the stock image: inferred]. So the target's output cannot be
+reproduced exactly on the host, and (a) took the "bound it" branch.
+
+**What the DSP build computes** [verified, `dnr_v2b` GCC listing and GCC 16.2
+`config/c6x/c6x.md` "divsf3"; `-freciprocal-math` is forced in
+`common/config/c6x/c6x-common.cc`]: each runtime `a / b` is
+`x0 = RCPSP(b); x1 = x0·(2 − b·x0); x2 = x1·(2 − b·x1); a·x2` (each a rounded MPYSP or
+SUBSP; `2 / frame` ends `x2 + x2`, which is the same). Five sites in `wnr.c` (noise
+average, `snr`, presence, `gamma`, gain) and one in `wnr_fft.c` (`2 / frame`) compile this
+way (5 + 2 RCPSP in the listing, `irfft` inlined twice). The two constant divisions by 49
+in the fades become a multiply by RN(1/49) = 0x3CA72F05; constant expressions such as
+`WNR_XI_H1 / (1 + WNR_XI_H1)` fold to the correctly rounded value (0x3F782719 on both
+builds). `expf` is our `dsp/target/rt/expf.c`, not the host's.
+
+**Host model.** `dsp/kernels/src/wnr_div.h` marks the divisions (`WNR_DIV`,
+`WNR_DIV_CONST`); by default they are the plain division, and all four images that compile
+the kernel (`dnr_v2b`, `dnr_v2b_canary`, `dnr_v2b_noborrow`, `placement`) rebuild to their
+pinned SHA-256 unchanged. With `-DWNR_C674X_DIV`, `dsp/kernels/tests/c674x_div.c` runs the
+sequence above with one of seven RCPSP seed models, each inside the specification: exact;
+mantissa 2^-8 high; 2^-8 low; truncated to 8 bits; pseudo-random per divisor; and the
+adversarial MAX and MIN, which per divisor pick, from 127 estimates spread over the allowed
+window, the one whose refined reciprocal is largest or smallest. Powers of two stay exact
+under every model (the RCPSP(4.0) example, and the estimate depending only on the mantissa
+because the exponent is "correct": inferred). Across all mantissas, x2 lands within ±2 ulp
+of RN(1/b) (MAX: +1 ulp in 82 %, MIN: −1 ulp in 82 %), and a·x2 differs from the correctly
+rounded a/b in 28 % (exact seed) to 87 % (MAX) of divisions, within 3 ulp
+(`test_wnr.c`). The lab builds this as `wnr_c.TargetKernel`, with the DSP's `expf`.
+Denormal flushing is not modelled: every divisor is ≥ `TINY` = 1e-30 or ≥ 1 by
+construction, and flushing a value below 1.2e-38 moves the output by far less than the
+1e-4 limit [inferred].
+
+**Result** (`lab/reports/d10.9a-wiener-target-results.md`, 10 s; gated by
+`lab/tests/test_lab_wnr_target.py` at 3 s and 6 s in the pre-commit lab session):
+
+| | worst max error / peak | worst RMS error | worst metric change |
+|---|---:|---:|---:|
+| all 7 in-spec seed models, 512 | 3.9e-6 | −101 dB | 7.1e-6 (kurtosis ratio) |
+| all 7 in-spec seed models, 256 | 4.5e-5 | −95 dB | 7.0e-6 dB (SNR gain) |
+| pseudo-random seed, x2 moved a further ±1, ±2 ulp | 4.5e-5 | −94 dB | 1.6e-5 dB |
+| (not gated) ±4 ulp | 4.5e-5 | **−89 dB** (+4, 512, impulsive noise at full scale) | 2.8e-5 dB |
+
+The rule holds for every RCPSP that meets TI's specification, with a margin of ±2 ulp on
+the refined reciprocal beyond it; at ±4 ulp the RMS limit is reached [verified on the host
+model; that the DSP's RCPSP is one of these: inferred]. The 256-mode peak figure, 4.5e-5,
+is the same as the host build's (D5.4 §4: voice + impulsive noise after a click) and does
+not depend on the division.
+
+**Why powers of two matter.** Without the exact power-of-two assumption, the MIN model
+fails the rule: −89 dB on full-scale impulsive noise (512), and 3e-2 of peak on voice +
+impulsive noise (256). At a click `expf(−snr·ratio)` underflows to 0, so the presence
+probability is `1 / 1`; a table biased low gives 1 − 2^-24, and `(1 − presence)·p` then
+leaks 6e-8 of a power about 1e4 times the noise into the noise estimate. A per-site
+diagnostic (only the presence division modelled) reproduces the whole failure. So the
+conclusion rests on RCPSP(1.0) = 1.0, which the RCPSP(4.0) example implies only if the
+estimate depends on the mantissa alone. Hardening, if the bench step below cannot be run
+or fails: write the presence as `1 / (1 + t)` only when `t != 0` (return 1.0 otherwise), an
+exact and branch-cheap change that removes the dependence; it is bit-identical on the host.
+
+**Closing the gap on the bench** (a D10.5 step; procedure to be written with WS9). A
+bench-only image runs, once at start-up, the target's own `divsf3` sequence for every
+float mantissa (2^23 values, about 20 cycles each, about 0.4 s) and checks that
+RCPSP(2^k) = 2^-k exactly and that x2 lies within ±2 ulp of the correctly rounded
+reciprocal (the reference is computed on the DSP in double precision, RCPDP plus three
+Newton steps, then rounded to float). A failure pulses GPIO 0x01E26018 bit 17 and mutes, as in the D10.1
+shadow run. This settles the two assumptions above without a data path off the DSP.
+D5.4's "next step 3" (dump the target's output for the same input files) would also do it
+but needs a capture path the project does not have.
+
+### 9.5 D10.9 (b): spreading a frame over 2–3 blocks is not possible at the same latency
+
+The study's premise was that the 240-sample output queue leaves about 5 blocks of slack
+before a frame's samples are needed. **Refuted** [verified, `wnr_process` and the lab's
+`wiener.min_queue`]: 240 is the *least* pre-fill for which the queue never runs dry when
+each frame is processed in the block that completes it. With a 256-sample hop and
+48-sample blocks, the samples queued before a frame cover the block that completes it in
+the worst case by 0 samples: at the first frame (samples 0–255, completed in block 5) the
+queue holds 240 − 5·48 = 0 samples before the frame, and block 5 reads output samples
+240–287, the first 48 of that frame's hop. The pattern repeats every 16 blocks (lcm of 256
+and 48) with 0, 16 or 32 samples spare, never a whole block. A frame that finishes d blocks
+later needs the queue to grow by 48·d samples, which is exactly `min_queue(hop, d)`:
+
+| frame | d = 0 (today) | d = 1 (2 blocks) | d = 2 (3 blocks) |
+|---|---|---|---|
+| 512 (NORMAL) | 240 → 41.3 ms | 288 → 45.3 ms | 336 → 49.3 ms |
+| 256 (FAST) | 112 → 20.0 ms | 160 → 24.0 ms | 208 → 28.0 ms |
+
+Nor can a frame start before it is complete: every FFT output depends on the frame's last
+sample, and the iFFT's first outputs are needed in the completing block. So (b) cannot be
+output-identical at today's latency: the existing `wnr_ref` bit-identity test would fail on
+the first frame. This is the trade-off issue #95 already settled when it dropped the
+spread mode (432-sample queue, +16 ms) to save 768 B of RAM.
+
+**Decision for the maintainer.** (1) Accept +4 ms (2 blocks: worst block about 125k) or
++8 ms (3 blocks: about 90k) of Wiener latency in both modes, plus about 192–384 B for the
+larger ring and 192–384 B to collect input while the work area is busy (no-borrow spare:
+about 952 B in the gap, 792 B in region B); the output would then match the model with
+`layout(frame, steps)` and a re-frozen reference, not the current one. Or (2) skip (b) and
+go straight to (c)–(f), which cut the worst block at today's latency. (b) was not built.
+
+### 9.6 Bench listening list (rule item 3)
+
+Changes whose output is not bit-identical to the host build that `test_wnr.c` checks:
+
+| change | where | status | bounded by |
+|---|---|---|---|
+| C674x division (RCPSP + 2 Newton steps; constant divisors as a multiply by RN(1/C)) | every `dnr-v2b` image since D6.2 | shipped to the bench as is | §9.4 (rule holds for every in-spec RCPSP) |
+
+Listen on the bench as part of `docs/bench/dnr-v2b.md` (voice in band noise, NORMAL and
+FAST, levels 1, 8, 15, and a burst of impulsive noise in FAST); nothing new is needed
+beyond that procedure. No D10.9 change so far alters the DSP image.
