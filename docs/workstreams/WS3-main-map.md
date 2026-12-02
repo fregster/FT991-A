@@ -53,4 +53,27 @@ Nothing for D3.1–D3.6. Symbols need WS1 D1.4.
 
 ## Status
 
-- Not started. Next: D3.1 (unblocks WS4 controls) and D3.3 (unblocks WS7).
+- **D3.1 done** (this PR): `analysis/main/dsp_link.md`. MAIN↔DSP is a 38400-baud UART
+  (MAIN SCI2 ↔ DSP UART0) carrying 3-byte `id, lo, hi` writes into a halfword array at
+  0x1183200C; DNR level = ID 0x45 → 0x11832096, traced from the front panel and CAT `RL`.
+- **D3.3 done** (PR stacked on D3.1): `analysis/main/cat_dispatch.md`. All 91 documented
+  commands map to handlers; 15 stubs and 7 undocumented handlers, with SP/JP/ZZ/E0/E8
+  deny-listed; handler contract, answer routing per port; Y\*/W\*/H\* also unused on FTDX10.
+- **D3.6 done** (PR stacked on D3.3): `analysis/main/code_placement.md`. Flash
+  0x3D815–0x5FFFF is unreferenced and not self-tested (new code at 0x3E000); HEW calling
+  convention; WDT in interval mode, kicked once per main-loop pass; hook at 0x2793C.
+  Open: exact WDT period, stack depth.
+- **D3.2 done** (PR stacked on D3.6): `analysis/main/menu.md`. No descriptor table: name
+  records + seven 153-way switches + ROM default image; menu block 0xFFB3A6–0xFFB46D ↔
+  EEPROM 0x1BB. Item 116 (scope span) traced: 5/10/20 kHz blocked only by three clamps.
+  Steps to add item 154 written down.
+- **D3.5 done** (PR stacked on D3.2): `analysis/main/tx_limits.md`. Selector 0x284C2: bit 7 /
+  bit 3 of 0xFF2005 select wide tables A/B, else the region table; patch points 0x284E8 and
+  0x284FA for the opt-in flag. Pins in `scripts/tx_limits.py`; the production golden test
+  for D7.5 is requested from WS1/WS7 (WS3 does not own `tests/`).
+- **D3.4 partial** (PR stacked on D3.5): `analysis/main/eeprom.md`. 32 KiB SPI memory,
+  very probably FRAM (no write polling); driver and fixed-address block map; power-fail
+  save. New settings go in menu-block spare bits. Open: computed-address arrays (channels),
+  so raw gaps are not yet proven free.
+- Blocked/open across WS3: symbols file (`re/symbols/main.toml`) waits for WS1 D1.4; the
+  D3.5 golden test is requested from WS1 (issue #17); DSP-side link facts with WS2 (issue #8).

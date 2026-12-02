@@ -1,0 +1,136 @@
+# DNR v2 stage A, part 1 of 2: the FTDX10 DNR parameters on the FT-991A DSP V01.12.
+#
+# NOT FOR RELEASE ON ITS OWN. This is the "table-only" half. The FTDX10 tables assume the
+# fixed -10 dB input / +10 dB output scaling around the DNR; without it levels 1-4 adapt
+# up to about 10x more aggressively than in the FTDX10 (analysis/dsp/NOTES.md section 4).
+# The scaling is our own wrapper (wrapper.s), which `ft991a build` cannot place yet
+# (issue #24, WS4->WS1). See README.md for the release gate.
+#
+# Specification: analysis/dsp/dnr_v2a.md (rows 1-15). Every expected/replacement word is
+# checked against both firmware images by analysis/dsp/scripts/dnr_v2a_check.py; the
+# instruction words were decoded with GNU objdump, binutils 2.43.1, tic6x-elf.
+# Table values are little-endian float32 parameters; the three code entries change only
+# a 16-bit immediate of an existing MVK/MVKH.
+
+format = 1
+name = "dnr-v2a-params-not-for-release"
+description = "NOT FOR RELEASE ALONE: FTDX10 DNR tables (levels 1-8), 15000-sample fast-start and 5e-5 fade-in. Needs the -10/+10 dB scaling wrapper (issue #24) before any release."
+target = "dsp"
+base = "56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5"  # AH067_V0112.dat V01.12
+
+[[region]]
+name = "dnr-tables"
+start = 0x1181E8A8  # leak A (0x1181E8A8) and step B (0x1181E8F0), 17 floats each, index = level
+size = 0x90
+evidence = "analysis/dsp/NOTES.md#81-symbols"
+
+[[region]]
+name = "dnr-process"
+start = 0x1180DA0C  # dnr_process, 0x1180DA0C-0x1180DE77
+size = 0x46C
+evidence = "analysis/dsp/NOTES.md#81-symbols"
+
+[[patch]]
+address = 0x1181E8AC
+expected = "f2417f3f"
+replacement = "9eef7f3f"
+reason = "Leak A, DNR level 1: 0.9971 -> 0.99975 (FTDX10)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E8B0
+expected = "f2417f3f"
+replacement = "57ec7f3f"
+reason = "Leak A, DNR level 2: 0.9971 -> 0.9997 (FTDX10; missed by the third-party backport)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E8B4
+expected = "f2417f3f"
+replacement = "10e97f3f"
+reason = "Leak A, DNR level 3: 0.9971 -> 0.99965 (FTDX10)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E8B8
+expected = "52b87e3f"
+replacement = "c9e57f3f"
+reason = "Leak A, DNR level 4: 0.995 -> 0.9996 (FTDX10)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E8BC
+expected = "dbf97e3f"
+replacement = "82e27f3f"
+reason = "Leak A, DNR level 5: 0.996 -> 0.99955 (FTDX10)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E8C0
+expected = "a01a7f3f"
+replacement = "3bdf7f3f"
+reason = "Leak A, DNR level 6: 0.9965 -> 0.9995 (FTDX10; missed by the third-party backport)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E8C4
+expected = "643b7f3f"
+replacement = "f5db7f3f"
+reason = "Leak A, DNR level 7: 0.997 -> 0.99945 (FTDX10)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E8C8
+expected = "295c7f3f"
+replacement = "aed87f3f"
+reason = "Leak A, DNR level 8: 0.9975 -> 0.9994 (FTDX10)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E8F4
+expected = "85eb513f"
+replacement = "1f856b3f"
+reason = "Step B, DNR level 1: 0.82 -> 0.92 (FTDX10)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E8F8
+expected = "a3703d3f"
+replacement = "52b85e3f"
+reason = "Step B, DNR level 2: 0.74 -> 0.87 (FTDX10; missed by the third-party backport)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E8FC
+expected = "c2f5283f"
+replacement = "85eb513f"
+reason = "Step B, DNR level 3: 0.66 -> 0.82 (FTDX10)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1181E900
+expected = "51b81e3f"
+replacement = "b81e453f"
+reason = "Step B, DNR level 4: 0.62 -> 0.77 (FTDX10)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1180DBE4
+expected = "2ae02e02"
+replacement = "2a4c1d02"
+reason = "Fast-start limit, compare: mvk .S2 24000,b4 -> mvk .S2 15000,b4 (same word as FTDX10 0x1180AA24)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1180DC34
+expected = "2ae02e00"
+replacement = "2a4c1d00"
+reason = "Fast-start limit, saturate: mvk .S2 24000,b0 -> mvk .S2 15000,b0 (same word as FTDX10 0x1180AA68)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"
+
+[[patch]]
+address = 0x1180DDB0
+expected = "eb681c02"
+replacement = "eb281c02"
+reason = "Fade-in step per sample: mvkh .S2 0x38D1,b4 -> 0x3851 (1e-4 -> 5e-5 with the MVKL 0xB717 at 0x1180DD94, which stays)"
+evidence = "analysis/dsp/NOTES.md#83-stage-a-patch-sites-ftdx10-parameter-set"

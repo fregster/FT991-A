@@ -1,4 +1,4 @@
-"""Command-line interface: ``ft991a identify | verify | extract``."""
+"""Command-line interface: ``ft991a identify | verify | extract | build``."""
 
 from __future__ import annotations
 
@@ -7,8 +7,9 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ft991a import __version__, dsp_fw, known_files, main_fw
+from ft991a import __version__, build, dsp_fw, evidence, known_files, main_fw, symbols
 from ft991a.errors import Ft991aError
+from ft991a.patchset import PatchSet
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -60,6 +61,38 @@ def _extract(path: Path, out: Path) -> int:
     return 0
 
 
+def _build(base: Path, patch_set_paths: Sequence[Path], out: Path, root: Path) -> int:
+    patch_sets = [PatchSet.from_bytes(p.read_bytes(), source=str(p)) for p in patch_set_paths]
+    for patch_set in patch_sets:
+        evidence.check(patch_set.evidence_links(), root)
+    result = build.apply_patch_sets(base.read_bytes(), patch_sets)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / result.name).write_bytes(result.image)
+    (out / build.MANIFEST_NAME).write_bytes(result.manifest)
+    print(f"wrote {out / result.name} sha256 {known_files.sha256(result.image)}")
+    print(f"wrote {out / build.MANIFEST_NAME} (local use only: never commit built images)")
+    return 0
+
+
+def _symbols(table_path: Path, firmware_path: Path) -> int:
+    table = symbols.SymbolTable.from_bytes(table_path.read_bytes(), source=str(table_path))
+    raw = firmware_path.read_bytes()
+    if known_files.sha256(raw) != table.base:
+        print(f"{firmware_path}: not the base this table describes ({table.base})")
+        return 1
+    firmware: main_fw.MainFirmware | dsp_fw.DspFirmware = (
+        main_fw.MainFirmware.from_bytes(raw)
+        if table.target is known_files.Kind.MAIN
+        else dsp_fw.DspFirmware.from_bytes(raw)
+    )
+    problems = table.drift(firmware.read)
+    for problem in problems:
+        print(f"{table_path}: {problem}")
+    hashed = sum(s.sha256 is not None for s in table.symbols)
+    print(f"{table_path}: {hashed - len(problems)}/{hashed} hashed symbols match")
+    return 1 if problems else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser (exposed for testing and documentation)."""
     parser = argparse.ArgumentParser(prog="ft991a", description=__doc__)
@@ -79,6 +112,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     extract.add_argument("file", type=Path)
     extract.add_argument("out", type=Path)
+
+    build_cmd = commands.add_parser(
+        "build", help="apply patch sets to a pinned stock file; write the image and manifest.json"
+    )
+    build_cmd.add_argument("base", type=Path, help="the stock file the patch sets name")
+    build_cmd.add_argument("patch_sets", nargs="+", type=Path, metavar="patch_set")
+    build_cmd.add_argument(
+        "-o", "--out", type=Path, default=Path("build"), help="output directory (default: build)"
+    )
+    build_cmd.add_argument(
+        "--root",
+        type=Path,
+        default=Path(),
+        help="repository root that evidence links resolve against (default: .)",
+    )
+
+    symbols_cmd = commands.add_parser(
+        "symbols", help="check a symbol table's hashes against its stock image"
+    )
+    symbols_cmd.add_argument("table", type=Path, help="re/symbols/<target>.toml")
+    symbols_cmd.add_argument("firmware", type=Path, help="the stock file the table names")
     return parser
 
 
@@ -88,6 +142,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "extract":
             return _extract(args.file, args.out)
+        if args.command == "build":
+            return _build(args.base, args.patch_sets, args.out, args.root)
+        if args.command == "symbols":
+            return _symbols(args.table, args.firmware)
         handler = _identify if args.command == "identify" else _verify
         return max(handler(path) for path in args.files)
     except (Ft991aError, OSError) as exc:

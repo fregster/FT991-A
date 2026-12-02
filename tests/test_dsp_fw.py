@@ -6,7 +6,7 @@ from hypothesis import strategies as st
 
 from builders import make_dat, seal_dat
 from ft991a import dsp_fw
-from ft991a.dsp_fw import L2_START, MAX_FILE_SIZE, DspFirmware, Section
+from ft991a.dsp_fw import L2_END, L2_START, MAX_FILE_SIZE, DspFirmware, Section
 from ft991a.errors import ChecksumError, FormatError, PatchError
 
 ENTRY = L2_START + 0x2000
@@ -162,3 +162,147 @@ def test_trailing_byte_count_is_reported_exactly() -> None:
     raw = seal_dat(struct.pack("<III", ENTRY, 4, CODE[0]) + b"\x01" * 4 + b"\x00" * 6)
     with pytest.raises(FormatError, match=r"^2 trailing bytes"):
         DspFirmware.from_bytes(raw)
+
+
+def stock_like() -> DspFirmware:
+    return DspFirmware.from_bytes(make_dat(ENTRY, [CODE, TABLE]))
+
+
+def test_add_section_appends_and_reparses() -> None:
+    firmware = stock_like()
+    added = firmware.add_section(L2_START + 0x9000, b"\x01\x02\x03\x04" * 4)
+    assert added.sections == (
+        *firmware.sections,
+        Section(L2_START + 0x9000, b"\x01\x02\x03\x04" * 4),
+    )
+    assert added.entry_point == firmware.entry_point
+    assert firmware.sections == stock_like().sections  # the original is untouched
+    raw = added.to_bytes()
+    assert DspFirmware.from_bytes(raw) == added
+    # Existing sections are serialised unchanged; the new one sits before the terminator.
+    assert raw[8:-4].startswith(firmware.to_bytes()[8:-4])
+    assert len(raw) == added.file_size
+    assert added.read(L2_START + 0x9004, 4) == b"\x01\x02\x03\x04"
+
+
+def test_file_size_matches_serialisation() -> None:
+    firmware = stock_like()
+    assert firmware.file_size == len(firmware.to_bytes())
+
+
+@pytest.mark.parametrize(
+    ("address", "length"),
+    [
+        (CODE[0] + 32, 4),  # directly after the code section
+        (CODE[0] - 4, 4),  # directly before it
+        (L2_START, 4),  # first word of L2
+        (L2_END - 4, 4),  # last word of L2
+    ],
+)
+def test_add_section_accepts_adjacent_and_edge_ranges(address: int, length: int) -> None:
+    added = stock_like().add_section(address, b"\xaa" * length)
+    assert DspFirmware.from_bytes(added.to_bytes()).read(address, length) == b"\xaa" * length
+
+
+@pytest.mark.parametrize(
+    ("address", "data", "match"),
+    [
+        (
+            L2_START + 0x9000,
+            b"",
+            r"^new section 0x11809000\+0 must be non-empty and 4-byte aligned",
+        ),
+        (L2_START + 0x9002, b"\0" * 4, r"^new section 0x11809002\+4 must be non-empty"),
+        (L2_START + 0x9000, b"\0" * 6, "4-byte aligned in address and length$"),
+        (L2_START - 4, b"\0" * 4, r"^cannot add section 0x117FFFFC\+4: section .* outside L2"),
+        (L2_END - 4, b"\0" * 8, "outside L2 RAM$"),
+        (L2_END, b"\0" * 4, "outside L2 RAM$"),
+        (CODE[0] + 28, b"\0" * 8, r"^cannot add section 0x1180201C\+8: sections overlap at"),
+        (CODE[0] - 4, b"\0" * 8, "sections overlap at 0x11802000$"),
+        (TABLE[0] + 4, b"\0" * 4, "sections overlap"),
+    ],
+)
+def test_add_section_refuses(address: int, data: bytes, match: str) -> None:
+    with pytest.raises(PatchError, match=match):
+        stock_like().add_section(address, data)
+
+
+def test_add_section_refuses_a_container_the_flasher_cannot_take() -> None:
+    # Fill L2 around the two existing sections; the headers then push the file past 256 KiB.
+    firmware = stock_like().add_section(L2_START, b"\0" * 0x2000)
+    firmware = firmware.add_section(CODE[0] + 32, b"\0" * (TABLE[0] - CODE[0] - 32))
+    top = TABLE[0] + 16
+    overhead = firmware.file_size + 8 - sum(len(s.data) for s in firmware.sections)
+    fits = L2_END - top - overhead  # largest section that keeps the file at the limit
+    assert firmware.add_section(top, b"\0" * fits).file_size == MAX_FILE_SIZE
+    with pytest.raises(
+        PatchError, match=rf"makes the container {MAX_FILE_SIZE + 4} bytes; .* {MAX_FILE_SIZE}$"
+    ):
+        firmware.add_section(top, b"\0" * (fits + 4))
+
+
+@given(st.integers(0x2400, 0xFFF0).map(lambda n: n & ~3), st.integers(1, 64).map(lambda n: 4 * n))
+def test_added_sections_round_trip(offset: int, length: int) -> None:
+    firmware = stock_like()
+    address = L2_START + offset
+    if any(address < s.end and s.load_address < address + length for s in firmware.sections):
+        with pytest.raises(PatchError, match="overlap"):
+            firmware.add_section(address, b"\x5a" * length)
+        return
+    added = firmware.add_section(address, b"\x5a" * length)
+    assert DspFirmware.from_bytes(added.to_bytes()) == added
+
+
+def test_extend_section_appends_to_one_record() -> None:
+    firmware = stock_like()
+    grown = firmware.extend_section(CODE[0], b"\x11\x22\x33\x44" * 2)
+    assert len(grown.sections) == len(firmware.sections)
+    assert grown.sections[0] == Section(CODE[0], CODE[1] + b"\x11\x22\x33\x44" * 2)
+    assert grown.sections[1] == firmware.sections[1]
+    assert grown.file_size == firmware.file_size + 8
+    reparsed = DspFirmware.from_bytes(grown.to_bytes())
+    assert reparsed == grown
+    assert reparsed.read(CODE[0] + 32, 8) == b"\x11\x22\x33\x44" * 2
+
+
+def test_extend_section_up_to_the_next_record() -> None:
+    gap = TABLE[0] - (CODE[0] + 32)
+    grown = stock_like().extend_section(CODE[0], b"\0" * gap)
+    assert grown.sections[0].end == TABLE[0]
+    with pytest.raises(PatchError, match=r"^cannot extend 0x11802000 by 4 bytes: sections overlap"):
+        grown.extend_section(CODE[0], b"\0" * 4)
+
+
+@pytest.mark.parametrize(
+    ("address", "data", "match"),
+    [
+        (CODE[0] + 4, b"\0" * 4, "^no section loads at 0x11802004$"),
+        (
+            CODE[0],
+            b"",
+            r"^extension of 0x11802000 by 0 bytes must be non-empty and a multiple of 4",
+        ),
+        (CODE[0], b"\0" * 6, "by 6 bytes must be non-empty and a multiple of 4 bytes$"),
+    ],
+)
+def test_extend_section_refuses(address: int, data: bytes, match: str) -> None:
+    with pytest.raises(PatchError, match=match):
+        stock_like().extend_section(address, data)
+
+
+def test_extend_section_refuses_leaving_l2() -> None:
+    top = stock_like().add_section(L2_END - 4, b"\0" * 4)
+    with pytest.raises(PatchError, match=r"^cannot extend 0x1183FFFC by 4 bytes: .*outside L2"):
+        top.extend_section(L2_END - 4, b"\0" * 4)
+
+
+def test_extend_section_refuses_a_container_the_flasher_cannot_take() -> None:
+    firmware = stock_like().add_section(L2_START, b"\0" * 0x2000)
+    firmware = firmware.add_section(CODE[0] + 32, b"\0" * (TABLE[0] - CODE[0] - 32))
+    room = MAX_FILE_SIZE - firmware.file_size
+    assert firmware.extend_section(TABLE[0], b"\0" * room).file_size == MAX_FILE_SIZE
+    with pytest.raises(
+        PatchError,
+        match=rf"^extending 0x11808000 by {room + 4} bytes makes the container {MAX_FILE_SIZE + 4}",
+    ):
+        firmware.extend_section(TABLE[0], b"\0" * (room + 4))

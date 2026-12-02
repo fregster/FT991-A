@@ -42,6 +42,11 @@ repos:
     hooks:
       - id: check-github-workflows
       - id: check-dependabot
+      - id: check-jsonschema
+        name: patch sets match patches/schema
+        args: ["--schemafile", "patches/schema/patch-set.schema.json"]
+        types_or: [toml]
+        files: ^(patches|tests/golden/patchsets)/.*\.toml$
 
   # ------------------------------------------------------------------ project rules
   - repo: https://github.com/semgrep/pre-commit

@@ -124,7 +124,8 @@ name = "Layered architecture"
 type = "layers"
 layers = [
     "ft991a.cli | ft991a.guard",
-    "ft991a.main_fw | ft991a.dsp_fw",
+    "ft991a.build",
+    "ft991a.main_fw | ft991a.dsp_fw | ft991a.patchset | ft991a.evidence",
     "ft991a.sfl | ft991a.srec | ft991a.known_files",
     "ft991a.errors",
 ]
@@ -150,4 +151,4 @@ pytest_add_cli_args = ["--no-cov", "-p", "no:randomly", "-x", "-q"]
 [tool.ft991a.mutation]
 # Ratchet only upwards. Survivors at this level are error-message wording and equivalent
 # mutants (e.g. "ascii" vs "ASCII"); see docs/adr/0003-security-and-quality-gates.md.
-min_score = 93.0
+min_score = 96.0

@@ -1,0 +1,327 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/fregster/FT991-A/patches/schema/patch-set.schema.json",
+  "title": "FT-991A firmware patch set (format 1)",
+  "description": "A TOML file under patches/<feature>/. The authoritative validator is ft991a.patchset; this schema mirrors it for editors and documentation. Cross-field rules it cannot express (entries inside a declared region, no overlapping regions, expected and replacement of equal length and different) are enforced by the tool.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "name",
+    "description",
+    "target",
+    "base",
+    "region"
+  ],
+  "properties": {
+    "format": {
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "description": {
+      "$ref": "#/$defs/text"
+    },
+    "target": {
+      "enum": [
+        "main",
+        "dsp"
+      ]
+    },
+    "base": {
+      "description": "SHA-256 of the stock file; it must be pinned in src/ft991a/known_files.py as Yaesu firmware with verified provenance.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "region": {
+      "description": "Address ranges this patch set may write. Every patch entry must lie wholly inside one.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "start",
+          "size",
+          "evidence"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/text"
+          },
+          "start": {
+            "$ref": "#/$defs/address"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          }
+        }
+      }
+    },
+    "patch": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "address",
+          "expected",
+          "replacement",
+          "reason",
+          "evidence"
+        ],
+        "properties": {
+          "address": {
+            "$ref": "#/$defs/address"
+          },
+          "expected": {
+            "$ref": "#/$defs/value"
+          },
+          "replacement": {
+            "$ref": "#/$defs/value"
+          },
+          "reason": {
+            "$ref": "#/$defs/text"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          }
+        }
+      }
+    },
+    "section": {
+      "description": "DSP only: bytes loaded into L2 the stock container does not load. With extends, the record loading at that address grows and must end exactly at address; otherwise a new record is added.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "address",
+          "data",
+          "reason",
+          "evidence"
+        ],
+        "properties": {
+          "address": {
+            "$ref": "#/$defs/address"
+          },
+          "extends": {
+            "$ref": "#/$defs/address"
+          },
+          "data": {
+            "$ref": "#/$defs/value"
+          },
+          "reason": {
+            "$ref": "#/$defs/text"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "address": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "hex": {
+      "description": "Bytes in file order as hex digits; whitespace between bytes is allowed.",
+      "type": "string",
+      "pattern": "^\\s*[0-9A-Fa-f]{2}(\\s*[0-9A-Fa-f]{2})*\\s*$"
+    },
+    "evidence": {
+      "description": "Repository-relative link to a Markdown heading whose section is tagged verified, e.g. analysis/dsp/NOTES.md#3-dnr-code.",
+      "type": "string",
+      "pattern": "^[\\w.-]+(/[\\w.-]+)*\\.md#[\\w-]+$"
+    },
+    "value": {
+      "description": "Bytes as hex text, a typed value with an explicit byte order, or locked assembler output.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/hex"
+        },
+        {
+          "$ref": "#/$defs/typed"
+        },
+        {
+          "$ref": "#/$defs/asm"
+        }
+      ]
+    },
+    "typed": {
+      "description": "Exactly one type key; one number or a non-empty list, encoded back to back.",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "f32_le": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "number"
+              }
+            }
+          ]
+        },
+        "f32_be": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "number"
+              }
+            }
+          ]
+        },
+        "u16_le": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              }
+            }
+          ]
+        },
+        "u16_be": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              }
+            }
+          ]
+        },
+        "u32_le": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              }
+            }
+          ]
+        },
+        "u32_be": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              }
+            }
+          ]
+        }
+      }
+    },
+    "asm": {
+      "description": "Instructions assembled by tools/toolchain/assemble.py at the entry's address; the build uses the locked bytes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "arch",
+        "asm",
+        "bytes",
+        "assembler"
+      ],
+      "properties": {
+        "arch": {
+          "enum": [
+            "tic6x",
+            "h8300-sx"
+          ]
+        },
+        "asm": {
+          "$ref": "#/$defs/text"
+        },
+        "symbols": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/address"
+          }
+        },
+        "bytes": {
+          "$ref": "#/$defs/hex"
+        },
+        "assembler": {
+          "type": "string",
+          "pattern": "^GNU assembler "
+        }
+      }
+    }
+  },
+  "anyOf": [
+    {
+      "required": [
+        "patch"
+      ]
+    },
+    {
+      "required": [
+        "section"
+      ]
+    }
+  ]
+}
