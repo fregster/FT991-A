@@ -239,6 +239,12 @@ image behaves exactly as stage B does.
     edit that stage; D11.11 coordinates with WS10.
 - **D11.6 first pass done** (#138). Only tonal-bin protection (`nlms-ftdx10`, 512) is pursued.
   Robustness work with a pre-frozen gate is in progress.
-- **D11.1 gate check:** a machine-checked §6 was added to the results (#130). It is being
-  regenerated.
+- **D11.1 gate check (#130, results §6): not met.**
+  - 63 of 252 cells fail. Stage A is 1–7.5 dB ahead on voice in its own best input band
+    (−20 dBFS at levels 1–12, −10 dBFS at levels 10–15), and 3–5 dB ahead on carriers at
+    levels 5–12 below −30 dBFS.
+  - Everywhere else the NLMS leads, by up to 51 dB where stage A diverges.
+  - **Decision needed** (report §5): accept as is, D11.1b (refined normalisation with a
+    smoothed power, a safety cap and a per-level K; only the energy pass changes, not the
+    D11.2 tap loop), or offer both.
 - **In progress:** D11.2 (`ws11-nlms-kernel`).
