@@ -129,6 +129,272 @@
           }
         }
       }
+    },
+    "reserve": {
+      "description": "DSP only: RAM the set's new code uses at run time (state, buffers) that the image does not load. The build refuses one that leaves L2 or overlaps any loaded byte, patched or new byte, or other reservation, in this or any other patch set built with it.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "address",
+          "size",
+          "reason",
+          "evidence"
+        ],
+        "properties": {
+          "address": {
+            "$ref": "#/$defs/address"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 4,
+            "multipleOf": 4
+          },
+          "reason": {
+            "$ref": "#/$defs/text"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          }
+        }
+      }
+    },
+    "image": {
+      "description": "Display only. A TFT image the build re-derives from the stock file: decode stock image `source`, apply `transforms` in order, encode, and lay it out at `address` as a pointer cell, the data and the header. No image bytes are committed: `sha256` pins the encoded data. `address` must lie in space a [[repack]] frees. See patches/README.md.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "source",
+          "transforms",
+          "address",
+          "sha256",
+          "reason",
+          "evidence"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
+          "source": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1023,
+            "description": "Image table index of the stock image to derive from."
+          },
+          "transforms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/transform"
+            }
+          },
+          "encoding": {
+            "enum": [
+              "rle",
+              "keyed-rle",
+              "raw"
+            ],
+            "description": "Default: the source's row-RLE type (raw sources become rle). raw is type 3 with flags 0, for rows that code copies at run time."
+          },
+          "key": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 16777215,
+            "description": "Colour key 0x00RRGGBB, keyed-rle only. Default: the source's key, else 0x00FF00FF."
+          },
+          "address": {
+            "$ref": "#/$defs/address"
+          },
+          "slot": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1023,
+            "description": "An empty table entry to point at the new header."
+          },
+          "retarget": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1023,
+            "description": "A used table entry to point at the new header instead."
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "reason": {
+            "$ref": "#/$defs/text"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          }
+        },
+        "not": {
+          "required": [
+            "slot",
+            "retarget"
+          ]
+        }
+      }
+    },
+    "generated": {
+      "description": "Display only. A TFT image the build draws from committed parameters (ADR 0009): `generator` glyph-strip (characters of a pinned OFL font in fixed-width cells) or arc-scale (arc, ticks and labels, checked against the layout rules of analysis/tft/scope_layouts.md §7.5). Placement, encoding, slot, retarget and sha256 work as for [[image]]. See patches/README.md.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "generator",
+          "params",
+          "address",
+          "sha256",
+          "reason",
+          "evidence"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
+          "generator": {
+            "enum": [
+              "glyph-strip",
+              "arc-scale"
+            ]
+          },
+          "params": {
+            "type": "object",
+            "description": "The generator's parameters; see $defs.glyph_strip and $defs.arc_scale."
+          },
+          "encoding": {
+            "enum": [
+              "rle",
+              "keyed-rle",
+              "raw"
+            ],
+            "description": "Default: rle. raw is type 3 with flags 0."
+          },
+          "key": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 16777215,
+            "description": "Colour key 0x00RRGGBB, keyed-rle only. Default: 0x00FF00FF."
+          },
+          "address": {
+            "$ref": "#/$defs/address"
+          },
+          "slot": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1023,
+            "description": "An empty table entry to point at the new header."
+          },
+          "retarget": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1023,
+            "description": "A used table entry to point at the new header instead."
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "reason": {
+            "$ref": "#/$defs/text"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          }
+        },
+        "not": {
+          "required": [
+            "slot",
+            "retarget"
+          ]
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "generator": {
+                  "const": "glyph-strip"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "params": {
+                  "$ref": "#/$defs/glyph_strip"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "generator": {
+                  "const": "arc-scale"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "params": {
+                  "$ref": "#/$defs/arc_scale"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "repack": {
+      "description": "Display only. Stock images that tile start..start+size exactly, re-encoded as row-RLE (keeping their pixels) and packed from start; the rest of the block becomes free space for [[image]] records. Refused if anything else points into the block.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "images",
+          "start",
+          "size",
+          "reason",
+          "evidence"
+        ],
+        "properties": {
+          "images": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1023
+            }
+          },
+          "start": {
+            "$ref": "#/$defs/address"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "reason": {
+            "$ref": "#/$defs/text"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          }
+        }
+      }
     }
   },
   "$defs": {
@@ -312,6 +578,319 @@
           "pattern": "^GNU assembler "
         }
       }
+    },
+    "transform": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "rows"
+          ],
+          "properties": {
+            "op": {
+              "const": "row-map"
+            },
+            "rows": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              }
+            },
+            "bands": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "start",
+                  "end",
+                  "rows"
+                ],
+                "properties": {
+                  "start": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "end": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 65535
+                  },
+                  "rows": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 65535
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "x",
+            "y",
+            "width",
+            "height"
+          ],
+          "properties": {
+            "op": {
+              "const": "crop"
+            },
+            "x": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "y": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "pairs"
+          ],
+          "properties": {
+            "op": {
+              "const": "recolour"
+            },
+            "pairs": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 65535
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "colour": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 16777215
+    },
+    "glyph_strip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "font",
+        "size",
+        "chars",
+        "fg",
+        "bg"
+      ],
+      "properties": {
+        "font": {
+          "type": "string",
+          "description": "A font pinned in src/ft991a/fonts.py, e.g. saira-italic."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 320,
+          "description": "Pixels per em."
+        },
+        "chars": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fg": {
+          "$ref": "#/$defs/colour"
+        },
+        "bg": {
+          "$ref": "#/$defs/colour"
+        },
+        "cell_width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 320,
+          "description": "Default: the narrowest width that holds every glyph."
+        }
+      }
+    },
+    "arc_scale": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "height",
+        "cx",
+        "cy",
+        "radius",
+        "start",
+        "end",
+        "arc",
+        "ticks",
+        "labels",
+        "label_font",
+        "label_size",
+        "label_radius",
+        "needle",
+        "fg",
+        "bg"
+      ],
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 320
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 320
+        },
+        "cx": {
+          "type": "number"
+        },
+        "cy": {
+          "type": "number"
+        },
+        "radius": {
+          "type": "number"
+        },
+        "start": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180,
+          "description": "Degrees from vertical, negative to the left."
+        },
+        "end": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "arc": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "thickness",
+            "colour"
+          ],
+          "properties": {
+            "thickness": {
+              "type": "number"
+            },
+            "colour": {
+              "$ref": "#/$defs/colour"
+            }
+          }
+        },
+        "ticks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "at",
+              "length"
+            ],
+            "properties": {
+              "at": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "length": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "text",
+              "at"
+            ],
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "at": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
+          }
+        },
+        "label_font": {
+          "type": "string"
+        },
+        "label_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 320
+        },
+        "label_radius": {
+          "type": "number"
+        },
+        "needle": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "inner",
+            "outer"
+          ],
+          "properties": {
+            "inner": {
+              "type": "number"
+            },
+            "outer": {
+              "type": "number"
+            }
+          }
+        },
+        "fg": {
+          "$ref": "#/$defs/colour"
+        },
+        "bg": {
+          "$ref": "#/$defs/colour"
+        }
+      }
     }
   },
   "anyOf": [
@@ -323,6 +902,21 @@
     {
       "required": [
         "section"
+      ]
+    },
+    {
+      "required": [
+        "image"
+      ]
+    },
+    {
+      "required": [
+        "generated"
+      ]
+    },
+    {
+      "required": [
+        "repack"
       ]
     }
   ]

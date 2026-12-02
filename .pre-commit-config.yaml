@@ -13,10 +13,14 @@ repos:
       - id: check-merge-conflict
       - id: check-toml
       - id: check-yaml
+      # Vendored third-party files (fonts and their licence) stay byte-identical to upstream.
       - id: end-of-file-fixer
+        exclude: ^assets/fonts/
       - id: trailing-whitespace
+        exclude: ^assets/fonts/
       - id: mixed-line-ending
         args: ["--fix=lf"]
+        exclude: ^assets/fonts/
       - id: detect-private-key
       - id: no-commit-to-branch # all changes reach main through a pull request
         args: ["--branch", "main"]
@@ -47,6 +51,13 @@ repos:
         args: ["--schemafile", "patches/schema/patch-set.schema.json"]
         types_or: [toml]
         files: ^(patches|tests/golden/patchsets)/.*\.toml$
+
+  # ------------------------------------------------------------------ shell scripts
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1
+    hooks:
+      - id: shellcheck
+        exclude: ^analysis/ # the lab notebook is outside the gates (CLAUDE.md)
 
   # ------------------------------------------------------------------ project rules
   - repo: https://github.com/semgrep/pre-commit

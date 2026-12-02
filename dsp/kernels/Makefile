@@ -1,20 +1,32 @@
 # C99 DSP kernels (WS5). Quality gates, run by pre-commit and CI:
 #   make check   = warnings + sanitize + coverage + tidy + cppcheck + format-check
-# All three Wiener NR modes are in one build (run-time selectable), so there is a single
-# configuration.
+# Each kernel (KERNELS) is built and tested as its own program. Each has a single
+# configuration: the Wiener NR modes and the DNF speeds are selected at run time.
 # Tools: clang and/or gcc and cppcheck from the system; clang-format and clang-tidy from
 # the `c` uv dependency group (pinned in uv.lock).
 
-SRCS := src/wnr.c src/wnr_fft.c src/wnr_tables.c
-# wnr_tables.c is data only (no executable lines), so it has no line coverage to measure.
-COV_SRCS := src/wnr.c src/wnr_fft.c
-TESTS := tests/test_wnr.c
-HEADERS := include/wnr.h src/wnr_fft.h src/wnr_tables.h
+KERNELS := wnr dnf
+
+# Wiener NR (D5.4). wnr_tables.c is data only (no executable lines), so it has no line
+# coverage to measure.
+wnr_SRCS := src/wnr.c src/wnr_fft.c src/wnr_tables.c
+wnr_COV := src/wnr.c src/wnr_fft.c
+# tests/wnr_ref.c is the frozen pre-#95 kernel, the oracle for the bit-identity test.
+wnr_TESTS := tests/test_wnr.c tests/wnr_ref.c
+# DNF (D5.5).
+dnf_SRCS := src/dnf.c
+dnf_COV := src/dnf.c
+dnf_TESTS := tests/test_dnf.c
+
+SRCS := $(foreach k,$(KERNELS),$($(k)_SRCS))
+COV_SRCS := $(foreach k,$(KERNELS),$($(k)_COV))
+TESTS := $(foreach k,$(KERNELS),$($(k)_TESTS))
+HEADERS := include/wnr.h src/wnr_fft.h src/wnr_tables.h include/dnf.h tests/wnr_ref.h
 BUILD := build
 
 WARN := -std=c99 -pedantic -Wall -Wextra -Werror -Wshadow -Wconversion -Wdouble-promotion \
 	-Wstrict-prototypes -Wmissing-prototypes -Wcast-qual -Wundef -Wvla
-CPPFLAGS := -Iinclude -Isrc
+CPPFLAGS := -Iinclude -Isrc -Itests
 # No fused multiply-add, so host results follow the C source's operation order (the
 # C674x has no FMA either).
 FPFLAGS := -ffp-contract=off
@@ -42,37 +54,44 @@ check: warnings sanitize coverage tidy cppcheck format-check
 $(BUILD):
 	mkdir -p $(BUILD)
 
-# Every compiler found, -O2, warnings as errors.
+# Every kernel with every compiler found, -O2, warnings as errors.
 warnings: | $(BUILD)
 	@test -n "$(COMPILERS)" || { echo "no C compiler found" >&2; exit 1; }
 	@set -e; for cc in $(COMPILERS); do \
-		echo "$$cc -O2"; \
-		$$cc $(WARN) -O2 $(FPFLAGS) $(CPPFLAGS) $(SRCS) $(TESTS) -o $(BUILD)/warn $(LDLIBS); \
-		./$(BUILD)/warn; \
+		$(foreach k,$(KERNELS),echo "$$cc -O2 $(k)"; \
+		$$cc $(WARN) -O2 $(FPFLAGS) $(CPPFLAGS) $($(k)_SRCS) $($(k)_TESTS) \
+			-o $(BUILD)/warn-$(k) $(LDLIBS); \
+		./$(BUILD)/warn-$(k);) \
 	done
 
-# AddressSanitizer and UndefinedBehaviorSanitizer.
+# AddressSanitizer and UndefinedBehaviorSanitizer, every kernel.
 sanitize: | $(BUILD)
-	$(SAN_CC) $(WARN) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
-		-fno-omit-frame-pointer $(FPFLAGS) $(CPPFLAGS) $(SRCS) $(TESTS) -o $(BUILD)/san $(LDLIBS)
-	./$(BUILD)/san
+	@set -e; $(foreach k,$(KERNELS),\
+		$(SAN_CC) $(WARN) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
+			-fno-omit-frame-pointer $(FPFLAGS) $(CPPFLAGS) $($(k)_SRCS) $($(k)_TESTS) \
+			-o $(BUILD)/san-$(k) $(LDLIBS); \
+		./$(BUILD)/san-$(k);)
 
-# 100 % line coverage of src/ by the C tests (gcov format: gcc + gcov, or clang + llvm-cov gcov).
+# 100 % line coverage of src/ by the C tests (gcov format: gcc + gcov, or clang + llvm-cov
+# gcov). Each kernel's objects go in their own directory and link into their own test.
 coverage: | $(BUILD)
 	rm -rf $(BUILD)/cov && mkdir -p $(BUILD)/cov
-	@set -e; for f in $(SRCS) $(TESTS); do \
-		$(COV_CC) $(WARN) -O0 --coverage $(FPFLAGS) $(CPPFLAGS) \
-			-c $$f -o $(BUILD)/cov/$$(basename $$f .c).o; \
-	done
-	$(COV_CC) --coverage $(BUILD)/cov/*.o -o $(BUILD)/cov/test $(LDLIBS)
-	./$(BUILD)/cov/test
-	@set -e; for f in $(COV_SRCS); do $(GCOV) -o $(BUILD)/cov $$f >/dev/null; done; \
-	mv *.gcov $(BUILD)/cov/
-	@set -e; for f in $(notdir $(COV_SRCS)); do \
-		test -f $(BUILD)/cov/$$f.gcov || { echo "no coverage data for $$f" >&2; exit 1; }; \
-		if grep -n '#####' $(BUILD)/cov/$$f.gcov >&2; then \
-			echo "uncovered lines in $$f (above)" >&2; exit 1; fi; \
-	done; echo "line coverage: 100 % of $(COV_SRCS)"
+	@set -e; $(foreach k,$(KERNELS),\
+		mkdir -p $(BUILD)/cov/$(k); \
+		for f in $($(k)_SRCS) $($(k)_TESTS); do \
+			$(COV_CC) $(WARN) -O0 --coverage $(FPFLAGS) $(CPPFLAGS) \
+				-c $$f -o $(BUILD)/cov/$(k)/$$(basename $$f .c).o; \
+		done; \
+		$(COV_CC) --coverage $(BUILD)/cov/$(k)/*.o -o $(BUILD)/cov/$(k)/test $(LDLIBS); \
+		./$(BUILD)/cov/$(k)/test; \
+		for f in $($(k)_COV); do $(GCOV) -o $(BUILD)/cov/$(k) $$f >/dev/null; done; \
+		mv *.gcov $(BUILD)/cov/$(k)/; \
+		for f in $(notdir $($(k)_COV)); do \
+			test -f $(BUILD)/cov/$(k)/$$f.gcov || { echo "no coverage data for $$f" >&2; exit 1; }; \
+			if grep -n '#####' $(BUILD)/cov/$(k)/$$f.gcov >&2; then \
+				echo "uncovered lines in $$f (above)" >&2; exit 1; fi; \
+		done;) \
+	echo "line coverage: 100 % of $(COV_SRCS)"
 
 tidy:
 	$(CLANG_TIDY) --quiet $(SRCS) $(TESTS) -- $(WARN) $(CPPFLAGS) $(TIDY_SYSROOT)

@@ -99,8 +99,13 @@ class SymbolTable:
             raise FormatError(msg)
         base = _text(doc, "base", source)
         pinned = {k.sha256: k for k in known_files.KNOWN_FILES}.get(base)
-        if pinned is None or pinned.origin is not known_files.Origin.YAESU or pinned.kind != target:
-            msg = f"{source}: base {base} is not a pinned Yaesu {target} file"
+        if (
+            pinned is None
+            or pinned.origin is not known_files.Origin.YAESU
+            or pinned.model is not known_files.Model.FT991A
+            or pinned.kind != target
+        ):
+            msg = f"{source}: base {base} is not a pinned Yaesu FT-991A {target} file"
             raise FormatError(msg)
         tables = doc["symbol"]
         if not isinstance(tables, list) or not all(isinstance(t, dict) for t in tables):

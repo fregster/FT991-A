@@ -1,6 +1,6 @@
 # ADR 0007: GCC (tic6x-elf) compiles our C for the FT-991A DSP
 
-- Status: proposed
+- Status: accepted (2026-12-02, maintainer)
 - Date: 2026-12-02
 
 ## Context

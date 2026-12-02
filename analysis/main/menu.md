@@ -221,7 +221,8 @@ no slot covers them.
 
 ### 7.2 Slot table and descriptors
 
-- **Slot table at 0x3F800**, 7 longwords: slot *n* is menu item 154 + *n* (index 153 + *n*).
+- **Slot table at 0x3F800**, 16 longwords: slot *n* is menu item 154 + *n* (index 153 + *n*),
+  items 154–169.
   Erased (0xFFFFFFFF, bit 7 of the first byte set) means empty. A dependent set fills its
   slot with a 4-byte `[[section]]` holding the address of its descriptor, so two sets
   never write the same bytes.
@@ -245,9 +246,14 @@ no slot covers them.
 
   Each case is entered exactly as a stock case is: by `jmp` from the switch, with the
   switch's return address on the stack, and returns with `rts`.
-- **Seven slots is a hard limit of this layout**: indices 153–159 share byte 19 of the
-  dirty bitmap with index 152 and stay within the 30 bytes the firmware clears (§4.2 step
-  4). More slots need a new slot table, not a longer one.
+- **Sixteen slots fit the firmware's own structures**: the dirty bitmap is 30 bytes
+  (indices 0–239, §4.2 step 4), and every access to it is indexed by an item index below
+  the count, so with at most 169 items only bytes 0–21 (0xFF2D82–0xFF2D97) are ever
+  touched [verified: 0xFF2D82 is the only absolute reference; the accesses are 0x201F6,
+  0x20204, 0x202BC/0x202C6 (indexed by item or cursor) and the clear at 0x2028C, which has
+  no static caller]. Bytes 22–29 (0xFF2D98–0xFF2D9F) are zeroed at start-up (0x98A) and
+  otherwise unused; §7.3 allocates them. The slot table ends at 0x3F83F, where the
+  `ext-tx` item code starts, so a longer table would need a new place.
 
 ### 7.3 Registry
 
@@ -255,14 +261,37 @@ Items:
 
 | Item | Owner | Storage (RAM / EEPROM) | Status |
 |---|---|---|---|
-| 154 EXT TX | WS7 `ext-tx` (opt-in, default off, `SAFETY.md`) | 0xFFB468 / 0x27D | planned (D7.5 part 2) |
+| 154 EXT TX | WS7 `ext-tx-menu` (opt-in, default off, `SAFETY.md`) | 0xFFB468 / 0x27D | `patches/ext-tx/ext-tx-menu.toml`, descriptor 0x3F840 |
 | 155 | WS8: waterfall reference level | 0xFFB469 / 0x27E (proposed by WS8) | reserved |
 | 156 | WS8: waterfall range | 0xFFB46A / 0x27F (proposed by WS8) | reserved |
 | 157 | WS8: waterfall trace mode | 0xFFB46B / 0x280 (proposed by WS8) | reserved |
-| 158–160 | unallocated | — | free |
+| 158 SCOPE LAYOUT | WS7 `menu-display` for WS8 (issue #81) | 0xFFB46C bits 0–1 / 0x281 | `patches/menu-display/`; frame 0x21 byte 0x52 bits 1–2 |
+| 159 DISPLAY STYLE | WS7 `menu-display` for WS8 (issue #81) | 0xFFB46C bit 2 / 0x281 | `patches/menu-display/`; frame 0x21 byte 0x52 bit 3 |
+| 160 DNR RESPONSE | WS7 `menu-dsp` for WS6 (issue #84) | 0xFFB46D bit 0 / 0x282 | `patches/menu-dsp/`; DSP ID 0x7C |
+| 161 DNF SPEED | WS7 `menu-dsp` for WS6 (issue #84) | 0xFFB46D bits 1–2 / 0x282 | `patches/menu-dsp/`; DSP ID 0x7D |
+| 162 DNR ALGORITHM | WS7 `menu-dsp` for WS6 (issue #84) | 0xFFB46D bits 3–4 / 0x282 | `patches/menu-dsp/`; DSP ID 0x7B |
+| 163–169 | unallocated | — | free |
 
 The storage bytes are the end of the 200-byte menu block (§4.2 step 6), so the stock
-EEPROM save and load carry them without change. 0xFFB46C–0xFFB46D stay free.
+EEPROM save and load carry them without change. Items 158 and 159 share 0xFFB46C;
+0xFFB46D, the last spare byte, is shared by items 160–162.
+
+Run-time RAM (not saved), in the unused tail of the dirty bitmap (§7.2):
+
+| Bytes | Owner | Use |
+|---|---|---|
+| 0xFF2D98–0xFF2D9A | `menu-dsp` | shadows of DSP IDs 0x7C, 0x7D, 0x7A |
+| 0xFF2D9B | `menu-dsp` | shadow of DSP ID 0x7B (item 162) |
+| 0xFF2D9C–0xFF2D9F | unallocated | |
+
+Frame 0x21 (and `p`) byte 0x52, built at 0x2F8C2 (stock: bit 6 = menu 115):
+
+| Bit | Meaning | Set by |
+|---|---|---|
+| 0 | extended TX on (indicator) | `ext-tx-menu`, hook at 0x2F8C2 |
+| 1–2 | item 158 value − 1 | `menu-display`, hook at 0x2F8D0 |
+| 3 | item 159 (1 = NEW) | `menu-display`, hook at 0x2F8D0 |
+| 6 | menu 115 (stock) | stock code, kept by both hooks |
 
 Code in free flash (`code_placement.md` §1):
 
@@ -272,8 +301,10 @@ Code in free flash (`code_placement.md` §1):
 | 0x3E100–0x3E1FF | `ext-tx` core (selector helpers, YX) |
 | 0x3E200–0x3EFFF | WS8 |
 | 0x3F000–0x3F7FF | `menu-ext` core (uses 0x3F000–0x3F22F) |
-| 0x3F800–0x3F81B | slot table (one longword per item 154–160) |
-| 0x3F840–0x3F9FF | `ext-tx` menu item (item 154 descriptor and cases) |
+| 0x3F800–0x3F83F | slot table (one longword per item 154–169) |
+| 0x3F840–0x3F9FF | `ext-tx` menu item: item 154 descriptor, cases, indicator helper and disarm hooks (uses 0x3F840–0x3F993) |
+| 0x3FA00–0x3FDFF | `menu-display`, items 158 and 159 (uses 0x3FA00–0x3FC41) |
+| 0x3FE00–0x401FF | `menu-dsp`, items 160–162 and the DSP senders (uses 0x3FE00–0x401E1) |
 
 A new menu item claims a row here and a slot in its patch set's README before it is
 written.

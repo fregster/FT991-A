@@ -66,17 +66,42 @@ Nothing for D2.1–D2.4. D2.5 needs WS1 D1.4.
   converter and 12 kHz processing rate are inferred (strong): the external codec is the
   clock master, so no DSP register holds the rate. Closing it needs a bench check
   (sidetone/CTCSS frequency, WS9) or decoding the SPI1 codec setup.
+- **Issue #8 answered** (PR from branch `ws2-param-link`): NOTES §12, DSP side of the
+  MAIN link. Start-up `memset`s the parameter array and the gate table, then enables 53
+  ids. **Ids 0x7A–0x7D are dropped by the stock DSP** (gate 0, still acknowledged with
+  0x06, never read) [verified, `scripts/param_link_check.py`]. Query replies (0xF0 → 0x0C
+  0x01; others → field(id & 0x7F)), defaults and free ids are recorded. A patched DSP must
+  set its own gates after 0x1180EF84.
 - **D2.4 delivered** (same PR): NOTES §10. Roles of all nine chain stages (CW zero-in,
   CTCSS, manual notch, DNF, DNR, contour, band-pass, AF high/low-cut), the phasing SSB
   demodulator, the TX path, IF filter designers and every table set. No scope FFT runs on
   the DSP. Noise blanker, AGC and squelch are not located yet.
+- **Issues #31, #72, #76, #78 answered** (PR from branch `ws2-ws5-facts`): NOTES §13,
+  WS5's model findings, each tagged by how far WS2 re-checked it. **AGC located**:
+  0x11807A48 in the INT5 path, with 0x118077A0 as the meter. Contour is Regalia–Mitra, not
+  RBJ. 0x11813D40 is `tanf`. The APF candidate is +0x0DE type 0 (a Q 30 resonator). The
+  DNR history copy is 127 floats (FTDX10: 128), and the DNR pre-filter is a 12th-order
+  elliptic low-pass shared with the DNF. Still open: WS5's FTX-1 corrections (#78 items
+  3–4), not re-checked.
 - **D2.5:** chain call sites for every stage added (NOTES §8.5); DNR run context is the
   main loop with interrupts enabled.
 - **D2.3 delivered** (same PR): NOTES §11. A static count gives ≈575k of 1,474,560
   cycles per block in SSB (39 %, ≈180–225 MIPS spare with a +0–30 % error bar). The worst
   mode (2/7) peaks at ≈60 %. DNR `lms()` (174k, not pipelined) and DNF (135k) dominate.
   A bench check of the GPIO timing pin is needed to verify.
-- Next: locate the NB and AGC (trace the INT5 body 0x11803B98); D2.5 for DNF/AGC; move
+- **Issue #60 answered** (PR from branch `ws2-dnf-ram`): NOTES §7.4. The stock DNF RAM
+  0x11822000–0x11825C77 (15,480 B) is touched only by the DNF family
+  0x11806B00–0x1180779F; it is **safe to borrow once all three calls are redirected**
+  (0x1180928C, and the init calls 0x11804118 from INT5 and 0x11814FE8 at start-up)
+  [verified (static), `scripts/dnf_ram_scan.py`]. The INT5 init call repeats at 3 kHz
+  while bits 12–15 of id 0x70 are set. The two free regions are now verified (static).
+  Residual: a canary bench step is described for WS6/WS9.
+- Next: issue #8 (gate table), then #31/#72/#76/#78; locate the NB and AGC (trace the INT5 body 0x11803B98); D2.5 for DNF/AGC; move
   symbols to `re/symbols/dsp.toml` when WS1 D1.4 lands.
 - Open for WS6/WS9: whether the DSP boot loader accepts a longer or new `.dat` record is
   unverified; it belongs in the no-op hook bench test.
+- **Issue #78, items 3–4 (FTX-1) answered** (PR from branch `ws2-ftx1-notch`):
+  `analysis/ftx1/NOTES.md` §5.6. FTX-1 0x221288 is a three-section RBJ **notch**, not the
+  APF band-pass. The coefficient values are verified from the listing; the manual-notch
+  role is inferred. The FTX-1 APF is not located, and the porting table is corrected. This
+  supersedes the "not re-checked" note in PR #104.

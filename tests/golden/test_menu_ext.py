@@ -24,10 +24,10 @@ pytestmark = pytest.mark.firmware
 Loader = Callable[[str, str], bytes]
 REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "patches").is_dir())
 SET = REPO_ROOT / "patches" / "menu-ext" / "menu-ext.toml"
-PIN = ("678bc97d4d261b9d5b8c7b55b2bc75a72eea64b11b59868f722dfe9ed01ed9ac", 718_134)
+PIN = ("22aa43976d117dd6b0fb2787845f1d3bb19ece97e990336d06bec1f69f7c1540", 718_134)
 
 STOCK_COUNT = 153  # items 001-153, indices 0-152
-SLOTS, SLOT_COUNT = 0x3F800, 7  # items 154-160
+SLOTS, SLOT_COUNT = 0x3F800, 16  # items 154-169
 MX_COUNT, PLACEHOLDER = 0x3F000, 0x3F1D8
 HELPER = range(0x2C38E, 0x2C3AC)  # the stock switch helper
 CORE = range(0x3F000, 0x3F800)
@@ -184,7 +184,9 @@ def test_count_follows_highest_filled_slot(images: tuple[bytes, bytes, PatchSet]
     patched = images[1]
     assert count(with_slots(patched, {0: 1})) == STOCK_COUNT + 1
     assert count(with_slots(patched, {2: 1})) == STOCK_COUNT + 3
-    assert count(with_slots(patched, {6: 1})) == STOCK_COUNT + SLOT_COUNT
+    assert count(with_slots(patched, {6: 1})) == STOCK_COUNT + 7
+    assert count(with_slots(patched, {15: 1})) == STOCK_COUNT + SLOT_COUNT
+    assert count(with_slots(patched, {0: 1, 15: 1})) == STOCK_COUNT + SLOT_COUNT
 
 
 def test_filled_slot_routes_every_switch(images: tuple[bytes, bytes, PatchSet]) -> None:

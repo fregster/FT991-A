@@ -1,16 +1,20 @@
 /*
- * Host unit tests for the Wiener NR kernel (WS5 D5.4, modes D5.4b). Self-contained: no
- * framework.
+ * Host unit tests for the Wiener NR kernel (WS5 D5.4, modes D5.4b, split state #95).
+ * Self-contained: no framework.
  * Equivalence with the Python model is tested from lab/tests/test_lab_wnr_c.py.
+ * Bit-identity with the kernel before the #95 split is tested here against the frozen
+ * copy in tests/wnr_ref.c, and from the lab on its test signals.
  */
 #include <math.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "wnr.h"
 #include "wnr_fft.h"
+#include "wnr_ref.h"
 
 static int failures;
 
@@ -36,6 +40,23 @@ static int same(const float *a, const float *b, size_t count)
     return 1;
 }
 
+/* Bit-pattern equality of two float arrays (-0.0 differs from 0.0, NaNs are compared by
+ * payload). */
+static int same_bits(const float *a, const float *b, size_t count)
+{
+    size_t n;
+    for (n = 0U; n < count; n++) {
+        uint32_t x;
+        uint32_t y;
+        (void)memcpy(&x, &a[n], sizeof x);
+        (void)memcpy(&y, &b[n], sizeof y);
+        if (x != y) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static unsigned rng_state = 12345U;
 
 /* Uniform in [-1, 1): a fixed LCG, so every run sees the same numbers. */
@@ -47,33 +68,42 @@ static float uniform(void)
 
 #define MODES ((size_t)WNR_MODES)
 
-static const int all_modes[WNR_MODES] = {WNR_MODE_512, WNR_MODE_512_SPREAD, WNR_MODE_256};
+static const int all_modes[WNR_MODES] = {WNR_MODE_512, WNR_MODE_256};
+/* The same modes in the pre-#95 kernel's numbering. */
+static const int ref_modes[WNR_MODES] = {WNR_REF_MODE_512, WNR_REF_MODE_256};
 
 static void test_layout(void)
 {
     static wnr_state st;
+    static wnr_buffers buf;
     size_t m;
     for (m = 0U; m < MODES; m++) {
         int mode = all_modes[m];
-        CHECK(wnr_init(&st, mode) == 0);
-        CHECK(st.mode == mode && st.frame_len == wnr_mode_frame(mode));
-        CHECK(st.steps_per_block == wnr_mode_steps_per_block(mode));
+        CHECK(wnr_init(&st, &buf, mode) == 0);
+        CHECK(st.mode == mode && st.frame_len == wnr_mode_frame(mode) && st.buf == &buf);
         CHECK(wnr_latency(&st) == wnr_mode_queue(mode) + wnr_mode_frame(mode) / 2U);
         CHECK(wnr_mode_queue(mode) + WNR_BLOCK <= WNR_QUEUE_CAP);
     }
     CHECK(wnr_latency(&st) == 240U); /* WNR_MODE_256 */
+    /* The ring is exactly big enough for the largest mode (240 pre-filled + one block). */
+    CHECK(wnr_mode_queue(WNR_MODE_512) + WNR_BLOCK == WNR_QUEUE_CAP);
 }
 
 static void test_bad_modes(void)
 {
     static wnr_state st;
+    static wnr_buffers buf;
     CHECK(wnr_mode_frame(WNR_MODES) == 0U && wnr_mode_frame(-1) == 0U);
-    CHECK(wnr_mode_steps_per_block(WNR_MODES) == 0U && wnr_mode_queue(WNR_MODES) == 0U);
-    CHECK(wnr_init(&st, WNR_MODES) == -1 && st.mode == WNR_MODE_512); /* falls back */
+    CHECK(wnr_mode_queue(WNR_MODES) == 0U && wnr_mode_queue(-1) == 0U);
+    CHECK(WNR_MODE_DEFAULT == WNR_MODE_512); /* maintainer decision, 2026-12-02 */
+    CHECK(wnr_init(&st, &buf, WNR_MODES) == -1 && st.mode == WNR_MODE_DEFAULT); /* falls back */
     CHECK(wnr_set_mode(&st, -1) == -1 && st.pending_mode == -1);
     CHECK(wnr_set_mode(&st, WNR_MODE_256) == 0 && st.pending_mode == WNR_MODE_256);
     CHECK(wnr_set_mode(&st, WNR_MODE_512) == 0 && st.pending_mode == -1); /* cancels */
     CHECK(wnr_state_size() == sizeof(wnr_state));
+    CHECK(wnr_buffers_size() == sizeof(wnr_buffers));
+    /* The #95 budgets (also a compile-time check in src/wnr.c). */
+    CHECK(wnr_state_size() <= WNR_STATE_BUDGET && wnr_buffers_size() <= WNR_BUFFERS_BUDGET);
 }
 
 /* The real FFT against a direct DFT in double precision, and the round trip. */
@@ -122,11 +152,12 @@ static void test_fft(void)
 static void test_bypass_and_bad_levels(void)
 {
     static wnr_state st;
+    static wnr_buffers buf;
     float in[WNR_BLOCK];
     float out[WNR_BLOCK];
     size_t n;
 
-    (void)wnr_init(&st, WNR_MODE_512);
+    (void)wnr_init(&st, &buf, WNR_MODE_512);
     for (n = 0U; n < WNR_BLOCK; n++) {
         in[n] = uniform();
     }
@@ -136,7 +167,7 @@ static void test_bypass_and_bad_levels(void)
     CHECK(same(in, out, WNR_BLOCK));
     CHECK(wnr_process(&st, in, in, -1) == -1); /* in place */
     CHECK(same(in, out, WNR_BLOCK));
-    CHECK(st.fill == 0U && st.step == -1); /* state untouched */
+    CHECK(st.fill == 0U && st.q_head == 0U); /* state untouched */
 
     /* A change requested while bypassed is applied at once, with a fade-in. */
     CHECK(wnr_set_mode(&st, WNR_MODE_256) == 0);
@@ -181,15 +212,17 @@ static void test_streaming(void)
     static float out_b[SAMPLES];
     static wnr_state a;
     static wnr_state b;
+    static wnr_buffers a_buf;
+    static wnr_buffers b_buf;
     size_t m;
     size_t n;
 
     make_input(x);
     for (m = 0U; m < MODES; m++) {
         float peak = 0.0f;
-        (void)wnr_init(&a, all_modes[m]);
+        (void)wnr_init(&a, &a_buf, all_modes[m]);
         run(&a, x, out_a, 0U, BLOCKS, BLOCKS, 0);
-        (void)wnr_init(&b, all_modes[m]);
+        (void)wnr_init(&b, &b_buf, all_modes[m]);
         (void)memcpy(out_b, x, sizeof x);
         run(&b, out_b, out_b, 0U, BLOCKS, BLOCKS, 0); /* in place */
         CHECK(same(out_a, out_b, SAMPLES));           /* deterministic, in place or not */
@@ -249,16 +282,18 @@ static void check_switch(int from, int to, size_t at, const float *x)
     static float again[SAMPLES];
     static wnr_state st;
     static wnr_state ref;
+    static wnr_buffers st_buf;
+    static wnr_buffers ref_buf;
     const size_t start = (at + 1U) * WNR_BLOCK; /* first sample of the new mode */
     size_t n;
     float steady;
     float peak;
     float bound;
 
-    (void)wnr_init(&st, from);
+    (void)wnr_init(&st, &st_buf, from);
     run(&st, x, y, 0U, BLOCKS, at, to);
     CHECK(st.mode == to);
-    (void)wnr_init(&ref, to);
+    (void)wnr_init(&ref, &ref_buf, to);
     (void)memset(fresh, 0, sizeof fresh);
     run(&ref, x, fresh, at + 1U, BLOCKS, BLOCKS, 0);
     for (n = start; n < SAMPLES; n++) {
@@ -273,7 +308,7 @@ static void check_switch(int from, int to, size_t at, const float *x)
     bound = steady + peak / (float)(WNR_RAMP + 1) + 1e-6f;
     CHECK(max_step(y, at * WNR_BLOCK - 1U, SAMPLES) <= bound);
 
-    (void)wnr_init(&st, from); /* deterministic */
+    (void)wnr_init(&st, &st_buf, from); /* deterministic */
     run(&st, x, again, 0U, BLOCKS, at, to);
     CHECK(same(y, again, SAMPLES));
 }
@@ -282,10 +317,9 @@ static void test_switching(void)
 {
     static float x[SAMPLES];
     static wnr_state st;
-    float y[WNR_BLOCK];
+    static wnr_buffers buf;
     size_t i;
     size_t j;
-    size_t b;
 
     make_input(x);
     for (i = 0U; i < MODES; i++) {
@@ -295,20 +329,130 @@ static void test_switching(void)
             }
         }
     }
-    /* A change in the spread mode while a frame is half done: after block b a frame has
-     * just started (1 of 5 steps run), so at the end of block b + 1 it is still in flight
-     * and is dropped. */
-    (void)wnr_init(&st, WNR_MODE_512_SPREAD);
-    for (b = 0U; b < 100U || st.step != 1; b++) {
-        CHECK(wnr_process(&st, &x[b * WNR_BLOCK], y, 15) == 0);
-    }
-    b--;
-    CHECK(b < 120U);
-    check_switch(WNR_MODE_512_SPREAD, WNR_MODE_256, b + 1U, x);
+    /* A switch at the end of a block that completes a 512-point frame (160 blocks are
+     * 30 hops). */
+    check_switch(WNR_MODE_512, WNR_MODE_256, 159U, x);
     /* Re-requesting the current mode cancels a pending change. */
-    (void)wnr_init(&st, WNR_MODE_512);
+    (void)wnr_init(&st, &buf, WNR_MODE_512);
     CHECK(wnr_set_mode(&st, WNR_MODE_256) == 0 && wnr_set_mode(&st, WNR_MODE_512) == 0);
     CHECK(wnr_process(&st, x, x, 1) == 0 && st.mode == WNR_MODE_512);
+}
+
+/*
+ * Bit-identity with the pre-#95 kernel (tests/wnr_ref.c): the same calls on both, on
+ * several signals, every remaining mode, fixed and changing levels, bypass and invalid
+ * levels, and mode changes; every output sample and return value must match bit for bit.
+ */
+#define SIGNALS ((size_t)6)
+
+/* Signal `which` (0..SIGNALS-1) into x. */
+static void make_signal(size_t which, float *x)
+{
+    size_t t;
+    float pink = 0.0f;
+    rng_state = 777U + (unsigned)which;
+    for (t = 0U; t < SAMPLES; t++) {
+        float u = uniform();
+        float v;
+        float ft = (float)t;
+        switch (which) {
+        case 0U: /* silence, then noise and a strong tone */
+            v = t < (size_t)40 * WNR_BLOCK ? 0.0f : 0.01f * u + 0.5f * sinf(0.5f * ft);
+            break;
+        case 1U: /* white noise at full scale */
+            v = u;
+            break;
+        case 2U: /* low-passed ("pink-ish") noise */
+            pink = 0.95f * pink + 0.05f * u;
+            v = 4.0f * pink;
+            break;
+        case 3U: /* voice-like: three harmonics, syllable envelope, in noise */
+            v = 0.02f * u +
+                (sinf(0.004f * ft) > 0.0f ? 0.3f : 0.0f) *
+                    (sinf(0.11f * ft) + 0.5f * sinf(0.22f * ft) + 0.25f * sinf(0.33f * ft));
+            break;
+        case 4U: /* impulsive: sparse full-scale clicks on quiet noise */
+            v = 0.001f * u + (t % 997U == 0U ? 1.0f : 0.0f);
+            break;
+        default: /* very quiet noise (about -120 dBFS) */
+            v = 1e-6f * u;
+            break;
+        }
+        x[t] = v;
+    }
+}
+
+/* Level for block b in schedule `sched`: fixed 15, 1 or 8, or one that changes every
+ * block and includes bypass (0) and invalid (16, -1) blocks. */
+static int level_for(size_t sched, size_t b)
+{
+    static const int changing[] = {1, 5, 9, 15, 15, 0, 7, 16, 3, 12, -1, 8, 15, 2};
+    switch (sched) {
+    case 0U:
+        return 15;
+    case 1U:
+        return 1;
+    case 2U:
+        return 8;
+    default:
+        return changing[(b * 7U + b / 5U) % (sizeof changing / sizeof changing[0])];
+    }
+}
+
+#define SCHEDULES ((size_t)4)
+
+/* Run both kernels from `m` over x; with `switches` != 0 the mode changes every 37
+ * blocks (requested while processing, while bypassed, and re-requested to cancel). */
+static void compare(size_t m, const float *x, size_t sched, int switches)
+{
+    static float y_new[SAMPLES];
+    static float y_ref[SAMPLES];
+    static wnr_state st;
+    static wnr_buffers buf;
+    static wnr_ref_state ref;
+    size_t b;
+    size_t cur = m;
+    int r_new = wnr_init(&st, &buf, all_modes[m]);
+    int r_ref = wnr_ref_init(&ref, ref_modes[m]);
+    CHECK(r_new == r_ref && wnr_latency(&st) == wnr_ref_latency(&ref));
+    for (b = 0U; b < BLOCKS; b++) {
+        int level = level_for(sched, b);
+        if (switches != 0 && b % 37U == 36U) {
+            cur = (cur + 1U) % MODES;
+            CHECK(wnr_set_mode(&st, all_modes[cur]) == wnr_ref_set_mode(&ref, ref_modes[cur]));
+            if (b % 74U == 73U) { /* cancel it again */
+                cur = (cur + 1U) % MODES;
+                CHECK(wnr_set_mode(&st, all_modes[cur]) == wnr_ref_set_mode(&ref, ref_modes[cur]));
+            }
+        }
+        r_new = wnr_process(&st, &x[b * WNR_BLOCK], &y_new[b * WNR_BLOCK], level);
+        r_ref = wnr_ref_process(&ref, &x[b * WNR_BLOCK], &y_ref[b * WNR_BLOCK], level);
+        CHECK(r_new == r_ref);
+        CHECK(wnr_latency(&st) == wnr_ref_latency(&ref));
+    }
+    CHECK(same_bits(y_new, y_ref, SAMPLES)); /* bit patterns, not just values */
+}
+
+static void test_bit_identical_to_the_pre_split_kernel(void)
+{
+    static float x[SAMPLES];
+    size_t which;
+    size_t m;
+    size_t sched;
+    CHECK(wnr_mode_frame(WNR_MODE_512) == wnr_ref_mode_frame(WNR_REF_MODE_512));
+    CHECK(wnr_mode_frame(WNR_MODE_256) == wnr_ref_mode_frame(WNR_REF_MODE_256));
+    CHECK(wnr_mode_queue(WNR_MODE_512) == wnr_ref_mode_queue(WNR_REF_MODE_512));
+    CHECK(wnr_mode_queue(WNR_MODE_256) == wnr_ref_mode_queue(WNR_REF_MODE_256));
+    for (which = 0U; which < SIGNALS; which++) {
+        make_signal(which, x);
+        for (m = 0U; m < MODES; m++) {
+            for (sched = 0U; sched < SCHEDULES; sched++) {
+                compare(m, x, sched, 0);
+            }
+            compare(m, x, 0U, 1);
+            compare(m, x, SCHEDULES - 1U, 1);
+        }
+    }
 }
 
 int main(void)
@@ -319,11 +463,13 @@ int main(void)
     test_bypass_and_bad_levels();
     test_streaming();
     test_switching();
+    test_bit_identical_to_the_pre_split_kernel();
     if (failures != 0) {
         (void)fprintf(stderr, "%d check(s) failed\n", failures);
         return EXIT_FAILURE;
     }
-    (void)printf("wnr tests passed (modes 512, 512 spread, 256; state %u bytes)\n",
-                 wnr_state_size());
+    (void)printf("wnr tests passed (modes 512, 256; bit-identical to the pre-#95 kernel; "
+                 "state %u + buffers %u bytes)\n",
+                 wnr_state_size(), wnr_buffers_size());
     return EXIT_SUCCESS;
 }

@@ -54,7 +54,9 @@ class SimulatedRadio:
     """A :class:`ft991a.cat.transport.Channel` that answers like a stock radio.
 
     Args:
-        answers: replace the answer to some read frames (``{"FA;": "FA014074000;"}``).
+        answers: replace the answer to some read frames (``{"FA;": "FA014074000;"}``). A
+            vendor read (``{"YI;": "YI01CATID001;"}``) answers only if given here, as on a
+            project build; otherwise it answers ``?;`` like a stock radio.
         faults: raw bytes to send instead of the answer to some frames (``b""`` for
             silence, ``b"?;"`` for a rejection, anything else for a malformed answer).
     """
@@ -97,11 +99,13 @@ class SimulatedRadio:
         self.closed = True
 
     def _process(self, text: str) -> str:
+        if text in self.state:  # a read with a known answer, including a vendor read
+            return self.state[text]
         frame = classify(text)
         if frame is None:
             return "?;"
         if frame.is_read:
-            return self.state.get(text, "?;")
+            return "?;"
         command = CATALOGUE[frame.code]
         if command.read is None:
             return ""  # an action with no state to read back

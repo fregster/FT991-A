@@ -154,16 +154,14 @@ class DisplayFirmware:
         """
         for word in range(start & ~3, end, 4):
             self._refuse_value(word, POINTER_TARGETS, f"the word at 0x{word:X}")
-        literals = {self._literal(half) for half in range(start & ~1, end, 2)}
-        literals |= {
-            word
-            for word in range(start & ~3, end, 4)
-            if any(
-                self._literal(half) == word
-                for half in range(max(word - _LITERAL_REACH, LOAD_ADDRESS), word, 2)
-            )
-        }
-        for literal in sorted(x for x in literals if x is not None):
+        # A literal is aligned and lies at most _LITERAL_REACH bytes after its load, so one
+        # pass from _LITERAL_REACH before the range finds every load that reads a word in it.
+        literals = set()
+        for half in range(max((start & ~3) - _LITERAL_REACH, LOAD_ADDRESS), end, 2):
+            literal = self._literal(half)
+            if literal is not None and (half >= start & ~1 or start & ~3 <= literal < end):
+                literals.add(literal)
+        for literal in sorted(literals):
             self._refuse_value(literal, LITERAL_TARGETS, f"the literal at 0x{literal:X}")
         for half in range(start & ~1, end, 2):
             op = int.from_bytes(self.read(half, 2), "big")
