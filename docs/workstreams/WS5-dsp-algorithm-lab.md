@@ -123,4 +123,11 @@ Nothing.
   `WNR_MODE_DEFAULT` in the kernel and will be the menu default. The GCC tic6x build
   measures 5,248 B of Wiener code (estimate 7.3 to 9.0 KB), so it fits WS2's region B
   alone.
-- Next: D5.5 AGC, then contour and APF; the optional A/B listening set.
+- **D5.5 AGC compared** (PR, ws5-agc): `lab/ft991a_lab/agc.py` and `agc_eval.py`,
+  `lab/reports/d5.5-agc.md`. 0x11807A48 is confirmed as the receive AGC (96 kHz INT5
+  path, 32-sample blocks: instant attack, 20 ms hang, release exponential in dB towards
+  Gmax), and 0x118077A0 is only the level meter. The FTX-1 law (linear-in-dB release, no
+  hang) is not better at the same recovery time. Verdict: keep the stock AGC, with no
+  kernel. A release change would be a MAIN-side P3 retune (WS3). A quirk (attacks above
+  60 dB are undone) is unreachable at default settings.
+- Next: D5.5 contour, then APF; the optional A/B listening set.
