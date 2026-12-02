@@ -14,6 +14,7 @@ import pytest
 
 from ft991a import evidence, known_files
 from ft991a.build import apply_patch_sets
+from ft991a.errors import PatchError
 from ft991a.patchset import PatchSet
 
 pytestmark = pytest.mark.firmware
@@ -29,12 +30,13 @@ SCOPE_LAYOUT = REPO_ROOT / "patches" / "scope-layout" / "scope-layout.toml"
 WATERFALL = REPO_ROOT / "patches" / "tft-waterfall" / "tft-waterfall.toml"
 BENCH_TRACE = REPO_ROOT / "patches" / "scope-layout" / "bench-trace.toml"
 STATE_LITERAL = 0x0C001C3C  # the filter's literal for the state byte
+GUARD = 0x0C001290  # pad slot of the frame-0x21 settings refresh (PR #62); bench-trace claims it
 
 #: patch-set files built together -> output SHA-256
 PINS = {
     (SCOPE_LAYOUT,): "a2f825c608d7fb26c0755bddfaa7077e4ec59dd7451c5b092ef9997f64baa7db",
     (SCOPE_LAYOUT, WATERFALL): "702aa5f05f8a0223a36f4ce8df2e11ca336f1c8eb8e26ef8ede6753427c01892",
-    (BENCH_TRACE, WATERFALL): "684496b6d96442d4bbc00d5444855373ff4dcf54cdd93374ecf599eb2871065e",
+    (BENCH_TRACE, WATERFALL): "b60264b2eb5fa80587b5a43c9e6344ab39947fbc2a6fec04990b042718db4e97",
 }
 
 
@@ -123,10 +125,12 @@ def test_bench_trace_differs_only_in_the_state_address() -> None:
     """The bench overlay is S1 with the counter moved onto the tft-waterfall trace mode."""
     s1 = PatchSet.from_bytes(SCOPE_LAYOUT.read_bytes(), source=SCOPE_LAYOUT.name)
     bench = PatchSet.from_bytes(BENCH_TRACE.read_bytes(), source=BENCH_TRACE.name)
-    assert [(e.address, e.expected) for e in bench.entries] == [
+    *bench_entries, guard = bench.entries
+    assert (guard.address, guard.expected, guard.replacement) == (GUARD, bytes(4), b"S1BT")
+    assert [(e.address, e.expected) for e in bench_entries] == [
         (e.address, e.expected) for e in s1.entries
     ]
-    for old, new in zip(s1.entries, bench.entries, strict=True):
+    for old, new in zip(s1.entries, bench_entries, strict=True):
         start = STATE_LITERAL - old.address
         if 0 <= start < len(old.replacement):
             assert old.replacement[start : start + 4] == bytes.fromhex("0c001b80")
@@ -136,3 +140,37 @@ def test_bench_trace_differs_only_in_the_state_address() -> None:
             )
         else:
             assert new.replacement == old.replacement
+
+
+#: A patch set that uses the pad slot 0x0C001290 the way PR #62's settings refresh does
+#: (region "pad-settings-refresh", 0x2C bytes). Only its address and size matter here.
+SETTINGS_REFRESH = f"""
+format = 1
+name = "settings-refresh-slot"
+description = "Test stand-in for the frame-0x21 settings refresh of PR #62."
+target = "display"
+base = "7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4"
+
+[[region]]
+name = "pad-settings-refresh"
+start = 0x{GUARD:X}
+size = 0x2C
+evidence = "analysis/tft/scope_layouts.md#5-s1-catch-scope-taps-inside-the-tft-verified"
+
+[[patch]]
+address = 0x{GUARD:X}
+expected = "{"00" * 0x2C}"
+replacement = "{"09" * 0x2C}"
+reason = "Stand-in for the settings refresh code."
+evidence = "analysis/tft/scope_layouts.md#5-s1-catch-scope-taps-inside-the-tft-verified"
+"""
+
+
+def test_bench_trace_refuses_the_frame_0x21_settings_refresh(firmware_file: Loader) -> None:
+    """``ft991a build`` refuses bench-trace with any set that uses #62's settings slot."""
+    stock = firmware_file("TFT_AH067M_V02-00.bin", "V02.00")
+    bench = PatchSet.from_bytes(BENCH_TRACE.read_bytes(), source=BENCH_TRACE.name)
+    refresh = PatchSet.from_bytes(SETTINGS_REFRESH.encode(), source="settings-refresh")
+    for sets in ([bench, refresh], [refresh, bench]):
+        with pytest.raises(PatchError, match=f"overlaps patch .* 0x{GUARD:X}"):
+            apply_patch_sets(stock, sets)
