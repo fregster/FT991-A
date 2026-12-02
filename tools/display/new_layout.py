@@ -343,6 +343,82 @@ def buffer_map(scope: str) -> tuple[Segment, ...]:
     )
 
 
+# The engine's split-buffer data for each sub-state (§7.13; layout_state2.md §15.2, §18).
+
+#: The per-state path byte: auto (bit 6), force the WATER FALL path, force the SPECTRUM path.
+PATH_AUTO, PATH_WATERFALL, PATH_SPECTRUM = 0, 1, 2
+#: The painter's fill mode 1: the row table (level-coloured fill, h = N - 1 - r).
+FILL_TABLE: Final = 1
+#: The idle SPECTRUM cell the engine's extra blit (hook kind 3) draws through [inferred].
+EXTRA_CELL: Final = 0x0C37D2A4
+#: The rows the stock line painter scrolls (A only), and the most a split head may use.
+STOCK_WATERFALL_ROWS, SPLIT_HEAD_MAX = 29, 58
+#: A scroll record of one row moves nothing that is shown: SPECTRUM ONLY has no waterfall.
+NO_SCROLL_ROWS: Final = 1
+#: Both row tables live in C's last three rows, spare in both sub-states, so a toggle never
+#: rebuilds them: the SPECTRUM ONLY table (113 words), then the SPLIT table (40 words).
+TABLES_AT: Final = BUFFER_C + (BUFFER_C_ROWS - 3) * ROW_BYTES
+
+
+def table_address(scope: str) -> int:
+    """Where the sub-state's row table (RGB565 per row height, 0 = floor) lives."""
+    return TABLES_AT if scope == SPECTRUM_ONLY else TABLES_AT + 2 * SPECTRUM_ONLY_ROWS
+
+
+@dataclass(frozen=True)
+class Blit:
+    """One blit call: the main part, and the extra part a kind-3 entry adds (or None)."""
+
+    call: str
+    main: Segment
+    extra: Segment | None
+
+
+@dataclass(frozen=True)
+class EngineData:
+    """A sub-state's data for the engine (§7.13).
+
+    The painter block's fields (fill 1, no row map): N, buffer, split k, second part and
+    row table. The scroll record: W, k and tail Q. The blits, and the path byte.
+    """
+
+    path: int
+    rows: int
+    buffer: int
+    split: int
+    second: int
+    table: int
+    scroll: tuple[int, int, int]
+    blits: tuple[Blit, ...]
+
+
+def engine_data(scope: str) -> EngineData:
+    """The engine data of ``scope``, derived from :func:`buffer_map`."""
+    segments = buffer_map(scope)
+    parts = {what: [s for s in segments if s.what == what] for what in ("spectrum", "waterfall")}
+    blits = tuple(
+        Blit(what, found[0], found[1] if len(found) > 1 else None)
+        for what, found in parts.items()
+        if found
+    )
+    spectrum = parts["spectrum"]
+    split = spectrum[0].rows if len(spectrum) > 1 else 0
+    if fall := parts["waterfall"]:
+        scroll = (sum(s.rows for s in fall), fall[0].rows, fall[1].start)
+    else:
+        scroll = (NO_SCROLL_ROWS, 0, 0)
+    return EngineData(
+        path=PATH_WATERFALL if scope == SPLIT else PATH_SPECTRUM,
+        rows=sum(s.rows for s in spectrum),
+        buffer=spectrum[0].start,
+        split=split,
+        second=spectrum[1].start if split else 0,
+        table=table_address(scope),
+        scroll=scroll,
+        blits=blits,
+    )
+
+
 def make_frame(fields: dict[int, int | bytes]) -> bytes:
     """A frame 0x20: every byte zero (the channel and tag spaces) except ``fields``.
 

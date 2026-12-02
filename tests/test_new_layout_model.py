@@ -818,3 +818,63 @@ def test_png_and_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None
     assert not nl.is_red(tft_images.rgb565(0xFF8C28))
     assert nl.main(["preview", str(tmp_path)]) == 0
     assert len(list(tmp_path.glob("*.png"))) == len(nl.SAMPLES) * len(nl.ACCENTS)
+
+
+@pytest.mark.parametrize("scope", [nl.SPLIT, nl.SPECTRUM_ONLY])
+def test_engine_data_keeps_the_engine_rules(scope: str) -> None:
+    """The S3a rules (layout_state2.md §18): the painter, scroll and blits agree."""
+    data = nl.engine_data(scope)
+    assert 0 <= data.split < data.rows
+    assert (data.split == 0) == (data.second == 0)
+    rows, split, tail = data.scroll
+    assert 0 <= split < rows
+    assert (split == 0) == (tail == 0)
+    assert (split or rows) <= nl.SPLIT_HEAD_MAX
+    assert not (split and rows == nl.STOCK_WATERFALL_ROWS)
+    for blit in data.blits:
+        assert blit.main.rows > 0
+        assert blit.extra is None or blit.extra.screen_y == blit.main.screen_y + blit.main.rows
+
+
+def test_engine_data_split() -> None:
+    data = nl.engine_data(nl.SPLIT)
+    c_row = nl.BUFFER_C + nl.SPECTRUM_ROWS * nl.ROW_BYTES
+    assert (data.path, data.rows, data.buffer, data.split, data.second) == (
+        nl.PATH_WATERFALL,
+        nl.SPECTRUM_ROWS,
+        nl.BUFFER_C,
+        0,
+        0,
+    )
+    assert data.scroll == (nl.WATERFALL_ROWS, nl.BUFFER_A_ROWS, c_row) == (71, 58, c_row)
+    spectrum, fall = data.blits
+    assert (spectrum.call, spectrum.main.start, spectrum.extra) == ("spectrum", nl.BUFFER_C, None)
+    assert fall.call == "waterfall"
+    assert (fall.main.start, fall.main.rows) == (nl.BUFFER_A, 58)
+    assert fall.extra is not None
+    assert (fall.extra.start, fall.extra.rows, fall.extra.screen_y) == (c_row, 13, 189)
+
+
+def test_engine_data_spectrum_only() -> None:
+    data = nl.engine_data(nl.SPECTRUM_ONLY)
+    assert (data.path, data.rows, data.split) == (nl.PATH_SPECTRUM, 113, 57)
+    assert (data.buffer, data.second) == (nl.BUFFER_A + nl.ROW_BYTES, nl.BUFFER_C)
+    assert data.scroll == (nl.NO_SCROLL_ROWS, 0, 0)
+    (only,) = data.blits
+    assert only.call == "spectrum"
+    assert only.extra is not None
+    assert (only.main.rows, only.extra.rows, only.extra.screen_y) == (57, 56, 147)
+
+
+def test_row_tables_sit_in_rows_no_state_uses() -> None:
+    end = nl.BUFFER_C + nl.BUFFER_C_ROWS * nl.ROW_BYTES
+    tables = [
+        (nl.table_address(scope), nl.table_address(scope) + 2 * nl.engine_data(scope).rows)
+        for scope in (nl.SPLIT, nl.SPECTRUM_ONLY)
+    ]
+    assert tables[0][0] >= tables[1][1]  # SPLIT's table follows SPECTRUM ONLY's
+    for start, stop in tables:
+        assert nl.TABLES_AT <= start < stop <= end
+        for scope in (nl.SPLIT, nl.SPECTRUM_ONLY):
+            for segment in nl.buffer_map(scope):
+                assert stop <= segment.start or start >= segment.end

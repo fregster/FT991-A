@@ -1576,23 +1576,40 @@ at blit time) is one engine feature for Classic states 4 and 5 and the New layou
 S2b piece (c2) / S3. Its interface is `layout_state2.md` §15–§15.2 on branch
 `ws8-scope-layout-s2c`. The New layout supplies data for it:
 
-| New sub-state | painter block (§15.2) | scroll record | blits (cells) |
+| New sub-state (path byte) | painter block (§15.2, fill 1) | scroll record (W, k, Q) | blits |
 |---|---|---|---|
-| SPLIT, spectrum | rows 40, split 0, buffer C row 0 | — | C rows 0–39 (0x0C37D2AC) |
-| SPLIT, waterfall | the stock line painter | rows 70, split 58, tail C + 40·598 | A+B 0–57 (0x0C37D2A8), C 40–52 (0x0C37D2A4, inferred) |
-| SPECTRUM ONLY | rows 113, split 57, buffer A + 598, second C | rows 0 (no scroll) | A+B 1–57, C 0–55 (0x0C37D2A4, inferred, and one more idle cell) |
+| SPLIT, spectrum (1, force WATER FALL) | N 40, k 0, buffer C row 0, table C row 56 + 226 | — | spectrum call (kind 1): C rows 0–39 at y 90 |
+| SPLIT, waterfall | the stock line painter | 71, 58, C + 40·598 | waterfall call (kind 3): A+B 0–57 at y 131, extra C 40–52 at y 189 through 0x0C37D2A4 |
+| SPECTRUM ONLY (2, force SPECTRUM) | N 113, k 57, buffer A + 598, second C, table C row 56 | 1, 0, 0 (no scroll, below) | spectrum call (kind 3): A+B 1–57 at y 90, extra C 0–55 at y 147 through 0x0C37D2A4 |
 | either | the other painters off (mode 3) | | |
+
+The host model derives this table from the buffer map (`engine_data`), and
+`tests/test_new_layout_model.py` checks it against S3a's rules (`layout_state2.md` §18).
+A scratch run of S3a's own `params_block`, `scroll_record`, `extra_record` and
+`paint_column` accepts the data, and every painted row, at all 256 levels, lands at the
+screen row the model draws. That run becomes a committed test once S3a merges. Each call
+needs only one extra blit, so the one idle cell is enough. Both row tables sit in C
+rows 56–58, which neither sub-state uses, so a toggle never rebuilds them. They depend on
+the waterfall colour settings (ref, k), so the run-time code rebuilds them when those change.
+
+**SPECTRUM ONLY's scroll record [inferred, to confirm with the engine owner].** The stock
+line painter still writes A row 0 and scrolls in every mode, so SPECTRUM ONLY needs a
+record that moves no shown row. S3a's records need W ≥ 1. With W = 1 the hook's first call
+copies the 598 bytes below A onto row 0, which the line painter overwrites at once; later
+calls return. Rows 1–57 are untouched. That works, but it reads RAM below A. The engine
+should make W = 1 an explicit no-op (test the count before the loop).
 
 **Two additions to that interface for the New layout** (accepted by the WS8 director; the
 engine owner builds both in c2):
 
 1. **The row colour table is a painter mode, not a sprite.** §15.2's pixel is
-   `sprite[row_map[r]][colmap[level]]`. The New fill's pixel is `table[r]` when r ≤ level,
+   `sprite[row_map[r]][colmap[level]]`. The New fill's pixel is `table[h]` (h = N − 1 − r) when h ≤ level,
    else 0. That depends on r and the level together, which a column map cannot express
    without an N×N sprite, and there is no verified RAM for one (§7.7). Proposal: the
    reserved byte `row_step` (+49) becomes `fill`. 0 = sprite (as now). 1 = row table: the
-   default-sprite word points at N RGB565 words in a spare buffer row, and the level uses
-   N = rows (113 steps), not `source_rows`.
+   default-sprite word points at N RGB565 words in a spare buffer row (index h = N − 1 − r,
+   0 = the floor), and the level uses N = rows (113 steps), not `source_rows`. Built in
+   S3a (§18).
 2. **The New layout picks the blit path by its sub-state, not by bit 6.** §15.1 writes the
    descriptors at blit time because the menu can change the mode under Classic. The New
    records need the hook to take the WATER FALL path for SPLIT and the SPECTRUM path for
