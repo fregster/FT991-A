@@ -166,6 +166,8 @@ def test_help_texts(capsys: pytest.CaptureFixture[str]) -> None:
         " extract write the flat memory image (MAIN: 512 KiB flash; DSP: 256 KiB L2)"
         " build apply patch sets to a pinned stock file; write the image and manifest.json"
         " symbols check a symbol table's hashes against its stock image"
+        " preflight check a built image before it is flashed; print a Markdown report for the"
+        " bench log"
         " options:"
     ) in top
     with pytest.raises(SystemExit):
@@ -203,3 +205,43 @@ def test_build_refusal_exits_2(
     )
     assert "not the expected 02" in capsys.readouterr().err
     assert not out.exists()
+
+
+def test_preflight_passes_fails_and_errors(
+    build_inputs: tuple[Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base, patch_set = build_inputs
+    out = tmp_path / "out"
+    assert (
+        cli.main(["build", str(base), str(patch_set), "-o", str(out), "--root", str(tmp_path)]) == 0
+    )
+    capsys.readouterr()
+    image, manifest = out / "OUT.dat", out / "manifest.json"
+    args = ["preflight", str(image), "--stock", str(base), "--manifest", str(manifest)]
+    assert cli.main([*args, str(patch_set)]) == 0
+    printed = capsys.readouterr().out
+    assert printed.startswith("## ft991a preflight: PASS\n")
+    assert f"| image | `OUT.dat` `{known_files.sha256(image.read_bytes())}` |" in printed
+    assert f"| stock | `AH067.dat` `{known_files.sha256(base.read_bytes())}` |" in printed
+    assert str(tmp_path) not in printed
+    assert printed.endswith("1 of 1 bytes changed\n")
+
+    manifest.write_text("{}", encoding="utf-8")
+    assert cli.main([*args, str(patch_set)]) == 1
+    assert capsys.readouterr().out.startswith("## ft991a preflight: FAIL\n")
+
+    assert cli.main([*args, str(tmp_path / "missing.toml")]) == 2
+    assert "missing.toml" in capsys.readouterr().err
+
+
+def test_preflight_help(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["preflight", "--help"])
+    sub = " ".join(capsys.readouterr().out.split())
+    assert sub.startswith(
+        "usage: ft991a preflight [-h] --stock STOCK --manifest MANIFEST image patch_set"
+    )
+    assert "Exit status: 0 every check passed (warnings allowed), 1 a check failed, 2 the" in sub
+    assert " image the built image to be flashed " in sub
+    assert " --stock STOCK the stock file the patch sets name " in sub
+    assert sub.endswith(" --manifest MANIFEST the manifest.json written with the image")

@@ -83,4 +83,9 @@ Nothing.
     must be pinned. It builds to the output SHA-256 in that README, and changes only the
     bytes it declares.
 - **D1.4 in review** (PR #30): symbol database and drift tests.
+- **Pre-flight command in review:** `ft991a preflight` (`src/ft991a/preflight.py`) re-checks
+  a built image before a bench flash and prints a Markdown report for the log. It runs the
+  checks in `docs/bench/flash-{main,dsp,tft}.md` section 4, and those procedures now call it.
+  Per the maintainer's decision of 2026-12-02, a new TFT literal in 0x00000000–0x03FFFFFF
+  is a warning listed for review, not a failure (`analysis/tft/display_options.md` §12).
 - Issue #17 (WS3): golden test pinning the stock TX-limit selection, merged in #20.

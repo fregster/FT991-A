@@ -3,7 +3,7 @@
 | field | value |
 |---|---|
 | ID | flash-tft |
-| Version | 1 |
+| Version | 2 |
 | Owner | WS9 D9.1 |
 | Targets | TFT |
 | Radio activity | flash |
@@ -35,9 +35,10 @@ Specific to the TFT (from `analysis/tft/display_options.md` §6 and `analysis/tf
 - **Never touch the TFT loader.** The code that receives a TFT update is a loader in the
   TFT's own flash, outside the `.bin` [inferred, strong]. If it is erased, only a hardware
   programmer or debug access can recover the display [unverified]. The TFT application
-  contains a NOR-flash driver (0x0C002A86–0x0C002F10) that nothing calls. **A TFT image
-  that calls that driver, or writes anywhere in 0x00000000–0x03FFFFFF or
-  0x20000000–0x23FFFFFF, must never be flashed.** Section 4 step 3 checks this.
+  contains a NOR-flash driver (0x0C002A84–0x0C002F33, `analysis/tft/display_options.md`
+  §12) that nothing calls. **A TFT image that calls that driver, or writes anywhere in
+  0x00000000–0x03FFFFFF or 0x20000000–0x23FFFFFF, must never be flashed.** Section 4
+  step 3 checks what can be checked statically; review by hand covers the rest.
 - **No integrity check protects you.** The TFT image has no CRC, signature, size or
   version check; TFW reads the file whole, sends it with an 8-bit sum per frame and never
   reads it back [verified]. Whether the loader checks anything is unknown [unverified]. A
@@ -68,9 +69,14 @@ that feature procedure (WS8).
 Updater: `TFW.exe` (shipped with V02.00), SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a`.
 
-**Until WS1 tooling automates the TFT pre-flight checks (section 4 step 3), only S-TFT may
-be flashed.** A modified TFT image needs the maintainer's written go-ahead in the feature
-procedure, with the pre-flight results attached.
+X-TFT must be built with `uv run ft991a build <S-TFT> <patch sets…> -o build-X`. A
+modified TFT image may be flashed only when **both** hold:
+
+- `ft991a preflight` passes on it (section 4 step 3), and
+- the maintainer has given a written go-ahead in the feature procedure, with the pre-flight
+  report attached.
+
+The tool does not replace that go-ahead.
 
 ## 3. Equipment and setup
 
@@ -88,15 +94,38 @@ procedure, with the pre-flight results attached.
    (`FT-991A_Firmware_Ver_Up_Manual_ENG_2405-C.pdf`, pages 7–8).
 2. **Hash checks.** Check the SHA-256 of `TFW.exe`, S-TFT and (if used) X-TFT against
    section 2. Record them.
-3. **Pre-flight static checks (X-TFT only).** All must hold; any failure means X-TFT is
-   not flashed:
-   - same size as stock, 0x2A0010 bytes (2,752,528), unless the feature procedure cites
-     evidence that growth is safe;
-   - vector table intact: reset PC 0x0C000800, reset SP 0xFFF80400;
-   - every changed byte lies inside the ranges the patch set declares;
-   - no new reference to the flash driver 0x0C002A86–0x0C002F10, to
-     0x20000000–0x23FFFFFF or to 0x00000000–0x03FFFFFF.
-   Record who ran the checks, with which tool and version.
+3. **Pre-flight static checks (X-TFT only).** Run
+
+   ```
+   uv run ft991a preflight build-X/TFT_AH067M_V02-00.bin --stock <S-TFT> \
+       --manifest build-X/manifest.json <patch sets…>
+   ```
+
+   with the same patch sets the image was built from. It prints a Markdown report; paste it
+   into the results log. Exit status 0 means every check passed, 1 that one failed, 2 that
+   the inputs could not be read. Any `FAIL`, or a run that did not finish, means X-TFT is
+   not flashed. The checks are:
+   - G1–G3: S-TFT is the pinned, verified Yaesu file the patch sets name; rebuilding it
+     with the patch sets gives X-TFT byte for byte; the manifest names X-TFT, S-TFT and the
+     patch sets;
+   - G4: every changed byte lies inside the ranges the patch sets declare;
+   - T1: same size as stock, 0x2A0010 bytes (2,752,528). The tool has no override: an image
+     of another size fails;
+   - T2, T3: reset PC 0x0C000800 and SP 0xFFF80400 as stock, and no byte changed in them or
+     in the flash driver 0x0C002A84–0x0C002F33;
+   - T4: no new aligned word, `mov.l` literal or `bra`/`bsr`/`bt`/`bf` (with or without
+     `/s`) that points into the driver, anywhere in the image;
+   - T5: no new `mov.l` literal with a value in 0x20000000–0x23FFFFFF;
+   - T6 (`WARN`, not `FAIL`): every new `mov.l` literal with a value in
+     0x00000000–0x03FFFFFF, listed with its address. Small constants are literals in this
+     range all over the code, and a NOR flash ignores plain writes
+     (`analysis/tft/display_options.md` §12), so these do not block flashing. **Review each
+     listed literal by hand** and record in the results log what it is (for example "palette
+     data that decodes as `mov.l`"). An unexplained literal is a stop condition.
+
+   "New" means not in S-TFT at the same address with the same value. The checks cannot see
+   addresses computed at run time, so the patch set's hand review still stands. Record who
+   ran the checks.
 4. **Prove the rollback with stock first.** If this PC, cable and radio have not yet done
    a stock-to-stock TFT reflash in this session, do section 5 with **S-TFT** now, then run
    `smoke-test`. Only after that passes may X-TFT be flashed.
@@ -142,7 +171,8 @@ procedure, with the pre-flight results attached.
 Stop and go to section 7 if any of these happen:
 
 - A hash does not match section 2, or (X-TFT) any pre-flight check in section 4 step 3
-  fails or was not run. (Do not flash; no rollback needed.)
+  fails or was not run, or a literal T6 lists is not explained. (Do not flash; no rollback
+  needed.)
 - The radio does not enter TFT update mode. Switch off and repeat 5.1–5.3 once; if it
   still fails, stop. Nothing was written.
 - TFW shows an error, ends **without** the completion message, or the progress bar stalls
@@ -188,5 +218,6 @@ and add:
 
 TFW messages (as shown), progress-bar stalls:
 Duration of each write:
-Pre-flight check tool and version (X-TFT):
+Pre-flight report (X-TFT): paste the `ft991a preflight` output, and who ran it
+T6 literals reviewed (X-TFT): each address, what it is
 ```
