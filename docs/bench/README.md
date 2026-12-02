@@ -25,6 +25,8 @@ format is in [`TEMPLATE.md`](TEMPLATE.md); results go in [`logs/`](logs/).
 | [`dsp-noop-hook`](dsp-noop-hook.md) | WS6 D6.3 | Whether our compiled C runs in the DSP audio chain identically to stock (before any real kernel) |
 | [`cat-build-id`](cat-build-id.md) | WS7 D7.2 | Whether new MAIN code in unused flash is programmed and runs: vendor CAT `YI` answers, stock answers unchanged |
 | [`ext-tx`](ext-tx.md) | WS7 D7.5 | Whether the MAIN side of opt-in extended TX (menu item 154) behaves as `SAFETY.md` requires |
+| [`perf-dsp`](perf-dsp.md) | WS10 D10.5 | Whether the DSP performance sets (perf-lms, perf-idle, perf-lms-dnroff) sound like stock, lose no link bytes, and lower supply current |
+| [`perf-main-pass-time`](perf-main-pass-time.md) | WS10 D10.5 | How long a MAIN super-loop pass takes (passive link timing, no flash, no CAT), and whether MAIN or TFT pass-time work is worth doing |
 
 ## How a bench session runs
 
