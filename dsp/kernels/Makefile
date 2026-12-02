@@ -11,7 +11,8 @@ KERNELS := wnr dnf
 # coverage to measure.
 wnr_SRCS := src/wnr.c src/wnr_fft.c src/wnr_tables.c
 wnr_COV := src/wnr.c src/wnr_fft.c
-wnr_TESTS := tests/test_wnr.c
+# tests/wnr_ref.c is the frozen pre-#95 kernel, the oracle for the bit-identity test.
+wnr_TESTS := tests/test_wnr.c tests/wnr_ref.c
 # DNF (D5.5).
 dnf_SRCS := src/dnf.c
 dnf_COV := src/dnf.c
@@ -20,12 +21,12 @@ dnf_TESTS := tests/test_dnf.c
 SRCS := $(foreach k,$(KERNELS),$($(k)_SRCS))
 COV_SRCS := $(foreach k,$(KERNELS),$($(k)_COV))
 TESTS := $(foreach k,$(KERNELS),$($(k)_TESTS))
-HEADERS := include/wnr.h src/wnr_fft.h src/wnr_tables.h include/dnf.h
+HEADERS := include/wnr.h src/wnr_fft.h src/wnr_tables.h include/dnf.h tests/wnr_ref.h
 BUILD := build
 
 WARN := -std=c99 -pedantic -Wall -Wextra -Werror -Wshadow -Wconversion -Wdouble-promotion \
 	-Wstrict-prototypes -Wmissing-prototypes -Wcast-qual -Wundef -Wvla
-CPPFLAGS := -Iinclude -Isrc
+CPPFLAGS := -Iinclude -Isrc -Itests
 # No fused multiply-add, so host results follow the C source's operation order (the
 # C674x has no FMA either).
 FPFLAGS := -ffp-contract=off
