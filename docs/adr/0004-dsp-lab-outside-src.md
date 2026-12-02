@@ -37,10 +37,15 @@ Option 3.
 - `lab/ft991a_lab/` is a separate, unpublished package (the wheel still contains only
   `src/ft991a`). Its tests live in `lab/tests/`.
 - **numpy** is the only new dependency, in a dev-only `lab` dependency group, installed by
-  default for development (`[tool.uv] default-groups`). It is BSD-3-Clause (on the
-  dependency-review allowlist) and is covered by pip-audit, which audits all groups. scipy is
-  not used; the few filters the lab needs are written out, which also keeps their float32
-  behaviour explicit.
+  default for development (`[tool.uv] default-groups`). pip-audit covers it (it audits all
+  groups). scipy is not used; the few filters the lab needs are written out, which also
+  keeps their float32 behaviour explicit.
+- numpy's declared licence is `BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0` (the
+  extra terms cover code it vendors). Zlib and CC0-1.0 are not on the dependency-review
+  allowlist, so the workflow exempts `pkg:pypi/numpy` by name instead of widening the
+  allowlist for every dependency. **This is a licensing decision for the maintainer**: the
+  alternative is to add Zlib and CC0-1.0 to the allowlist. Neither affects the published
+  package, which does not depend on numpy.
 - **Gates for `lab/`:** ruff (all rules), ruff format, mypy `--strict`, and a separate
   pytest session (pre-commit hook `pytest-lab`) with **100 % branch coverage of
   `ft991a_lab`**. Metrics are tested against known answers; models are tested against
