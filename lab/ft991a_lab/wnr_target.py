@@ -43,12 +43,16 @@ class Variant:
     seed: int
     """Index into :data:`ft991a_lab.wnr_c.SEEDS`."""
     ulp: int = 0
+    pow2_exact: bool = False
+    """True assumes RCPSP of a power of two is exact (D10.9 (a)); since (a2) the kernel no
+    longer depends on it, so the default model drops it."""
 
     @property
     def name(self) -> str:
         """For tables, e.g. ``hash -4 ulp``."""
         shift = f" {self.ulp:+d} ulp" if self.ulp else ""
-        return f"{wnr_c.SEEDS[self.seed]}{shift}"
+        assumed = ", 2^k exact" if self.pow2_exact else ""
+        return f"{wnr_c.SEEDS[self.seed]}{shift}{assumed}"
 
 
 VARIANTS: Final = (
@@ -120,7 +124,7 @@ def agreements(cfg: Config) -> dict[tuple[Variant, int], list[wnr_report.Agreeme
             for x in sigs.values():
                 model = w.WienerNr(lay).process(x, level)
                 for v in _all(cfg):
-                    k = wnr_c.TargetKernel(mode, v.seed, v.ulp)
+                    k = wnr_c.TargetKernel(mode, v.seed, v.ulp, pow2_exact=v.pow2_exact)
                     out = k.process(x, level)
                     entry = compare(out, model, k.latency() == lay.latency)
                     found.setdefault((v, mode), []).append(entry)
@@ -131,7 +135,7 @@ def run_target(variant: Variant, mode: int, level: int) -> Callable[[ev.Signal],
     """A fresh target-semantics kernel per call, as :func:`dnr_eval.score` expects."""
 
     def run(x: ev.Signal) -> ev.Signal:
-        k = wnr_c.TargetKernel(mode, variant.seed, variant.ulp)
+        k = wnr_c.TargetKernel(mode, variant.seed, variant.ulp, pow2_exact=variant.pow2_exact)
         return k.process(x, level).astype(np.float64)
 
     return run

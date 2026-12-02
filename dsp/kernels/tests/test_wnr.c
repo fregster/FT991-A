@@ -533,6 +533,11 @@ static void test_c674x_div_ulps(void)
     /* A power of two stays exact under every model and margin. */
     CHECK(c674x_div_config(C674X_SEED_MIN, -2) == 0);
     CHECK(wnr_c674x_div(1.0f, 1.0f) == 1.0f && wnr_c674x_div(5.0f, 0.25f) == 20.0f);
+    /* ... unless that exception is dropped: MIN then takes 1 / 1 below 1. */
+    c674x_div_pow2_exact(0);
+    CHECK(c674x_div_config(C674X_SEED_MIN, 0) == 0);
+    CHECK(wnr_c674x_div(1.0f, 1.0f) < 1.0f);
+    c674x_div_pow2_exact(1);
     (void)c674x_div_config(C674X_SEED_EXACT, 0);
 }
 

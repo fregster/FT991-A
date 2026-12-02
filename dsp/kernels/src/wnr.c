@@ -105,6 +105,14 @@ static float power(const wnr_state *st, size_t k)
     return re * re + im * im;
 }
 
+/* 1 / (n + 1) for the first frames n where n + 1 is a power of two, else 0. On the DSP a
+ * division is an RCPSP estimate refined by Newton steps (src/wnr_div.h), whose result for
+ * a power of two TI does not specify; a power of two is exact by multiplication, and
+ * x * 2^-k equals x / 2^k bit for bit (WS10 D10.9 (a2)). */
+static const float pow2_inverse[WNR_INIT_FRAMES] = {
+    1.0f, 0.5f, 0.0f, 0.25f, 0.0f, 0.0f, 0.0f, 0.125f,
+};
+
 /* The speech-presence-probability noise tracker (Gerkmann and Hendriks, 2012); the
  * first WNR_INIT_FRAMES frames are averaged instead. */
 static void update_noise(wnr_state *st)
@@ -116,10 +124,16 @@ static void update_noise(wnr_state *st)
         float noise = st->noise[k];
         if (st->frames_seen < WNR_INIT_FRAMES) {
             float seen = (float)st->frames_seen;
-            st->noise[k] = WNR_DIV(noise * seen + p, seen + 1.0f);
+            float inverse = pow2_inverse[st->frames_seen];
+            float sum = noise * seen + p;
+            st->noise[k] = inverse != 0.0f ? sum * inverse : WNR_DIV(sum, seen + 1.0f);
         } else {
             float snr = WNR_DIV(p, noise > TINY ? noise : TINY);
-            float presence = WNR_DIV(1.0f, 1.0f + (1.0f + WNR_XI_H1) * expf(-snr * ratio));
+            float denominator = 1.0f + (1.0f + WNR_XI_H1) * expf(-snr * ratio);
+            /* At a click expf underflows and the denominator is exactly 1; the presence
+             * must then be exactly 1 too, or (1 - presence) * p leaks a huge power into
+             * the noise estimate (analysis/perf/NOTES.md §9.4). */
+            float presence = denominator == 1.0f ? 1.0f : WNR_DIV(1.0f, denominator);
             float expected;
             st->spp[k] = WNR_SPP_SMOOTH * st->spp[k] + (1.0f - WNR_SPP_SMOOTH) * presence;
             if (st->spp[k] > WNR_SPP_CAP && presence > WNR_SPP_CAP) {

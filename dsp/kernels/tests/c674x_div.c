@@ -15,6 +15,25 @@
 
 static int seed_model = C674X_SEED_EXACT;
 static int extra_ulp = 0;
+static int pow2_exact = 1;
+
+void c674x_div_pow2_exact(int on)
+{
+    pow2_exact = on != 0 ? 1 : 0;
+}
+
+static uint32_t bits_of(float f)
+{
+    uint32_t u;
+    (void)memcpy(&u, &f, sizeof u);
+    return u;
+}
+
+/* A power of two, kept exact (when pow2_exact is on). */
+static int exempt(float mag)
+{
+    return pow2_exact != 0 && (bits_of(mag) & 0x7FFFFFU) == 0U;
+}
 
 int c674x_div_config(int seed, int ulp)
 {
@@ -24,13 +43,6 @@ int c674x_div_config(int seed, int ulp)
     seed_model = seed;
     extra_ulp = ulp;
     return 0;
-}
-
-static uint32_t bits_of(float f)
-{
-    uint32_t u;
-    (void)memcpy(&u, &f, sizeof u);
-    return u;
 }
 
 /* A fixed pseudo-random error in -SPAN..SPAN for divisor bits u (a 32-bit mix). */
@@ -123,7 +135,7 @@ float c674x_rcpsp(float b)
         return sign * 0.0f; /* the reciprocal is zero or underflows */
     }
     r = 1.0 / (double)mag;
-    if (seed_model == C674X_SEED_EXACT || (bits_of(mag) & 0x7FFFFFU) == 0U) {
+    if (seed_model == C674X_SEED_EXACT || exempt(mag) != 0) {
         return sign * (float)r;
     }
     m = 2.0 * frexp(r, &e); /* r = m * 2^(e - 1), 1 <= m < 2 */
@@ -137,7 +149,7 @@ float wnr_c674x_div(float a, float b)
 {
     float x = refine(b, c674x_rcpsp(b));
     int k;
-    if ((bits_of(b) & 0x7FFFFFU) == 0U) {
+    if (exempt(fabsf(b)) != 0) {
         return a * x; /* a power of two: exact (c674x_div.h), no margin */
     }
     for (k = 0; k < extra_ulp; k++) {

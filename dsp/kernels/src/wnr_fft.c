@@ -1,6 +1,5 @@
 #include "wnr_fft.h"
 
-#include "wnr_div.h"
 #include "wnr_tables.h"
 
 #define TW_POINTS  512U /* the table holds exp(-2 pi i q / 512) */
@@ -116,7 +115,9 @@ void wnr_irfft(float *buf, size_t frame)
 {
     const size_t points = frame / 2U;
     const size_t scale = TW_POINTS / frame;
-    const float inv = WNR_DIV(2.0f, (float)frame);
+    /* 2 / frame for the two frame sizes, folded at compile time: exact, with no runtime
+     * division whose rounding on the DSP TI does not specify (WS10 D10.9 (a2)). */
+    const float inv = frame == TW_POINTS ? 2.0f / (float)TW_POINTS : 4.0f / (float)TW_POINTS;
     size_t k;
     size_t n;
     float y0 = buf[0];

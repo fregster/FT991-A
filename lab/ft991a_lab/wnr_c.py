@@ -191,16 +191,23 @@ class RefKernel(_Kernel):
 class TargetKernel(CKernel):
     """The kernel with the DSP's division and ``expf`` (see the module docstring)."""
 
-    def __init__(self, mode: int = 0, seed: int = 0, ulp: int = 0) -> None:
+    def __init__(
+        self, mode: int = 0, seed: int = 0, ulp: int = 0, *, pow2_exact: bool = False
+    ) -> None:
         """Load the target-semantics library, choose the division model, start in ``mode``.
 
         ``seed`` indexes :data:`SEEDS`; ``ulp`` moves the refined reciprocal that many
-        floats away from zero (toward zero if negative). The choice is global to the
-        library, so it holds for every instance until the next one is made.
+        floats away from zero (toward zero if negative). ``pow2_exact`` keeps the reciprocal
+        of a power of two exact under every model (an assumption about RCPSP); the default
+        False applies the model to powers of two too. The choice
+        is global to the library, so it holds for every instance until the next one is made.
         """
         super().__init__(
             mode, build(sources=TARGET_SOURCES, headers=TARGET_HEADERS, flags=TARGET_FLAGS)
         )
         self.lib.c674x_div_config.argtypes = [ctypes.c_int, ctypes.c_int]
         self.lib.c674x_div_config.restype = ctypes.c_int
+        self.lib.c674x_div_pow2_exact.argtypes = [ctypes.c_int]
+        self.lib.c674x_div_pow2_exact.restype = None
+        self.lib.c674x_div_pow2_exact(int(pow2_exact))
         self.config_status = int(self.lib.c674x_div_config(seed, ulp))

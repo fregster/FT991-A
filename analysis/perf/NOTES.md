@@ -641,6 +641,26 @@ estimate depends on the mantissa alone. Hardening, if the bench step below canno
 or fails: write the presence as `1 / (1 + t)` only when `t != 0` (return 1.0 otherwise), an
 exact and branch-cheap change that removes the dependence; it is bit-identical on the host.
 
+**D10.9 (a2): the assumption removed in the code** (2026-12-02, at the WS10 director's
+request). No runtime division now has to produce an exact power of two:
+
+- the presence probability is 1.0 when its denominator is exactly 1 (`expf` underflowed),
+  and `1 / denominator` otherwise;
+- the start-up average divides by n + 1 only when that is not a power of two, and multiplies
+  by 1, 1/2, 1/4 or 1/8 when it is (x·2^-k equals x/2^k bit for bit);
+- `wnr_irfft`'s `2 / frame` is a compile-time constant for each of the two frame sizes.
+
+The host output is bit-identical (`test_wnr.c`, the `wnr_ref` test and the lab bit-identity
+tests all pass unchanged). With the power-of-two exception dropped from the model
+(`c674x_div_pow2_exact(0)`, now the lab's default), every in-spec seed model, including MIN,
+and the ±1, ±2 ulp margins give exactly the figures in the table above (MIN: 3.9e-6 and
+−101 dB at 512, 4.5e-5 and −95 dB at 256); before the change the same model failed
+(−89 dB; 3e-2 of peak) [verified on the host model]. The rule now holds for **every RCPSP
+inside TI's specification**, with no assumption about its table [inferred only in that the
+DSP's RCPSP meets its own data sheet]. The DSP image changes: 64 B less code (11,204 →
+11,140 B; one fewer RCPSP sequence, the `irfft` scale folded), new pins. The bench
+self-check below is now optional: it would confirm the specification, not an assumption.
+
 **Closing the gap on the bench** (a D10.5 step; procedure to be written with WS9). A
 bench-only image runs, once at start-up, the target's own `divsf3` sequence for every
 float mantissa (2^23 values, about 20 cycles each, about 0.4 s) and checks that
@@ -688,7 +708,8 @@ Changes whose output is not bit-identical to the host build that `test_wnr.c` ch
 | change | where | status | bounded by |
 |---|---|---|---|
 | C674x division (RCPSP + 2 Newton steps; constant divisors as a multiply by RN(1/C)) | every `dnr-v2b` image since D6.2 | shipped to the bench as is | §9.4 (rule holds for every in-spec RCPSP) |
+| (a2) exact presence at a click, power-of-two start-up averages, constant `irfft` scale | `dnr-v2b` images from D10.9 (a2) | identical on the host; on the DSP removes the dependence on RCPSP(2^k) | §9.4 (a2) |
 
 Listen on the bench as part of `docs/bench/dnr-v2b.md` (voice in band noise, NORMAL and
 FAST, levels 1, 8, 15, and a burst of impulsive noise in FAST); nothing new is needed
-beyond that procedure. No D10.9 change so far alters the DSP image.
+beyond that procedure. D10.9 (a2) is the first D10.9 change to alter the DSP image.

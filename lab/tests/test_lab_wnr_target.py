@@ -10,7 +10,7 @@ from ft991a_lab import wnr_c, wnr_report, wnr_target
 
 
 def test_target_kernel_chooses_its_division_model() -> None:
-    k = wnr_c.TargetKernel(1, seed=len(wnr_c.SEEDS) - 1, ulp=-2)
+    k = wnr_c.TargetKernel(1, seed=len(wnr_c.SEEDS) - 1, ulp=-2, pow2_exact=True)
     assert k.init_status == k.config_status == 0
     assert k.latency() == w.MODES[1].latency
     assert wnr_c.TargetKernel(0, seed=len(wnr_c.SEEDS)).config_status == -1
@@ -27,6 +27,8 @@ def test_target_build_differs_from_the_host_build() -> None:
 def test_variant_names() -> None:
     assert wnr_target.Variant(0).name == "exact"
     assert wnr_target.Variant(4, -2).name == "hash -2 ulp"
+    assert wnr_target.Variant(6, pow2_exact=True).name == "min, 2^k exact"
+    assert not any(v.pow2_exact for v in (*wnr_target.VARIANTS, *wnr_target.PROBES))
     assert {v.seed for v in wnr_target.VARIANTS} == set(range(len(wnr_c.SEEDS)))
 
 

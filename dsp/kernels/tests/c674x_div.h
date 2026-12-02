@@ -41,6 +41,10 @@ enum {
  * ulp. */
 int c674x_div_config(int seed, int ulp);
 
+/* on = 0 drops the power-of-two exception above: a power of two is then treated like any
+ * other divisor (seed model and margin apply). The default is on. */
+void c674x_div_pow2_exact(int on);
+
 /* The RCPSP estimate of 1 / b under the current seed model, with RCPSP's special cases:
  * signed infinity for a zero or denormal b, signed zero for an infinite b or one whose
  * reciprocal underflows (|b| > 2^126), and a NaN for a NaN. */
