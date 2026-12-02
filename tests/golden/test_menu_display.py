@@ -29,7 +29,7 @@ SETS = [
     REPO_ROOT / "patches" / "menu-ext" / "menu-ext.toml",
     REPO_ROOT / "patches" / "menu-display" / "menu-display.toml",
 ]
-PIN = ("80354c55021d3a99d0ea25cfc480a13ea93083944d99a0dcb1bffc4ad9a75a6c", 719_838)
+PIN = ("83bb951dbf5432d136176fd6d1a0de85892ed30e22db30190963d9db835b247e", 719_838)
 
 CFG = 0xFFB46C
 LAYOUT, STYLE = 157, 158  # indices of items 158 and 159
