@@ -39,13 +39,16 @@ scaling. Without that scaling the larger step sizes risk instability.
 | ID | Deliverable | Gate |
 |---|---|---|
 | D4.1 | **Specification.** For every FTDX10 difference: the FT-991A address, the stock value, the FTDX10 value, whether it is data or an instruction immediate, and how to apply it. Includes the −10/+10 dB scaling design (reuse existing gain constants if WS2 finds them; otherwise a minimal hook). | Every row traced to verified evidence in both images. |
-| D4.2 | **Patch set `patches/dnr-v2a`** (tables, constants, scaling), built with `ft991a build`. | Builds reproducibly. Diffs against stock only at declared addresses. The WS5 model shows no divergence at full-scale input for every level. Golden test. |
+| D4.2 | **Patch set `patches/dnr-v2a`** (tables, constants, scaling), built with `ft991a build`. | Builds reproducibly. Diffs against stock only at declared addresses. **Relative to stock** (maintainer decision 2026-12-02, replacing "no divergence at full-scale input"): at least stock's headroom at every level 1–15 on every test signal, in the WS5 model and on the bench. Golden test. |
 | D4.3 | **Bench procedure** `docs/bench/dnr-v2a.md` (WS9 format): stock vs third-party vs v2a, with DNR off and levels 1–15, plus rollback. | The human runs it and the results log is committed. |
 
 ## Approach notes
 
 - Do not release a table-only variant: the FTDX10 tables assume the input scaling.
 - Levels 9–15 have the same values in both radios. Confirm this and say so explicitly.
+- Maintainer decision (2026-12-02): once stage B (Wiener NR) exists, the radio uses Wiener
+  for voice modes and LMS for CW and data by default, with a user override. No stage A
+  action; it shapes how stage B is wired in.
 
 ## Risks and open questions
 
@@ -59,19 +62,22 @@ scaling. Without that scaling the larger step sizes risk instability.
   differences: 12 table words, 3 instruction immediates, and the −10/+10 dB scaling. The
   scaling is a wrapper at 0x1181EB40 reached from the call site 0x11809294. Levels 9–15
   are confirmed identical in both radios.
-- **D4.2 partial, not for release:** merged in #28.
-  - `patches/dnr-v2a/dnr-v2a-params.toml` holds spec rows 1–15 as 15 guarded entries. It
-    builds reproducibly and differs from stock only at the declared words.
-  - `wrapper.s` is the −10/+10 dB scaling, our own code.
-  - **Blocked:** the wrapper cannot be built until `ft991a build` supports new DSP
-    sections ([#24](https://github.com/fregster/FT991-A/issues/24), WS4→WS1).
-  - **Pending:** the WS5 full-scale divergence model, and a golden test (asked for in #24).
+- **D4.2 complete, not for release** (branch `ws4-dnr-v2a-wrapper`):
+  - `patches/dnr-v2a/dnr-v2a.toml` holds spec rows 1–17: the 15 parameter entries, the
+    call-site retarget at 0x11809294 and the wrapper. Record 0x1181EAC4 grows into the gap
+    at 0x1181EB24, and the wrapper is a locked `asm` value at 0x1181EB40 (GNU binutils
+    2.43.1). It builds reproducibly to `f7bbffbf…4e47072` (124,192 bytes), pinned in
+    `tests/golden/test_dnr_v2a.py`. The former `wrapper.s` is now the `asm` value in the TOML.
+  - Model half of the gate: **passes** (WS5 PR #34, 9.8–12.0 dB more headroom than stock).
+  - The `not-for-release` names stay until (1) bench step 5.1 promotes the wrapper range
+    from inferred to verified free (static scan: nothing reaches it, spec §4.5) and (2) the
+    bench half of the relative gate passes.
+  - Possible separate fix: the 127-float history copy (WS5: not a stability issue).
 - **D4.3 procedure done:** merged in #29.
   - `docs/bench/dnr-v2a.md` compares stock, third-party and v2a (plus a diagnostic
     params-only image) with DNR off and at levels 1–15. It covers full-scale stability,
     timing, stop conditions, generator protection and rollback with FW-DSP.exe.
   - It adds an interim `docs/bench/TEMPLATE.md` for WS9 to replace.
-  - The gate (a human run and a committed log) waits for the complete v2a image (#24).
-    Stock, third-party and params-only can be run earlier.
-- Next: once #24 lands, add the wrapper and call-site retarget to the patch set, drop the
-  not-for-release name and pin a golden test.
+  - The gate is a human run and a committed log. V's hash is now in the procedure.
+- Next: the maintainer runs `docs/bench/dnr-v2a.md` (S, T, P, V) and commits the log; then
+  drop `not-for-release` from `dnr-v2a.toml` in a release PR.

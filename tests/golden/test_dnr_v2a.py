@@ -23,6 +23,10 @@ SETS = REPO_ROOT / "patches" / "dnr-v2a"
 
 #: patch-set file -> (output SHA-256, output size)
 PINS = {
+    "dnr-v2a.toml": (
+        "f7bbffbfcfbd75f8d1052a7bfd32ff483705dd19aac04f70dbd6acc034e47072",
+        124_192,
+    ),
     "dnr-v2a-params.toml": (
         "e94e94af4ada224e817149d81390bb21fac99155cc2d7ea716ccb64e4f5ac9ac",
         123_972,

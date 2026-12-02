@@ -93,7 +93,7 @@ wrapper at **0x1181EB40**: new word `13182b10` (`callp .S2 0x1181eb40,b3`). The 
 `addaw` at 0x11809298 that sets A4 = &buf is untouched. [verified: word computed by the
 NOTES §8.4 formula and decoded by objdump in a scratch build]
 
-Behaviour (source `patches/dnr-v2a/wrapper.s`, with the D4.2 patch set):
+Behaviour (source: the `asm` value in `patches/dnr-v2a/dnr-v2a.toml`):
 
 1. Save B3 and A10 in one 8-byte frame (SP stays 8-byte aligned); A10 = buf.
 2. Read the DNR level halfword at 0x11832096 (the value `dnr_process` itself reads).
@@ -179,34 +179,68 @@ Cost: 11 cycles per sample per loop, about 1.1k cycles per 48-sample block with 
 
 ### 4.4 Placement and container change
 
-The wrapper is 0xAC bytes at 0x1181EB40 (32-byte aligned for clean fetch packets). The
-record that loads at 0x1181EAC4 (length 0x60) ends at 0x1181EB24; growing it to 0x128 bytes
-(28 zero bytes, then the wrapper) puts the code in place without adding a record. The
-`.dat` grows from 123,972 to 124,172 bytes (limit 256 KiB). [verified: record layout; a
-scratch build re-parses with `DspFirmware.from_bytes`]
+The wrapper is 0xAC bytes of code at 0x1181EB40 (a fetch-packet boundary), which the
+assembler pads with `nop` words to 0xC0 bytes (whole fetch packets; `patches/README.md`).
+The record that loads at 0x1181EAC4 (length 0x60) ends at 0x1181EB24. The patch set grows
+it twice, in address order: 28 zero bytes from 0x1181EB24, then the 0xC0 wrapper bytes. The
+record ends at 0x1181EC00 (length 0x13C), and no record is added. The `.dat` grows from
+123,972 to 124,192 bytes (limit 256 KiB). [verified: `ft991a build` with
+`patches/dnr-v2a/dnr-v2a.toml`, pinned in `tests/golden/test_dnr_v2a.py`]
 
-- The range 0x1181EB24–0x11821FFF is unloaded and unreferenced (NOTES §7.1) [verified: no
-  references; inferred: free at run time].
+- Run-time freedom of 0x1181EB24–0x1181EBFF: see §4.5.
 - That the boot loader accepts a longer record is **[unverified]**: it is the WS6 no-op hook
-  bench test, and WS4's bench procedure repeats it first.
-- Alternative with the same code bytes: a **new record** of 0xAC bytes at 0x1181EB40 (WS1
-  D1.3 `add_section`, word-aligned; no padding needed; the file grows by 8 + 0xAC bytes).
-  Either container change is acceptable to WS4; both are [unverified] on the boot loader.
-- `ft991a build` cannot write outside existing records yet. WS4 asked WS1 for it in
-  [issue #24](https://github.com/fregster/FT991-A/issues/24) rather than working around it.
+  bench test, and the bench procedure (`docs/bench/dnr-v2a.md` step 5.1) checks it first.
+
+### 4.5 Static evidence for the wrapper range [verified: no static reference]
+
+`scripts/gap_scan.py AH067_V0112.dat <tic6x-elf-objdump>` (binutils 2.43.1) searches the
+stock image exhaustively for anything that refers to, computes or transfers control into
+the unloaded gap 0x1181EB24–0x11821FFF. It covers both the global address and the local
+alias 0x008xxxxx. Result (run 2026-12-02): **NOTHING REACHES 0x1181EB24-0x11821FFF**.
+
+| check | scope | result | tag |
+|---|---|---|---|
+| 32-bit values at **every byte offset** of every record | 123,868 values: `.const`, `.cinit` payloads, EDMA PaRAM templates (0x1181E970), switch tables, RTS constants, both blobs | none in data records. 11 byte windows inside `.text` read as gap-alias values; they are instruction encodings, decoded by the next two rows, and none falls in the patched range | verified |
+| `.cinit` destinations (what `c_int00` auto-init writes) | 152 records | 0x1182B110–0x11835FBD; none touch the gap | verified |
+| addresses formed in code (MVK/MVKL low half paired with the next MVKH/MVKLH to the same register) | 1,229 pairs; no MVKH without a low half | none in the gap; the lowest formed address above it is 0x11822000 | verified |
+| direct branch and call targets (`b`, `bnop`, `callp`, `bdec`, `bpos`, `addkpc`) | 1,631 | none in the gap; the highest is 0x118172C4 | verified |
+| DP-relative access | B14 = 0x11835E08, unsigned scaled offsets only | cannot reach anything below DP | verified |
+| indirect branches (`b reg`) | targets come from the switch tables (covered by row 1) or B3 return addresses | none in the gap | verified (tables); inferred (no other computed target) |
+| indexed reads from bases just below the gap | the formed bases nearest the gap are the switch tables 0x1181EAC4, 0x1181EAEC, 0x1181EB00, 0x1181EB14 and the RTS table 0x1181EAA0 | bounds checks `cmpltu 9` (0x1180382C), `cmpltu 4` (0x1180AD20, 0x1180ADD8) and `cmpltu 3` (0x118072E8) keep the switch reads at or below 0x1181EB23. The 0x1181EAA0 read uses index B8 = 0 (0x1181525C) | verified (switches); inferred (0x1181EAA0) |
+
+**What the static evidence cannot reach:** the resident boot loader at 0x11800000–0x11801FFF
+is not in the `.dat`, so the scan cannot show whether it uses the gap as a scratch buffer,
+or whether it accepts a longer record. Nor can it exclude a computed address built by
+arithmetic that this scan does not model. The run-time claim "0x1181EB24–0x1181EBFF is free"
+therefore stays **[inferred]** (strongly). Bench step 5.1 promotes it: boot the complete
+image, then check that DNR off is identical to stock and the levels behave. The release
+patch set may rely on it only after that step passes and is logged.
 
 ## 5. Release gate for the patch set (D4.2)
 
+**The maintainer chose a gate relative to stock** (2026-12-02). It replaces "no divergence
+at full-scale input". Stage A must have **at least stock's headroom at every level 1–15 on
+every test signal**, both in the WS5 model and on the bench. WS5 found that the stock
+FT-991A DNR also diverges at full scale, so no leaky LMS on this code path can meet an
+absolute gate (`lab/reports/d5.2-dnr-lms-evaluation.md`, PR #34).
+
 | item | state |
 |---|---|
-| rows 1–15 guarded patches, `ft991a build`, reproducible, diff only at declared addresses | D4.2 |
-| rows 16–17: build support for the grown record (issue #24) | **blocked on WS1** |
-| WS5 float32 model: no divergence at full-scale input for every level, with and without the input scaling | **pending (WS5)** |
-| input level into the DNR equal in both radios (the scaling assumes it) | **[unverified]**; the bench procedure compares stock, third-party and v2a at the same signal |
-| boot loader accepts the grown record | **[unverified]**; bench |
+| rows 1–17 build reproducibly and differ from stock only at the declared bytes | **done**: `patches/dnr-v2a/dnr-v2a.toml`, pinned in `tests/golden/test_dnr_v2a.py` |
+| headroom ≥ stock at every level and signal, **model** | **passes** in WS5's model: worst-signal headroom −19.5 to −9.1 dBFS RMS against stock's −31.0 to −22.8, a margin of 9.8 to 12.0 dB (`lab/reports/d5.2-dnr-lms-evaluation.md` §4, §6) |
+| headroom ≥ stock at every level and signal, **bench** | pending: `docs/bench/dnr-v2a.md` §5.3 ("no worse than stock at the same level and signal") |
+| wrapper range free at run time (§4.5) | static evidence verified; run-time **[inferred]** until bench step 5.1 passes |
+| boot loader accepts the grown record | **[unverified]**; bench step 5.1 |
+| real DNR input level (where the model's dBFS axis sits on the radio) | **[unverified]**; WS5 §6 recommends bounding it; the bench compares all images at the same signal |
 | bench procedure (D4.3) run and logged | pending |
 
+Until the bench items pass, the patch sets keep `not-for-release` in their names.
+
 **No table-only release.** The FTDX10 tables assume the 10× gentler adaptation that the
-input scaling gives; without it, levels 1–4 adapt up to about 10× more aggressively than in
-the FTDX10 (NOTES §4). Until rows 16–17 build, the D4.2 patch set is marked
-not-for-release.
+input scaling gives. WS5's model confirms it: without the wrapper the FTDX10 tables have no
+more headroom than stock, and 0.6–1.1 dB less at levels 1–8. `dnr-v2a-params.toml` exists
+only as the bench's diagnostic image P.
+
+**Known stock quirk, not changed here:** the FT-991A shifts a 127-float history where the
+FTDX10 shifts 128. WS5 shows that this does not affect stability. Fixing it would change
+one word; it belongs in a separate, reviewable change.
