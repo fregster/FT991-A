@@ -1,0 +1,68 @@
+name: Rebuild
+
+# Rebuilds every byte of our own code that the patch sets carry as hex (the guard exempts
+# assembled `asm` values and compiled [[section]] data) and checks it against what is
+# committed: tools/toolchain/rebuild-check.sh. Without this, nothing in CI proves that a
+# section's hex is our compiled C rather than foreign bytes.
+#
+# The toolchains (binutils 2.43.1, GCC 16.2.0 for tic6x) are built from pinned, hash-checked
+# upstream sources and cached by their pinned versions and build scripts. The first run on a
+# cache scope builds them (tens of minutes); later runs restore them.
+
+on:
+  push:
+    branches: [main, integration] # also warms the caches that pull requests can restore
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rebuild:
+    name: rebuild committed code (GCC tic6x, binutils)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - run: uv sync --locked
+      # Restore and save are separate steps, so a toolchain built in a run whose check then
+      # fails is still kept. The key names the pinned versions and hashes the build scripts,
+      # which hold every source URL and SHA-256.
+      - name: Restore the toolchains
+        id: toolchains
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/ft991a-toolchains/binutils-2.43.1
+            ~/.cache/ft991a-toolchains/gcc-16.2.0-tic6x
+          key: toolchains-${{ runner.os }}-${{ runner.arch }}-binutils-2.43.1-gcc-16.2.0-${{ hashFiles('tools/toolchain/build-binutils.sh', 'tools/toolchain/build-gcc-tic6x.sh') }}
+      - name: Install the build dependencies (runner package manager)
+        if: steps.toolchains.outputs.cache-hit != 'true'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zlib1g-dev
+      - name: Build binutils 2.43.1 (tic6x, h8300, sh)
+        if: steps.toolchains.outputs.cache-hit != 'true'
+        run: tools/toolchain/build-binutils.sh tic6x-elf h8300-elf sh-elf
+      - name: Build GCC 16.2.0 for tic6x
+        if: steps.toolchains.outputs.cache-hit != 'true'
+        run: JOBS="$(nproc)" tools/toolchain/build-gcc-tic6x.sh
+      - name: Save the toolchains
+        if: steps.toolchains.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/ft991a-toolchains/binutils-2.43.1
+            ~/.cache/ft991a-toolchains/gcc-16.2.0-tic6x
+          key: ${{ steps.toolchains.outputs.cache-primary-key }}
+      - name: Rebuild and check
+        run: tools/toolchain/rebuild-check.sh
