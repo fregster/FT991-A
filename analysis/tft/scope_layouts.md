@@ -436,68 +436,115 @@ with a white cap over a 2-D shading; the unfilled pixels are the 0xF81F key [ver
   (`status_block.md`, PR #88): AGC, NB and DNR have no dedicated bits; they reach the TFT only
   as SWAP-key values when assigned to a key. The tiles therefore show known states first
   (§7.5).
-- **Research figures** for the New layout came from the coordinator and are not yet
-  checked by WS8:
-  - arc meter about 128×56 at top left;
-  - VFO-A digits at x 172–318, y 4–28, with VFO-B grey about 16 px below;
-  - four tiles 78×22 at y 59–80, and a status line at y 82–93;
-  - scope frame 316×110 at (2, 94), with about 40 spectrum rows and 66 waterfall rows.
+- **Geometry.** The coordinator's research figures (arc 128×56, tiles y 59–80, status line
+  y 82–93, waterfall 66 rows) are superseded by the maintainer's v2 in §7.5 (arc box to y 53,
+  tiles drawn at y 55–74, status line y 76–87, scope (2,89)–(317,203) with 40 + 71 rows).
 - The New-layout digits are rasterised at build time from an open font (Saira or a close
   SIL OFL 1.1 font), shipped with its licence. Yaesu glyphs are never traced.
 
-### 7.5 New layout: tiles and the stock items it displaces (design)
+### 7.5 New layout v2: geometry, tiles, touch areas and the displaced stock items (design)
 
-Maintainer decision (2026-12-02): **known states first.** The four tiles show states that
-already have fixed bits in the common block; AGC, NB and DNR come later with a MAIN patch
-(WS8 backlog). Frame bytes and tags are from `status_block.md` §2; TX from
-`tx_status_bit.md` (PR #85).
+Maintainer decisions (2026-12-02): **known states first** for the tiles, and the v2 geometry
+below (arc box 4 px shorter, inline tiles, a finer bar, the saved rows given to the
+waterfall). AGC, NB and DNR come later with a MAIN patch (WS8 backlog). Frame bytes and tags
+are from `status_block.md` §2; TX from `tx_status_bit.md` (PR #85). Coordinates are
+inclusive pixel ranges on the 320×240 screen.
 
-**Tiles, 78×22 at x = 2 + 79·i, y 59–80.** Label on top; value, or grey OFF, below.
+**Geometry (v2).**
+
+| element | position | notes |
+|---|---|---|
+| arc meter box | (1,1)–(129,53) | art 126×50 at (2,2); radius about 104 px, sweep narrowed until every label fits (rule below) |
+| right column | x 132–170, badges 39×10 at y 3, 15, 27, 38; C4FM sub-mode (136,48) 27×5 | state, mode, VFO-B / CLAR |
+| VFO-A digits | x 172–318, y 4–28 | Saira italic, fitted to the width |
+| VFO-B digits | right-aligned to x 318, y 33–49, grey | |
+| tiles (drawn) | 78×20 at x = 2 + 79·i, y 55–74 | label and value on one line, e.g. `ATT OFF` |
+| status line | y 76–87, text at y 77 | |
+| scope frame | (2,89)–(317,203) | spectrum 40 rows (y 90–129), divider y 130, waterfall 71 rows (y 131–201) |
+| R/T markers | y 92 | |
+| soft keys | stock, y 206 / 209 | unchanged |
+
+- **The stock clear of y 201–205 must go.** The routine 0x0C00AC28 clears those rows
+  (`status_block.md` §3). In v2 they hold waterfall rows 201 and the frame, so ending the
+  frame at y 200 is no longer the alternative: the New-layout record skips that clear.
+
+**Rule: every arc-scale label inside the box.** The maintainer found v1's `+60` and `150`
+outside it. The arc art is generated at build time (WS1 #82, arc-scale generator), so the
+rule is a test on the generator, run on the host:
+
+- for every scale label and tick, the rendered glyph bounding box lies inside the art
+  (126×50) with at least 1 px margin, so nothing is clipped and nothing reaches the box
+  border at (1,1)–(129,53);
+- the needle's two end points stay inside the art at both ends of the sweep;
+- no two label bounding boxes overlap. In the v2 mock-up `+20`, `+40` and `+60` touch once
+  the sweep is narrowed, so this rule may force a smaller label font or fewer labels
+  (for example `+20` and `+60` only);
+- a golden test on the built TFT image then checks that the arc image has the pinned size and
+  is placed at (2,2), so the host test covers what the radio shows.
+
+**Tiles: known states first.** Inline label and value; value grey `OFF` when off.
 
 | tile | shows | source (frame byte, bits) | tag of the source |
 |---|---|---|---|
 | 1 | ATT ON / OFF | 36 bit 4 | verified |
-| 2 | IPO / AMP1 / AMP2 (label IPO; value OFF when none) | 36 bits 3–2 (3 IPO, 1 AMP1, 2 AMP2, 0 none) | verified |
-| 3 | TUNER ON / TUNING (blink as stock) / ATAS | 36 bits 6–5 | TUNER verified, ATAS inferred |
+| 2 | IPO / AMP1 / AMP2 (label IPO; OFF when none) | 36 bits 3–2 (3 IPO, 1 AMP1, 2 AMP2, 0 none) | verified |
+| 3 | TUNER ON / TUNING (blinking as stock) / ATAS | 36 bits 6–5 | TUNER verified, ATAS inferred |
 | 4 | SPLIT, DUP, [−] or [+] when byte 37 bits 2–0 ≠ 0; otherwise VOX / D.VOX / OFF | 37 bits 2–0; 36 bits 1–0 | SPLIT and VOX verified, the rest inferred |
 
-**Where the displaced stock items go.** In the stock screen these sit in the top band and the
-icon band (`status_block.md` §3). All are drawn by TFT code, so the New-layout record moves
-them; no MAIN change.
+**Touch areas larger than the drawn tiles.** Touch-table entries are {code u8, u8, x, y, w,
+h u16} and the hit test matches x ≤ tx ≤ x + w and y ≤ ty ≤ y + h, inclusive (§2)
+[verified]. The stock soft keys are entries (3 + 81·i, 209, 71, 28), so 72×29 px; the stock
+function-menu keys use 71×28 and 104×34 entries [verified, tables 3–8 at 0x0C258E50].
 
-| stock item (stock position) | New layout position | source |
+| area | entry (x, y, w, h) | covers | |
+|---|---|---|---|
+| tile i (i = 0..3) | (1 + 79·i, 52, 78, 27) | x 1+79i … 79+79i, y 52–79: 79×28 px, spanning the 1 px gaps and 3 px above and 5 px below the drawn tile | no overlap with each other, the scope area or the soft keys |
+| scope (New layout) | (2, 89, 315, 114) | the v2 frame | replaces S1's (2,137,315,60) entry in the New look |
+| soft keys | stock | | unchanged |
+
+- Nine entries in table 0 with the four tiles; a table holds up to 40 (408-byte stride)
+  [verified]. The New-layout record selects its own entries (§7.1 `touch`).
+- What a tile tap does is open: reuse the code that the stock function-menu key for ATT,
+  IPO, TUNER or SPLIT sends, so MAIN needs no change [unverified: those codes are not yet
+  identified], or make the tiles display-only.
+
+**Bar: finer gradation.** The RF-P / MULTI bar in the status line is 32 segments, each 2 px
+wide with a 1 px gap (x 28 + 3·k, k = 0..31, so x 28–123), y 79–84. Lit segments =
+round(32 · value / 100) from frame byte 7 (MULTI value 0–100) [the scale of byte 7 is
+inferred].
+
+**Where the displaced stock items go (re-checked for v2).**
+
+| stock item (stock position) | v2 position | source |
 |---|---|---|
-| VFO/memory state label (0,0) | right column badge (132,3) 39×10 | byte 5 |
-| VFO-A mode label (0,18) | right column badge (132,15) 39×10 | byte 9 high nibble |
-| VFO-B label and mode (110,62), (110,72) | right column (132,30) and (132,41), grey; CLAR and RX/TX/RX TX in the same badges when byte 8 low nibble = 1 | bytes 8, 9; byte 2 bits 3–2 |
-| VFO-B digits (147–304, 63–84) | grey digits right-aligned to x 318, y 32–48; clarifier offset `±dddd` there in CLAR; C4FM station text there in C4FM | bytes 15–19, 20–29 |
-| C4FM sub-mode icon (260,18) | (136,52) 27×5, under the right column | byte 2 bits 7–5 |
-| HI-SWR (0,33) | status line, red badge (228,83) 38×10, replacing the tone/REC badges while set | byte 36 bit 7 |
-| MULTI-knob label and bar (0,45), (45,53) | status line left, x 2–125: label, then a bar of 18 segments; shows RF-P (or the last MULTI function) when idle | bytes 6–7 |
-| memory channel and tag (41,0), (102,0) | status line centre from x 128: `M001 TAG…` in memory states, otherwise the scope span | bytes 41–55 |
-| ENC / DEC / DCS, REC / PLAY icons (64,74), (88,74) | status line, two 18×10 badges at x 228 and 248 | byte 37 bits 4–3; byte 38 bits 7–6 |
-| GPS icon (302,10) 18×18 | status line, our own 10×10 glyph at (269,83) | byte 38 bit 3 |
-| clock (270–312, y 1) | status line right, x 282–318 | bytes 39–40, byte 38 bits 2–0 |
-| meter selection and peak hold | arc meter's lower scale label (PO, ALC, SWR, …) | byte 3 high nibble; byte 4 bits 5–4 |
+| VFO/memory state label (0,0) | right column badge (132,3) | byte 5 |
+| VFO-A mode label (0,18) | right column badge (132,15) | byte 9 high nibble |
+| VFO-B label and mode (110,62), (110,72) | right column (132,27) and (132,38), grey; CLAR and RX / TX / RX TX in the same badges when byte 8 low nibble = 1 | bytes 8, 9; byte 2 bits 3–2 |
+| VFO-B digits (147–304, 63–84) | grey digits to x 318, y 33–49; the clarifier offset `±dddd` there in CLAR; C4FM station text there in C4FM | bytes 15–19, 20–29 |
+| C4FM sub-mode icon (260,18) | (136,48) 27×5, below the right column, above the tiles (y 55) | byte 2 bits 7–5 |
+| MULTI-knob label and bar (0,45), (45,53) | status line left: label at (4,77), bar x 28–123; shows RF-P when idle | bytes 6–7 |
+| memory channel and tag (41,0), (102,0) | status line from x 128: `M001 TAG…` in memory states, otherwise the scope span | bytes 41–55 |
+| HI-SWR (0,33) | status line, red badge (228,77) 38×10, in place of the tone/REC badges while set | byte 36 bit 7 |
+| ENC / DEC / DCS, REC / PLAY (64,74), (88,74) | status line, 18×10 badges at (228,77) and (248,77) | byte 37 bits 4–3; byte 38 bits 7–6 |
+| GPS icon (302,10) 18×18 | status line, our own 10×10 glyph at (269,77) | byte 38 bit 3 |
+| clock (270–312, y 1) | status line right, x 282–318, y 77 | bytes 39–40; byte 38 bits 2–0 |
+| meter selection, peak hold | arc meter's lower scale label (PO, ALC, SWR, …) | byte 3 high nibble; byte 4 bits 5–4 |
 
 Notes:
 
-- Every stock item keeps a home; none is dropped. The status line is the crowded part: in
-  memory states with HI-SWR set it holds about 18 characters of 8 px text plus two badges
-  (fits at about 5 px a character).
-- The scope frame (2,94) 316×110 ends at y 203. The stock routine 0x0C00AC28 clears
-  y 201–205, so the New-layout record must skip that clear or end the frame at y 200
-  (`status_block.md` §3).
-- In transmit the arc meter shows the TX meter; the tiles stay. TX comes from frame byte 2
-  bit 1 (PR #85).
-- [estimate] The extra art for this is small: a 10×10 GPS glyph and badge text from the
-  label font already budgeted in §7.4.
+- Every stock item keeps a home; none is dropped. Every status-line item sits in y 77–86,
+  inside y 76–87.
+- The status line is the crowded part: in memory states with HI-SWR it holds about 18
+  characters of 8 px text plus a badge and the clock (fits at about 5 px a character).
+- In transmit the arc meter shows the TX meter and the tiles stay; TX comes from frame byte
+  2 bit 1 (PR #85).
+- [estimate] Extra art: a 10×10 GPS glyph; badge text uses the label font budgeted in §7.4.
 
-**Preview.** A host-side preview (our own drawing; digits from Saira, OFL) was rendered from
-the coordinator's mock-up script for three cases: receive on VFO with no split (tile 4 =
-VOX); memory with CLAR and the MULTI knob turning; transmit with SPLIT and HI-SWR. It is
-illustrative and not committed (the preview tool waits for WS1 #82's rasteriser). The
-coordinates in the tables above are the design; the bench compares them with photos.
+**Preview.** A host-side preview (our own drawing; Saira digits, OFL) was rendered from the
+coordinator's v2 mock-up script for three cases: receive with no split (tile 4 = VOX);
+memory with CLAR and the MULTI knob turning; transmit with SPLIT and HI-SWR, with the touch
+rectangles outlined. It is illustrative and not committed (the preview tool waits for
+WS1 #82's rasteriser). The tables above are the design; the bench compares them with photos.
 
 ## 8. Requests to other workstreams
 
