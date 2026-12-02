@@ -43,16 +43,20 @@ def test_delay_line() -> None:
 
 def test_protect_mask_marks_a_peak_and_its_guard_only() -> None:
     flat = np.ones(64, dtype=np.float32)
-    assert not b.protect_mask(flat).any()
+    band = np.ones(64, dtype=bool)
+    assert not b.protect_mask(flat, band).any()
     peaked = flat.copy()
     peaked[30] = 50.0
-    mask = b.protect_mask(peaked)
+    mask = b.protect_mask(peaked, band)
     assert np.flatnonzero(mask).tolist() == [29, 30, 31]
+    outside = band.copy()
+    outside[30] = False
+    assert not b.protect_mask(peaked, outside).any()
     edge = flat.copy()
     edge[0] = 50.0
-    assert np.flatnonzero(b.protect_mask(edge)).tolist() == [0, 1]
+    assert np.flatnonzero(b.protect_mask(edge, band)).tolist() == [0, 1]
     pink = (1.0 / np.arange(1, 65)).astype(np.float32)
-    assert not b.protect_mask(pink).any()
+    assert not b.protect_mask(pink, band).any()
 
 
 def test_tonal_wiener_protects_a_steady_tone() -> None:
@@ -73,6 +77,7 @@ def test_tonal_wiener_protects_a_steady_tone() -> None:
     assert tonal.last_gain[k1] == 1.0
     assert plain.last_gain[k1] < 0.5
     assert tonal.protected.sum() <= 5
+    assert not tonal.protected[~tonal.band].any()
 
 
 def test_tonal_wiener_bypass_ignores_the_detector() -> None:

@@ -31,6 +31,9 @@ does not notice). Per bin:
 2. the bin is *tonal* if ``S`` exceeds :data:`PEAK_RATIO` times the mean of ``S`` over the
    bins ``GUARD+1 .. NEIGHBOURS`` away on each side (a local, not a global, reference:
    pink noise's slope must not look like a tone);
+   Only bins inside :data:`DETECT_BAND_HZ`, the LMS pre-filter's passband, can be tonal:
+   above it the LMS output is only the elliptic stopband's residue, whose ripple looks
+   like tones (the first full run protected about 15 bins of pink noise there);
 3. tonal bins and their ``±GUARD`` neighbours (the window's main lobe) are protected:
    ``G = max(G_wiener, PROTECT_GAIN)``.
 
@@ -68,6 +71,8 @@ PEAK_RATIO: Final = np.float32(10.0)
 NEIGHBOURS: Final = 8
 GUARD: Final = 1
 PROTECT_GAIN: Final = np.float32(1.0)
+DETECT_BAND_HZ: Final = (100.0, 2800.0)
+"""The LMS pre-filter passband (:mod:`ft991a_lab.dnr_lms`); 100 Hz as in the metrics."""
 
 type LmsParent = d.Variant | nlms.NlmsVariant
 
@@ -150,6 +155,8 @@ class TonalWiener(w.WienerNr):
         self.det_power = np.zeros(lay.bins, dtype=np.float32)
         self.det_smooth = np.float32(np.exp(-lay.hop / (DETECT_TAU_S * SAMPLE_RATE_HZ)))
         self.protected = np.zeros(lay.bins, dtype=bool)
+        hz = np.fft.rfftfreq(lay.frame, 1.0 / SAMPLE_RATE_HZ)
+        self.band = (hz >= DETECT_BAND_HZ[0]) & (hz <= DETECT_BAND_HZ[1])
 
     def _detect(self) -> None:
         hop = self.layout.hop
@@ -159,7 +166,7 @@ class TonalWiener(w.WienerNr):
         power = (spectrum.real * spectrum.real + spectrum.imag * spectrum.imag).astype(np.float32)
         c = self.det_smooth
         self.det_power = (c * self.det_power + (np.float32(1.0) - c) * power).astype(np.float32)
-        self.protected = protect_mask(self.det_power)
+        self.protected = protect_mask(self.det_power, self.band)
 
     def _gain(self, power: F32, s: w.Strength) -> F32:
         self._detect()
@@ -174,14 +181,14 @@ class TonalWiener(w.WienerNr):
         return self.process_block(block, level)
 
 
-def protect_mask(power: F32) -> npt.NDArray[np.bool_]:
-    """Bins to protect: tonal bins (step 2 of the module docstring) widened by ``±GUARD``."""
+def protect_mask(power: F32, band: npt.NDArray[np.bool_]) -> npt.NDArray[np.bool_]:
+    """Bins to protect: tonal bins in ``band`` (step 2 of the docstring) widened by ``±GUARD``."""
     bins = len(power)
     p = power.astype(np.float64)
     pad = np.pad(p, NEIGHBOURS, mode="reflect")
     offsets = [k for k in range(-NEIGHBOURS, NEIGHBOURS + 1) if abs(k) > GUARD]
     local = sum(pad[NEIGHBOURS + k : NEIGHBOURS + k + bins] for k in offsets) / len(offsets)
-    tonal = p > float(PEAK_RATIO) * local
+    tonal = (p > float(PEAK_RATIO) * local) & band
     widened = tonal.copy()
     for k in range(1, GUARD + 1):
         widened[k:] |= tonal[:-k]
