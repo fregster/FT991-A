@@ -3,7 +3,7 @@
 | field | value |
 |---|---|
 | ID | dnr-v2b |
-| Version | 1 |
+| Version | 2 |
 | Owner | WS6 (stage B) |
 | Targets | DSP |
 | Radio activity | flash, receive only |
@@ -13,13 +13,14 @@
 Format: `docs/bench/TEMPLATE.md` (WS9 D9.1). Written by an agent; **only the human
 maintainer runs it**.
 
-This version covers phase 1 only (section 1). **Do not run it before `dsp-noop-hook` has
-passed.** That procedure is the only test
+Phase 1 (sections 5.1–5.6) runs with MAIN stock. Phase 2 (section 5.7) runs with WS7's
+MAIN image, which must first be proven alone. **Do not run either before `dsp-noop-hook`
+has passed.** That procedure is the only test
 that our compiled C returns correctly through the DNR call site on a real radio. If it
 has not passed, a failure here cannot be told apart from an integration fault. This
-procedure is also gated on WS2 #60 (the stock DNF's RAM is free once the stock DNF stops
-running). Run it only after that issue is closed, or with the maintainer's explicit
-decision to test that point on the bench.
+procedure is also gated on **WS2 #60** (the stock DNF's RAM is free once the stock DNF
+stops running). **Nothing goes on a radio until `dsp-noop-hook` has passed and #60 is
+answered** (maintainer decision).
 
 ## Safety
 
@@ -73,15 +74,33 @@ Phase 1 decides whether B is safe and correct with MAIN stock. It covers:
 - the LMS path is unchanged;
 - WS5's DNF works on the radio.
 
-**Phase 2 is not in this version.** It covers the Wiener path for voice, the DNR
-algorithm override, the response menu and the DNF speed menu. It needs a MAIN image with
-WS7's new senders and menu items (#84), so MAIN and DSP would both differ from stock. The
-one-CPU-per-session rule (`docs/bench/README.md`) forbids that. Version 2 of this
-procedure will add phase 2 once WS7's MAIN image exists. The maintainer then decides the
-order, for example:
+**Phase 2** (section 5.7) covers:
 
-1. prove WS7's MAIN image alone with stock DSP;
-2. then flash B under that MAIN.
+- the Wiener path for voice;
+- the switch between Wiener and LMS when the mode changes;
+- the DNR ALGORITHM override (menu 162, approved);
+- DNR RESPONSE (menu 160);
+- DNF SPEED (menu 161).
+
+It needs WS7's MAIN image with the new senders and menu items (#84). The
+one-CPU-per-session rule (`docs/bench/README.md`) still holds, so phase 2 takes two
+sessions, in the order the maintainer decided:
+
+1. **Session 1: MAIN only.** WS7's MAIN image with the DSP stock (S), proven on its own
+   with WS7's bench procedure.
+2. **Session 2: DSP only.** Keep that proven MAIN, and change only the DSP to **B**.
+
+**Why session 1 is safe** [inferred until WS2 #8 is resolved]:
+
+- **Stock start-up.** The stock DSP's start-up (the parameter initialiser 0x1180EF84,
+  called at 0x11814FC0) clears the link's gate table at `0x1183210C + 2·id`.
+- **Stock DSP ignores our IDs.** The receiver skips the store for any ID whose gate
+  halfword is zero (`analysis/main/dsp_link.md` §2). So a stock DSP ignores IDs
+  0x7A–0x7D: it acknowledges them and stores nothing, and its audio is unchanged.
+- **What is verified.** The start-up call order and the gate test in the receive
+  routine are verified from the listing.
+- **What is inferred.** That nothing else opens those gates, and that the stock DSP
+  never reads those fields. WS2 #8 is to confirm both.
 
 ## 2. Images under test
 
@@ -216,11 +235,59 @@ DATA-USB (`<img>-cw-L08.wav`, `<img>-data-L08.wav`).
    short steps would miss.
    **Record:** any reset, silence, crackle or change, and when it happened.
 
+### 5.7 Phase 2: WS7's MAIN image (two sessions)
+
+Run this only after 5.1–5.6 have passed and WS7's MAIN PR (#84) has merged. **M** is
+WS7's MAIN image. Build it as WS7's procedure says, and check it against the SHA-256
+pinned there. Each session changes one CPU only.
+
+**Session 1: M with stock DSP S** (`flash-main`; `smoke-test`; WS7's procedure).
+
+1. With S in the DSP, flash **M**, power-cycle and run `smoke-test`.
+   **Expect:** it passes exactly as with stock MAIN.
+2. Repeat 5.2 and 5.3 (levels 5 and 15) and 5.4 step 1, as `M+S-…` recordings. Step
+   through menus 160, 161 and 162, and change mode USB → CW → DATA-USB → USB.
+   **Expect:** audio the same as the S recordings in every step, whatever the new menus
+   are set to. The stock DSP ignores IDs 0x7A–0x7D (section 1) [inferred].
+   **Record:** "M+S same as S" yes or no for each step. Any difference is a stop
+   condition: roll back MAIN (`flash-main`) before anything else.
+3. Leave **M** in the radio, with the new menus back at their defaults (NORMAL, NORMAL,
+   AUTO).
+
+**Session 2: B under the proven M** (`flash-dsp`; `smoke-test`).
+
+1. Flash **B** into the DSP, power-cycle and run `smoke-test`.
+2. **AUTO, voice.** USB with DNR on at levels 5 and 12, and the weak 1 kHz tone of 5.3
+   (`MB-usb-L<nn>.wav`).
+   **Expect:** Wiener noise reduction: steadier background, no LMS "watery" artefacts.
+   The audio is delayed by about 41 ms; that is expected.
+   **Record:** NR heard (0–5), artefacts, compared with the V recordings.
+3. **AUTO, CW and data.** CW and DATA-USB at level 8 (`MB-cw-L08.wav`, `MB-data-L08.wav`).
+   **Expect:** the same as V (the LMS path).
+4. **Mode switch.** At level 8, switch USB → CW → USB while recording (`MB-switch.wav`).
+   **Expect:** a short gap of up to about 41 ms when Wiener restarts, then normal audio.
+   No lasting silence, clicks or resets.
+5. **DNR RESPONSE (menu 160).** In USB at level 8, set FAST, then NORMAL
+   (`MB-response.wav`).
+   **Expect:** FAST has less delay (about 20 ms) and slightly more artefacts. The change
+   takes effect within a fraction of a second, without a reset.
+6. **DNR ALGORITHM (menu 162).** In USB, set LMS: expect the same as V. In CW, set WIENER:
+   expect Wiener on CW. This is the heaviest load, so leave it for 10 minutes. Set it
+   back to AUTO (`MB-algo.wav`).
+   **Expect:** no crackle or dropouts in the 10 minutes on CW with WIENER.
+7. **DNF SPEED (menu 161).** Repeat 5.4 step 1 at SLOW, NORMAL and FAST
+   (`MB-dnf-<speed>.wav`).
+   **Expect:** the tone falls faster at FAST and slower at SLOW.
+8. **Long run.** Repeat 5.6 in USB (Wiener, level 8, DNF on) for 30 minutes
+   (`MB-long.wav`).
+
 ## 6. Stop conditions
 
 Stop testing B and **roll back to S (section 7) immediately** if any of these happen:
 
-- `dsp-noop-hook` has not passed (section 4, step 1).
+- `dsp-noop-hook` has not passed (section 4, step 1), or WS2 #60 is unanswered.
+- Phase 2: M with stock DSP sounds different from S (session 1), or session 2 is
+  started without session 1 having passed.
 - A hash in section 2 does not match.
 - The updater reports an error, or the transfer stops part way. Follow the official
   guide's retry advice; if the retry fails, roll back.
@@ -275,6 +342,19 @@ Settings as in section 3: yes/no (differences: …)
 | 5.4 DNF sweep, noise, overload | | — | | — | |
 | 5.5 mode, band, power cycle | | — | | — | |
 | 5.6 30 min CW, level 8, DNF on | — | — | | — | |
+
+Phase 2, session 1 (M + S): same as S in 5.2 / 5.3 / 5.4 / menus / mode changes: yes/no (…)
+Phase 2, session 2 (M + B):
+
+| step | result | notes |
+|---|---|---|
+| 5.7.2 AUTO voice, L05 / L12 | | |
+| 5.7.3 AUTO CW / data (same as V) | | |
+| 5.7.4 mode switch | | |
+| 5.7.5 DNR RESPONSE FAST / NORMAL | | |
+| 5.7.6 DNR ALGORITHM LMS on USB / WIENER on CW 10 min | | |
+| 5.7.7 DNF SPEED slow / normal / fast | | |
+| 5.7.8 30 min USB, Wiener level 8, DNF on | | |
 
 Stop condition hit (where): none / …
 Rollback to S at the end: done / result:

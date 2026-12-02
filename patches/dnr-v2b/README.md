@@ -17,9 +17,9 @@ It is **not for release**. Before it may be considered:
 3. Three questions to other workstreams must be answered:
    - WS2 #60: nothing outside the DNF reads the stock DNF's RAM at run time.
    - WS2 #8: the gate table, and that IDs 0x7A–0x7D are unread.
-   - WS7 #84: MAIN sends the mode class, the response and the DNF speed. The IDs are
-     agreed; the algorithm override (menu 162) waits for the maintainer, and WS7's MAIN PR
-     is not open yet.
+   - WS7 #84: MAIN sends the mode class, the response and the DNF speed. The IDs and
+     menus 160–162 are agreed (162, the algorithm override, approved by the maintainer);
+     WS7's MAIN PR is not open yet.
 
 Until WS7's change is in, MAIN never sends IDs 0x7A–0x7D, and every value reads as "not
 sent". So **this set behaves like v2a**: stage-A LMS on every mode, plus our DNF. The Wiener
@@ -38,7 +38,7 @@ MAIN's values come from the parameter array, at `0x1183200C + 2·id` (verified,
 | 0x45 (stock) | DNR level: 0 = off, 1–15 | `dnr_v2b`. Wiener treats 0 as a bypass with no delay. Stage A calls the stock DNR unscaled, as v2a does. |
 | 0x46 (stock) | DNF on/off (non-zero = on) | `dnf_v2b` |
 | 0x7A (agreed, #84) | mode class: 0 = not sent, 1 = voice, 2 = CW, 3 = data | `dnr_v2b`: AUTO uses Wiener only for 1 |
-| 0x7B (agreed, #84; menu 162, pending the maintainer) | algorithm: 0 = AUTO, 1 = WIENER, 2 = LMS | `dnr_v2b`; an unknown value counts as AUTO |
+| 0x7B (agreed, #84; menu 162 DNR ALGORITHM) | algorithm: 0 = AUTO, 1 = WIENER, 2 = LMS | `dnr_v2b`; an unknown value counts as AUTO |
 | 0x7C (agreed, #84; menu 160 DNR RESPONSE) | response: 0 = NORMAL (512 points, 41 ms), 1 = FAST (256 points, 20 ms) | `dnr_v2b`, through `wnr_set_mode` (the kernel applies it between frames) |
 | 0x7D (agreed, #84; menu 161 DNF SPEED) | DNF speed: 0 = NORMAL, 1 = SLOW, 2 = FAST | `dnf_v2b` |
 

@@ -85,12 +85,15 @@ will use.
   - WS5's DNF replaces the stock DNF, behind the stock ±0.9 clip in every mode.
   - The two stock DNF-init calls are retargeted to our reset, which frees the stock
     DNF's RAM.
-  - MAIN→DSP IDs 0x7A–0x7D are agreed with WS7 in #84 (menus 160 and 161; 162 waits for
-    the maintainer).
+  - MAIN→DSP IDs 0x7A–0x7D are agreed with WS7 in #84 (menus 160, 161 and 162; 162
+    approved by the maintainer).
   - Cycle estimate: worst block 46 % of the budget on SSB (67 % if Wiener is forced on
     CW).
-  - Bench procedure `docs/bench/dnr-v2b.md`, phase 1 (MAIN stock). It runs only after
-    `dsp-noop-hook` passes.
+  - Bench procedure `docs/bench/dnr-v2b.md`: phase 1 (MAIN stock), then phase 2 in two
+    sessions (WS7's MAIN alone with stock DSP, then B under it; maintainer decision).
+    Nothing goes on a radio until `dsp-noop-hook` passes and WS2 #60 is answered.
+  - Memory: the borrowed stock-DNF layout stays primary (gated on #60). WS5 is asked in
+    #95 to split `wnr_state` so that a layout without stock RAM exists.
 - Blocked: the stock DNF RAM waits on WS2 #60. The Wiener path on the bench waits for
   WS7's MAIN PR (#84) and WS2 #8 (gate table, unread IDs). Every bench step waits for
   `dsp-noop-hook` to pass.

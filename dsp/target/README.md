@@ -119,7 +119,8 @@ Options:
    by 360 B. This needs no stock RAM, but the boot loader has never been shown to accept
    a new record in the DSP container. That is unverified, so it would need its own bench
    check first.
-3. **WS5 splits `wnr_state`** into a core of 8,256 B or less (top region) and the
+3. **WS5 splits `wnr_state`** (asked in #95; the maintainer wants this as the
+   layout that does not depend on #60) into a core of 8,256 B or less (top region) and the
    queue and overlap buffers (gap). Wiener then fits without touching stock RAM. Our DNF
    is still at least 168 B short.
 4. **Unverified extra space.** The top 32 KB of L2 (its cache mode is unknown) and
