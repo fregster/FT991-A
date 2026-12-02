@@ -48,6 +48,13 @@ repos:
         types_or: [toml]
         files: ^(patches|tests/golden/patchsets)/.*\.toml$
 
+  # ------------------------------------------------------------------ shell scripts
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1
+    hooks:
+      - id: shellcheck
+        exclude: ^analysis/ # the lab notebook is outside the gates (CLAUDE.md)
+
   # ------------------------------------------------------------------ project rules
   - repo: https://github.com/semgrep/pre-commit
     rev: v1.187.0
