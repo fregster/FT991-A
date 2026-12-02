@@ -3,7 +3,7 @@
 | field | value |
 |---|---|
 | ID | scope-layout |
-| Version | 1 |
+| Version | 2 |
 | Owner | WS8 scope layouts S1 |
 | Targets | TFT |
 | Radio activity | flash, receive only |
@@ -44,8 +44,9 @@ is harmless, which means that with S1 installed:
 - the soft keys and every other touch screen behave as on stock;
 - the display never freezes or misbehaves, however many taps it gets.
 
-The counter itself cannot be seen in S1. It becomes visible in S2, when the layouts are
-drawn; S2's procedure checks the cycling. The golden test
+The counter itself cannot be seen in S1. Optional step 5.5 makes it visible with the
+bench-only image **LT**, where each tap steps the spectrum trace mode instead; S2's
+procedure checks the layout cycling. The golden test
 `tests/golden/test_scope_layout.py` already checks that a scope tap reaches the new code
 and that every soft key still reaches its own.
 
@@ -61,6 +62,7 @@ TFT only. Build locally and check the SHA-256 before flashing. Never commit imag
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
 | **L** | S1 scope layout alone | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml -o build-L` | `a2f825c608d7fb26c0755bddfaa7077e4ec59dd7451c5b092ef9997f64baa7db` |
 | **LW** | S1 with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/tft-waterfall/tft-waterfall.toml -o build-LW` | `702aa5f05f8a0223a36f4ce8df2e11ca336f1c8eb8e26ef8ede6753427c01892` |
+| **LT** | bench only, never released: S1 counter on the trace mode, with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/bench-trace.toml patches/tft-waterfall/tft-waterfall.toml -o build-LT` | `684496b6d96442d4bbc00d5444855373ff4dcf54cdd93374ecf599eb2871065e` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a`.
@@ -137,6 +139,18 @@ Do each of these in both WATER FALL and SPECTRUM mode (menu 115).
      on the scope still do nothing visible.
 3. Leave it sweeping for 30 minutes, tapping the scope now and then.
    - **Expect:** no freeze and no garbage on the screen.
+
+### 5.5 Optional: see the counter (LT, bench only)
+
+1. Flash **LT**, then run `smoke-test`. SPECTRUM or WATER FALL mode, a steady band noise or
+   carrier on the scope.
+2. The trace starts averaged (smooth). Tap the scope once, about every 5 seconds, 8 times.
+   - **Expect:** the trace steps averaged → peak-hold (slowly falling peaks) → raw (stock,
+     noisy) → raw → averaged, and repeats. One step per tap, never two; holding or
+     sliding a finger on the scope does not step it.
+   - **Expect:** otherwise as 5.2: no beep, no frequency change, no menu.
+3. **Record:** the sequence seen, and any tap that stepped twice or not at all.
+4. Flash **LW** or **S** afterwards. **LT** is never left on the radio.
 
 ## 6. Stop conditions
 
