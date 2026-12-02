@@ -100,3 +100,8 @@ Nothing for D2.1–D2.4. D2.5 needs WS1 D1.4.
   symbols to `re/symbols/dsp.toml` when WS1 D1.4 lands.
 - Open for WS6/WS9: whether the DSP boot loader accepts a longer or new `.dat` record is
   unverified; it belongs in the no-op hook bench test.
+- **Issue #78, items 3–4 (FTX-1) answered** (PR from branch `ws2-ftx1-notch`):
+  `analysis/ftx1/NOTES.md` §5.6. FTX-1 0x221288 is a three-section RBJ **notch**, not the
+  APF band-pass. The coefficient values are verified from the listing; the manual-notch
+  role is inferred. The FTX-1 APF is not located, and the porting table is corrected. This
+  supersedes the "not re-checked" note in PR #104.

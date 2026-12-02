@@ -141,7 +141,7 @@ Addresses are HiFi4 addresses in the 0x00200000 image. Working listings are in `
   tone generator), with a 24 kHz centre. Audio is at **12 kHz**: every audio filter designer uses
   1/12000. Blocks are 48 samples (4 ms). The rates are inferred; the constants are verified.
 - **`Rx_Audio` (0x223DF4) → 0x2222E8 order:** decimate → 0x21E1BC (rotation/arctangent on a
-  240-sample buffer; AFC or CW zero-in, inferred) → **APF** 0x221288 → **DNR** 0x220F74 →
+  240-sample buffer; AFC or CW zero-in, inferred) → **manual NOTCH** 0x221288 (was "APF"; corrected in §5.6) → **DNR** 0x220F74 →
   **DNF** 0x21D6D0 → **CONTOUR** 0x21DB0C → 0x21D5F0 → 0x22DF2C (level/ramp) → per-receiver
   output stages. Call order verified; roles as stated below.
 - **Settings:** each stage reads a 16-bit setting from a per-receiver parameter block (0x20070000,
@@ -212,13 +212,32 @@ Addresses are HiFi4 addresses in the 0x00200000 image. Working listings are in `
   - Level is clamped to −40..+20 dB and converted with 10^(L/20).
   - Width is 1..10, scaled through the table {0.5, 1, 2, …} at 0x203A78.
   - Design verified; identification inferred from Yaesu's published ranges.
-- **APF** 0x221288: an RBJ constant-skirt **band-pass** (b = (α, 0, −α)/(1+α)), **3 identical
-  sections in cascade**.
-  - Centre frequency is 12 bits.
-  - The type byte selects off / narrow (bandwidth constant 0.05) / wide (1.4705).
-  - Verified arithmetic; inferred role.
-- **Manual NOTCH:** not located. 0x227110, NCO-based with frequency up to 47999, is a candidate
-  [unverified].
+- **Manual NOTCH** 0x221288 (**correction, issue #78**: earlier notes called this the APF, a
+  band-pass). It is a cascade of **3 identical RBJ notch sections**. Re-read by WS2 from the
+  listing (`out/nr/text_resync.dis`):
+  - **Setting:** parameter 0x52 (0x20070000 block, 2·(ch·0x1000 + 0x52)). The 12-bit
+    frequency is clamped to 1..5999 Hz: 5999 = 0x176F, and 0 becomes 1. The type is bits
+    12–19: 1 → K = 0.05 (0x3D4CCCCD), 2 → K = 1.4705 (0x3FBC3850), any other value → off
+    (the input is copied through). [verified]
+  - **Design:** w0 = f·2π·(1/12000), α = K·`tanf`(3·0.0571429·w0) (0x3D6A0EA1, `const.s 3`),
+    g = 1/(1+α) (divide 0x238348). The width is therefore proportional to frequency.
+    [verified constants and order]
+  - **Storage:** each section stores exactly the five values g, −2g·cos w0, g, −2g·cos w0
+    and 2g − 1 (stride 20, `ae_s32.l.ip` at 0x22137F–0x2213B1). That is
+    b = (1, −2cos w0, 1)/(1+α), a1 = −2cos w0/(1+α), a2 = (1−α)/(1+α): an **RBJ notch**.
+    No α·g term is stored anywhere, so it cannot be the band-pass described before.
+    [verified values; the order {b0, b1, b2, a1, a2} is WS5's reading of the cascade
+    init/process 0x2368FC/0x2369C0, and the notch identification does not depend on it]
+  - **Output:** the cascade output (0x2369C0, 48 samples). There is no subtraction from the
+    input. [verified call]
+  - **Role:** manual NOTCH with narrow and wide widths. [inferred]
+  - **Helpers:** 0x219DA0 is a sin/cos kernel used here as `cosf`: 2/π reduction (0.63661975 at
+    0x200794), a Cody–Waite π/2 split (0x200650), and both sine and cosine polynomials (0x200850,
+    0x200860). 0x21A470 is `tanf`: the same reduction (0x200690), a polynomial at 0x200890, and
+    `recip0.s` for odd quadrants. [literals verified; identities inferred, strong]
+- **APF:** not located (issue #78) [unverified]. WS5's candidate designers, which use 1/12000
+  with `tanf` or a related helper, are 0x21D408, 0x221640, 0x2219D0, 0x223324, 0x225180 and
+  0x2254A0. 0x227110 (NCO-based, frequency up to 47999) is no longer the notch candidate.
 - **Audio filter banks** at 0x2388C0–0x23978C: 7 banks of 6 biquad sections. They look elliptic,
   with a ~2.8–3.4 kHz low-pass at 12 kHz, preceded by DC-blocking high-pass sections at about
   12–110 Hz [coefficients verified as valid biquads; role inferred].
@@ -271,8 +290,8 @@ coefficient tables. No FTX-1 code or coefficient tables go into the repo.
 | NB | FPGA (inferred) | not visible | existing FT-991A NB (DSP/IF) | **not portable** (FPGA, wideband) | — |
 | AGC | HiFi4 0x221DF8/0x221F28 at 96 kHz | 32-sample RMS detector, instant attack, linear-in-dB decay (40 dB per delay, 20–4000 ms) | FT-991A AGC (not yet located) | **partly portable**: the decay law and parameters carry over, but on the FT-991A it would run at the DSP's IF/AF rate and must coexist with the analogue IF AGC | 1–2 days plus locating the hook |
 | CONTOUR | HiFi4 0x21DB0C | RBJ peaking biquad, −40..+20 dB, width 1..10 | FT-991A CONTOUR (biquad sets, inferred) | **portable** | 0.5–1 day |
-| APF | HiFi4 0x221288 | 3× RBJ band-pass, narrow/wide | FT-991A APF | **portable** | 0.5–1 day |
-| Manual NOTCH | not located | — | FT-991A IF notch | unknown | — |
+| APF | not located (#78) | — | FT-991A APF (+0x0DE type 0, `analysis/dsp/NOTES.md`) | unknown | — |
+| Manual NOTCH | HiFi4 0x221288 | 3× RBJ notch, width ∝ f, narrow/wide (K = 0.05 / 1.4705) | FT-991A manual notch 0x1180CA8C and the IF notch | **portable** | 0.5–1 day |
 | CW keying shape | HiFi4 0x22E458, ramp 0x239790 | 96-point raised cosine (≈1 ms at 96 kHz) | **the same table** | already present; only the rise time could be tuned | trivial |
 | Audio LPF banks | HiFi4 0x2388C0.. | 6-section elliptic plus DC-block HPF | FT-991A FIR/IIR sets | **portable as fresh designs** | about 1 day |
 | AF-FFT / audio scope | HiFi4 0x22CA80/0x22CB38 | Hann 512/1024 FFT, 200 bins, 0.5 dB/byte lines | none known | **partly portable**: the DSP side is cheap (about 30–60k cycles per frame), but getting the line to a screen needs a new DSP→MAIN message and an H8SX renderer, or CAT to a PC (easier) | 3–5 days to PC; weeks on-radio |
@@ -306,7 +325,8 @@ coefficient tables. No FTX-1 code or coefficient tables go into the repo.
 - **DNR:** the window shape at 0x254BE0, the exact gain function and floor at 0x238348, and the
   front-panel level → 0..100 mapping in MAIN.
 - **DNF:** the leak factor (0x203A60/0x203A64).
-- **Manual NOTCH:** still not located. The NB location is inferred to be the FPGA.
+- **APF:** not located (§5.6; the manual NOTCH is 0x221288). The NB location is inferred to
+  be the FPGA.
 - **AGC:** the "faster response" or hang behaviour is unconfirmed, and the MAIN-side
   FAST/MID/SLOW delay values are unread.
 - **Rates:** 96/24/12 kHz is inferred from constants and needs a clock-tree or data-flow check,
