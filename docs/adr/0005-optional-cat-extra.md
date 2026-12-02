@@ -1,6 +1,6 @@
 # ADR 0005: pyserial as an optional `cat` extra for the CAT client
 
-- Status: proposed
+- Status: accepted (2026-12-02, maintainer)
 - Date: 2026-12-02
 
 ## Context
