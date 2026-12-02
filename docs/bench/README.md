@@ -31,6 +31,12 @@ scheduled there too (`tests/test_bench_plan.py`).
 | [`cat-build-id`](cat-build-id.md) | WS7 D7.2 | Whether new MAIN code in unused flash is programmed and runs: vendor CAT `YI` answers, stock answers unchanged |
 | [`tx-status-bit`](tx-status-bit.md) | WS8 D8.3 | Whether the MAIN TX flag in status frame byte 2 can be released (frame 0x20 keeps flowing in TX) |
 | [`ext-tx`](ext-tx.md) | WS7 D7.5 | Whether the MAIN side of opt-in extended TX (menu item 154) behaves as `SAFETY.md` requires |
+| [`menu-dsp`](menu-dsp.md) | WS9, for WS7 #84 | Whether WS7's MAIN image M (menu items 160–162) is safe with the stock DSP: the MAIN half of DNR v2b phase 2 |
+| [`bundle-main`](bundle-main.md) | WS9 D9.4 | Whether the release-1 MAIN bundle (scope spans, vendor `YI`, empty menu extension) can be released |
+| [`bundle-main-dnr`](bundle-main-dnr.md) | WS9 D9.4 | Whether the release-2 MAIN bundle (release 1 plus menu items 160–162) can be released |
+| [`bundle-dsp`](bundle-dsp.md) | WS9 D9.4 | Whether the release-1 DSP bundle (DNR v2a) can be released under the MAIN bundle |
+| [`bundle-dsp-wiener`](bundle-dsp-wiener.md) | WS9 D9.4 | Whether the release-2 DSP bundle (DNR v2b, Wiener) can be released under the release-2 MAIN bundle |
+| [`bundle-tft`](bundle-tft.md) | WS9 D9.4 | Whether the TFT release bundle can be released, with all three release-1 bundles in the radio |
 
 ## How a bench session runs
 

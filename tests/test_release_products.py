@@ -33,3 +33,34 @@ def test_only_bench_logs_are_missing() -> None:
 def test_documents_exist() -> None:
     for document in release.DOCUMENTS:
         assert (ROOT / document).is_file(), document
+
+
+BUNDLES = [p for p in PRODUCTS if "-bundle" in p.name]
+#: Products that ship in no bundle: nothing visible until its menu items 155-157 exist.
+NO_BUNDLE = frozenset({"scope-frame"})
+
+
+def test_release_1_has_a_bundle_per_chip_that_needs_no_other_product() -> None:
+    release_1 = {"main-bundle", "dsp-bundle", "tft-bundle"}
+    assert {p.name for p in BUNDLES} >= release_1
+    first = [p for p in BUNDLES if p.name in release_1]
+    assert len({p.target for p in first}) == len(first)
+    assert not any(p.requires for p in first)
+
+
+def test_every_bundle_has_its_own_bench_procedure() -> None:
+    for bundle in BUNDLES:
+        procedure = "bundle-" + bundle.name.replace("-bundle", "")
+        assert procedure in bundle.bench, bundle.name
+
+
+def test_every_feature_ships_in_a_bundle_of_its_chip() -> None:
+    for product in PRODUCTS:
+        if product in BUNDLES or product.name in NO_BUNDLE:
+            continue
+        assert any(
+            b.target is product.target
+            and set(product.patch_sets) <= set(b.patch_sets)
+            and set(product.bench) <= set(b.bench)
+            for b in BUNDLES
+        ), product.name
