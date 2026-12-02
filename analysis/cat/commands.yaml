@@ -464,7 +464,7 @@ commands:
     read: "IF;"
     answer: "IF <info_record>;"
     params: *info_record
-    notes: "27 parameter characters after 'IF'. P7 uses the full tables.vfo_mem_state list."
+    notes: "25 parameter characters after 'IF' (the sum of the field widths; an earlier note said 27 [unverified until the stock CAT recording]). P7 uses the full tables.vfo_mem_state list."
     ai: true
   - code: IS
     name: IF shift

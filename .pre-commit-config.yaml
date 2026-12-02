@@ -110,6 +110,23 @@ repos:
         language: system
         types: [python]
         pass_filenames: false
+      # C kernels (WS5, dsp/kernels/). clang-format and clang-tidy come from the `c` uv
+      # group (pinned in uv.lock); compilers, gcov and cppcheck from the system (CI
+      # installs cppcheck with apt). `make check` builds every supported configuration
+      # with gcc and clang at -Wall -Wextra -Werror, runs the tests under ASan/UBSan,
+      # requires 100 % line coverage, and runs clang-tidy and cppcheck.
+      - id: clang-format
+        name: clang-format (C kernels)
+        entry: uv run clang-format -i
+        language: system
+        types_or: [c]
+        files: ^dsp/kernels/
+      - id: c-kernels
+        name: C kernels (gcc/clang -Werror, ASan/UBSan, 100% lines, clang-tidy, cppcheck)
+        entry: make -C dsp/kernels check
+        language: system
+        files: ^dsp/kernels/(.*\.[ch]|Makefile|\.clang-(tidy|format))$
+        pass_filenames: false
       - id: mutation
         name: mutation testing (score gate)
         entry: bash -c 'uv run mutmut run --max-children 4 >/dev/null && uv run python tools/mutation_gate.py'
