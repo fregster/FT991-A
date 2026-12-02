@@ -69,6 +69,12 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
   takes `target = "display"` (`src/ft991a/display_fw.py`) and refuses writes to the reset
   vectors and the dead NOR-flash driver, and pointers, literals or branches into the driver or
   the flash window (`display_options.md` §12). `assemble.py` gains `sh2a` (binutils 2.43.1).
+- **D8.3 item 3 (TFT waterfall and trace): ready for review** (PR `ws8-tft-waterfall`, on top of
+  item 2): `patches/tft-waterfall/` with 64-step palettes from our ramps (`ramps.json`), a
+  reference-level/range window (fixed; settings block at 0x0C001800), and an averaged or
+  peak-hold spectrum trace. Hand-written SH-2A, locked binutils 2.43.1 output, read back with
+  objdump. Evidence `display_options.md` §13; host model `tools/display/waterfall.py`; bench
+  procedure `docs/bench/tft-waterfall.md`. Next: bench run by the maintainer.
 - Next: D8.3 in this order: 5/10/20 kHz spans (MAIN only, ships first); then one TFT patch set
   with the 64-step waterfall and window plus peak-hold (needs WS1 TFT image support); then MAIN
   menu control of the window via the reserved frame-0x21 bytes. D8.4 follows item 1.
