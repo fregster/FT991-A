@@ -69,7 +69,7 @@ will use.
     checks, in CI, that the hook bytes match the compiler-output pin.
   - Bench procedure `docs/bench/dsp-noop-hook.md`. D6.3's gate closes when the maintainer
     runs it and commits the log.
-- **D6.2 built, in review** (stacked on #57). It adds:
+- **D6.2 built, in review** ([#92](https://github.com/fregster/FT991-A/pull/92), stacked on #57). It adds:
   - `dsp/target/placement/`, which links WS5's Wiener NR and DNF kernels, our runtime
     `dsp/target/rt/` (`expf`, `mem*`, host-tested) and libgcc into L2.
   - The memory map in `dsp/target/README.md`: 10,300 B loaded at 0x1181EC00 and 11,436 B of
@@ -79,7 +79,18 @@ will use.
   - **It does not all fit** in WS2's cleared regions. `wnr_state` (10,204 B, one object)
     fits in neither of them. The layout uses 7,196 B of the stock DNF's RAM, so it needs
     WS2 #60 and the two stock DNF-init calls retargeted. Options 2–4 are in the README.
-- Next: stage B (`dnr-v2b`, not for release): a dispatcher at the DNR call site, and our
-  DNF with the ±0.9 clip at the DNF call site. MAIN parameter IDs are asked of WS7 in #84.
-- Blocked: the stock DNF RAM waits on WS2 #60. New parameter IDs wait on WS7 #84 and
-  WS2 #8 (gate table, unread IDs).
+- **Stage B built, in review; not for release** (stacked on D6.2):
+  - `patches/dnr-v2b/` with `dsp/target/dnr_v2b/`: Wiener NR for voice; stage-A LMS for
+    CW and data; a user override.
+  - WS5's DNF replaces the stock DNF, behind the stock ±0.9 clip in every mode.
+  - The two stock DNF-init calls are retargeted to our reset, which frees the stock
+    DNF's RAM.
+  - MAIN→DSP IDs 0x7A–0x7D are agreed with WS7 in #84 (menus 160 and 161; 162 waits for
+    the maintainer).
+  - Cycle estimate: worst block 46 % of the budget on SSB (67 % if Wiener is forced on
+    CW).
+  - Bench procedure `docs/bench/dnr-v2b.md`, phase 1 (MAIN stock). It runs only after
+    `dsp-noop-hook` passes.
+- Blocked: the stock DNF RAM waits on WS2 #60. The Wiener path on the bench waits for
+  WS7's MAIN PR (#84) and WS2 #8 (gate table, unread IDs). Every bench step waits for
+  `dsp-noop-hook` to pass.

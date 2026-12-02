@@ -56,6 +56,7 @@ produces those bytes.
 | `spike` | 0x1181EC00 | D6.1 toolchain spike: WS4's v2a wrapper logic in C, to check the compiler against the DNR call-site convention. Not a patch. |
 | `noop_hook` | 0x1181EC00 | D6.3 no-op hook: stock DNR, then an empty kernel. Its bytes are the hook section of `patches/dsp-noop-hook/`, and `tests/golden/test_dsp_noop_hook.py` checks them against the pin. |
 | `placement` | 0x1181EC00 | D6.2 placement: WS5's Wiener NR and DNF kernels, `rt/` and libgcc in the L2 layout below, with a stand-in entry. Link only; stage B (dnr-v2b) replaces the entry and keeps `placement.ld`. |
+| `dnr_v2b` | 0x1181EC00 | Stage B (not for release): the dispatcher `dnr_v2b`, `dnf_v2b` (±0.9 clip, then WS5's DNF) and `dnf_v2b_reset`, in the placement layout. Its bytes are the code section of `patches/dnr-v2b/`; `tests/golden/test_dnr_v2b.py` checks them, the call words and the reserves against the pins. |
 
 ## Memory map (D6.2)
 
