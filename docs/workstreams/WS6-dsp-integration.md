@@ -62,7 +62,7 @@ will use.
 - Gate wording: the brief named TI CGT as the D6.1 compiler, with LLVM or hand assembly
   as fallbacks. ADR 0007 records why GCC (not listed then) replaces it: no vendor binary
   is run (CLAUDE.md rule 2), and it is reproducible from source.
-- **D6.3 built, in review; the bench run is pending** (PR link below, stacked on #54). It adds:
+- **D6.3 built, in review; the bench run is pending** ([#57](https://github.com/fregster/FT991-A/pull/57), stacked on #54). It adds:
   - `patches/dsp-noop-hook/`, a not-for-release set. The DNR call site calls GCC-compiled
     `noop_hook` at 0x1181EC00 (stock DNR, then an empty kernel). The image is pinned
     (`58956bb8…`, 124,288 bytes) in `tests/golden/test_dsp_noop_hook.py`. That test also
