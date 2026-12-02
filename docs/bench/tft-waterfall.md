@@ -1,9 +1,44 @@
 # Bench procedure: TFT waterfall and trace (WS8 D8.3 item 3)
 
-Format: the interim `docs/bench/TEMPLATE.md`. WS9 owns the bench format (D9.1) and is
-writing it now; this procedure will be brought into line with WS9's format when it lands.
-The TFT update and rollback steps follow `analysis/tft/display_options.md` §6.4. Written by an
-agent; **only the human maintainer runs it**.
+| field | value |
+|---|---|
+| ID | tft-waterfall |
+| Version | 1 |
+| Owner | WS8 D8.3 |
+| Targets | TFT |
+| Radio activity | flash, receive only |
+| Needs first | `flash-tft` (stock-to-stock rollback drill), `smoke-test` |
+| Status | draft |
+
+Format: `docs/bench/TEMPLATE.md` (WS9 D9.1). The TFT update and rollback steps follow
+`analysis/tft/display_options.md` §6.4. Written by an agent; **only the human maintainer
+runs it**.
+
+## Safety
+
+**General.** Agents wrote this procedure; only the human maintainer runs it. Use a stable
+13.8 V supply that can deliver at least 25 A. Stop at once if the radio gets hot, smells,
+draws unusual current or behaves in a way you do not understand; stopping is always
+allowed. Keep the official stock files and updaters, with their hashes checked, on the PC
+before you start.
+
+**Receive only.** Do not transmit at any point in this procedure. Turn VOX off, set TX
+power to minimum, and close every PC program that can key the radio (logging, digital
+modes, CAT tools) except the one the procedure names.
+
+**Flashing.** Flash one CPU at a time, with the official Yaesu updater, on a Windows PC
+with the FT-991A USB driver installed. Check the image and updater hashes first (section
+2). Disable PC sleep and USB selective suspend, and do not touch the cable or the supply
+while a write is running. If a write fails or stops part way, do not power-cycle in a
+hurry: follow the procedure's stop conditions and section 7. A MAIN reset after a MAIN
+update clears all memories and settings: save them before you start.
+
+**Signal generator protection.** An accidental transmit (PTT, VOX, a CAT `TX` or `MX`
+command, or a data program keying the radio) puts up to 100 W into whatever is on the
+antenna socket, which destroys most signal generators. Before connecting the generator:
+set TX power to minimum (menu), turn VOX off, close any PC software that can key the radio,
+and put a power attenuator or a TX-protected sampler rated for at least 100 W between the
+radio and the generator's step attenuator.
 
 ## 1. Purpose
 
@@ -17,16 +52,14 @@ This is the first modified TFT (display) firmware in the project. The run decide
   - the averaged and peak-hold spectrum traces;
   - no frozen display, no extra lag, and no change elsewhere on the screen.
 
-**Receive only. Do not transmit at any point in this procedure.** Protect the signal
-generator. Set TX power to minimum and turn VOX off. Close any PC software that can key the
-radio. Put a power attenuator or TX-protected sampler rated for at least 100 W between the
-radio and the generator.
 
 **Keep MAIN and DSP stock for the whole run.** If the display fails, recovery then needs
 only the TFT path, and MAIN, which bridges that path, is known good. See
 `display_options.md` §6.3.
 
-## 2. Images under test (TFT only)
+## 2. Images under test
+
+TFT only.
 
 Build locally and check the SHA-256 before flashing. Never commit images. `<stock>` is the
 official `TFT_AH067M_V02-00.bin`.
@@ -81,10 +114,18 @@ Pre-flight checks:
    Watch for silent stalls: if the TFW progress bar stops for more than 2 minutes without a
    message, note the time and the last percentage. Do not power off yet; see section 6.
 3. Record the firmware versions: hold [A=B] + [A/B] and press [POWER].
-4. **Prove the path first: stock to stock.** Flash **S** over the stock TFT and record every
+4. **Prove the rollback with stock first: stock to stock** (`flash-tft` as a stock-to-stock
+   drill). Flash **S** over the stock TFT and record every
    TFW message and how long it took. Check that the radio starts normally and the versions are
    unchanged. If this fails, stop: the problem is the path, not our image.
-5. Photograph the stock scope in SPECTRUM and in WATER FALL mode (menu 115), with the
+5. **Pre-flight and go-ahead for a modified TFT image.** `flash-tft` allows a modified
+   TFT image only with the maintainer's written go-ahead and the pre-flight results
+   attached. Run `flash-tft` section 4 step 3 on **W** (and on any bench overlay image).
+   `ft991a build` already refuses, for the display target, writes to the reset vectors,
+   writes into or references to the dead NOR-flash driver, and flash-window literals
+   (`display_options.md` §12); record that the build succeeded and the image hash matched
+   section 2. Do not flash **W** until the go-ahead is written in the log.
+6. Photograph the stock scope in SPECTRUM and in WATER FALL mode (menu 115), with the
    generator carrier at S9 at the centre. These photos are the reference. Also count the
    sweeps over 30 s in SPECTRUM mode at 100 kHz and at 1000 kHz (used in step 5.5).
 
@@ -144,7 +185,7 @@ Pre-flight checks:
 ### 5.5 Load and stability (B)
 
 1. Count sweeps over 30 s in SPECTRUM mode, at 100 kHz and at 1000 kHz. Compare with the stock
-   count, which you measured the same way in section 4 step 5.
+   count, which you measured the same way in section 4 step 6.
    - **Expect:** the same, within 1 sweep. The hook adds a few dozen instructions per point in
      the interrupt.
 2. Leave the radio sweeping continuously for 30 minutes in WATER FALL mode, then 30 minutes in
@@ -176,7 +217,7 @@ Stop and go to section 7 (rollback) if any of these happens:
    stock, so it still works when the patched display is frozen or blank. Follow the steps
    blind if necessary: the TFT screen is not used in update mode.
 2. Check the versions (hold [A=B] + [A/B] and press [POWER]) and the stock scope look (compare
-   with the photos from section 4 step 5).
+   with the photos from section 4 step 6).
 3. **If TFT update mode no longer works at all** (TFW cannot connect after several tries with a
    stock MAIN):
    1. Stop. Do not keep retrying.
