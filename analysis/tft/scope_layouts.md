@@ -997,12 +997,12 @@ step on the user's image (found by hash, skipped when absent).
   on its bar-zone rect, so our routine always sets its own clip first.
 - **Why not plot pixels directly:** the fills go through the same path and ordering as
   every stock draw, so they cannot race a blit.
-- **The rect's far edges: exclusive [inferred].** The stock bar clear's rect (y 106–112)
-  covers bar art rows 16–21 (y 106–111). `band_block` keeps the edge as one parameter
-  (`RECT_FAR_EDGE`). Emulating the stock fill (0x0C025B1C) to pin it stops at
-  0x0C056C7A: the clip helper uses SH-2A 32-bit `@(disp12,Rn)` moves, which
-  `tests/sh2a_emu.py` does not model yet. Pinning it needs that emulator extension
-  (shared with the layout engine), or the bench.
+- **The rect's far edges are inclusive [verified].** The stock chain 0x0C03740C →
+  0x0C025B1C → 0x0C053AC8 fills w = x1 − x0 + 1 and h = y1 − y0 + 1 (the other path,
+  0x0C05380C, is the same, verified static), so (t, t) fills exactly row t, and the bar
+  clear's (106, 112) clears 7 rows. Proven by emulating the stock fill:
+  `test_the_stock_fill_includes_the_far_edges` (the engine's S3a work; `layout_state2.md`
+  §3.1, §18). `band_block` writes inclusive rects (`RECT_FAR_EDGE` = 0).
 - **The routine** is `needle_asm` (our code; r4 = band block, r5 = step, clamped to 0..72).
   It saves r10–r14 and PR and applies stock's FPSCR mask after every call.
   `tests/test_new_layout_needle.py` runs it in `tests/sh2a_emu.py` with the three stock

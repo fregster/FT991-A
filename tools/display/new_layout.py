@@ -910,10 +910,11 @@ CTX_CELL: Final = 0x0C31CEA0
 SET_CLIP, SET_COLOUR, FILL_RECT = 0x0C0287BC, 0x0C0288B0, 0x0C025B1C
 #: The FPSCR mask stock applies after every call (``and`` 0xFFE7FFFF).
 FPSCR_MASK: Final = 0xFFE7FFFF
-#: A rect is (x min, y min, x max, y max), s16 each. Its far edges are exclusive (1) or
-#: inclusive (0): inferred exclusive from the bar clear (rows 106-112 over art rows 16-21),
-#: to be pinned by emulating the stock fill.
-RECT_FAR_EDGE: Final = 1
+#: A rect is (x min, y min, x max, y max), s16 each. The stock fill includes its far edges
+#: (0; 1 would make them exclusive) [verified by emulation: 0x0C03740C -> 0x0C025B1C ->
+#: 0x0C053AC8 fills w = x1 - x0 + 1, h = y1 - y0 + 1; layout_state2.md §3.1, §18,
+#: test_the_stock_fill_includes_the_far_edges].
+RECT_FAR_EDGE: Final = 0
 RECT_BYTES: Final = 8
 #: Band block: clip rect (8), colour (4), then one u16 offset per needle step.
 BLOCK_HEADER: Final = 12

@@ -58,16 +58,15 @@ def test_band_block_holds_the_model_spans(name: str, at: tuple[int, int]) -> Non
     spec = ART.specs[name]
     block = nl.band_block(spec, at, nl.NEEDLE)
     x, y = at
-    assert _s16(block[:8]) == (x, y, x + spec.width, y + spec.height)  # far edges exclusive
+    assert _s16(block[:8]) == (x, y, x + spec.width - 1, y + spec.height - 1)  # inclusive
     assert int.from_bytes(block[8:12], "big") == nl.NEEDLE
     for step in range(nl.NEEDLE_STEPS):
         expected = [
-            (a + x, row + y, b + x + 1, row + y + 1)
-            for row, a, b in nl.needle_spans(nl.needle(spec, step))
+            (a + x, row + y, b + x, row + y) for row, a, b in nl.needle_spans(nl.needle(spec, step))
         ]
         assert [_s16(r) for r in _spans(block, step)] == expected
-    inclusive = nl.band_block(spec, at, nl.NEEDLE, far=0)
-    assert _s16(inclusive[:8]) == (x, y, x + spec.width - 1, y + spec.height - 1)
+    exclusive = nl.band_block(spec, at, nl.NEEDLE, far=1)
+    assert _s16(exclusive[:8]) == (x, y, x + spec.width, y + spec.height)
 
 
 def test_needle_source_names_the_stock_calls() -> None:
