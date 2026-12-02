@@ -453,11 +453,11 @@ def test_refuses_unknown_section_keys() -> None:
     with pytest.raises(PatchSetError, match=r"section\[0\]: missing key\(s\) reason$"):
         PatchSet.from_bytes(raw.replace(b'reason = "new code"\n', b""))
     display = patch_set_toml(target="display", entries=[], sections=[(0x1004, "00", None)])
-    with pytest.raises(
-        PatchSetError,
-        match=r"display patches overwrite bytes; only DSP and MAIN images have sections$",
-    ):
-        PatchSet.from_bytes(display)
+    (section,) = PatchSet.from_bytes(display).sections
+    assert (section.address, section.data, section.extends) == (0x1004, b"\x00", None)
+    extends = patch_set_toml(target="display", entries=[], sections=[(0x1004, "00", 0x1000)])
+    with pytest.raises(PatchSetError, match=r"extends is DSP-only; MAIN and display sections"):
+        PatchSet.from_bytes(extends)
 
 
 def test_main_sections_parse_but_cannot_extend() -> None:
@@ -470,7 +470,7 @@ def test_main_sections_parse_but_cannot_extend() -> None:
     extends = patch_set_toml(target="main", entries=[], sections=[(0x1004, "00", 0x1000)])
     with pytest.raises(
         PatchSetError,
-        match=r"^s\.toml: section\[0\]: extends is DSP-only; a MAIN section always adds new",
+        match=r"^s\.toml: section\[0\]: extends is DSP-only; MAIN and display sections always",
     ):
         PatchSet.from_bytes(extends, source="s.toml")
 

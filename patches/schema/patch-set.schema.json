@@ -99,7 +99,7 @@
       }
     },
     "section": {
-      "description": "Bytes the stock file does not hold. DSP: loaded into L2 the stock container does not load; with extends, the record loading at that address grows and must end exactly at address, otherwise a new record is added. MAIN: new S-records in flash no stock record covers (extends is refused).",
+      "description": "Bytes the stock file does not hold. DSP: loaded into L2 the stock container does not load; with extends, the record loading at that address grows and must end exactly at address, otherwise a new record is added. MAIN: new S-records in flash no stock record covers (extends is refused). Display (TFT): our own read-only bytes inside the space a [[repack]] of the same build frees, written after the repack (extends is refused).",
       "type": "array",
       "minItems": 1,
       "items": {
