@@ -13,8 +13,10 @@ official firmware (MAIN V02.07, DSP V01.12, TFT V02.00):
    transmit-limit tables (`SAFETY.md`).
 5. **Scope and audio spectrum:** improvements within the FT-991A's hardware limits, plus
    an audio-spectrum feed over CAT.
+6. **Performance:** bit-identical speedups and idle on the DSP, faster control response,
+   and pixel-identical TFT drawing improvements (WS10).
 
-The work is split into **workstreams (WS1–WS9)**, each run by a director agent. See
+The work is split into **workstreams (WS1–WS10)**, each run by a director agent. See
 [`docs/workstreams/README.md`](workstreams/README.md) for the index, dependency graph and
 rules. Phases below are the program view; workstreams are the execution view. A phase is
 done when its exit gate is met.
@@ -91,6 +93,16 @@ and the third-party DNR image is rebuilt from a patch set.
 - the cycle budget is met with margin;
 - the bench procedure is passed against stock and logged.
 
+- **3d: performance** (WS10, maintainer selection 2026-12-02): an `lms()` rewrite with
+  the stock float operation order (~150k of 1.47M cycles per block), `IDLE` in the DSP
+  block wait, draining the DSP command UART each pass, skipping `lms()` while DNR is off
+  (the one near-identical item, shipped as its own patch set), a MAIN pass-time
+  measurement, and three pixel-identical TFT changes (waterfall ring buffer, dirty-row
+  copies, faster painters). Starts with a second pass on the binaries (D10.0).
+  **Gate:** identical items are proven bit-identical by translation validation and
+  differential emulation, then a bench shadow run; the near-identical item's difference
+  is bounded and documented.
+
 ### Phase 4: Menu, CAT and extended TX (WS7), scope and display (WS8)
 
 **Exit gate:**
@@ -115,6 +127,7 @@ now ──► WS5 D5.1–D5.2 ────────┘
 now ──► WS5 D5.3–D5.4 ──► WS6 (needs WS1, WS2) ──► DNR v2 B ──► release 2
 now ──► WS3 ──► WS7 (CAT/menu/ext TX) ──► release 3
 TFT/CAT analysis ──► WS8
+firmware access ──► WS10 D10.0 ──► D10.1–D10.4 (with WS6 hook) ──► WS9 bench
 now ──► WS9 D9.1–D9.2 (harness ready before the first patch)
 ```
 

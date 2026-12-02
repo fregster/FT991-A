@@ -11,6 +11,9 @@ What is refused:
   in any letter case, with any parameters.
 - **Anything undocumented**: only the 91 commands in the official CAT manual are allowed.
   That excludes the stubs and the undocumented handlers (``PE``, ``VE``) as well.
+- **Vendor commands other than their plain read**: the project's registered vendor codes
+  (:data:`ft991a.cat.vendor.VENDOR_READS`, ADR 0006) may be sent only as ``YI;`` or
+  ``YX;``. Every set or parameter form, and every reserved code, is refused.
 - **Identity and calibration** inside documented commands: menu 087 RADIO ID and menu
   039 REF FREQ ADJ (the reference-oscillator trim), every form.
 - **Region and transmit permission**: setting menu 149 EMERGENCY FREQ TX.
@@ -30,6 +33,7 @@ from typing import Final
 
 from ft991a.cat.catalogue import CATALOGUE, Frame, classify
 from ft991a.cat.errors import DeniedCommandError, MalformedFrameError
+from ft991a.cat.vendor import VENDOR_READS, read_frame
 
 #: Codes refused in every form. Keep in step with ``analysis/cat/NOTES.md`` §3 (a test checks).
 DENIED_CODES: Final = {
@@ -99,6 +103,11 @@ def check(text: str) -> Frame:
     if code in DENIED_CODES:
         msg = f"{text!r} refused: {code} is deny-listed ({DENIED_CODES[code]})"
         raise DeniedCommandError(msg)
+    if code in VENDOR_READS:
+        if text != read_frame(code):
+            msg = f"{text!r} refused: vendor code {code} is sent only as {read_frame(code)}"
+            raise DeniedCommandError(msg)
+        return Frame(code, "", is_read=True)
     if code not in CATALOGUE:
         msg = f"{text!r} refused: {code} is not a documented command"
         raise DeniedCommandError(msg)

@@ -22,9 +22,12 @@ SIZE = 0x2A0010
 
 #: patch-set files built together -> output SHA-256
 PINS = {
-    ("tft-waterfall.toml",): "63a4883b6a2a312124250b4476b98d1883fc828c4ca88184bed22b6548f19e50",
+    ("tft-waterfall.toml",): "363789e987ddcd6997ac68ff9a61712b1f096a4f726a1b79e4fc7ca5ff734c06",
+    ("tft-waterfall.toml", "bench-averaged.toml"): (
+        "2d3c1b656bd15353a49abd10ab2a15f617dd2043d4bb8961263c59e301b315b6"
+    ),
     ("tft-waterfall.toml", "bench-window.toml"): (
-        "19ff061aa7db96d8404196228ca62a40f2910a4b679776a31ff5b8ea874cf830"
+        "18531014755de3e0361e88a3c3d478fec0d8b51e25b78ec196f4b04dec438573"
     ),
 }
 
@@ -55,4 +58,8 @@ def test_tft_waterfall_builds_to_the_pinned_image(
     assert differs
     assert differs <= declared
     settings = result.image[0x1800:0x1804]
-    assert settings == (b"\x20\x10\x01\x00" if len(sets) == 2 else bytes(4))
+    overlays = {
+        "bench-averaged.toml": b"\x00\x00\x01\x01",  # full range, averaged, locked
+        "bench-window.toml": b"\x20\x10\x02\x01",  # ref 32, k 16, peak-hold, locked
+    }
+    assert settings == (overlays[names[1]] if len(names) == 2 else bytes(4))

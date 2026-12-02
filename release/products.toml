@@ -1,0 +1,40 @@
+# Products a release lets users build (docs/adr/0008-release-bundle.md, WS9 owns this file).
+#
+# A product ships only when every procedure in `bench` has a committed log in
+# docs/bench/logs/ with "Result: PASS" and every product in `requires` ships with it
+# (`uv run ft991a release check`). `output_sha256` is the image the bench procedure
+# flashed; tests/golden/test_release_products.py rebuilds it from the stock file.
+#
+# Not listed yet:
+# - ext-tx: needs WS8's TFT indicator product to require (SAFETY.md, issue #53).
+# - dnr-v2b, scope-frame, tx-status-bit: their patch sets are not on integration yet.
+# - cat-build-id, dsp-noop-hook, scope-layout S1: spikes and stages, not user features.
+
+format = 1
+
+[[product]]
+name = "dnr-v2a"
+version = "1.0.0"
+description = "DNR v2 stage A: the FTDX10 DNR parameters and -10/+10 dB scaling on the stock LMS filter (DSP)."
+target = "dsp"
+patch_sets = ["patches/dnr-v2a/dnr-v2a.toml"]
+output_sha256 = "f7bbffbfcfbd75f8d1052a7bfd32ff483705dd19aac04f70dbd6acc034e47072"
+bench = ["dnr-v2a"]
+
+[[product]]
+name = "scope-spans"
+version = "1.0.0"
+description = "Band scope spans of 5, 10 and 20 kHz in menu 116 (MAIN)."
+target = "main"
+patch_sets = ["patches/scope-spans/scope-spans.toml"]
+output_sha256 = "29d9cfb3163acbdb03a100e3486e7c482d5ee26c2bdb8bafea50ab12ac0bb7fc"
+bench = ["scope-spans"]
+
+[[product]]
+name = "tft-waterfall"
+version = "1.0.0"
+description = "64-step waterfall palettes, full-range window and averaged scope trace (TFT)."
+target = "display"
+patch_sets = ["patches/tft-waterfall/tft-waterfall.toml"]
+output_sha256 = "363789e987ddcd6997ac68ff9a61712b1f096a4f726a1b79e4fc7ca5ff734c06"
+bench = ["tft-waterfall"]
