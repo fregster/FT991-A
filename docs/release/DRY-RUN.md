@@ -29,7 +29,13 @@ Rules for the dry-run repository:
    - Actions are allowed;
    - **Allow GitHub Actions to create and approve pull requests** is ticked. release-please
      needs it to open the release pull request.
-3. No branch protection is needed in the dry-run repository.
+3. In the dry-run repository's settings, Secrets and variables → Actions → Variables, add:
+   - `RELEASES_ENABLED` = `true`. The workflow is dormant without it; it is how the public
+     repository stays dormant until this dry run passes;
+   - `ALLOW_UNATTESTED` = `true`, **in this repository only**. It lets the attestation
+     step fail without stopping the job, in case private repositories on this plan cannot
+     store attestations. Step 5 records whether attestation worked.
+4. No branch protection is needed in the dry-run repository.
 
 ## 2. Push the code (no firmware can come along)
 
@@ -93,11 +99,26 @@ In a new empty folder, download the three assets
 
 **Attestations in a private repository.** GitHub's documentation says artifact
 attestations in private repositories need GitHub Enterprise Cloud [inferred, not checked
-on this account]. If the `Attest build provenance` step fails for that reason, the assets
-are already uploaded (the workflow uploads them first). Record the failure and the
-message. The main repository is public, where attestations are available on every plan.
-The maintainer decides whether to repeat the attestation check by making the dry-run
-repository public for one run; it holds only this repository's public code.
+on this account]. The workflow attests **before** it uploads. In this repository
+`ALLOW_UNATTESTED=true` lets the job go on to the upload if the attestation step fails;
+the job's annotations then show the failed step. Record whether attestation worked, and
+the message if it did not. In the public repository that variable is never set, so a
+failed attestation stops the job and nothing unattested is published. Attestations are
+available for public repositories on every plan. The maintainer decides whether to repeat
+the attestation check by making the dry-run repository public for one run; it holds only
+this repository's public code.
+
+## Known limits to note in the log
+
+- **The release pull request does not trigger CI.** release-please opens it with the
+  workflow's `GITHUB_TOKEN`, and GitHub does not start other workflows for events caused
+  by that token. In the dry-run repository this does not matter. In the public repository,
+  if `main` requires status checks, the release pull request needs one of:
+  - a manual re-run of the checks, for example by closing and reopening the pull request;
+  - later, a GitHub App token for release-please (a new decision and a workflow change).
+- **The first changelog lists the whole history.** Before the first real release, the
+  maintainer can set `"bootstrap-sha": "<commit>"` in `release-please-config.json`, so
+  that the first changelog starts at that commit.
 
 ## 6. Afterwards
 
@@ -105,6 +126,8 @@ repository public for one run; it holds only this repository's public code.
   maintainer wants to repeat the run.
 - Write the log (below) and commit it in this repository through a pull request into
   `integration`.
+- **Only after the log says PASS**, the maintainer sets `RELEASES_ENABLED=true` in the
+  public repository, and never `ALLOW_UNATTESTED` there.
 
 ## Log
 
@@ -128,12 +151,14 @@ Commit pushed:         <hash> (origin/integration)
 | 4.2 exactly three assets | | |
 | 4.3 tag points at the merge commit; commit Verified | | |
 | 5 checksums | | |
+| 5 attestation step: worked / failed (message) | | |
 | 5 attestation, wheel | | |
 | 5 attestation, bundle | | |
 | 5 bundle contents and manifest | | |
 | 5 wheel installs; --version | | |
 | 5 release build refusal | | |
 
+Variables set:         RELEASES_ENABLED=true, ALLOW_UNATTESTED=true (dry-run repository only)
 Result:                PASS / FAIL
 Problems found:        <none / list, with the workflow run URL>
 ```

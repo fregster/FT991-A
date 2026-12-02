@@ -67,7 +67,8 @@ Nothing for D9.1–D9.3.
   every candidate from a reproducible bundle and the real stock files, to the pinned hashes.
 - **D9.4 part 2, in review** (`ws9-release-workflow`, stacked on #106):
   `.github/workflows/release.yml` (release-please, GitHub-signed tags, wheel, bundle of
-  the ready products, `SHA256SUMS`, provenance attestations; never runs in the firmware
+  the ready products, `SHA256SUMS`, provenance attestations before upload; dormant unless
+  the repository variable `RELEASES_ENABLED` is `true`, and never runs in the firmware
   repository), the release-please config, `ft991a release bundle --ready`, and
   `docs/release/DRY-RUN.md`. The procedure is for the dry run in the private, empty
   `fregster/FT991-A-release-test`.

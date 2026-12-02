@@ -5,6 +5,14 @@ name: Release
 # then attaches the tools and patch sets, never an image, with SHA256SUMS and
 # build-provenance attestations. Nothing here needs firmware: products are pinned by hash
 # in release/products.toml and checked by the golden tests before they reach main.
+#
+# Repository variables (Settings -> Secrets and variables -> Actions -> Variables):
+# - RELEASES_ENABLED: both jobs run only when it is 'true'. The dry-run repository sets it;
+#   the public repository gets it only after the dry-run log says PASS
+#   (docs/release/DRY-RUN.md). Until then this workflow is dormant on main.
+# - ALLOW_UNATTESTED: 'true' only in the private dry-run repository, where attestations may
+#   need GitHub Enterprise Cloud. Never set it in the public repository: there a failed
+#   attestation stops the job before anything is uploaded.
 
 on:
   push:
@@ -19,9 +27,9 @@ concurrency:
 jobs:
   release-please:
     name: release-please (changelog, release PR, tag)
-    # Never in the firmware repository: it holds stock files for the golden tests and must
-    # not publish anything.
-    if: github.repository != 'fregster/FT991-A-firmware'
+    # Dormant until RELEASES_ENABLED, and never in the firmware repository: it holds stock
+    # files for the golden tests and must not publish anything.
+    if: vars.RELEASES_ENABLED == 'true' && github.repository != 'fregster/FT991-A-firmware'
     runs-on: ubuntu-latest
     permissions:
       contents: write # the tag and the GitHub release
@@ -39,7 +47,9 @@ jobs:
   assets:
     name: tools and patch sets (no images), checksums, attestations
     needs: release-please
-    if: needs.release-please.outputs.release_created == 'true'
+    if: >-
+      vars.RELEASES_ENABLED == 'true' && github.repository != 'fregster/FT991-A-firmware'
+      && needs.release-please.outputs.release_created == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write # upload release assets
@@ -67,6 +77,14 @@ jobs:
       - name: Checksums
         working-directory: dist
         run: sha256sum ft991a-*.whl ft991a-patches-*.zip | tee SHA256SUMS
+      - name: Attest build provenance
+        # Before the upload, so a failed attestation never leaves unattested assets published.
+        continue-on-error: ${{ vars.ALLOW_UNATTESTED == 'true' }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/ft991a-*.whl
+            dist/ft991a-patches-*.zip
       - name: Upload the release assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -74,9 +92,3 @@ jobs:
         run: >-
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber
           dist/ft991a-*.whl dist/ft991a-patches-*.zip dist/SHA256SUMS
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            dist/ft991a-*.whl
-            dist/ft991a-patches-*.zip
