@@ -119,3 +119,55 @@ def test_main_writes_the_report(tmp_path: Path) -> None:
     for heading in ("## 1. Stability", "## 2. Full-scale", "## 3. Choice", "## 4. Quality"):
         assert heading in text
     assert "| 1 |" in text
+
+
+def _reference_block(  # noqa: PLR0913, PLR0917 - the specification's inputs
+    line: np.ndarray,
+    w0: np.ndarray,
+    e0: np.float32,
+    desired: np.ndarray,
+    a: np.float32,
+    b: np.float32,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The documented per-block specification, written out with scalar float32 operations."""
+    one = np.float32(1.0)
+    w = w0.copy()
+    e = e0
+    ys, es = [], []
+    mux = [np.float32(d.MU * v) for v in line]
+    steps = []
+    for n in range(48):
+        lanes = [np.float32(0.0)] * 4
+        for i in range(d.TAPS):
+            v = line[n + i]
+            lanes[i % 4] = np.float32(lanes[i % 4] + np.float32(v * v))
+        p = np.float32(np.float32(lanes[0] + lanes[1]) + np.float32(lanes[2] + lanes[3]))
+        steps.append(np.float32(b * np.float32(one / np.float32(p + nlms.FLOOR))))
+    for n in range(48):
+        g1 = np.float32(e * steps[n])
+        lanes = [np.float32(0.0)] * 4
+        for i in range(d.TAPS):
+            t = np.float32(w[i] + np.float32(g1 * mux[n + i]))
+            w[i] = np.float32(a * t)
+            lanes[i % 4] = np.float32(lanes[i % 4] + np.float32(w[i] * line[n + i]))
+        y = np.float32(np.float32(lanes[0] + lanes[1]) + np.float32(lanes[2] + lanes[3]))
+        y = min(max(y, -d.CLIP), d.CLIP)
+        e = min(max(np.float32(desired[n] - y), -d.CLIP), d.CLIP)
+        ys.append(y)
+        es.append(e)
+    return np.array(ys, dtype=np.float32), np.array(es, dtype=np.float32), w
+
+
+def test_lms_block_equals_the_written_specification() -> None:
+    rng = np.random.default_rng(7)
+    m = nlms.NlmsDnr(nlms.NLMS_FTDX10)
+    m.line[:] = _f32(0.05 * rng.standard_normal(d.LINE))
+    m.weights[:] = _f32(0.01 * rng.standard_normal(d.TAPS))
+    m.error_prev = np.float32(0.003)
+    desired = _f32(0.05 * rng.standard_normal(48))
+    a, b = d.FTDX10_LEAK[5], np.float32(0.7)
+    want_y, want_e, want_w = _reference_block(m.line, m.weights, m.error_prev, desired, a, b)
+    y, e = m._lms(desired, a, b)  # noqa: SLF001 - the specification under test
+    assert np.array_equal(y, want_y)
+    assert np.array_equal(e, want_e)
+    assert np.array_equal(m.weights, want_w)
