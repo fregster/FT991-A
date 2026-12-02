@@ -10,7 +10,8 @@
  * - 48-sample blocks in and out. Each frame's work is split into WNR_STEPS steps; a
  *   mode runs some or all of them per block, which bounds the cost of any one block.
  *
- * Modes (a menu choice; wnr_set_mode):
+ * Modes (a menu choice; wnr_set_mode). The default, WNR_MODE_DEFAULT, is WNR_MODE_512
+ * (maintainer decision, 2026-12-02); it is also the menu default.
  *   WNR_MODE_512        512-point frames, whole frame in one block: 496 samples (41.3 ms).
  *   WNR_MODE_512_SPREAD 512-point frames, one step per block:     688 samples (57.3 ms).
  *   WNR_MODE_256        256-point frames, whole frame in one block: 240 samples (20.0 ms).
@@ -34,6 +35,7 @@
 #define WNR_QUEUE_CAP 480
 
 enum { WNR_MODE_512 = 0, WNR_MODE_512_SPREAD = 1, WNR_MODE_256 = 2, WNR_MODES = 3 };
+#define WNR_MODE_DEFAULT WNR_MODE_512
 
 typedef struct wnr_state {
     float frame[WNR_FRAME_MAX];      /* last `frame` input samples */
@@ -63,7 +65,8 @@ typedef struct wnr_state {
     int pending_mode; /* -1 when no change is waiting */
 } wnr_state;
 
-/* Start in `mode` (an invalid mode returns -1 and starts in WNR_MODE_512); 0 on success. */
+/* Start in `mode` (an invalid mode returns -1 and starts in WNR_MODE_DEFAULT); 0 on
+ * success. */
 int wnr_init(wnr_state *st, int mode);
 
 /*
