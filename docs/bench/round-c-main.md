@@ -1,0 +1,229 @@
+# Bench procedure: bench round, configuration C (final): MAIN, and everything together
+
+| field | value |
+|---|---|
+| ID | round-c-main |
+| Version | 1 |
+| Owner | WS9 D9.3 (bench round) |
+| Targets | MAIN |
+| Radio activity | flash, transmit into a dummy load |
+| Needs first | `round-c-dsp` |
+| Status | draft |
+
+Format: `docs/bench/TEMPLATE.md` (WS9 D9.1). Written by an agent; **only the human
+maintainer runs it**.
+
+One checklist of the single bench round (`docs/bench/PLAN.md`): configuration C (final),
+session C-M, last of the round. It merges the checks of every feature procedure listed under "Covers", so
+this page is all you work from for this image. The feature procedures stay as the
+reference for why each check exists; their own steps are not run separately.
+
+Covers: `menu-dsp`, `dnr-v2b` (5.7), `scope-frame`, `ext-tx`, `tx-status-bit`, `cat-build-id`, `scope-spans`, `cat-conformance` (5.2–5.3), `tx-sanity`, the display-menu, tile and layout procedures (when they land).
+
+## Safety
+
+**General.** Agents wrote this procedure; only the human maintainer runs it. Use a stable
+13.8 V supply that can deliver at least 25 A. Stop at once if the radio gets hot, smells,
+draws unusual current or behaves in a way you do not understand; stopping is always
+allowed. Keep the official stock files and updaters, with their hashes checked, on the PC
+before you start.
+
+**Flashing.** Flash one CPU at a time, with the official Yaesu updater, on a Windows PC
+with the FT-991A USB driver installed. Check the image and updater hashes first (section
+2). Disable PC sleep and USB selective suspend, and do not touch the cable or the supply
+while a write is running. If a write fails or stops part way, do not power-cycle in a
+hurry: follow the procedure's stop conditions and section 7. A MAIN reset after a MAIN
+update clears all memories and settings: save them before you start.
+
+**Transmit into a dummy load only.** Every transmission in this procedure goes into a
+50 Ω dummy load rated for at least 100 W continuous, through an in-line wattmeter. Never
+transmit into an antenna in this procedure, and never into test equipment without a
+power attenuator rated for the full output in front of it. Keep transmissions to the
+length the step gives, and let the radio cool between long carriers. Check that every
+frequency you transmit on is inside your licence; the procedure only uses amateur bands.
+
+**Signal generator protection.** An accidental transmit (PTT, VOX, a CAT `TX` or `MX`
+command, or a data program keying the radio) puts up to 100 W into whatever is on the
+antenna socket, which destroys most signal generators. Before connecting the generator:
+set TX power to minimum (menu), turn VOX off, close any PC software that can key the radio,
+and put a power attenuator or a TX-protected sampler rated for at least 100 W between the
+radio and the generator's step attenuator.
+
+**Receive and transmit.** Transmit only in the steps that say so, into the dummy load, and never with the signal generator connected. Swap the generator for the dummy load and back with the radio in receive and TX power at minimum.
+
+## 1. Purpose
+
+Decide whether the final MAIN image MF can be released, and whether all three final
+images work together: the DNR menus drive Wiener in the final DSP, the display menus and
+waterfall settings drive the final TFT, extended TX is opt-in, default-off and shown on
+the TFT, and nothing stock changes. After this session the radio is "final", as a user
+would have it.
+
+## 2. Images under test
+
+MAIN only. DSP holds DF and TFT holds TF: after this session the radio is final.
+
+Build locally and check the SHA-256 before flashing. Never commit images. `<stock>` is the
+official file of the chip.
+
+| label | CPU | what | how to get it | expected SHA-256 |
+|---|---|---|---|---|
+| **S-MAIN** | MAIN | stock `AH067_V0207.SFL` | official download | `17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd` |
+| **MF** | MAIN | final: release 1 plus DNR menus 160–162, scope settings to the TFT, display menus 158–159, extended TX (item 154), TX flag | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/scope-spans/scope-spans.toml patches/cat-build-id/cat-build-id.toml patches/menu-dsp/menu-dsp.toml patches/scope-frame/scope-frame.toml patches/menu-display/menu-display.toml patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml patches/tx-status-bit/tx-status-bit.toml -o build-MF` | `ea6250d19fbd2f381810c283afc0cdba2ca268c222c2060b7ae4bb36e7ae5842` |
+
+Updater, MAIN: the official `YFSW024.exe`, SHA-256
+`039f6b51e2ea71465a0e6be5346b867fa057450fed440a85110bc4b1075bbb24`, on your own Windows PC.
+
+**Pins.** Round C runs when the final images are complete. The pins above are today's
+"final" from the parts merged so far; `PLAN.md` ("Final products") lists the parts still to
+land, and this table and `release/products.toml` are updated as each one lands. Checks for
+a part that has not landed are marked *(when … lands)*: skip them and write "not in image"
+in the log.
+
+## 3. Equipment and setup
+
+As `round-a-stock` section 3: the same radio, supply, PC, recorder level, generator,
+dummy load, analyser and fixed settings, so every result compares with round A.
+
+## 4. Before you start
+
+1. `round-a-stock` has passed on this PC, cable and radio: it **proved the rollback with
+   stock first** for every chip. If the bench day was interrupted since, repeat that
+   chip's stock-to-stock reflash and `smoke-test` before this image.
+2. Check the SHA-256 of the image and of the updater against section 2. A mismatch is a
+   stop condition.
+3. DSP holds **DF**, TFT holds **TF** (sessions C-D and C-T).
+4. **Extended TX stays OFF** until step 5.6, and step 5.6 runs only if TF has the
+   extended-TX indicator (`SAFETY.md`; issue #53). Without it, skip 5.6 and the round C
+   result for MAIN is STOPPED for extended TX.
+
+## 5. Steps
+
+### 5.1 Flash and boot
+
+1. Flash **MF** with `flash-main` (its section 5), power-cycle, then run `smoke-test`.
+   **Expect:** normal start-up; the version screen shows MAIN V02.07, DSP V01.12 and TFT
+   V02.00 (our images keep the version strings); `smoke-test` passes.
+   **Record:** boots yes/no; `smoke-test` result; the SHA-256 of the file flashed.
+
+### 5.2 Menus and CAT
+
+1. Menu end: items 154–162 as installed: `154 TX GNRL  EXT TX` = `OFF`; 155–157 *(when the
+   waterfall-settings items land)* or `--- (NOT INSTALLED)`; `158 SCOPE  SCOPE LAYOUT` =
+   `ORIGINAL`; `159 DISPLAY  DISPLAY STYLE` = `CLASSIC`; `160` `NORMAL`, `161` `NORMAL`,
+   `162` `AUTO`. The last item wraps to 001 and back. Every item 001–153 is unchanged.
+2. CAT reads: `EX154;` `EX1540;`; `YX;` `YX0;`; `EX158;` `EX1581;`; `EX159;` `EX1590;`;
+   `EX160;` `EX1600;`; `EX161;` `EX1611;`; `EX162;` `EX1620;`; `YI;` `YI01CATID001;`.
+3. Menu 116 reaches 5 kHz (as round B 5.3 steps 1–2).
+4. `cat-conformance` 5.2–5.3: `MF.json` against `stock.json`, everything at defaults.
+   **Expect:** `fail 0`; `0 difference(s)`.
+5. Power-cycle with 158, 159 and 160–162 changed; **expect** kept; menu reset: **expect**
+   every new item back to its default.
+
+### 5.3 Wiener and the DNR menus (`menu-dsp`, `dnr-v2b` 5.7 session 2)
+
+Signal generator on the antenna socket. Recordings `MF-<what>.wav`.
+
+1. AUTO, USB, levels 5 and 12, weak tone. **Expect:** Wiener: steadier background, no
+   "watery" LMS artefacts, about 41 ms extra delay.
+2. AUTO, CW and DATA-USB at level 8. **Expect:** as DV (LMS path).
+3. USB → CW → USB at level 8. **Expect:** a gap of up to about 41 ms, then normal audio.
+4. Menu 160 FAST, then NORMAL. **Expect:** less delay at FAST; no reset.
+5. Menu 162 LMS in USB: as DV. WIENER in CW for 10 minutes (heaviest load): no crackle or
+   dropout. Back to AUTO.
+6. Menu 161 SLOW, NORMAL, FAST with the DNF tone. **Expect:** the tone falls slower at SLOW,
+   faster at FAST.
+7. 30 minutes in USB, Wiener, level 8, DNF on (`MF-long`). **Expect:** no change.
+
+### 5.4 Display menus, layouts and waterfall settings (`scope-frame`, display procedures)
+
+1. Menu 158 through ORIGINAL, COMPACT, FULL SCREEN, FULL COMPACT *(and SPECTRUM ONLY, when
+   #164 lands)*. **Expect:** the TFT changes layout at once and keeps it over a power
+   cycle; scope taps still cycle it at run time.
+2. Menu 159 NEW *(when the New-layout drawing lands)*. **Expect:** the New layout with its
+   tiles; *(tile-keys, #131)* a tap on a tile toggles its function as the tile shows.
+   Back to CLASSIC: exactly round B's look.
+3. *(when items 155–157 land)* waterfall reference, range and trace mode from the menu.
+   **Expect:** the waterfall window and trace follow at once, as `scope-frame` 5.3:
+   darker floor with a narrow window, distinct colours at −110/−90/−73/−53 dBm, peak-hold
+   falling slowly. Back to the defaults: round B's look.
+4. Sweeps per 30 s at 100 and 1000 kHz in every layout. **Expect:** as round A ±1.
+
+### 5.5 Transmit display (`tx-status-bit`)
+
+Dummy load connected, generator disconnected.
+
+1. Video: a 10 s CW carrier, stepping the meter as in round A 5.1 step 6, then 10 s SSB
+   with PTT and no audio. **Expect:** the main screen keeps updating through transmit as
+   on stock (frame 0x20 keeps flowing); in a full-screen layout the meter comes back in
+   transmit *(when S3 lands)*.
+
+### 5.6 Extended TX (`ext-tx` 5.3–5.7), only with the TFT indicator
+
+1. Confirmation: from `OFF`, anticlockwise stays `OFF`; clockwise shows `SURE? TURN -`;
+   a second clockwise cancels to `OFF`; clockwise then anticlockwise sets `ON`. CAT
+   `EX1540;` cannot turn it off (`?;`). Armed `SURE?` does not survive leaving the menu or
+   a power cycle; `ON` does.
+2. With `ON`: the TFT shows the extended-TX indicator *(#53)*. **Expect:** visible on
+   every layout and in transmit.
+3. Transmit at `ext-tx`'s test points, 5 W, at most 2 s each, dummy load only.
+   **Expect (ON):** exactly the firmware's own wide tables, as `ext-tx` 5.5. **Expect
+   (OFF):** exactly round A's stock results, point by point.
+4. Menu reset with `ON`. **Expect:** `OFF`, `YX0;`, indicator gone.
+5. Leave item 154 **OFF**, then run the transmit sanity below with it OFF.
+
+### Transmit sanity (`tx-sanity` on MF)
+
+Into the dummy load only, at the points and settings of `tx-sanity` section 3, compared
+with the stock numbers from round A (`round-a-stock` 5.1 step 4).
+
+1. Output power at each point. **Expect:** within ±10 % of stock (±1 W at 5 W).
+2. ALC on a steady carrier. **Expect:** the same reading as stock (±1 segment, or ±10
+   counts on `RM4;`).
+3. Spectral purity on the analyser. **Expect:** no harmonic or spur more than 3 dB worse
+   than stock, and every one within the limits in `tx-sanity` 5.3.
+4. Transmit limits (MAIN changed): key at the out-of-band points of `tx-sanity` 5.4.
+   **Expect:** refused, exactly as stock. If the radio transmits there, unkey at once; it
+   is a stop condition.
+   **Record:** the four tables of `tx-sanity` section 8, for this image.
+
+## 6. Stop conditions
+
+Stop, do not continue, and roll back (section 7) if any of these happens:
+
+- the radio does not boot, the display stays blank or freezes, or it restarts by itself;
+- a hash in section 2 does not match;
+- any check gives a result other than its **Expect** and you cannot explain it from the
+  check's own notes;
+- an updater write fails or stalls (follow the chip's `flash-*` procedure, section 6);
+- with item 154 OFF, the radio transmits anywhere stock does not;
+- item 154 turns on without the two-step confirmation, or by CAT;
+- extended TX is ON and the TFT shows no indicator;
+- Wiener or any menu change gives silence, howl or a reset;
+- a stock CAT answer or menu item changes.
+
+## 7. Rollback
+
+Roll back in the order TFT, DSP, MAIN, each to its stock file with its `flash-*`
+procedure (section 7), and run `smoke-test` after each. MAIN is the update bridge for the
+other two, so it goes last. If a DSP or TFT update fails through a modified MAIN, flash
+MAIN to stock first and retry. The radio is back to stock when the version screen and
+`cat-conformance` 5.2–5.3 against `stock.json` show no difference.
+
+## 8. Results log
+
+Copy into `docs/bench/logs/round-c-main-<YYYY-MM-DD>.md`, under the common header from
+`logs/TEMPLATE.md`. List every recording and photo with its file name and SHA-256.
+
+| field | value |
+|---|---|
+| 5.1 boot, `smoke-test`, SHA-256 | |
+| 5.2 menu list; CAT answers; `cat-conformance` summary and diff; keeps and reset | |
+| 5.3 Wiener recordings; menus 160–162; 30 min | |
+| 5.4 layouts, style, tiles, waterfall settings (or not in image) | |
+| 5.5 TX video | |
+| 5.6 extended TX: confirmation, indicator, points ON/OFF, reset (or skipped: no indicator) | |
+| `tx-sanity` tables (item 154 OFF) | |
+| stop conditions hit | |
+| rollback done and checked (or the image left in the radio for the next session) | |
+| Result | PASS / FAIL / STOPPED |

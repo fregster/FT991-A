@@ -46,7 +46,8 @@ SESSIONS = [
     )
     for row in _table(PLAN, "## Sessions")
 ]
-PENDING = {row[0].strip("`"): row[2] for row in _table(PLAN, "## Waiting for a merge")}
+PENDING = {row[0]: row[2] for row in _table(PLAN, "## Parts still to land")}
+CONFIGS = ("A", "B", "C")
 
 
 def _header(stem: str) -> dict[str, str]:
@@ -58,28 +59,49 @@ def _readme_procedures() -> set[str]:
     return set(re.findall(r"\]\(([a-z0-9-]+)\.md\)", README)) - {"TEMPLATE", "PLAN"}
 
 
-def _feature_procedures() -> set[str]:
-    part = README.split("## Feature procedures", 1)[1].split("\n## ", 1)[0]
-    return set(re.findall(r"\]\(([a-z0-9-]+)\.md\)", part))
+def _covered() -> set[str]:
+    found: set[str] = set()
+    for stem in EXISTING:
+        if stem.startswith("round-"):
+            text = (BENCH / f"{stem}.md").read_text(encoding="utf-8")
+            line = next(ln for ln in text.splitlines() if ln.startswith("Covers: "))
+            found |= set(_ids(line))
+    return found
 
 
-def test_plan_has_sessions() -> None:
-    assert len(SESSIONS) >= 5
+def test_plan_is_one_round_of_three_configurations() -> None:
     assert len({s.name for s in SESSIONS}) == len(SESSIONS)
+    configs = [s.name.split("-")[0] for s in SESSIONS]
+    assert configs == sorted(configs)
+    for config in CONFIGS:
+        chips = [s.chip for s in SESSIONS if s.name.startswith(f"{config}-")]
+        assert sorted(chips) == sorted(CHIPS), config
 
 
-def test_every_readme_procedure_is_scheduled() -> None:
-    scheduled = {p for s in SESSIONS for p in s.procedures}
-    assert _readme_procedures() <= scheduled
-    assert scheduled >= EXISTING
-
-
-def test_every_scheduled_procedure_exists_or_waits_for_a_named_pr() -> None:
+def test_each_session_runs_one_checklist_of_its_configuration() -> None:
     for session in SESSIONS:
-        for procedure in session.procedures:
-            assert procedure in EXISTING or procedure in PENDING, (session.name, procedure)
-    for procedure, pr in PENDING.items():
-        assert re.fullmatch(r"#\d+", pr), procedure
+        rounds = [p for p in session.procedures if p.startswith("round-")]
+        assert len(rounds) == 1, session.name
+        assert rounds[0].startswith(f"round-{session.name.split('-')[0].lower()}-"), session.name
+
+
+def test_every_procedure_is_scheduled_or_covered_by_a_checklist() -> None:
+    scheduled = {p for s in SESSIONS for p in s.procedures}
+    covered = _covered()
+    assert covered <= EXISTING
+    assert _readme_procedures() <= scheduled | covered
+    assert scheduled | covered >= EXISTING
+
+
+def test_every_scheduled_procedure_exists() -> None:
+    for session in SESSIONS:
+        assert set(session.procedures) <= EXISTING, session.name
+
+
+def test_parts_still_to_land_name_a_pull_request_or_none_yet() -> None:
+    assert PENDING
+    for part, pr in PENDING.items():
+        assert re.fullmatch(r"#\d+|none yet", pr), part
 
 
 def test_each_session_changes_one_chip_that_its_procedures_target() -> None:
@@ -88,9 +110,8 @@ def test_each_session_changes_one_chip_that_its_procedures_target() -> None:
         assert f"flash-{session.chip.lower()}" in session.procedures, session.name
         assert "smoke-test" in session.procedures, session.name
         for procedure in session.procedures:
-            if procedure in EXISTING:
-                targets = set(_header(procedure)["Targets"].split(", "))
-                assert targets & {session.chip, "none"}, (session.name, procedure)
+            targets = set(_header(procedure)["Targets"].split(", "))
+            assert targets & {session.chip, "none"}, (session.name, procedure)
 
 
 def test_sessions_come_after_the_sessions_they_need() -> None:
@@ -100,35 +121,32 @@ def test_sessions_come_after_the_sessions_they_need() -> None:
         seen.add(session.name)
 
 
-def test_procedures_come_after_what_they_need_first() -> None:
-    known = EXISTING | set(PENDING)
+def test_checklists_come_after_what_they_need_first() -> None:
     done: set[str] = set()
     for session in SESSIONS:
         for procedure in session.procedures:
-            if procedure in _feature_procedures():
-                needs = _header(procedure)["Needs first"]
-                wanted = {p for p in known if re.search(rf"(?<![\w-]){p}(?![\w-])", needs)}
-                assert wanted <= done, (session.name, procedure, wanted - done)
+            if procedure.startswith("round-"):
+                needs = set(_ids(_header(procedure)["Needs first"]))
+                assert needs <= done, (session.name, procedure, needs - done)
             done.add(procedure)
 
 
-def test_build_commands_match_the_procedures() -> None:
+def test_build_commands_match_the_checklists() -> None:
     commands = [tuple(m.split()) for m in BUILD.findall(PLAN)]
-    assert commands
     allowed = {
         tuple(m.split())
         for stem in EXISTING
+        if stem.startswith("round-")
         for m in BUILD.findall((BENCH / f"{stem}.md").read_text(encoding="utf-8"))
     }
-    checked = 0
+    assert set(commands) == allowed
     for patch_sets in commands:
-        if all((ROOT / p).is_file() for p in patch_sets):
-            assert patch_sets in allowed, patch_sets
-            checked += 1
-    assert checked
+        assert all((ROOT / p).is_file() for p in patch_sets), patch_sets
 
 
-@pytest.mark.parametrize("name", ["## Build exclusions", "## Before the first session"])
+@pytest.mark.parametrize(
+    "name", ["## Build exclusions", "## Before the round", "## Final products"]
+)
 def test_plan_keeps_its_fixed_sections(name: str) -> None:
     assert f"\n{name}\n" in PLAN
 

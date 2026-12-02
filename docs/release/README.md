@@ -29,14 +29,12 @@ the bundles:
 | `main-bundle` | MAIN | 1 | scope spans 5/10/20 kHz, vendor CAT `YI`, the menu extension (no new item yet) |
 | `dsp-bundle` | DSP | 1 | DNR v2 stage A: the FTDX10 DNR parameters and −10/+10 dB scaling |
 | `tft-bundle` | TFT | 1 | 64-step waterfall, full-range window, averaged trace |
-| `main-bundle-dnr` | MAIN | 2 | `main-bundle` plus DNR/DNF menu items 160–162 |
-| `dsp-bundle-wiener` | DSP | 2 | DNR v2 stage B (Wiener NR for voice) and the new DNF |
+| `main-final` | MAIN | final | release 1 plus DNR/DNF menus, display menus, scope settings, opt-in extended TX |
+| `dsp-final` | DSP | final | DNR v2 stage B (Wiener NR for voice) and the new DNF |
+| `tft-final` | TFT | final | release 1 plus the scope layouts and the extended-TX indicator |
 
 The release-1 bundles are safe with the stock image or a release-1 bundle in the other
-two chips. `main-bundle-dnr` and `dsp-bundle-wiener` go together: install both, or
-neither. The single-feature products (`scope-spans`, `dnr-v2a`, …) are there if you want
-only one change; `release-manifest.json` lists what each one `requires` in the other
-chips.
+two chips. The three final products go together: install all three, or none.
 
 ## 1. Check the download
 
@@ -127,6 +125,7 @@ that holds only `.toml`, `.md` and `.json` text files.
 
 ### The bundles
 
-Each bundle ships only when its parts' bench logs and its own (`docs/bench/bundle-*.md`)
-say `Result: PASS`; `docs/bench/PLAN.md` runs them as sessions BM, BD and BT (release 1)
-and BM2 and BD2 (release 2). Release 1 does not wait for DNR v2 stage B.
+Each product ships only when the stock baseline (`docs/bench/round-a-stock.md`) and its
+own round checklist (`round-b-<chip>` or `round-c-<chip>`) have a log that says
+`Result: PASS`. `docs/bench/PLAN.md` runs them as one round: stock, release 1, final.
+Release 1 does not wait for the final round.

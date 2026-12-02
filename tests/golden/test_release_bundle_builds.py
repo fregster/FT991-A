@@ -36,7 +36,7 @@ def test_product_builds_to_its_pin_from_a_bundle(
     assert known_files.sha256(result.image) == product.output_sha256
 
 
-BUNDLES = [p for p in PRODUCTS if p.name.endswith("-bundle")]
+BUNDLES = PRODUCTS
 
 
 @pytest.mark.parametrize("product", BUNDLES, ids=lambda p: p.name)
