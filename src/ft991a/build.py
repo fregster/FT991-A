@@ -10,7 +10,9 @@ model. It refuses, with :class:`~ft991a.errors.PatchError`:
 * entries or new sections that overlap (within or across patch sets);
 * any entry whose ``expected`` bytes are not what the base holds at that address;
 * a new section that overlaps loaded bytes, leaves L2, would make the container too big
-  for the flasher, or ``extends`` a record that does not end exactly where it starts.
+  for the flasher, or ``extends`` a record that does not end exactly where it starts;
+* for the display (TFT) image, a write into a protected range or one that leaves a pointer
+  or branch into a refused target (:mod:`ft991a.display_fw`).
 
 Entries are applied first, then new sections in address order.
 
@@ -26,6 +28,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Protocol, Self
 
 from ft991a import __version__, known_files
+from ft991a.display_fw import DisplayFirmware
 from ft991a.dsp_fw import DspFirmware
 from ft991a.errors import PatchError
 from ft991a.main_fw import MainFirmware
@@ -182,6 +185,8 @@ def _check_base(base: bytes, patch_sets: Sequence[PatchSet]) -> known_files.Know
 def _parse(kind: known_files.Kind, raw: bytes) -> _Image:
     if kind is known_files.Kind.MAIN:
         return MainFirmware.from_bytes(raw)
+    if kind is known_files.Kind.DISPLAY:
+        return DisplayFirmware.from_bytes(raw)
     return DspFirmware.from_bytes(raw)
 
 

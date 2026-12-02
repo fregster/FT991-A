@@ -1,4 +1,4 @@
-r"""Assemble H8SX or C674x instructions with pinned GNU binutils for patch-set ``asm`` values.
+r"""Assemble H8SX, SH-2A or C674x instructions with pinned GNU binutils for ``asm`` values.
 
 The build (``ft991a build``) never runs an assembler: the package may not start
 processes. Instead, an ``asm`` value in a patch set carries the source **and** the locked
@@ -61,6 +61,7 @@ ARCH_TOOLS: Final = {
         "tic6x-elf", ("-mlittle-endian", "-march=c674x"), ("-EL",), ("-m", "tic6x", "-EL")
     ),
     "h8300-sx": Arch("h8300-elf", ("-mach=h8300sx",), ("-m", "h8300sxelf"), ("-m", "h8300sx")),
+    "sh2a": Arch("sh-elf", ("--isa=sh2a", "-big"), ("-EB",), ("-m", "sh2a", "-EB")),
 }
 assert set(ARCH_TOOLS) == set(ARCHES)  # noqa: S101 - the package and this tool must agree
 
