@@ -15,7 +15,10 @@ from ft991a.patchset import PatchSet
 # which has tests/ but not patches/ or analysis/).
 REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "patches").is_dir())
 PATCH_SETS = sorted(
-    [*(REPO_ROOT / "patches").rglob("*.toml"), *(REPO_ROOT / "tests").rglob("*.toml")]
+    [
+        *(REPO_ROOT / "patches").rglob("*.toml"),
+        *(REPO_ROOT / "tests" / "golden" / "patchsets").glob("*.toml"),
+    ]
 )
 SCHEMA = json.loads(
     (REPO_ROOT / "patches" / "schema" / "patch-set.schema.json").read_text(encoding="utf-8")

@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/fregster/FT991-A/re/schema/symbols.schema.json",
+  "title": "FT-991A symbol table (format 1)",
+  "description": "re/symbols/{main,dsp}.toml. The authoritative validator is ft991a.symbols; this schema mirrors it for editors. Rules it cannot express (unique names, no overlapping symbols, base pinned as Yaesu firmware of the same target, sha256 required except for variables) are enforced by the tool.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "target", "base", "symbol"],
+  "properties": {
+    "format": { "const": 1 },
+    "target": { "enum": ["main", "dsp"] },
+    "base": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "symbol": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "address", "size", "kind", "evidence", "note"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z_][a-z0-9_]*$" },
+          "address": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+          "size": { "type": "integer", "minimum": 1 },
+          "kind": { "enum": ["code", "data", "variable"] },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "evidence": { "enum": ["verified", "inferred", "unverified"] },
+          "note": { "type": "string", "pattern": "\\S" }
+        }
+      }
+    }
+  }
+}

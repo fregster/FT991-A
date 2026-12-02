@@ -1,0 +1,32 @@
+# Reference symbol table for the drift tests (DSP V01.12). The project's real table is
+# re/symbols/dsp.toml (owned by WS2); this file only proves the mechanism end to end.
+
+format = 1
+target = "dsp"
+base = "56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5"  # AH067_V0112.dat V01.12
+
+[[symbol]]
+name = "dnr_leak_table"
+address = 0x1181E8A8
+size = 0x44
+kind = "data"
+sha256 = "92b53bb06baabd900092e17d4f14794f57ace81e41b66e911027b2344dd5b08d"
+evidence = "verified"
+note = "DNR bank A: leak factor per level 0..16, f32 LE (analysis/dsp/NOTES.md section 3)."
+
+[[symbol]]
+name = "dnr_step_table"
+address = 0x1181E8F0
+size = 0x44
+kind = "data"
+sha256 = "787d06f5e984b77e19813e24a750da92c6f343545a2e5edbd619b6df219890c4"
+evidence = "verified"
+note = "DNR bank B: adaptation step size per level 0..16, f32 LE (analysis/dsp/NOTES.md section 3)."
+
+[[symbol]]
+name = "dnr_level"
+address = 0x11832096
+size = 2
+kind = "variable"
+evidence = "verified"
+note = "DNR level halfword read once per audio block by dnr_process (analysis/dsp/NOTES.md section 3)."
