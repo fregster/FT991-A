@@ -33,7 +33,7 @@ SETS = [
     REPO_ROOT / "patches" / "ext-tx" / "ext-tx-core.toml",
     REPO_ROOT / "patches" / "ext-tx" / "ext-tx-menu.toml",
 ]
-PIN = ("c2cea514b4eaeee6530f2d14dedab64dcb56fba7aa5c658c24da1899c2d6c836", 719_438)
+PIN = ("927d4e65f0f20587361734873f46410c0f93b7cb3a91c68c3a6db91068c01356", 719_438)
 
 FLAG, ON, ARMED, OFF = 0xFFB468, 0xA5, 0x01, 0x00
 MENU_115 = 0xFFB445  # bit 7: the stock flag behind frame 0x21 byte 0x52 bit 6
