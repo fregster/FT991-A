@@ -2,9 +2,14 @@
 
 :func:`build` compiles the kernel (all modes) into a shared library with the system C
 compiler (``$CC``, default ``cc``), using the same no-FMA flag as the kernel's own gates,
-and caches it by a hash of the sources. :class:`CKernel` runs one instance through
-:mod:`ctypes` with the same streaming interface as :class:`ft991a_lab.wiener.WienerNr`;
-its mode index is the index into :data:`ft991a_lab.wiener.MODES`.
+and caches it by a hash of the sources. :class:`CKernel` runs one instance (its
+``wnr_state`` and its ``wnr_buffers``) through :mod:`ctypes` with the same streaming
+interface as :class:`ft991a_lab.wiener.WienerNr`; its mode index is the index into
+:data:`ft991a_lab.wiener.MODES`.
+
+:class:`RefKernel` runs ``dsp/kernels/tests/wnr_ref.c``, the frozen kernel from before
+issue #95 split its state, for the bit-identity test. Its mode numbers are its own
+(:data:`REF_MODES`).
 """
 
 from __future__ import annotations
@@ -16,7 +21,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 
@@ -33,6 +38,11 @@ HEADERS: Final = (
     KERNEL_DIR / "src" / "wnr_fft.h",
     KERNEL_DIR / "src" / "wnr_tables.h",
 )
+REF_SOURCES: Final = (KERNEL_DIR / "tests" / "wnr_ref.c", *SOURCES[1:])
+REF_HEADERS: Final = (KERNEL_DIR / "tests" / "wnr_ref.h", *HEADERS[1:])
+REF_MODES: Final = (0, 2)
+"""The pre-#95 kernel's numbers for the modes in :data:`ft991a_lab.wiener.MODES` (its
+mode 1 was the dropped 512-point spread mode)."""
 CFLAGS: Final = ("-std=c99", "-O2", "-ffp-contract=off", "-fPIC", "-shared")
 RAMP: Final = 48
 """``WNR_RAMP``: samples of fade-in after a mode change."""
@@ -41,10 +51,14 @@ CACHE_DIR: Final = Path(tempfile.gettempdir()) / "ft991a-lab-wnr"
 _FloatPtr = ctypes.POINTER(ctypes.c_float)
 
 
-def build(cache_dir: Path = CACHE_DIR) -> Path:
-    """Compile (or reuse) the kernel library and return its path."""
+def build(
+    cache_dir: Path = CACHE_DIR,
+    sources: tuple[Path, ...] = SOURCES,
+    headers: tuple[Path, ...] = HEADERS,
+) -> Path:
+    """Compile (or reuse) a kernel library from ``sources`` and return its path."""
     digest = hashlib.sha256(sys.platform.encode())
-    for path in (*SOURCES, *HEADERS):
+    for path in (*sources, *headers):
         digest.update(path.read_bytes())
     lib = cache_dir / f"wnr-{digest.hexdigest()[:16]}.so"
     if not lib.exists():
@@ -55,7 +69,8 @@ def build(cache_dir: Path = CACHE_DIR) -> Path:
             *CFLAGS,
             f"-I{KERNEL_DIR / 'include'}",
             f"-I{KERNEL_DIR / 'src'}",
-            *map(str, SOURCES),
+            f"-I{KERNEL_DIR / 'tests'}",
+            *map(str, sources),
             "-o",
             str(tmp),
             "-lm",
@@ -65,55 +80,45 @@ def build(cache_dir: Path = CACHE_DIR) -> Path:
     return lib
 
 
-class CKernel:
-    """One C kernel instance (its own state), fed 48-sample blocks like the model."""
+class _Kernel:
+    """One instance of a kernel library whose public names start with ``prefix``."""
 
-    def __init__(self, mode: int = 0) -> None:
-        """Load the library and initialise a state in ``mode``."""
-        self.lib = ctypes.CDLL(str(build()))
-        self.lib.wnr_process.argtypes = [ctypes.c_void_p, _FloatPtr, _FloatPtr, ctypes.c_int]
-        self.lib.wnr_process.restype = ctypes.c_int
-        for name in ("wnr_init", "wnr_set_mode"):
-            getattr(self.lib, name).argtypes = [ctypes.c_void_p, ctypes.c_int]
-            getattr(self.lib, name).restype = ctypes.c_int
-        for name in ("wnr_mode_frame", "wnr_mode_steps_per_block", "wnr_mode_queue"):
-            getattr(self.lib, name).argtypes = [ctypes.c_int]
-            getattr(self.lib, name).restype = ctypes.c_uint
-        self.lib.wnr_latency.argtypes = [ctypes.c_void_p]
-        self.lib.wnr_latency.restype = ctypes.c_uint
-        self.lib.wnr_state_size.restype = ctypes.c_uint
+    prefix = "wnr_"
+
+    def __init__(self, lib_path: Path) -> None:
+        self.lib = ctypes.CDLL(str(lib_path))
+        self._fn("process").argtypes = [ctypes.c_void_p, _FloatPtr, _FloatPtr, ctypes.c_int]
+        self._fn("process").restype = ctypes.c_int
+        self._fn("set_mode").argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self._fn("set_mode").restype = ctypes.c_int
+        self._fn("latency").argtypes = [ctypes.c_void_p]
+        self._fn("latency").restype = ctypes.c_uint
+        self._fn("state_size").restype = ctypes.c_uint
         self.state = ctypes.create_string_buffer(self.state_size())
-        self.init_status: int = self.lib.wnr_init(self.state, mode)
+
+    def _fn(self, name: str) -> Any:  # noqa: ANN401 - a ctypes foreign function
+        return getattr(self.lib, self.prefix + name)
 
     def state_size(self) -> int:
         """``sizeof(wnr_state)``."""
-        size: int = self.lib.wnr_state_size()
-        return size
+        return int(self._fn("state_size")())
 
     def latency(self) -> int:
         """The current mode's output delay in samples."""
-        value: int = self.lib.wnr_latency(self.state)
-        return value
-
-    def mode_layout(self, mode: int) -> tuple[int, int, int]:
-        """(frame, steps per block, queue) of a mode; zeros for an invalid one."""
-        return (
-            int(self.lib.wnr_mode_frame(mode)),
-            int(self.lib.wnr_mode_steps_per_block(mode)),
-            int(self.lib.wnr_mode_queue(mode)),
-        )
+        return int(self._fn("latency")(self.state))
 
     def set_mode(self, mode: int) -> int:
         """Request a mode change (applied at the end of the next processed block)."""
-        status: int = self.lib.wnr_set_mode(self.state, mode)
-        return status
+        return int(self._fn("set_mode")(self.state, mode))
 
     def process_block(self, block: npt.NDArray[np.floating], level: int) -> tuple[int, w.F32]:
         """Process one block; returns the kernel's status and the output block."""
         x = np.ascontiguousarray(block, dtype=np.float32)
         y = np.empty(BLOCK_SIZE, dtype=np.float32)
-        status: int = self.lib.wnr_process(
-            self.state, x.ctypes.data_as(_FloatPtr), y.ctypes.data_as(_FloatPtr), level
+        status = int(
+            self._fn("process")(
+                self.state, x.ctypes.data_as(_FloatPtr), y.ctypes.data_as(_FloatPtr), level
+            )
         )
         return status, y
 
@@ -125,3 +130,40 @@ class CKernel:
             span = slice(k * BLOCK_SIZE, (k + 1) * BLOCK_SIZE)
             _, out[span] = self.process_block(signal[span], level)
         return out
+
+
+class CKernel(_Kernel):
+    """One C kernel instance: its ``wnr_state`` and its ``wnr_buffers``."""
+
+    def __init__(self, mode: int = 0) -> None:
+        """Load the library and initialise the two objects in ``mode``."""
+        super().__init__(build())
+        self.lib.wnr_init.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int]
+        self.lib.wnr_init.restype = ctypes.c_int
+        for name in ("wnr_mode_frame", "wnr_mode_queue"):
+            getattr(self.lib, name).argtypes = [ctypes.c_int]
+            getattr(self.lib, name).restype = ctypes.c_uint
+        self.lib.wnr_buffers_size.restype = ctypes.c_uint
+        self.buffers = ctypes.create_string_buffer(self.buffers_size())
+        self.init_status = int(self.lib.wnr_init(self.state, self.buffers, mode))
+
+    def buffers_size(self) -> int:
+        """``sizeof(wnr_buffers)``."""
+        return int(self.lib.wnr_buffers_size())
+
+    def mode_layout(self, mode: int) -> tuple[int, int]:
+        """(frame, queue) of a mode; zeros for an invalid one."""
+        return (int(self.lib.wnr_mode_frame(mode)), int(self.lib.wnr_mode_queue(mode)))
+
+
+class RefKernel(_Kernel):
+    """The pre-#95 kernel (``tests/wnr_ref.c``), started in its own mode ``ref_mode``."""
+
+    prefix = "wnr_ref_"
+
+    def __init__(self, ref_mode: int) -> None:
+        """Load the reference library and initialise its single state object."""
+        super().__init__(build(sources=REF_SOURCES, headers=REF_HEADERS))
+        self.lib.wnr_ref_init.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.lib.wnr_ref_init.restype = ctypes.c_int
+        self.init_status = int(self.lib.wnr_ref_init(self.state, ref_mode))

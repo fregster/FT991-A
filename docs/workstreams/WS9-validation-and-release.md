@@ -57,16 +57,23 @@ Nothing for D9.1–D9.3.
     deny-list, the simulated radio, the read-only conformance suite generated from
     `analysis/cat/commands.yaml`, opt-in set checks that restore and verify the previous
     value, stock-regression record and diff, and `python -m ft991a.cat`.
-- **Bench plan, in review** (#101): `docs/bench/PLAN.md` sequences every procedure into
-  one-chip sessions, checked by `tests/test_bench_plan.py`. No session has been run yet.
+- **Bench plan, done:** #101 merged `docs/bench/PLAN.md`, which sequences every
+  procedure into one-chip sessions (M1, D1, D2, T1, T2, M2, F1–F3, D3, M3, D4) with
+  prerequisites, build commands, decisions, rollbacks and estimates.
+  `tests/test_bench_plan.py` checks that every procedure is scheduled, every scheduled
+  procedure exists or names its open PR, sessions follow what they need, and every build
+  command matches its procedure. No session has been run yet.
+- **Issue #51, in review** (#107): vendor reads `YI`/`YX` in the CAT client and suite,
+  and the `docs/bench/cat-conformance.md` procedure.
 - **D9.4 part 1, in review** (#106): ADR 0008 (accepted by the maintainer, 2026-12-02) designs the
   release bundle. `src/ft991a/release.py` and `ft991a release check | bundle | build` add
   the tooling, `release/products.toml` lists three candidate products (dnr-v2a,
   scope-spans, tft-waterfall), and `docs/release/README.md` is the user guide. Every
   candidate is blocked until its bench log says `Result: PASS`. A local dry run built
   every candidate from a reproducible bundle and the real stock files, to the pinned hashes.
-- Next: D9.4 part 2, the release workflow (release-please with GitHub-signed tags,
-  provenance attestations; `.github/` is shared, so its own PR). The dry-run release waits
-  for the maintainer's choice of fork or test repo. Then D9.3.
-- Blocked: no product can ship before its bench run; extended TX also needs WS8's TFT
-  indicator (#53).
+- Next: D9.4 part 2, the release workflow (#110: release-please with GitHub-signed tags,
+  provenance attestations), then its dry run in `fregster/FT991-A-release-test`. Then
+  D9.3 (audio capture, using WS5's merged metrics).
+- Blocked: no product can ship before its bench run. M3/D4 (`dnr-v2b` phase 2) need a
+  bench procedure for WS7's MAIN image (#94). Extended TX cannot be released before WS8's
+  TFT indicator (#53) has a procedure.

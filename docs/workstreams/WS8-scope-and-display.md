@@ -82,6 +82,15 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
   - Evidence `display_options.md` §13; host model `tools/display/waterfall.py`; bench
     procedure `docs/bench/tft-waterfall.md` (needs the maintainer's written go-ahead). Next:
     bench run by the maintainer.
+- D8.4 (10-bit samples) and the TFT side of item 4 are in review as PRs #61 and #62.
+- **D8.3 item 4, MAIN side: ready for review** (PR `ws8-scope-frame-main`).
+  - `patches/scope-frame/`: `jsr` at 0x2F936 to a 32-byte routine at 0x3E200. It fills frame
+    0x21/'p' bytes 0x62–0x64 from 0xFFB469–0xFFB46B (EEPROM 0x27E–0x280, default 0).
+  - Evidence: `analysis/tft/frame_settings_main.md`. Bench procedure: `docs/bench/scope-frame.md`.
+  - The walks from 0xFFB3A6 are verified to be read-only. Their bound is verified for every
+    menu block stock writes itself, but not for an imported (cloned) block.
+- Next: menu items 155–157 (ref, range, trace) on WS7's shared menu-extension patch set (item
+  154 is WS7's extended TX). Open questions for WS3 are listed in `display_options.md` §10.
 - **D8.4 (full 10-bit samples): ready for review** (PR `ws8-tft-10bit`), in
   `patches/tft-waterfall/`.
   - A sampler wrapper replaces the scope ISR's 8-bit getter. It keeps the 10-bit value and
@@ -94,6 +103,11 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
   0x62–0x64 (display and frame side first; menu items 155–157 after WS7's shared
   menu-extension patch set; item 154 is WS7's extended TX). Open questions for WS3 are
   listed in `display_options.md` §10.
+- **Scope layouts, S3 prerequisite (MAIN TX flag): ready for review** (PR
+  `ws8-tx-status-bit`). `patches/tx-status-bit/` copies 0xFF200B bit 7 into bit 1 of frame
+  byte 2 (common-block byte 1), which stock MAIN never sets and the stock TFT never reads
+  (census in `analysis/tft/tx_status_bit.md`). Code at 0x3E220 (18 bytes). Bench:
+  `docs/bench/tx-status-bit.md` (dummy load only) checks that frame 0x20 keeps flowing in TX.
 - **Scope layouts (maintainer decision 2026-12-02):** a tap on the scope cycles four
   layouts: stock, compact, full screen, and full screen compact. In transmit, the full-screen
   states fall back to the stock or compact layout. Menu item 158 sets the power-on state
@@ -132,3 +146,52 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
     about 10 spare rows [verified; M0OAI reached the same result]. Compacting that column
     gains about 4–5 rows.
   - Revisit with the FTDX10-style layout record (`scope_layouts.md` §7.1, `digits_style`).
+- **MAIN: send AGC, NB and DNR to the TFT (backlog, maintainer 2026-12-02).** The New-layout
+  tiles show known states first (ATT, IPO/AMP, TUNER, SPLIT or VOX; `scope_layouts.md` §7.5).
+  AGC, NB and DNR have no fixed bits in the common block (`status_block.md` §2.5): they reach
+  the TFT only as SWAP-key values. A later MAIN patch should add them, for example in spare
+  bits or a spare byte of the block, with the same census as `tx_status_bit.md` to show the
+  stock TFT ignores the bits. Sources: NB 0xFF206C bit 1, DNR 0xFF2070 bit 4 [verified]; AGC
+  per-mode bits 6–4 [inferred]. Not started.
+- **MAIN "tile-keys" (needed for tap-to-toggle tiles; design in `scope_layouts.md` §7.5).**
+  Stock MAIN has no touch code for TUNER or SPLIT, and reaches ATT/IPO/VOX only through
+  user-assigned soft keys or stale F-menu codes (one of which is MOX). The patch points spare
+  touch keys 53–57 at existing handlers, with every long/held slot left as `rts` so a hold can
+  never tune (`tile_codes.md`). Without it the tiles are display-only. Not started.
+- **MAIN: PO serially in transmit (needed for the New layout's split needles, §7.8).** Only
+  one meter value reaches the TFT (the D/A); PO is not in any frame. Not started.
+- **MAIN: send the effective TX MAX POWER (optional, §7.9).** Stock's RF-P bar is fixed at
+  100 W full scale. The New layout scales its zones to the band ceiling (100 or 50 W), taken
+  from data already in the frame. Scaling to menus 137–140 instead would need MAIN to send
+  that byte. Not started, and only if the maintainer wants it.
+
+## Allocations (WS8 sub-registry)
+
+The WS7 registry (`analysis/main/menu.md` §7.3, on the open WS7 branches) gives WS8 the MAIN
+free-flash block 0x3E200–0x3EFFF and reserves menu items 155–157. That table is being edited
+on four open WS7 PRs, so WS8 does not edit it. It keeps its own sub-allocations here, and WS7
+can link to this section.
+
+MAIN code (free flash, block 0x3E200–0x3EFFF):
+
+| range | owner | status |
+|---|---|---|
+| 0x3E200–0x3E21F | `scope-frame` (#69): writes frame 0x21 bytes 0x62–0x64. Its `[[region]]` declares the whole 0x3E200–0x3E2FF for its evidence, but its section uses 32 bytes | PR open |
+| 0x3E220–0x3E23F | `tx-status-bit` (#85): frame byte 2 bit 1 (section uses 0x3E220–0x3E231) | PR open |
+| 0x3E240–0x3E2FF | reserved: tile-keys (§7.5), PO-in-TX (§7.8 N3), TX MAX POWER byte (§7.9) | backlog, not built |
+| 0x3E300–0x3EFFF | free | — |
+
+Frame bits and bytes used or claimed by WS8:
+
+| field | owner | status |
+|---|---|---|
+| frame 0x20 byte 2 bit 1 = TX | `tx-status-bit` (#85) | PR open |
+| frame 0x21 bytes 0x62–0x64 = waterfall ref, range, trace | `scope-frame` (#69) / TFT (#62) | PR open |
+| frame 0x21 byte 0x52 bits 1–2 (SCOPE LAYOUT), bit 3 (DISPLAY STYLE) | WS7 `menu-display` (#86) for WS8 | PR open |
+| frame 0x21 byte 0x52 bit 0 | proposed for the extended-TX indicator (WS7 #53/#74) | not WS8 |
+| frame 0x20 byte 2 bit 0 | stock dead path: never set, never reuse (`scope_layouts.md` §7.11) | do not allocate |
+| touch codes 5–9 on the main screen (MAIN keys 53–57) | tile-keys (§7.5) | proposed, needs a MAIN patch |
+| PO byte in TX (candidate: common-block bytes 80–81) | §7.8 N3 | proposed, census not done |
+
+Menu items: 155–157 (waterfall settings) are reserved by WS7 for WS8; 158–159 are WS7 #86 for
+WS8.
