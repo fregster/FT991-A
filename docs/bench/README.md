@@ -19,6 +19,7 @@ format is in [`TEMPLATE.md`](TEMPLATE.md); results go in [`logs/`](logs/).
 | ID | Owner | What it decides |
 |---|---|---|
 | [`dnr-v2a`](dnr-v2a.md) | WS4 D4.3 | Whether DNR v2 stage A can be released |
+| [`scope-spans`](scope-spans.md) | WS8 D8.3 | Whether the 5/10/20 kHz scope spans can be released |
 
 ## How a bench session runs
 

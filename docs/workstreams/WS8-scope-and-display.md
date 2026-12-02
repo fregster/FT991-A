@@ -65,7 +65,10 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
   - **Selection approved by the maintainer (2026-12-02):** (1) 64-step waterfall palettes with a
     reference-level/range window, (2) 5/10/20 kHz spans, (3) peak-hold/averaged spectrum.
 - **D8.4 added by the maintainer (2026-12-02):** full 10-bit ADC samples, after D8.3 item 1.
-- Next: D8.3 in this order: 5/10/20 kHz spans (MAIN only, ships first); then one TFT patch set
-  with the 64-step waterfall and window plus peak-hold (needs WS1 TFT image support); then MAIN
-  menu control of the window via the reserved frame-0x21 bytes. D8.4 follows item 1.
-  Open questions for WS3 are listed in `display_options.md` §10.
+- **D8.3 item 1 (5/10/20 kHz spans): patch set ready for review** (PR `ws8-scope-spans`):
+  `patches/scope-spans/` (2 guarded entries, locked h8300-sx assembler output, golden pin),
+  evidence in `analysis/tft/display_options.md` §11, bench procedure `docs/bench/scope-spans.md`
+  (interim template; span labels blank at the new spans). Next: bench run by the maintainer.
+- Next: TFT image support in `ft991a build` (own PR), then the TFT patch set `patches/tft-waterfall/`
+  (64-step waterfall + window + peak-hold), then MAIN menu control via the reserved frame-0x21
+  bytes, then D8.4. Open questions for WS3 are listed in `display_options.md` §10.
