@@ -13,6 +13,10 @@ classifiers = [
 ]
 dependencies = []
 
+[project.optional-dependencies]
+# The host CAT client's serial adapter (ADR 0005). Firmware tooling never needs it.
+cat = ["pyserial>=3.5"]
+
 [project.scripts]
 ft991a = "ft991a.cli:main"
 ft991a-guard = "ft991a.guard:main"
@@ -31,6 +35,14 @@ dev = [
     "pytest-timeout>=2.4.0",
     "pip-audit>=2.10.1",
 ]
+# WS5 DSP algorithm lab (lab/): reference models, metrics and reports. Dev-only; the
+# published package stays standard-library only (docs/adr/0004-dsp-lab-outside-src.md).
+lab = [
+    "numpy>=2.3",
+]
+
+[tool.uv]
+default-groups = ["dev", "lab"]
 
 [build-system]
 requires = ["hatchling>=1.26"]
@@ -43,7 +55,7 @@ packages = ["src/ft991a"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["src", "tests", "tools"]
+src = ["src", "tests", "tools", "lab"]
 # analysis/ is the exploratory reverse-engineering notebook; production code lives in src/.
 extend-exclude = ["analysis", "tools/semgrep"] # semgrep fixtures are deliberately bad code
 force-exclude = true # honour excludes even when pre-commit passes explicit paths
@@ -64,6 +76,7 @@ ignore = [
     "D",       # test names are the documentation
     "INP001",  # tests are collected by pytest, not imported as a package
 ]
+"lab/tests/**" = ["S101", "PLR2004", "D", "INP001"] # same reasons as tests/**
 "src/ft991a/cli.py" = ["T201"] # the CLI prints by design
 "src/ft991a/guard.py" = ["T201"]
 "tools/**" = ["T201", "INP001"] # standalone scripts that report to the console
@@ -75,7 +88,7 @@ convention = "google"
 [tool.mypy]
 strict = true
 python_version = "3.12"
-files = ["src", "tests", "tools"]
+files = ["src", "tests", "tools", "lab"]
 warn_unreachable = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
 exclude = ["^tools/semgrep/"]
@@ -83,7 +96,8 @@ exclude = ["^tools/semgrep/"]
 # --------------------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
 minversion = "8.0"
-testpaths = ["tests"]
+testpaths = ["tests"] # lab/tests runs as its own session (pre-commit hook pytest-lab)
+pythonpath = ["lab"]
 addopts = [
     "-ra",
     "--strict-markers",
@@ -112,8 +126,10 @@ include_external_packages = true
 [[tool.importlinter.contracts]]
 name = "Layered architecture"
 type = "layers"
+# ft991a.cat (the host CAT client, ADR 0005) is an independent top-layer sibling: nothing in
+# the firmware-building layers, nor cli or guard, may import it.
 layers = [
-    "ft991a.cli | ft991a.guard",
+    "ft991a.cli | ft991a.guard | ft991a.cat",
     "ft991a.build",
     "ft991a.main_fw | ft991a.dsp_fw | ft991a.patchset | ft991a.evidence",
     "ft991a.sfl | ft991a.srec | ft991a.known_files",
@@ -125,6 +141,12 @@ name = "No network or subprocess access in the package"
 type = "forbidden"
 source_modules = ["ft991a"]
 forbidden_modules = ["socket", "ssl", "http", "urllib", "ftplib", "smtplib", "subprocess"]
+
+[[tool.importlinter.contracts]]
+name = "Production package stays standard-library only (ADR 0004)"
+type = "forbidden"
+source_modules = ["ft991a"]
+forbidden_modules = ["numpy", "scipy"]
 
 # --------------------------------------------------------------------------- mutmut
 [tool.mutmut]

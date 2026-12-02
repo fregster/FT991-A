@@ -70,7 +70,7 @@ Nothing.
     against binutils 2.43.1.
 - **D1.3 done:** merged in #27. `DspFirmware.add_section()` checks L2 bounds, overlaps,
   the 256 KiB limit and word alignment, and adds a `file_size` property.
-- **Issue #24 in review:** `[[section]]` in patch sets, for WS4's DNR v2a wrapper and
+- **Issue #24 done:** merged in #32. `[[section]]` in patch sets, for WS4's DNR v2a wrapper and
   later WS6.
   - With `extends`, the named record grows; it must end exactly at the new address,
     which pins its length. Without it, a new record is added.

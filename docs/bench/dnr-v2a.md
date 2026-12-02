@@ -1,8 +1,43 @@
 # Bench procedure: DNR v2 stage A (WS4 D4.3)
 
-Format: the interim `docs/bench/TEMPLATE.md`. WS9 owns the bench format (D9.1); this
-procedure follows WS9's format once it exists. Written by an agent; **only the human
+| field | value |
+|---|---|
+| ID | dnr-v2a |
+| Version | 1 |
+| Owner | WS4 D4.3 |
+| Targets | DSP |
+| Radio activity | flash, receive only |
+| Needs first | `flash-dsp` (rollback drill with S), `smoke-test` |
+| Status | draft |
+
+Format: `docs/bench/TEMPLATE.md` (WS9 D9.1). Written by an agent; **only the human
 maintainer runs it**.
+
+## Safety
+
+**General.** Agents wrote this procedure; only the human maintainer runs it. Use a stable
+13.8 V supply that can deliver at least 25 A. Stop at once if the radio gets hot, smells,
+draws unusual current or behaves in a way you do not understand; stopping is always
+allowed. Keep the official stock files and updaters, with their hashes checked, on the PC
+before you start.
+
+**Flashing.** Flash one CPU at a time, with the official Yaesu updater, on a Windows PC
+with the FT-991A USB driver installed. Check the image and updater hashes first (section
+2). Disable PC sleep and USB selective suspend, and do not touch the cable or the supply
+while a write is running. If a write fails or stops part way, do not power-cycle in a
+hurry: follow the procedure's stop conditions and section 7. A MAIN reset after a MAIN
+update clears all memories and settings: save them before you start.
+
+**Receive only.** Do not transmit at any point in this procedure. Turn VOX off, set TX
+power to minimum, and close every PC program that can key the radio (logging, digital
+modes, CAT tools) except the one the procedure names.
+
+**Signal generator protection.** An accidental transmit (PTT, VOX, a CAT `TX` or `MX`
+command, or a data program keying the radio) puts up to 100 W into whatever is on the
+antenna socket, which destroys most signal generators. Before connecting the generator:
+set TX power to minimum (menu), turn VOX off, close any PC software that can key the radio,
+and put a power attenuator or a TX-protected sampler rated for at least 100 W between the
+radio and the generator's step attenuator.
 
 ## 1. Purpose
 
@@ -11,27 +46,24 @@ Compare the FT-991A DSP receive noise reduction (DNR) on stock firmware, the thi
 whether v2a can be released, by closing these items of the gate in
 `analysis/dsp/dnr_v2a.md` §5:
 
-- the DSP boot loader accepts the grown record that carries the wrapper (unverified until
-  now);
+- the DSP boot loader accepts the grown record that carries the wrapper, and the wrapper
+  range is free at run time. Both are unverified until V passes step 5.1; the static
+  evidence is in spec §4.5;
 - with DNR off, v2a sounds and measures the same as stock;
-- no level diverges (howls, rings or distorts) with a full-scale input;
+- **the release gate, relative to stock** (maintainer decision, 2026-12-02): at every
+  level 1–15 and on every test signal, V is **no worse than S at the same level and
+  signal**. It must diverge no more often, and recover no slower, than S. The model half
+  of this gate passes (WS5, `lab/reports/d5.2-dnr-lms-evaluation.md`, PR #34). WS5 also
+  found that stock diverges at full scale in the model, so "never diverges" is not the
+  criterion;
 - the input level that reaches the DNR is suitable for the FTDX10 scaling (compare V with P).
 
 It also measures the fade-in and fast-start durations, which checks the 12 kHz processing
 rate that is inferred in `analysis/dsp/NOTES.md` §9.
 
-**Receive only. Do not transmit at any point in this procedure.**
+## 2. Images under test
 
-**Protect the signal generator.** An accidental transmit (PTT, VOX, a CAT `TX` command or a
-data app keying the radio) puts up to 100 W into whatever is on the antenna socket, which
-destroys most signal generators. Before connecting the generator: set TX power to minimum
-(menu), turn VOX off, close any PC software that can key the radio, and put a power
-attenuator or a TX-protected sampler rated for at least 100 W between the radio and the
-generator's step attenuator.
-
-## 2. Images under test (DSP only; MAIN and TFT stay stock)
-
-Build each image locally and check its SHA-256 before flashing. Never commit images.
+DSP only; MAIN and TFT stay stock. Build each image locally and check its SHA-256 before flashing. Never commit images.
 `<stock>` is the official `AH067_V0112.dat`.
 
 | label | what | how to get it | expected SHA-256 |
@@ -39,14 +71,14 @@ Build each image locally and check its SHA-256 before flashing. Never commit ima
 | **S** | stock DSP V01.12 | official download | `56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5` |
 | **T** | third-party backport (reference) | `uv run ft991a build <stock> tests/golden/patchsets/third-party-dnr-retune.toml -o build-T` | `4d600ac2170b7104d1b1ff29d57c11fcd09fc8923377ef9405c3df28b1a58136` |
 | **P** | v2a parameters only (diagnostic, **not for release**) | `uv run ft991a build <stock> patches/dnr-v2a/dnr-v2a-params.toml -o build-P` | `e94e94af4ada224e817149d81390bb21fac99155cc2d7ea716ccb64e4f5ac9ac` |
-| **V** | v2a complete: P plus the −10/+10 dB wrapper | the release-candidate patch set in `patches/dnr-v2a/` | **not buildable yet** (issue #24); the hash will go here |
+| **V** | v2a complete: P plus the −10/+10 dB wrapper (diagnostic name `not-for-release` until this run passes) | `uv run ft991a build <stock> patches/dnr-v2a/dnr-v2a.toml -o build-V` | `f7bbffbfcfbd75f8d1052a7bfd32ff483705dd19aac04f70dbd6acc034e47072` (124,192 bytes) |
 
 Updater: the official `FW-DSP.exe` 2.1.0.3, SHA-256
 `07ca8d4d1627548dab2d66aa7f0e1f138a8dacdaac030fad42d8856a330c6a95`. Run it on your own
 Windows PC.
 
-**Until V can be built, run sections 5.1–5.3 for S, T and P only, and leave V's rows
-empty.** The release decision needs V.
+V is 220 bytes longer than stock: it grows one record of the `.dat`. FW-DSP.exe accepts
+files up to 256 KiB.
 
 ## 3. Equipment and setup
 
@@ -96,7 +128,9 @@ update (if it gives one).
 1. Flash the image (section 4, step 1) and power-cycle.
    **Expect:** the radio starts normally, with a display and receive audio.
    **Record:** boots yes or no, and any error shown.
-   *For V, this step is the first test of the grown DSP record.*
+   *For V, this step is the first test of the grown DSP record. If V boots and steps 2–3
+   match S, record it: this is the bench evidence that promotes the wrapper range from
+   inferred to verified free (spec §4.5).*
 2. DNR off. Generator off, 50 Ω on the input. Record 10 s (file `<img>-off-noise.wav`).
 3. Generator carrier for a 1 kHz tone at −107 dBm (S5–S6). Record 10 s
    (`<img>-off-tone.wav`).
@@ -124,6 +158,11 @@ For each level 1–15:
    recording. This catches a filter that diverges on overload and fails to recover.
 3. **Record:** any howl, growing tone, sustained distortion, or audio that stays wrong
    after the signal drops. Note seconds to recover.
+
+**Pass criterion (the release gate):** at each level, V is **no worse than S at the same
+level and signal**. If S stays stable, V must stay stable. If S diverges, V may diverge
+only where S does, and must recover no slower. Fill in the "V no worse than S" column of
+the results log.
 
 ### 5.4 Timing and on-air listening
 
@@ -155,6 +194,11 @@ happen:
 - The radio gets hot, smells or draws unusual current.
 - Anything makes you unsure whether the radio is safe. Stopping is always allowed.
 
+**Stock as the reference.** WS5's model predicts that stock itself can diverge at full
+scale. If the divergence stop condition hits on **S**, record it (level, signal, seconds to
+recover) as the reference. There is nothing to roll back to, so power-cycle and carry on
+with S's remaining levels. On T, P and V it is a stop condition as written.
+
 When a stop condition is hit, record it with the level, signal and file name. **Do not go
 on to the next image** until the cause is understood. A stop on **V** blocks the release.
 
@@ -172,7 +216,8 @@ radio. Step 4.2 tests the path with stock before any modified image is flashed.
 
 ## 8. Results log
 
-Copy into `docs/bench/logs/dnr-v2a-<YYYY-MM-DD>.md` and fill in. Do not commit the
+Copy `logs/TEMPLATE.md` to `docs/bench/logs/dnr-v2a-<YYYY-MM-DD>.md`, fill in its common
+header, and paste this below it. Do not commit the
 recordings themselves unless the maintainer decides to; list their names and SHA-256.
 
 ```
@@ -189,11 +234,11 @@ Settings as in section 3: yes/no (differences: …)
 | V | | | | |
 
 Per level (one table per image):
-| level | weak: tone audible | NR 0–5 | artefacts | strong: diverged? | recovers (s) | notes |
-|---|---|---|---|---|---|---|
-| 1 | | | | | | |
-| … | | | | | | |
-| 15 | | | | | | |
+| level | weak: tone audible | NR 0–5 | artefacts | strong: diverged? | recovers (s) | V no worse than S (V's table only) | notes |
+|---|---|---|---|---|---|---|---|
+| 1 | | | | | | | |
+| … | | | | | | | |
+| 15 | | | | | | | |
 
 Timing:
 | image | fade-in, level 5 (s) | fast-start, level 12 (s) |

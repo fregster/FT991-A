@@ -46,4 +46,11 @@ Nothing for D9.1–D9.3.
 
 ## Status
 
-- Not started. Next: D9.1 and D9.2.
+- **D9.1** in review (branch `ws9-bench-procedures`): the bench format
+  (`docs/bench/TEMPLATE.md`, checked by `tests/test_bench_procedures.py`), standard safety
+  blocks, base procedures `flash-main`, `flash-dsp`, `flash-tft`, `smoke-test`,
+  `tx-sanity`, and the results-log template `docs/bench/logs/TEMPLATE.md`. WS4's
+  `dnr-v2a.md` was brought into the format (header table and Safety section; no step
+  changed).
+- Next: D9.2 (ADR 0005 for the optional pyserial extra, then the CAT client and
+  conformance suite).
