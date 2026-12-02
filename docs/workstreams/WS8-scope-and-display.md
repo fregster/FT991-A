@@ -102,3 +102,9 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
   were checked: no reference; persisted with the menu block; default 0.
 - Menu items 155–157 (ref, range, trace) follow WS7's shared menu-extension patch set (item 154
   is WS7's extended TX). Open questions for WS3 are listed in `display_options.md` §10.
+- **Scope layouts, New-layout data (N1): ready for review** (PR `ws8-status-block`).
+  `analysis/tft/status_block.md` maps the 81-byte common block (frame 0x20 bytes 1–81) to
+  MAIN RAM and to what the TFT draws: TUNER, ATT, IPO/AMP, VOX, HI-SWR, SPLIT, RIT/XIT, tone,
+  modes and frequencies have fixed bits; NB, DNR, DNF, NAR/WIDTH, CONTOUR, APF and AGC reach
+  the TFT only through the SWAP-key bytes (56–71); LOCK and TX are absent in stock. Also
+  checks the New-layout research geometry against stock coordinates.
