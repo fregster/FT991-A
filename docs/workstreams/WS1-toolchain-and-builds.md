@@ -83,11 +83,11 @@ Nothing.
     must be pinned. It builds to the output SHA-256 in that README, and changes only the
     bytes it declares.
 - **D1.4 in review** (PR #30): symbol database and drift tests.
-- **D1.5 in review:** the newer `.SFL` codec (`src/ft991a/sfl2.py`): decode, encode,
+- **D1.5 done** (#70): the newer `.SFL` codec (`src/ft991a/sfl2.py`): decode, encode,
   ID-line layout and salted CRC-32 checks, with the FTDX10, FTX-1 and SPA-1 salts as data.
   `ft991a verify` reads the newer files. The FTDX10 and FTX-1 files are pinned under a new
-  `model` field (shared-file PR #68) with provenance not yet re-verified. `build` and the
-  symbol tables refuse every model but the FT-991A. The golden test validates and
+  `model` field (shared-file PR #68) with provenance not yet re-verified. `build`, the
+  symbol tables and preflight G1 refuse every model but the FT-991A. The golden test validates and
   re-encodes all ten files byte for byte.
 - **Pre-flight command in review:** `ft991a preflight` (`src/ft991a/preflight.py`) re-checks
   a built image before a bench flash and prints a Markdown report for the log. It runs the

@@ -14,7 +14,7 @@ from ft991a.cat.transport import CatClient
 def test_simulate(capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["simulate"]) == 0
     out = capsys.readouterr().out
-    assert "summary: pass 476, fail 0, empty 0, denied 2, skipped 0" in out
+    assert "summary: pass 476, fail 0, empty 0, denied 2, skipped 2" in out
     assert "denied  EX087; 'EX087;' refused: menu 087 RADIO ID: identity" in out
     assert "pass    FA;" not in out
 
@@ -118,6 +118,17 @@ def test_diff(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     )
 
 
+def test_diff_include_vendor(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    old = _write(tmp_path / "a.json", {"YI;": {"status": "skipped", "answer": "?;"}}, "S")
+    new = _write(tmp_path / "b.json", {"YI;": {"status": "pass", "answer": "YI01CATID001;"}}, "B")
+    assert cli.main(["diff", str(old), str(new)]) == 0
+    assert capsys.readouterr().out == "0 difference(s)\n"
+    assert cli.main(["diff", str(old), str(new), "--include-vendor"]) == 1
+    assert capsys.readouterr().out == (
+        "YI;: S ('skipped', '?;') -> B ('pass', 'YI01CATID001;')\n1 difference(s)\n"
+    )
+
+
 def test_diff_errors(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     bad = tmp_path / "bad.json"
     bad.write_text("{}", encoding="utf-8")
@@ -179,6 +190,7 @@ def test_deny_list(capsys: pytest.CaptureFixture[str]) -> None:
     assert "E8 (every form): bulk EEPROM transfer" in out
     assert "any code not in the official CAT manual: undocumented\n" in out
     assert "TX: keys the transmitter\n" in out
+    assert "vendor codes YI, YX: every form except the plain read (YI;)\n" in out
 
 
 def test_module_entry_point(

@@ -52,7 +52,7 @@ will use.
 
 ## Status
 
-- **D6.1 done, in review** ([#54](https://github.com/fregster/FT991-A/pull/54)): GCC 16.2.0 `tic6x-elf` chosen over TI CGT
+- **D6.1 done, merged** ([#54](https://github.com/fregster/FT991-A/pull/54)): GCC 16.2.0 `tic6x-elf` chosen over TI CGT
   (ADR 0007, status proposed; TI CGT evaluated on paper only, its licence facts are in
   the ADR for the maintainer). `tools/toolchain/build-gcc-tic6x.sh` builds the compiler
   from pinned sources. `dsp/target/build.sh spike` compiles a C version of the v2a wrapper
@@ -62,24 +62,46 @@ will use.
 - Gate wording: the brief named TI CGT as the D6.1 compiler, with LLVM or hand assembly
   as fallbacks. ADR 0007 records why GCC (not listed then) replaces it: no vendor binary
   is run (CLAUDE.md rule 2), and it is reproducible from source.
-- **D6.3 built, in review; the bench run is pending** ([#57](https://github.com/fregster/FT991-A/pull/57), stacked on #54). It adds:
+- **D6.3 built, merged; the bench run is pending** ([#57](https://github.com/fregster/FT991-A/pull/57)). It adds:
   - `patches/dsp-noop-hook/`, a not-for-release set. The DNR call site calls GCC-compiled
     `noop_hook` at 0x1181EC00 (stock DNR, then an empty kernel). The image is pinned
     (`58956bb8…`, 124,288 bytes) in `tests/golden/test_dsp_noop_hook.py`. That test also
     checks, in CI, that the hook bytes match the compiler-output pin.
   - Bench procedure `docs/bench/dsp-noop-hook.md`. D6.3's gate closes when the maintainer
     runs it and commits the log.
-- **D6.2 built, in review** (stacked on #57). It adds:
+- **D6.2 built, merged** ([#92](https://github.com/fregster/FT991-A/pull/92)). It adds:
   - `dsp/target/placement/`, which links WS5's Wiener NR and DNF kernels, our runtime
     `dsp/target/rt/` (`expf`, `mem*`, host-tested) and libgcc into L2.
-  - The memory map in `dsp/target/README.md`: 10,300 B loaded at 0x1181EC00 and 11,436 B of
-    state.
+  - The memory map in `dsp/target/README.md` (at merge: one 10,204-B Wiener state that
+    fitted only by borrowing the stock DNF's RAM; superseded by stage B's two layouts).
   - `[[reserve]]` in patch sets, so `ft991a build` refuses run-time state that overlaps
     anything.
-  - **It does not all fit** in WS2's cleared regions. `wnr_state` (10,204 B, one object)
-    fits in neither of them. The layout uses 7,196 B of the stock DNF's RAM, so it needs
-    WS2 #60 and the two stock DNF-init calls retargeted. Options 2–4 are in the README.
-- Next: stage B (`dnr-v2b`, not for release): a dispatcher at the DNR call site, and our
-  DNF with the ±0.9 clip at the DNF call site. MAIN parameter IDs are asked of WS7 in #84.
-- Blocked: the stock DNF RAM waits on WS2 #60. New parameter IDs wait on WS7 #84 and
-  WS2 #8 (gate table, unread IDs).
+- **Stage B built, in review; not for release** ([#93](https://github.com/fregster/FT991-A/pull/93), into `integration`, stacked on WS5's #105):
+  - `dsp/target/dnr_v2b/dnr_v2b.c`: Wiener NR for voice; stage-A LMS for CW and data; a
+    user override; WS5's DNF in place of the stock DNF, behind the stock ±0.9 clip in
+    every mode.
+  - Five stock calls retargeted, decoded in place: the DNR and DNF call sites; all three
+    calls into the stock DNF (WS2 #60, NOTES §7.4), with the **INT5 one reduced to a
+    flag** that the DNF acts on at its next block (never a reset in interrupt context;
+    `build.sh` checks the entry is a stack-free leaf); and the parameter initialiser at
+    0x11814FC0, wrapped so the **gates of IDs 0x7A–0x7D open right after start-up**
+    (WS2 #8, NOTES §12 in #103).
+  - **Two layouts, both built and pinned** with WS5's split state (#95, PR #105):
+    `dnr-v2b-noborrow` (WS2's two cleared regions only; 952 B spare in A, 792 B in B;
+    **recommended for the bench**) and `dnr-v2b` (Wiener core in the stock DNF's RAM;
+    safe to borrow per #60). Plus `dnr-v2b-canary` (bench only): the no-borrow image with
+    WS2's canary over the stock DNF's RAM, run in phase 2 session 2.
+  - MAIN→DSP IDs 0x7A–0x7D are agreed with WS7 in #84 (menus 160, 161 and 162; 162
+    approved by the maintainer).
+  - Cycle estimate: worst block 46 % of the budget on SSB (67 % if Wiener is forced on
+    CW), measured before #95 and not re-measured (inferred: a few thousand cycles more).
+  - Bench procedure `docs/bench/dnr-v2b.md` (version 3).
+- **Open, in order** (2026-12-02):
+  1. Merge WS5's #105, then #93 (both into `integration`). WS2's #103 (NOTES §12) is cited
+     by the stage-B docs.
+  2. Bench order: `dsp-noop-hook`; then `dnr-v2b` phase 1 (MAIN stock, image B =
+     no-borrow); then phase 2 session 1 (WS7's MAIN alone, stock DSP) and session 2 (B
+     under it, then the canary image). Nothing goes on a radio until `dsp-noop-hook`
+     passes.
+  3. The Wiener path on the bench waits for WS7's MAIN PR (#84).
+- WS6 is on standby.

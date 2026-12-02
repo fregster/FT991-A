@@ -1,4 +1,7 @@
-"""Command-line interface: ``ft991a identify | verify | extract | build | symbols | preflight``."""
+"""Command-line interface.
+
+``ft991a identify | verify | extract | build | symbols | preflight | release``.
+"""
 
 from __future__ import annotations
 
@@ -15,6 +18,7 @@ from ft991a import (
     known_files,
     main_fw,
     preflight,
+    release,
     sfl2,
     symbols,
 )
@@ -22,7 +26,10 @@ from ft991a.errors import Ft991aError
 from ft991a.patchset import PatchSet
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
+
+
+LOGS = Path("docs/bench/logs")
 
 
 def _is_sfl(raw: bytes) -> bool:
@@ -124,6 +131,114 @@ def _preflight(image: Path, stock: Path, patch_set_paths: Sequence[Path], manife
     return 0 if report.passed else 1
 
 
+def _reader(root: Path) -> release.Reader:
+    def read(path: str) -> bytes | None:
+        file = root / path
+        return file.read_bytes() if file.is_file() else None
+
+    return read
+
+
+def _release_products(args: argparse.Namespace) -> tuple[release.Product, ...]:
+    products = release.load_products(args.products.read_text(encoding="utf-8"))
+    return release.select(products, args.names)
+
+
+def _release_check(args: argparse.Namespace) -> int:
+    products = _release_products(args)
+    found = release.problems(products, _reader(args.root), _logs(args.root))
+    for problem in found:
+        print(problem)
+    blocked = {line.split(":", 1)[0] for line in found}
+    for product in products:
+        state = "blocked" if f"product {product.name}" in blocked else "ready"
+        print(f"{product.name} {product.version} ({product.target}): {state}")
+    return 1 if found else 0
+
+
+def _logs(root: Path) -> dict[str, str]:
+    return {p.name: p.read_text(encoding="utf-8") for p in (root / LOGS).glob("*.md")}
+
+
+def _release_bundle(args: argparse.Namespace) -> int:
+    read = _reader(args.root)
+    if args.ready:
+        products = release.ready(_release_products(args), read, _logs(args.root))
+        print(f"bundling the ready products: {', '.join(p.name for p in products) or 'none'}")
+    elif _release_check(args):
+        print("error: not releasable; nothing written", file=sys.stderr)
+        return 1
+    else:
+        products = _release_products(args)
+    for product in products:
+        for path in product.patch_sets:
+            evidence.check(
+                PatchSet.from_bytes(args.root.joinpath(path).read_bytes()).evidence_links(),
+                args.root,
+            )
+    files = {
+        path: args.root.joinpath(path).read_bytes()
+        for path in release.bundle_paths(products, lambda path: read(path) is not None)
+    }
+    files[release.MANIFEST_NAME] = release.manifest(
+        products, lambda path: args.root.joinpath(path).read_bytes(), args.version
+    )
+    zipped = release.bundle(files)
+    args.out.mkdir(parents=True, exist_ok=True)
+    target = args.out / f"ft991a-patches-{args.version}.zip"
+    target.write_bytes(zipped)
+    print(f"wrote {target} sha256 {known_files.sha256(zipped)}")
+    return 0
+
+
+def _release_build(args: argparse.Namespace) -> int:
+    result = release.build_product(args.bundle.read_bytes(), args.product, args.stock.read_bytes())
+    args.out.mkdir(parents=True, exist_ok=True)
+    (args.out / result.name).write_bytes(result.image)
+    (args.out / build.MANIFEST_NAME).write_bytes(result.manifest)
+    print(f"wrote {args.out / result.name} sha256 {known_files.sha256(result.image)}")
+    print(
+        f"{args.product}: the SHA-256 matches the release. Compare it with the release notes, "
+        "then flash with the official updater (docs/release/README.md)."
+    )
+    return 0
+
+
+def _release(args: argparse.Namespace) -> int:
+    steps = {"check": _release_check, "bundle": _release_bundle, "build": _release_build}
+    return steps[args.release_command](args)
+
+
+def _release_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    release_cmd = commands.add_parser(
+        "release", help="check, bundle or build released products (docs/release/README.md)"
+    )
+    steps = release_cmd.add_subparsers(dest="release_command", required=True)
+    for name, text in (
+        ("check", "say which products can be released (bench logs, patch sets, pairings)"),
+        ("bundle", "write the release bundle zip (refuses unless check passes)"),
+    ):
+        step = steps.add_parser(name, help=text)
+        step.add_argument("names", nargs="*", help="products to include (default: all)")
+        step.add_argument("--products", type=Path, default=Path("release/products.toml"))
+        step.add_argument("--root", type=Path, default=Path(), help="repository root")
+        if name == "bundle":
+            step.add_argument("--version", default=__version__, help="release version")
+            step.add_argument("-o", "--out", type=Path, default=Path("dist"))
+            step.add_argument(
+                "--ready",
+                action="store_true",
+                help="bundle only the products that are ready (none: a tools-only release)",
+            )
+    build_step = steps.add_parser(
+        "build", help="build a released product from the bundle and your own stock file"
+    )
+    build_step.add_argument("bundle", type=Path, help="ft991a-patches-<version>.zip")
+    build_step.add_argument("product", help="the product name")
+    build_step.add_argument("--stock", type=Path, required=True, help="your official stock file")
+    build_step.add_argument("-o", "--out", type=Path, default=Path("build"))
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser (exposed for testing and documentation)."""
     parser = argparse.ArgumentParser(prog="ft991a", description=__doc__)
@@ -179,23 +294,24 @@ def build_parser() -> argparse.ArgumentParser:
         "--manifest", type=Path, required=True, help="the manifest.json written with the image"
     )
     preflight_cmd.add_argument("patch_sets", nargs="+", type=Path, metavar="patch_set")
+    _release_parser(commands)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Entry point. Returns the process exit status."""
     args = build_parser().parse_args(argv)
+    commands: dict[str, Callable[[argparse.Namespace], int]] = {
+        "identify": lambda a: max(_identify(path) for path in a.files),
+        "verify": lambda a: max(_verify(path) for path in a.files),
+        "extract": lambda a: _extract(a.file, a.out),
+        "build": lambda a: _build(a.base, a.patch_sets, a.out, a.root),
+        "symbols": lambda a: _symbols(a.table, a.firmware),
+        "preflight": lambda a: _preflight(a.image, a.stock, a.patch_sets, a.manifest),
+        "release": _release,
+    }
     try:
-        if args.command == "extract":
-            return _extract(args.file, args.out)
-        if args.command == "build":
-            return _build(args.base, args.patch_sets, args.out, args.root)
-        if args.command == "preflight":
-            return _preflight(args.image, args.stock, args.patch_sets, args.manifest)
-        if args.command == "symbols":
-            return _symbols(args.table, args.firmware)
-        handler = _identify if args.command == "identify" else _verify
-        return max(handler(path) for path in args.files)
+        return commands[args.command](args)
     except (Ft991aError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
