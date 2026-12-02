@@ -3,8 +3,9 @@
 A build is a fold over the patch entries, sorted by address, on an immutable firmware
 model. It refuses, with :class:`~ft991a.errors.PatchError`:
 
-* a base that is not pinned in :mod:`ft991a.known_files`, is not a Yaesu file, or whose
-  provenance is not verified;
+* a base that is not pinned in :mod:`ft991a.known_files`, is not an FT-991A file (other
+  radios are pinned for analysis only), is not a Yaesu file, or whose provenance is not
+  verified;
 * a base file whose SHA-256 differs from the one the patch sets name, or patch sets that
   name different bases or a target that does not match the base;
 * entries, new sections or run-time reservations that overlap (within or across patch
@@ -202,6 +203,9 @@ def _check_base(base: bytes, patch_sets: Sequence[PatchSet]) -> known_files.Know
     known = known_files.identify(base)
     if known is None:
         msg = f"base {digest} is not pinned in known_files"
+        raise PatchError(msg)
+    if known.model is not known_files.Model.FT991A:
+        msg = f"base {known.name} {known.version} is {known.model} firmware, not FT-991A"
         raise PatchError(msg)
     if known.origin is not known_files.Origin.YAESU:
         msg = f"base {known.name} {known.version} is not Yaesu stock firmware ({known.origin})"

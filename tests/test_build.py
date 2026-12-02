@@ -7,7 +7,7 @@ from ft991a import __version__, known_files
 from ft991a.build import MANIFEST_FORMAT, MANIFEST_NAME, BuildResult, apply_patch_sets
 from ft991a.dsp_fw import L2_START, DspFirmware
 from ft991a.errors import FormatError, PatchError
-from ft991a.known_files import Kind, KnownFile, Origin
+from ft991a.known_files import Kind, KnownFile, Model, Origin
 from ft991a.main_fw import MainFirmware
 from ft991a.patchset import PatchSet
 
@@ -18,16 +18,24 @@ MAIN_SHA = known_files.sha256(MAIN_BASE)
 REGION = [(L2_START, 64)]
 
 
-def pin(
+def pin(  # noqa: PLR0913 - keyword-only knobs for test data
     monkeypatch: pytest.MonkeyPatch,
     raw: bytes = DSP_BASE,
     *,
     kind: Kind = Kind.DSP,
     origin: Origin = Origin.YAESU,
     verified: bool = True,
+    model: Model = Model.FT991A,
 ) -> KnownFile:
     known = KnownFile(
-        known_files.sha256(raw), kind, origin, "AH067_TEST.dat", "V9.99", "synthetic", verified
+        known_files.sha256(raw),
+        kind,
+        origin,
+        "AH067_TEST.dat",
+        "V9.99",
+        "synthetic",
+        verified,
+        model,
     )
     monkeypatch.setattr(known_files, "_BY_HASH", {known.sha256: known})
     return known
@@ -144,6 +152,16 @@ def test_refuses_a_third_party_base(monkeypatch: pytest.MonkeyPatch) -> None:
     pin(monkeypatch, origin=Origin.THIRD_PARTY)
     with pytest.raises(
         PatchError, match=r"AH067_TEST\.dat V9\.99 is not Yaesu stock firmware \(third-party\)"
+    ):
+        apply_patch_sets(DSP_BASE, [dsp_set(ONE)])
+
+
+@pytest.mark.parametrize("model", [Model.FTDX10, Model.FTX1, Model.SPA1])
+def test_refuses_a_base_of_another_radio(monkeypatch: pytest.MonkeyPatch, model: Model) -> None:
+    pin(monkeypatch, model=model)
+    with pytest.raises(
+        PatchError,
+        match=rf"^base AH067_TEST\.dat V9\.99 is {model} firmware, not FT-991A$",
     ):
         apply_patch_sets(DSP_BASE, [dsp_set(ONE)])
 

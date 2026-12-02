@@ -94,9 +94,41 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
   0x62–0x64 (display and frame side first; menu items 155–157 after WS7's shared
   menu-extension patch set; item 154 is WS7's extended TX). Open questions for WS3 are
   listed in `display_options.md` §10.
+- **Scope layouts (maintainer decision 2026-12-02):** a tap on the scope cycles four
+  layouts: stock, compact, full screen, and full screen compact. In transmit, the full-screen
+  states fall back to the stock or compact layout. Menu item 158 sets the power-on state
+  (frame 0x21 byte 0x52 bits 1–2). The design is in `analysis/tft/scope_layouts.md`; the
+  compact layout credits M0OAI's FT991A-Waterfall-Envy (MIT).
+  - **S1: ready for review** (PR `ws8-scope-layout-s1`), `patches/scope-layout/`. A
+    hit-area entry over the scope plus a hit-path filter catch the tap inside the TFT and
+    cycle a state byte. There is no visible change and nothing new goes to MAIN.
+    - The transmit-state source is not verified: frame 0x21 stops during transmit and
+      the common block has no transmit bit (§4).
+    - Bench procedure: `docs/bench/scope-layout.md`.
+  - S2: a data-driven layout engine with states 1–2. It needs WS1's derived-image
+    tooling. S3: states 3–4 and the transmit fallback.
+  - **One image, two looks (maintainer preference):** Classic (the stock layout and the
+    four tap states) and an FTDX10-style New layout. Menu item 159 picks the look
+    (frame 0x21 byte 0x52 bit 3). The space budget (`scope_layouts.md` §7.4) fits both
+    in the freed frame block with about 29 % margin.
 - **Scope layouts, New-layout data (N1): ready for review** (PR `ws8-status-block`).
   `analysis/tft/status_block.md` maps the 81-byte common block (frame 0x20 bytes 1–81) to
   MAIN RAM and to what the TFT draws: TUNER, ATT, IPO/AMP, VOX, HI-SWR, SPLIT, RIT/XIT, tone,
   modes and frequencies have fixed bits; NB, DNR, DNF, NAR/WIDTH, CONTOUR, APF and AGC reach
   the TFT only through the SWAP-key bytes (56–71); LOCK and TX are absent in stock. Also
   checks the New-layout research geometry against stock coordinates.
+
+## Backlog
+
+- **Smaller frequency digits (parked by the maintainer, 2026-12-02).** Findings:
+  - The digits are bitmaps: 32×31 for 0–9 (image IDs 19 and 26–34), a 10-px-wide decimal
+    point (35), and 22×21 small digits. They are drawn by 0x0C0136AC at literal positions
+    (y = 18; x = 45, 79, 113, 146, 157, 191, 225), with w and h passed as literals at every
+    call site [verified].
+  - There is no scaling and no smaller glyph set in the same style. The 19×21 sub-VFO
+    digits are a different style. Smaller digits therefore need our own glyph artwork,
+    with all the call-site literals moved.
+  - On their own they free no rows: the left label column runs down to y = 57 and has only
+    about 10 spare rows [verified; M0OAI reached the same result]. Compacting that column
+    gains about 4–5 rows.
+  - Revisit with the FTDX10-style layout record (`scope_layouts.md` §7.1, `digits_style`).

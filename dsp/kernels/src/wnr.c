@@ -60,7 +60,7 @@ static void restart(wnr_state *st, int mode, int fade)
 int wnr_init(wnr_state *st, int mode)
 {
     int ok = valid_mode(mode);
-    restart(st, ok != 0 ? mode : WNR_MODE_512, 0);
+    restart(st, ok != 0 ? mode : WNR_MODE_DEFAULT, 0);
     return ok != 0 ? 0 : -1;
 }
 
