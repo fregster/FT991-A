@@ -248,7 +248,7 @@ def stock(firmware_file: Loader) -> str:
 @functools.cache
 def _stock_listing(raw: bytes) -> str:
     code = DspFirmware.from_bytes(raw).read(LMS, STOCK_SPAN)
-    assert code[:0x100] == patch_set().entries[0].expected
+    assert patch_set().entries[0].holds(code[:0x100])
     return listing(code, LMS)
 
 
