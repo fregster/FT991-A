@@ -69,5 +69,13 @@ Nothing.
   - Assembler versions are recorded in the manifest.
   - Assembler output is checked against objdump. Those checks skip when the toolchain is
     absent; they ran locally against binutils 2.43.1.
-- Issue #17 (WS3): golden test pinning the stock TX-limit selection is PR #20.
-- Next: D1.3 (`DspFirmware.add_section()`), then D1.4 (symbol database).
+- **D1.3 done:** merged in #27.
+  - `DspFirmware.add_section()` keeps the L2, overlap and 256 KiB checks, and adds word
+    alignment, matching every stock section.
+  - New `file_size` property.
+  - Golden test: stock plus a section in the inferred-free gap at 0x1181EB24 re-parses.
+  - Patch-set support for new sections (a `[[section]]` table) is not yet built. WS4 needs
+    it for the DNR v2a wrapper (issue #24), and WS6 will too.
+- Issue #17 (WS3): golden test pinning the stock TX-limit selection, merged in #20.
+- Next: `[[section]]` patch-set support (issue #24), then D1.4 (symbol database and drift
+  tests).
