@@ -59,6 +59,7 @@ MODELS: Final = (
     Model(d.STAGE_A),
     Model(nlms.NLMS_STOCK),
     Model(nlms.NLMS_FTDX10),
+    Model(nlms.NLMS_REFINED),
 )
 REFERENCE_SWEEP: Final = (-30.0, -27.0, -24.0, -20.0)
 
@@ -83,7 +84,7 @@ class Config:
 
 FULL: Final = Config()
 GATE_BASELINE: Final = Model(d.STAGE_A)
-GATE_CANDIDATE: Final = Model(nlms.NLMS_FTDX10)
+GATE_CANDIDATE: Final = Model(nlms.NLMS_REFINED)
 GATE_PREVIOUS: Final = Model(nlms.NLMS_FTDX10)
 """The D11.1 candidate; the gate section counts its failures too ("before", D11.1b)."""
 GATE_GAIN_DB: Final = 1.0

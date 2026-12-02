@@ -273,3 +273,13 @@ def test_refined_state_follows_level_and_reset() -> None:
     assert m.scale == REFINED.scale(3)
     m.process_block(_f32(x[:48]), 0x1F)
     assert m.scale == REFINED.scale(15)
+
+
+def test_refined_variant_keeps_the_worst_case_bound() -> None:
+    v = nlms.NLMS_REFINED
+    assert v.worst_step() <= nlms.WORST_STEP
+    assert v.cap == 4
+    assert v.smoothing_s == 0.5
+    assert len(v.references) == nlms.MAX_LEVEL
+    assert ev.GATE_CANDIDATE.variant is v
+    assert ev.GATE_PREVIOUS.variant is nlms.NLMS_FTDX10

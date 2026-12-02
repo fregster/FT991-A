@@ -192,7 +192,33 @@ NLMS_STOCK: Final = NlmsVariant("nlms-stock", d.STOCK, -24.0)
 own operating level is unverified)."""
 NLMS_FTDX10: Final = NlmsVariant("nlms-ftdx10", d.FTDX10_TABLES_UNSCALED, -34.0)
 """FTDX10 tables, matched 10 dB lower: the FTDX10's -10 dB pre-scale folded into P_ref."""
-NLMS_VARIANTS: Final = (NLMS_STOCK, NLMS_FTDX10)
+NLMS_REFINED: Final = NlmsVariant(
+    "nlms-refined",
+    d.FTDX10_TABLES_UNSCALED,
+    -34.0,
+    references=(
+        -37.0,
+        -37.0,
+        -37.0,
+        -37.0,
+        -37.0,
+        -35.0,
+        -33.0,
+        -31.0,
+        -29.5,
+        -28.0,
+        -29.5,
+        -31.0,
+        -28.0,
+        -25.0,
+        -22.0,
+    ),
+    smoothing_s=0.5,
+    cap=4,
+)
+"""D11.1b: ``nlms-ftdx10`` with the smoothed, capped energy pass and per-level ``P_ref``,
+as chosen on the tuning set (``lab/reports/d11.1b-nlms-tuning.md``)."""
+NLMS_VARIANTS: Final = (NLMS_STOCK, NLMS_FTDX10, NLMS_REFINED)
 
 
 class NlmsDnr(d.LmsDnr):
