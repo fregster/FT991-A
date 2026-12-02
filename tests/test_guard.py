@@ -182,10 +182,14 @@ def test_assembled_bytes_are_exempt_only_in_patch_sets_and_only_up_to_the_cap(
     # two records: the small one is exempt, the large one is refused on its own line
     two = _assembly(guard.HEX_RUN_BYTES) + _assembly(guard.ASM_BYTES_MAX + 1)
     assert check("patches/f/two.toml", two)[0].startswith("line 4: an assembly record of 4097")
+    lead = b"\n" + _assembly(guard.ASM_BYTES_MAX + 1)  # a newline at offset 0 counts too
+    assert check("patches/f/lead.toml", lead)[0].startswith("line 3: an assembly record")
 
 
 def test_the_committed_patch_sets_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     root = Path(__file__).resolve().parents[1]
+    if not (root / "patches").is_dir():  # mutmut's copy of the tree has src/ and tests/ only
+        pytest.skip("no patches/ directory")
     monkeypatch.chdir(root)
     sets = sorted(Path("patches").glob("**/*.toml"))
     assert sets
