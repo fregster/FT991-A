@@ -1,0 +1,2 @@
+- Done: transparent glyph strips (`bg = "key"`, optional `matte`) for WS8's tile and badge text, PR #144. Verified by host tests, including a pinned keyed strip of all 95 printable ASCII glyphs in Saira Medium (WS8's memory and DG-ID tags).
+- Next: the next WS1 brief item, and anything more WS8 asks for on #82.

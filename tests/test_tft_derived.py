@@ -829,6 +829,26 @@ def test_generated_encodings_and_keys() -> None:
     assert t.stock_image(raw, 901).header.type == t.ImageType.RAW
 
 
+def test_build_draws_a_keyed_strip() -> None:
+    keyed = STRIP.replace("bg = 0x000000", 'bg = "key"')
+    patch_set = generated_set(more='slot = 901\nencoding = "keyed-rle"\n', params=keyed)
+    image, _ = built_with_fonts(patch_set)
+    placed = t.stock_image(image, 901)
+    assert placed.header.key == t.DEFAULT_KEY
+    generator = patch_set.images[0].generator
+    assert placed.pixmap() == tft_generated.draw(generator, FONTS, t.DEFAULT_KEY)  # type: ignore[arg-type]
+    assert t.rgb565(t.DEFAULT_KEY) in placed.pixmap().rows[0]
+    assert build.drawn_key(patch_set.images[0]) == t.DEFAULT_KEY
+    black = generated_set(more='slot = 901\nencoding = "keyed-rle"\nkey = 0\n', params=keyed)
+    assert build.drawn_key(black.images[0]) == 0
+    assert build.drawn_key(generated_set(more="slot = 901\n").images[0]) is None
+    unkeyed = a_set(repack_toml() + generated_toml(params=keyed))
+    with pytest.raises(
+        PatchError, match=r'^image digits: bg = "key" needs encoding = "keyed-rle"$'
+    ):
+        build.layout(BASE, [unkeyed], FONTS)
+
+
 def test_build_refuses_what_cannot_be_drawn() -> None:
     patch_set = a_set(repack_toml() + generated_toml())
     with pytest.raises(PatchError, match=r"^image digits: font 'saira-italic' is not one of none"):
@@ -891,6 +911,14 @@ def test_cli_with_generated_images(
         f"# glyph i at x = i * {strip.cell_width}; {strip.pixmap.width} x "
         f"{strip.pixmap.height}, baseline at row {strip.baseline}"
     )
+    keyed = generated_toml(
+        params=STRIP.replace("bg = 0x000000", 'bg = "key"'), more='encoding = "keyed-rle"\n'
+    )
+    keyed_toml = tmp_path / "keyed.toml"
+    keyed_toml.write_bytes(toml.read_bytes().replace(generated_toml().encode(), keyed.encode()))
+    assert b'bg = "key"' in keyed_toml.read_bytes()
+    assert cli.main(["layout", str(stock), str(keyed_toml), "--root", str(ROOT)]) == 0
+    assert capsys.readouterr().out.splitlines()[3] == out[3]  # same cells, transparent ground
     assert cli.main(["layout", str(stock), str(toml)]) == 2  # fonts resolve against --root
     assert "Saira-Italic.ttf" in capsys.readouterr().err
     # build and preflight read the fonts under --root too, as the evidence note is

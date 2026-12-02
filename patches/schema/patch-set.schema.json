@@ -735,13 +735,25 @@
           "$ref": "#/$defs/colour"
         },
         "bg": {
-          "$ref": "#/$defs/colour"
+          "description": "The background colour, or \"key\": transparent (needs encoding = \"keyed-rle\"; the record's key fills the background).",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/colour"
+            },
+            {
+              "const": "key"
+            }
+          ]
         },
         "cell_width": {
           "type": "integer",
           "minimum": 1,
           "maximum": 320,
           "description": "Default: the narrowest width that holds every glyph."
+        },
+        "matte": {
+          "$ref": "#/$defs/colour",
+          "description": "bg = \"key\" only: blend edge pixels over this colour. Default: an edge pixel at least half covered takes fg, the rest stay transparent."
         }
       }
     },
