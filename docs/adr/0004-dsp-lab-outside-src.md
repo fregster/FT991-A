@@ -1,6 +1,6 @@
 # ADR 0004: DSP reference models live in `lab/`, outside the production package
 
-- Status: proposed
+- Status: accepted (2026-12-02)
 - Date: 2026-12-01
 
 ## Context
@@ -41,11 +41,10 @@ Option 3.
   groups). scipy is not used; the few filters the lab needs are written out, which also
   keeps their float32 behaviour explicit.
 - numpy's declared licence is `BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0` (the
-  extra terms cover code it vendors). Zlib and CC0-1.0 are not on the dependency-review
-  allowlist, so the workflow exempts `pkg:pypi/numpy` by name instead of widening the
-  allowlist for every dependency. **This is a licensing decision for the maintainer**: the
-  alternative is to add Zlib and CC0-1.0 to the allowlist. Neither affects the published
-  package, which does not depend on numpy.
+  extra terms cover code it vendors). **Maintainer decision (2026-12-02):** Zlib and
+  CC0-1.0, both permissive, are added to the dependency-review allowlist, rather than
+  exempting numpy by name. Neither affects the published package, which does not depend on
+  numpy.
 - **Gates for `lab/`:** ruff (all rules), ruff format, mypy `--strict`, and a separate
   pytest session (pre-commit hook `pytest-lab`) with **100 % branch coverage of
   `ft991a_lab`**. Metrics are tested against known answers; models are tested against
