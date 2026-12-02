@@ -559,7 +559,7 @@ def level(value: int, height: int) -> int:
     """The stock painters' bar level: clamp(floor(H v / 255) - 1, 0, H - 1).
 
     Floor, not round: the painter divides by 255 with the magic multiply 0x80808081 and
-    ``shad`` -7 (``layout_state2.md`` §8, verified).
+    ``shad`` -7 (``layout_state2.md`` §8, verified by differential emulation).
     """
     return min(max((height * value) // 255 - 1, 0), height - 1)
 

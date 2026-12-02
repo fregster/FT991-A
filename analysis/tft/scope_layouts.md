@@ -1498,14 +1498,16 @@ The §15 table's two New rows are corrected in PR 2. SPLIT uses A+B rows 0–57,
 waterfall's newest line is row 0. SPECTRUM ONLY uses C rows 0–55, and rows 56–58 hold the
 colour tables.
 
-- **How PR 2 proves it.** Until the maintainer rules on running stock routines in the test
-  emulator (hard rule 2), PR 2 adds no test that executes stock code. It uses:
-  - static checks of the stock bytes and immediates it relies on;
-  - emulation of **our code only**, against a hand-written host model of the stock
-    behaviour, with each modelled fact tagged;
-  - build diffs confined to the declared regions.
+- **How PR 2 proves it.** The maintainer has approved emulating official, hash-pinned Yaesu
+  firmware in our own emulator (`tests/sh2a_emu.py`). Third-party firmware is never
+  emulated and vendor tools are never run.
+  - **Primary: differential emulation against stock.** The stock bytes come from the local
+    image, found by hash, and the test skips when it is absent. This includes the extra blit
+    through the descriptor/cell 0x0C37D2A4.
+  - Also: static checks of the stock bytes and immediates it relies on.
+  - Also: build diffs confined to the declared regions.
 
-  The descriptor reuse stays **inferred** until those checks and the bench confirm it.
+  The descriptor reuse stays **inferred** until that emulation test proves it.
 - **Rejected:** painting the fill per column with no stored rows. It would need writes to
   the compose surface or the display RAM, which are not verified.
 
