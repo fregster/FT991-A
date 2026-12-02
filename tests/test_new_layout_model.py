@@ -270,14 +270,28 @@ def test_needle_follows_the_step() -> None:
 # ------------------------------------------------------------------- AGC / NB / DNR (#99)
 
 
-def test_dsp_state_needs_the_valid_bit() -> None:
-    assert nl.dsp_state(frame_with(f35=0x01, f38=0x30)) is None  # valid bit clear: stock look
-    state = nl.dsp_state(frame_with(f35=0xF9, f37=0x20, f38=0x20))  # bits 7-3 are stock's
+def test_dsp_state_is_hidden_when_agc_is_0() -> None:
+    assert nl.dsp_state(frame_with(f35=0xF8, f38=0x30)) is None  # AGC 0: no data
+    state = nl.dsp_state(frame_with(f35=0xF9, f38=0x20))  # bits 7-3 are stock's
     assert state == nl.DspState("FAST", nb=True, dnr=False)
     assert nl.dsp_badges(state) == ("AGC-F", "NB")
-    assert nl.dsp_badges(nl.dsp_state(frame_with(f35=7, f37=0x20, f38=0x10))) == ("DNR",)
+    assert nl.dsp_badges(nl.dsp_state(frame_with(f35=7, f38=0x10))) == ("DNR",)
     assert nl.dsp_badges(None) == ()
-    assert len(nl.AGC_CODES) == len(nl.AGC_TEXT) == 7
+    assert len(nl.AGC_CODES) == len(nl.AGC_TEXT) + 1 == 7
+
+
+def test_ext_tx_badge_replaces_the_clock_in_rx_and_tx() -> None:
+    strip = ART.strips["nl-text-9"]
+    box = nl.BOXES["clock"]
+    assert strip.width("EXT TX") <= box[2] - box[0] + 1
+    assert not nl.is_red(tft_images.rgb565(nl.EXT_TX_RGB))
+    for sample in ("rx", "tx"):
+        screen = nl.with_accent(nl.SAMPLES[sample], 0)
+        frame = bytearray(screen.frame)
+        frame[37] |= nl.EXT_TX_BIT
+        canvas = nl.render(replace(screen, frame=bytes(frame)), ART)
+        assert inside(canvas.ink["ext-tx"], box)
+        assert "clock" not in canvas.ink
 
 
 def test_dsp_badges_fit_and_give_way_to_vfo_b_in_memory_states() -> None:
@@ -288,7 +302,7 @@ def test_dsp_badges_fit_and_give_way_to_vfo_b_in_memory_states() -> None:
     assert "dsp-badge" in rendered("rx", 0).ink
     memory = nl.with_accent(nl.SAMPLES["memory"], 0)
     frame = bytearray(memory.frame)
-    frame[37] |= 0x20
+    frame[35] |= 0x01
     canvas = nl.render(replace(memory, frame=bytes(frame)), ART)
     assert "dsp-badge" not in canvas.ink
 

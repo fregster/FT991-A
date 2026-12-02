@@ -1314,7 +1314,7 @@ rows still to resolve.
 | ENC / DEC / DCS | fb37 b4–3 [inferred] | (64,74) | status line badge (228,77) (§7.5) |
 | REC (blinks) / PLAY | fb38 b7–6 [inferred] | (88,74) | status line badge (248,77) (§7.5) |
 | BUSY, LOCK | not in any frame builder (0xFF2011 b1, 0xFFB312 b5) [verified absence] | not on screen (front-panel LEDs) | nothing needed |
-| NB, DNR, DNF, NAR, CONTOUR, APF, AGC | no dedicated bits in stock [verified]; WS7 adds AGC byte 35 bits 2–0, NB byte 38 bit 5, DNR byte 38 bit 4, valid byte 37 bit 5 (#99) | SWAP keys and the MULTI label | **Provisional (coordinator to confirm):** AGC/NB/DNR badges on the status line, right-aligned in x 128–205, only when the valid bit is set (nothing otherwise, as stock). In memory states the VFO-B text keeps that space and the badges are not shown. The AGC code table is #99's proposal, **unverified** until WS7 checks it against CAT `GT`. One decode (`dsp_state`) feeds tiles later; no touch codes beyond 5–9 |
+| NB, DNR, DNF, NAR, CONTOUR, APF, AGC | no dedicated bits in stock [verified]; WS7 adds AGC byte 35 bits 2–0, NB byte 38 bit 5, DNR byte 38 bit 4 (#99; AGC 0 = no data; byte 37 bit 5 is now the ext-TX indicator, provisional) | SWAP keys and the MULTI label | **Provisional (coordinator to confirm):** AGC/NB/DNR badges on the status line, right-aligned in x 128–205, only when AGC ≠ 0 (AGC 0 = no data: nothing shown, as stock). In memory states the VFO-B text keeps that space and the badges are not shown. The AGC code table is #99's proposal, **unverified** until WS7 checks it against CAT `GT`. One decode (`dsp_state`) feeds tiles later; no touch codes beyond 5–9 |
 | **Sub display** | | | |
 | VFO-B (split) | fb8 = 0; fb9 b3–0; fb15–19 (0xFF23A2) [verified] | (110,62)–(304,84) | grey VFO-B row, digits to x 318; mode badge (§7.5) |
 | CLAR (default sub display) | fb8 = 1; fb2 b3/b2; `±dddd` [verified] | CLAR, RX/TX, offset | badges plus offset in the VFO-B row (§7.5) |
@@ -1349,6 +1349,7 @@ rows still to resolve.
 | Frame 0x20 during TX | change-driven [inferred] | — | do not rely on a steady flow; bench (`tx-status-bit` 5.4) |
 | Tuner tune | TUNER blink, SWR forced [verified] | blinking icon, SWR | tile 3 blinks; arc on SWR |
 | Split TX | 0x970E copies the VFO-B record in TX [verified]; effect on fb10–14 and icons [unverified] | — | bench item; the New layout draws whatever the frame carries |
+| Extended TX enabled (safety) | **provisional** (#53, #99, `ext_tx_label.md`): fb37 b5, set by WS7's MAIN patch | Classic: magenta "EXT TX" in place of the header clock | magenta `EXT TX` (nl-text-9) in place of the status-line clock, whenever the bit is set, in RX and TX |
 
 **Gaps to resolve before release.** Each has a proposal above, and the maintainer **approved all seven as written** (2026-12-02):
 

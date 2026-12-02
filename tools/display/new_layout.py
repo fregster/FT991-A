@@ -456,11 +456,16 @@ def tiles(frame: bytes) -> tuple[Tile, ...]:
     )
 
 
-#: AGC codes in frame byte 35 bits 2-0 (#99's proposal; UNVERIFIED until WS7 checks them
-#: against CAT GT), and the short text each shows.
-AGC_CODES: Final = ("OFF", "FAST", "MID", "SLOW", "AUTO-F", "AUTO-M", "AUTO-S")
-AGC_TEXT: Final = {"OFF": "AGC-OFF", "FAST": "AGC-F", "MID": "AGC-M", "SLOW": "AGC-S",
-                   "AUTO-F": "AGC-AF", "AUTO-M": "AGC-AM", "AUTO-S": "AGC-AS"}  # fmt: skip
+#: AGC codes in frame byte 35 bits 2-0 (#99; PROVISIONAL and UNVERIFIED until WS7 checks
+#: them against CAT GT). Code 0 means "no data" (no patch, or nothing sent), so the whole
+#: AGC/NB/DNR group is hidden; code 7 is unassigned.
+AGC_CODES: Final = (None, "FAST", "MID", "SLOW", "AUTO-F", "AUTO-M", "AUTO-S")
+AGC_TEXT: Final = {"FAST": "AGC-F", "MID": "AGC-M", "SLOW": "AGC-S", "AUTO-F": "AGC-AF",
+                   "AUTO-M": "AGC-AM", "AUTO-S": "AGC-AS"}  # fmt: skip
+#: Frame byte 37 bit 5: the extended-TX indicator (provisional, #53/#99,
+#: ``analysis/tft/ext_tx_label.md``). Safety: shown whenever set, in receive and transmit.
+EXT_TX_BIT: Final = 0x20
+EXT_TX_RGB: Final = 0xFF00FF
 
 
 @dataclass(frozen=True)
@@ -473,14 +478,15 @@ class DspState:
 
 
 def dsp_state(frame: bytes) -> DspState | None:
-    """AGC/NB/DNR from frame 0x20, or None when the valid bit (byte 37 bit 5) is clear.
+    """AGC/NB/DNR from frame 0x20, or None when AGC is 0 ("no data").
 
     Bits (#99, verified free in the stock TFT): AGC byte 35 bits 2-0, NB byte 38 bit 5,
-    DNR byte 38 bit 4. One decode for the status-line badges now and tiles later.
+    DNR byte 38 bit 4. One decode for the status-line badges now and tiles later; the
+    gate lives only here, so a WS7 change touches this function alone.
     """
-    if not frame[37] & 0x20:
-        return None
     code = frame[35] & 7
+    if code == 0:
+        return None
     agc = AGC_CODES[code] if code < len(AGC_CODES) else None
     return DspState(agc, nb=bool(frame[38] & 0x20), dnr=bool(frame[38] & 0x10))
 
@@ -877,7 +883,7 @@ RED_ROLES: Final = frozenset({"tx-cue", "hi-swr", "rfp-red", "accent-outline"})
 #: Roles that never take their colour from the accent (§7.12 "never" list, and the scope).
 NEVER_ACCENT_ROLES: Final = frozenset(
     {"tx-cue", "hi-swr", "tile-value", "channel-badge", "tag", "spectrum", "waterfall", "rfp",
-     "rfp-red", "needle", "scale", "digits", "dsp-badge"}
+     "rfp-red", "needle", "scale", "digits", "dsp-badge", "ext-tx"}
 )  # fmt: skip
 
 
@@ -1126,6 +1132,11 @@ def _status_line(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> Non
         box = BOXES["gps"]
         canvas.outline(box, MODE_B_TEXT, "gps")
         canvas.fill((box[0] + 4, box[1] + 4, box[0] + 5, box[1] + 5), MODE_B_TEXT, "gps")
+    if frame[37] & EXT_TX_BIT:  # safety: in place of the clock, as Classic does
+        canvas.text_right(
+            strip, "EXT TX", (BOXES["clock"][2], STATUS_BASELINE), EXT_TX_RGB, "ext-tx"
+        )
+        return
     hours, minutes = frame[39], frame[40]
     clock = f"{hours >> 4}{hours & 0xF}:{minutes >> 4}{minutes & 0xF}"
     canvas.text_right(strip, clock, (BOXES["clock"][2], STATUS_BASELINE), MODE_B_TEXT, "clock")
@@ -1179,7 +1190,7 @@ def render(screen: Screen, art: Art | None = None) -> Canvas:
 
 RX: Final = make_frame({
     3: 0x00, 5: 1, 6: RF_PWR, 7: 100, 8: SUB_SPLIT, 9: 0x11, 10: bcd(14_074_000),
-    15: bcd(14_200_000), 35: 0x01, 36: 0x28 | 0x08, 37: 0x01 | 0x20, 38: 0x08 | 0x30, 39: 0x12,
+    15: bcd(14_200_000), 35: 0x01, 36: 0x28 | 0x08, 37: 0x01, 38: 0x08 | 0x30, 39: 0x12,
     40: 0x34,
 })  # fmt: skip
 TX: Final = make_frame({
