@@ -31,6 +31,7 @@ scheduled there too (`tests/test_bench_plan.py`).
 | [`cat-build-id`](cat-build-id.md) | WS7 D7.2 | Whether new MAIN code in unused flash is programmed and runs: vendor CAT `YI` answers, stock answers unchanged |
 | [`tx-status-bit`](tx-status-bit.md) | WS8 D8.3 | Whether the MAIN TX flag in status frame byte 2 can be released (frame 0x20 keeps flowing in TX) |
 | [`ext-tx`](ext-tx.md) | WS7 D7.5 | Whether the MAIN side of opt-in extended TX (menu item 154) behaves as `SAFETY.md` requires |
+| [`tile-keys`](tile-keys.md) | WS8 D8.3 | Whether touch codes 5–9 toggle ATT, IPO, TUNER, SPLIT and VOX on a tap, and a hold on the TUNER tile never tunes (waits for a TFT that sends the codes) |
 
 ## How a bench session runs
 

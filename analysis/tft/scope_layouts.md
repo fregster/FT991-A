@@ -542,7 +542,7 @@ function-menu keys use 71×28 and 104×34 entries [verified, tables 3–8 at 0x0
     A **hold starts a tune cycle and transmits** (long slot 0xAA64, which sets 0xFF2021
     bit 7 via 0x33638 / 0x34820). CAT AC2 is the only other route to it.
   - No touch code reaches 0xAA64 today.
-- **Proposal: MAIN patch "tile-keys" (data only, five key indices) [design; slots verified,
+- **Proposal: MAIN patch "tile-keys" (five key indices and three gate stubs) [design; slots verified,
   `tile_codes.md` §8].** Point the spare touch codes 5–9 (MAIN keys 53–57, which are a bare
   `rts` in all six key tables) at the existing front-panel and function handlers:
 
@@ -556,13 +556,17 @@ function-menu keys use 71×28 and 104×34 entries [verified, tables 3–8 at 0x0
   - Tile 4's action follows the role it shows: SPLIT (and RPT) toggles split; VOX toggles
     VOX. It can't use one code for two actions, so tile 4 uses code 8 for SPLIT and code 9
     for VOX. The TFT picks the code from the role on screen.
-  - [unverified] Whether the function handlers 0xEC64 / 0xECF4 / 0xFBC8 can be called
-    directly as key-press handlers. They are normally reached through the function
-    dispatcher 0xE588, which may set up state. If not, a small stub (in WS8's MAIN block)
-    calls them the way 0xE588 does.
-  - [unverified] Whether the panel lock (0xFFB312 bit 5) and the gates 0xFF2048 bit 7 /
-    0xFF2014 bit 6 also block touch keys. The tile keys inherit whatever the panel keys do,
-    since they share the key state machine.
+  - [verified, `tile_codes.md` §9.2] The function handlers 0xEC64 / 0xECF4 / 0xFBC8 are
+    entered by the same switch helper as key handlers, with the same stack, and read no
+    entry register. But 0xE544 refuses every function while 0xFF2048 bit 7 is set, and the
+    handlers do not test it, so `tile-keys` calls them through three small gate stubs
+    (0x3E240–0x3E273) that do.
+  - [verified, `tile_codes.md` §9.3] None of the panel lock (0xFFB312 bit 5), 0xFF2048
+    bit 7 or 0xFF2014 bit 6 is read by the key state machine. The lock blocks neither the
+    panel TUNER/SPLIT keys nor the tiles; 0xFF2048 bit 7 blocks all five tiles (in the
+    TUNER and SPLIT press handlers, and in the stubs); 0xFF2014 bit 6 gates only the soft
+    keys.
+  - Built as `patches/tile-keys/`; bench `docs/bench/tile-keys.md`.
   - **Golden test:**
     - the long, held, multi and release entries of keys 53–57 stay `rts`;
     - 0xAA64 and 0xB990 remain referenced only from keys 9 and 26 and CAT;
