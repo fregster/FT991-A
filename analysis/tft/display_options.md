@@ -567,6 +567,13 @@ below was read from the stock image `TFT_AH067M_V02-00.bin` (SHA-256 `7df2119c�
   0x0C002A84–0x0C002F33. The branch rule is conservative: data that happens to decode as such
   a branch is refused too and must move. [verified driver range]
 
+The cached CS0 window 0x00000000–0x03FFFFFF (§6.4 item 3) is not a refused literal target.
+Small constants (sizes, masks, counts) are literals in that range all over the code, so
+refusing it would block ordinary patches. A NOR flash ignores plain writes: only the
+unlock-and-command sequence the driver issues can erase or program it [inferred, AMD
+command-set NOR behaviour]. That driver and its command addresses are refused above. A
+patch that builds such a sequence itself would be caught in review, not by the build.
+
 These checks catch accidental references only. They cannot see an address computed at run
 time, so every TFT patch is still reviewed by hand. SH-2A `movi20`/`movi20s` cannot reach
 either target (their range ends below 0x08000000). [verified, SH-2A encoding]
