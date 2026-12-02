@@ -1,0 +1,483 @@
+# Scope layouts: tap to cycle (WS8, TFT V02-00, MAIN V02-07)
+
+Design note for the maintainer's decision of 2026-12-02: one tap on the scope cycles
+through four layouts. This note covers stage S1, which makes no visible change, and plans
+S2 and S3.
+
+| state | name | meter | scope split (WATER FALL mode) | SPECTRUM mode |
+|---|---|---|---|---|
+| 1 | Original (stock) | 38 rows | spectrum 29 / waterfall 29 | 59 rows |
+| 2 | Compact | 30 rows | spectrum 20 / waterfall 50 | 71 rows |
+| 3 | Full screen | hidden | original proportions (1 : 1) | full height |
+| 4 | Full screen, compact | hidden | compact proportions (2 : 5) | full height |
+
+- A single tap on the scope cycles 1 → 2 → 3 → 4 → 1.
+- While transmitting, state 3 shows the state 1 layout and state 4 shows the state 2 layout.
+  The chosen state comes back after transmit.
+- Menu item 158 sets the power-on state. The default is 1, which is the stock screen.
+- Everything ships as one opt-in patch set, `patches/scope-layout/`. If the set is absent,
+  or the state is 1, the screen is stock.
+
+Every claim is tagged **verified** (read in the stock image or disassembly), **inferred**
+or **unverified**, as `CLAUDE.md` requires. The patch relies only on the sections tagged
+verified.
+
+## Credit: FT991A-Waterfall-Envy
+
+The compact layout (state 2) follows the layout that **M0OAI** published and bench-tested
+in [FT991A-Waterfall-Envy](https://github.com/M0OAI/FT991A-Waterfall-Envy), MIT licence:
+"Patch C" for TFT V02-00. Our implementation is written from scratch (hard rule 5). Their
+code, `.ips` and HTML patcher were not used, run or copied. Only their README, `docs/*.md`
+and `tools/*.py` were read, as text.
+
+We checked each of their facts used here against our own disassembly before relying on
+it. The checked facts are:
+
+- the image table at 0x0C0F34F8 and its lookup function 0x0C037354;
+- the image header (type, w, h, size, data pointer);
+- the frame-image chain 0x0C098A20–0x0C0E3F80;
+- the scope buffers and their descriptors;
+- all 65 opcode and literal sites their patch edits (§3);
+- the digit routine 0x0C0136AC and its glyph table.
+
+Two claims are still **unverified (third-party)**:
+
+- the details of the type 1 and type 10 row codec (we did not decode images);
+- "the digit glyphs contain no transparent pixels".
+
+Credit them in any patch README built from this note.
+
+## 1. Stock main-screen geometry [verified]
+
+Every position and size on the TFT is a literal in the code or the size of a bitmap. MAIN
+sends content, not geometry. This comes from a census of all 309 calls to the blitter
+0x0C025A00 (`ctx`, image, x, y, then w, h and a flag on the stack).
+
+| rows (y) | what | drawn by |
+|---|---|---|
+| 0–58 | top bar: 320×59 theme background (images 11–17). Main digits 32×31 at y = 18, x = 45, 79, 113, dot at 146, then 157, 191, 225. Small digits 22×21 at y = 28, x = 259 and 282. Bar 255×4 at (45, 53). The left column of labels runs down to y = 57 | 0x0C009562, 0x0C009B50, 0x0C0136AC, 0x0C013C04 |
+| 59–86 | info row: sub-VFO digits 19×21 at y = 63; labels at y = 62 and y = 74 | 0x0C009B50, 0x0C0147AA |
+| 87–135 | meter box: image 124, 320×115, drawn at (0, 87). The meter is 314×38 at (3, 90); the scale labels are 36×14 at (7, 94) and (7, 110) | 0x0C00AC28, 0x0C014EBE |
+| 129–135 | R/T markers 9×7 at y = 129 (images 153–158, 168: in span or off the edge) | 0x0C01518A |
+| 137–197 | scope frame 316×61 at (2, 137): images 825–832 (by span) or 159 (SPECTRUM mode) | 0x0C01584C |
+| 138–166 | WATER FALL mode spectrum: 299×29 at (10, 138), buffer 0x0C318A76 | 0x0C01584C |
+| 168–196 | waterfall: 299×29 at (10, 168), buffer 0x0C3146B8 | 0x0C01584C |
+| 138–196 | SPECTRUM mode: 299×59 at (10, 138), buffer 0x0C374888 | 0x0C01584C |
+| 187 | span labels 29×10 at x = 10 and x = 280 | 0x0C01518A |
+| 206–239 | soft-key bar 320×34 at (0, 206); keys 71×28 at y = 209 | 0x0C00AA28 |
+
+- **Call chain for the main screen:** 0x0C008A04 calls 0x0C009B50 (top bar), 0x0C00A082
+  (info row), 0x0C00AA28 (soft keys), then 0x0C00AC28. 0x0C00AC28 draws the meter box,
+  calls 0x0C01518A (scope labels and markers, which calls 0x0C01584C for the frame and
+  buffers), then calls 0x0C014EBE (meter).
+  - 0x0C008A04 gets the 81-byte common record from 0x0C019D02(0x20), a copy at
+    0x0C31D661 whose byte 0 is frame byte 1.
+  - It gets the 19-byte scope record from 0x0C019D02(0x21), a copy at 0x0C31D920.
+- **Buffers.** Each is 299 px wide with a row stride of 598 bytes. Descriptors (type 12, a
+  RAM image) sit in ROM .data at 0x0C26939C (SPECTRUM mode, h = 59), 0x0C2693B4 (waterfall,
+  h = 29) and 0x0C2693CC (WATER FALL mode spectrum, h = 29). They are copied to RAM at
+  0x0C37D25C.
+  - The waterfall scrolls in 0x0C015E98 with a loop of 28 = rows − 1.
+  - The painters use the row counts as immediates: 29 in 0x0C015C54, 59 and 58 in
+    0x0C015A12.
+
+## 2. Touch input on the main screen [verified]
+
+- **Driver.** 0x0C01CF70 is a state machine; its state is at 0x0C37FEBC.
+  - It reads each axis ten times through the 10-bit getter 0x0C00250A and averages the
+    samples.
+  - It scales the result to 320×240 using float constants in the pool at 0x0C01D71A–0x0C01D73E.
+  - It calls the press handler 0x0C01D6CE with (x, y, pressed).
+- **Touch record.** The handler keeps a record at 0x0C31F1D4. Each event first copies the
+  16 bytes at +0 to +16 (0x0C01D77E–0x0C01D788), then stores the new event.
+  - At +0: u32, 1 if pressed.
+  - At +4 and +6: x and y.
+  - At +12: the index of the matched entry.
+  - The copy at +16 is the previous event, and +24 holds the previous matched code.
+- **Hit-area tables.** They start at 0x0C258E50: 25 screens of 408 bytes each, read in
+  place (not copied to RAM).
+  - Each screen begins with u32 screen id and u32 count, then up to 40 entries of 10 bytes.
+  - An entry is: code (u8), a second byte (u8), then x, y, w, h (u16 each).
+  - Every table has zeros after its last entry.
+  - A screen picks its table by calling 0x0C01D31E(id), which stores the id at 0x0C37FED4.
+- **The main screen uses table 0.** 0x0C00AA28 (the main-screen soft-key bar) calls
+  0x0C01D31E(0) at 0x0C00AA6A. It is the only place that selects id 0, and 0x0C008A04 is
+  its only caller.
+  - Table 0 has four entries, the soft keys: codes 0x00–0x03, each 71×28 at y = 209 and
+    x = 3, 84, 165, 246.
+  - Its count is at 0x0C258E54 and its first free entry is at 0x0C258E80.
+  - **No entry covers the scope, so a tap on the scope matches nothing today.** There is no
+    touch-to-tune on this radio to preserve.
+- **Hit test.** 0x0C01D9F0(x, y, r6 = &index, r7 = &code) chooses the table with base =
+  0x0C258E50 + 408·id, held in r6 inside the function. It keeps r10 = &index and r11 =
+  &code.
+  - It walks the entries with the running index at 0x0C31FC0C. A point matches when
+    x ≤ tx ≤ x + w and y ≤ ty ≤ y + h.
+  - **Hit path** (0x0C01DB34–0x0C01DB52): it stores the code byte at entry +8 into `*r11`,
+    the index into `*r10`, and returns 0.
+  - **Miss** (0x0C01DB64): `*r11 = 0` and it returns −1.
+  - It is a leaf function: it saves r9–r14 but not `pr`, and returns with `rtv/n r2`.
+- **Callers of the hit test.** There are two, both in the press handler.
+  - 0x0C01D7D4: pressed, and the previous event was also pressed (a finger sliding onto
+    another key). A new code goes to 0x0C01BBE8(2, code).
+  - 0x0C01D924: pressed, and the previous event was not (touch-down). The code goes to
+    0x0C01BBE8(1, code).
+  - Both callers take a miss the same way: they call 0x0C01DB7A(0, 0) and return, which is
+    exactly what a tap on the scope does on stock.
+- 0x0C01BBE8 queues the code at 0x0C31EB28; that the queue goes to MAIN is **inferred**.
+- **Long press.** The driver's state 5 counts to 100 polls at 0x0C37FEC0 (0x0C01D2EA).
+- No hit-area table entry uses code 0xF0.
+
+## 3. Compact layout sites (Waterfall-Envy Patch C) [verified]
+
+We checked every site Patch C edits against stock V02-00: 42 `mov #imm` sites, 16 `movi20`
+sites and 7 literal-pool words, all with the expected stock values (0 mismatches).
+
+They fall into these groups:
+
+- the painters' row counts:
+  - WATER FALL mode 0x0C015D02–0x0C015E7E (29);
+  - waterfall scroll 0x0C015F46–0x0C015F82 (28);
+  - SPECTRUM mode 0x0C015AFE–0x0C015C3A (59/58);
+- frame and buffer y/h in 0x0C01584C (0x0C015902–0x0C0159C8) and 0x0C00A6B8/0x0C00A6C8;
+- labels, centre marker lines and R/T markers in 0x0C01518A (0x0C01539E–0x0C015806);
+- the meter height of 38 at 0x0C00A63C, 0x0C00AD82, 0x0C014FD0 and 0x0C0150DC;
+- the box heights at 0x0C00AC96 (115) and 0x0C00A596 (50);
+- the overlay positions at 0x0C014EF8–0x0C014F5C;
+- the bar-zone clear at 0x0C01513C/0x0C015144;
+- the buffer literals 0x0C015FC8 and 0x0C015D48;
+- the fill-sprite literals 0x0C015D54–0x0C015D6C and 0x0C015AC4–0x0C015ADC (and
+  0x0C015D38).
+
+Other checked facts:
+
+- **Free block.** The eight frame images 825–832 are stored raw (type 3, 316×61, 38 552
+  bytes plus a 20-byte header each) as one contiguous chain from 0x0C098A20 to 0x0C0E3F80
+  (308 576 bytes).
+  - An aligned-word scan of the whole image finds only the image table (entries 825–832)
+    and the headers inside the chain pointing into it.
+  - The six other matches lie inside the pixel data of images 248, 340, 360, 488, 532 and
+    655.
+- **No byte collides with our merged patches.** Our patched bytes are:
+  - `tft-waterfall`: 0x0C0159E4+12, 0x0C015F88+12, 0x0C015FD8+32, 0x0C0034D8+4, and pad
+    0x0C001180–0x0C0017FF;
+  - #62: pad 0x0C001290.
+  - Patch C's nearest sites are 0x0C015F82 and the literal 0x0C015FC8. That literal is
+    read by spectrum code at 0x0C015DB6–0x0C015E60, outside the stretch our waterfall hook
+    skips.
+
+## 4. Transmit state on the TFT
+
+The maintainer asked for this to be verified in S1. **It is not verified yet.** This
+section says what is known.
+
+- **[verified]** MAIN sets bit 7 of 0xFF200B in its transmit entry sequence (0x3546E,
+  together with 0xFF2011 bit 6 and 0xFF200C bit 7). It clears the bit in the exit
+  sequence (0x358C8). The meter D/A selection (0x30B8E) and the scope sweep gate (0x2C000,
+  0x2C0DC, 0x2C17C, 0x2C27C) test this bit.
+- **[inferred, strong]** 0xFF200B bit 7 means "transmitting".
+- **[verified]** Frame 0x21 is not sent while that bit is set. The sender 0x2C6E6 first
+  calls 0x2C0D2, which returns carry clear when 0xFF200B bit 7 is set (0x2C0DC). The frame
+  is then skipped (`bcc` at 0x2C6EA). So a transmit flag in frame 0x21 would never arrive:
+  the frame stops during transmit.
+- **[verified]** The 81-byte common block (frames ' ' 0x20, '!' 0x21 and 'p') is built
+  by 0x2CBAA. It contains no bit derived from 0xFF200B bit 7, 0xFF2011 bit 6, 0xFF200C or
+  0xFF2008. This was checked by a census of every RAM read in 0x2CBAA–0x2D58A.
+  - Frame byte 2 holds bits 2–7 only.
+  - The TFT meter routine 0x0C014EBE reads common byte 1 (frame byte 2) bit 0, which
+    stock MAIN never sets.
+- **[unverified]** Whether frame ' ' 0x20 keeps flowing during transmit, and what else the
+  TFT could use.
+- **Plan for S3:** a small WS8 MAIN hook copies 0xFF200B bit 7 into a spare bit of the
+  common block. The candidate is frame byte 2 bit 1, which needs a TFT reader census
+  first. Avoid bit 0, which the meter reads. The TFT then reads that bit through the
+  common record.
+  - This needs the bench to confirm that frame ' ' is sent during transmit.
+  - Until that is done, states 3 and 4 must not ship.
+
+## 5. S1: catch scope taps inside the TFT [verified]
+
+Patch set `patches/scope-layout/scope-layout.toml`. Nothing is drawn differently.
+
+- **A fifth entry in table 0**, at 0x0C258E80: code 0xF0, x = 2, y = 137, w = 315, h = 60.
+  That is the stock scope frame (2…317, 137…197) and does not overlap the soft keys.
+  - The count at 0x0C258E54 goes from 4 to 5.
+  - Only the main screen uses table 0 (§2).
+- **Hit-path hook.** The 16 bytes at 0x0C01DB34 become: save `pr`, call 0x0C001C00,
+  restore `pr`, branch to the stock epilogue 0x0C01DB6A. The rest of the hit path,
+  0x0C01DB44–0x0C01DB53, stays in place and is no longer reached.
+- **0x0C001C00 (in the pad):** reads the matched entry's code exactly as the stock path does.
+  - For any code other than 0xF0, it does what the stock path did (`*r11 = code`,
+    `*r10 = index`, returns 0).
+  - For 0xF0 it reports a miss (`*r11 = 0`, returns −1). Both press paths then do exactly
+    what they do for a stock scope tap: nothing is queued and MAIN sees no difference.
+  - When the previous event was "not pressed" (touch record +16 is zero, which means
+    touch-down), it also advances the state byte at 0x0C001B80: 0 → 1 → 2 → 3 → 0.
+  - A finger held or slid onto the scope does not advance the state again.
+- **State byte 0x0C001B80** is a zero byte in the pad: state 1 (stock) at power-on. Nothing
+  reads it in S1.
+  - Like the `tft-waterfall` settings at 0x0C001800, it assumes the pad is writable SDRAM at
+    run time (`display_options.md` §5: inferred free; the image runs from SDRAM).
+- **Pad allocation for `scope-layout`:** 0x0C001B80–0x0C001FFF (1 152 bytes). S1 uses the
+  state byte and 64 bytes of code at 0x0C001C00. The rest is kept for S2 and S3. The
+  layout engine itself goes into the freed frame block (§7).
+
+## 6. Geometry of the four states (target; S2 and S3)
+
+All four states share these:
+
+- the frame width is 316 at x = 2;
+- the buffers are 299 wide at x = 10;
+- in WATER FALL mode, the frame is: border row, spectrum S rows, divider row, waterfall W
+  rows, border row (H = S + W + 3);
+- in SPECTRUM mode, N = H − 2 rows;
+- span labels sit at y = frame top + H − 11;
+- the touch rectangle is the frame.
+
+States 1 and 2 are verified layouts: stock, and Patch C as bench-tested by M0OAI. States
+3 and 4 are our proposal: the frame starts under the info row, and the R/T markers move up
+with it.
+
+| | state 1 | state 2 | state 3 | state 4 |
+|---|---|---|---|---|
+| meter box top / meter rows | 87 / 38 (90–127) | 87 / 30 (90–119) | hidden | hidden |
+| R/T markers y | 129 | 121 | 88 | 88 |
+| frame y / H | 137 / 61 (to 197) | 129 / 73 (to 201) | 96 / 106 (to 201) | 96 / 106 (to 201) |
+| WATER FALL: spectrum y / S | 138 / 29 | 130 / 20 | 97 / 51 | 97 / 29 |
+| WATER FALL: waterfall y / W | 168 / 29 | 151 / 50 | 149 / 52 | 127 / 74 |
+| SPECTRUM: y / N | 138 / 59 | 130 / 71 | 97 / 104 | 97 / 104 |
+| span labels y | 187 | 191 | 191 | 191 |
+| touch rectangle (x, y, w, h) | 2, 137, 315, 60 | 2, 129, 315, 72 | 2, 96, 315, 105 | 2, 96, 315, 105 |
+| during transmit | itself | itself | state 1 | state 2 |
+
+- **Trade-off:** in state 2 the WATER FALL mode spectrum drops from 29 to 20 rows, so its
+  peaks look flatter. State 4 keeps 29 spectrum rows and has 74 waterfall rows.
+- **The digits and info row (y 0–86) do not move in any of the four states.** Shrinking
+  the digits is parked: see the WS8 brief's backlog.
+
+## 7. Layout engine plan (S2, S3)
+
+### 7.1 Layouts are data
+
+The maintainer's long-term target is an FTDX10-style compact layout: an arc meter, large
+VFO-A digits, a smaller VFO-B, function tiles, then our scope. So the engine draws from a
+**layout record**, never from per-state code. The four states are its first four records.
+A new style is a new record plus any new drawing primitive it needs.
+
+| field | meaning |
+|---|---|
+| `meter_style` | 0 stock bar, 1 compact bar (row maps), 2 hidden; later 3 arc |
+| `meter_y`, `meter_h`, `box_y`, `box_h` | meter and its background box |
+| `digits_style`, `digits_y`, `info_y` | top bar and info row. 0 = stock positions; reserved for the FTDX10-style record |
+| `rt_y` | R/T marker row |
+| `frame_y`, `frame_h` | scope frame (x = 2, w = 316) |
+| `spec_y`, `spec_h`, `wf_y`, `wf_h` | WATER FALL mode buffers |
+| `full_y`, `full_h` | SPECTRUM mode buffer |
+| `label_y` | span labels |
+| `touch` | list of rectangles: code, x, y, w, h (the scope tap, later tiles) |
+| `tx_layout` | the record to show while transmitting (itself, or another index) |
+
+The current record is selected by the state byte (0x0C001B80). In transmit it is replaced
+by `tx_layout`.
+
+### 7.2 How the engine draws
+
+- **Our own routines take over the scope drawing.** They replace frame/buffer drawing,
+  labels and markers, and the three painters. They take every y and h from the record.
+  - They are re-implementations of what the stock routines do (§1, §3), written by us. The
+    stock immediates cannot become variables in place.
+  - Call sites:
+    - 0x0C00AC28 calls 0x0C01518A and 0x0C014EBE;
+    - 0x0C01518A calls 0x0C01584C;
+    - our ISR hook 0x0C001180 already calls the painters 0x0C015A12 and 0x0C015C54, so
+      `tft-waterfall` and the engine meet in one place.
+- **The descriptors at 0x0C37D25C are RAM.** On a switch the engine rewrites their height,
+  size and buffer pointer.
+- **The frame image is composed at run time.** Each stock frame (825–832, 159) is made of
+  seven distinct row patterns:
+  - top border;
+  - second row;
+  - interior;
+  - quarter-line;
+  - divider;
+  - waterfall interior;
+  - bottom border.
+
+  On a switch the engine writes a frame of the record's height into one RAM image
+  (type 12) and blits that. This holds for frames 825–832 and is **inferred** for 159;
+  Patch C's assertions encode it.
+- **The row patterns are derived at build time.** The derived-image transform (§8)
+  extracts the seven row patterns per frame from the user's stock file, so nothing of
+  Yaesu's is committed. The same transform builds the compact meter (Patch C's row maps,
+  done our way).
+- **TX fallback (S3)** uses the MAIN bit from §4.
+- **Redraw on switch.** The next main-screen draw uses the new record. Before it, the
+  engine clears the waterfall buffer, resets our trace accumulators (0x0C001804), and
+  marks the frame for recomposition.
+  - Which stock flag forces a full main-screen redraw is **unverified**; S2 must find it.
+  - If none exists, the change can wait for the next frame ' ' redraw, which is
+    change-driven on MAIN and frequent.
+
+### 7.3 Buffer plan
+
+The buffer plan and the space budget for both looks are in §7.4. In short:
+
+- The buffers live in the freed frame block and in the stock scope buffers.
+- One scope area is shared by both scope modes and both looks, and is cleared on every
+  switch.
+- The fill sprites are resampled at run time for the current height and colour. The stock
+  sprites have 2-D shading [verified], so a single column per height would not reproduce
+  them.
+- The frame is composed at run time from its 7 row patterns.
+
+### 7.4 One image: Classic and New layout, with a space budget
+
+**The maintainer's preference is one TFT image.** A MAIN menu item switches between two
+looks:
+
+- **Classic:** the stock layout, its features, and the four tap states of this note.
+- **New layout:** an FTDX10-style single-receiver screen.
+
+Two separate images are the fallback, only if both looks do not fit. **Verdict: they fit
+in one image**, provided the buffers are shared as described below. Tags are given per
+line.
+
+#### Space available (all in the image, which runs from SDRAM)
+
+| source | bytes | tag |
+|---|---|---|
+| Frame block 0x0C098A20–0x0C0E3F80 (images 825–832, raw type 3) | 308 576 | verified |
+| … less the same frames re-encoded as type 10 (they must stay, because three other screens blit them through the image table) | −24 484 | inferred: our encoder of the documented row codec, run on the stock frames |
+| **Freed by re-encoding** | **≈ 284 000** | inferred |
+| Stock scope buffers, free once the engine draws the scope: 0x0C3146B8–0x0C31CE34 (58 rows) and 0x0C374888 (59 rows), 598-byte rows | 34 684 + 35 282 = 69 966 | sizes verified; free once the engine owns them: inferred |
+| Pad 0x0C001B80–0x0C001FFF (`scope-layout`'s share) | 1 152 | verified zeros, inferred free (`display_options.md` §5) |
+| SDRAM above 0x0C3B3ED0 | unknown | unverified: no references, size unknown; not counted |
+
+Each stock frame has exactly 7 distinct rows [verified, counted on all eight], so the engine
+composes any height from them.
+
+#### Classic needs
+
+| item | bytes | tag |
+|---|---|---|
+| Compact meter: 12 meter images at 30 rows (copies; the 38-row originals stay for state 1) | ≈ 31 400 (30/38 of the stock 39 713) | inferred |
+| Boxes 124/145 at new heights, overlays 131/144, marker lines 152/167 at three heights | ≤ 6 000 (stock total 4 564) | inferred |
+| Frame row patterns, 9 frames × 7 rows, type 10 (or decoded at run time from the re-encoded frames: 0) | ≤ 3 000 | inferred |
+| Engine code and the four layout records | ≈ 10 000 | estimate |
+| **Static total** | **≈ 50 000** | |
+
+#### New layout needs
+
+| item | bytes | tag |
+|---|---|---|
+| VFO-A digits from an OFL font, about 25 px: 12 glyphs (0–9, point, minus) about 18×25, RGB565 raw | ≈ 10 800 | estimate |
+| VFO-B digits, about 16 px: 12 glyphs about 12×16 | ≈ 4 600 | estimate |
+| Arc scale 128×56, our own artwork, RGB565 raw (the needle is code plus a sin/cos table of about 0.4 KB) | ≈ 14 700 | estimate |
+| Tiles and labels: tiles drawn as filled rectangles by code; a small OFL label font of about 40 glyphs at 8×12 | ≈ 7 700 | estimate |
+| New-layout code and its layout record | ≈ 12 000 | estimate |
+| **Static total** | **≈ 50 000** | |
+
+All glyph and arc sizes are for raw RGB565 (worst case). Type 10 encoding of the same art
+is typically several times smaller.
+
+#### Run-time buffers (shared: only one layout and one scope mode is live at a time)
+
+| item | bytes | tag |
+|---|---|---|
+| Scope buffers: the larger of WATER FALL mode (spectrum 51 + waterfall 74 rows = 74 750) and SPECTRUM mode (108 rows = 64 584). The two modes and the two layouts share one area, cleared on every switch | 74 750 | arithmetic on §6 and the New-layout figures |
+| Composed frame image: the larger of 316×106 and 316×110, ×2 bytes | 69 520 | arithmetic |
+| Fill sprites at the current height and colour, resampled at run time by our code from the stock sprites already in the image (one variant at a time, because menu 117 picks one) | 104² + 51² pixels × 2 ≈ 26 800 | the sprites hold 2-D shading, not one column per height [verified]; run-time resampling: design |
+| **Total** | **≈ 171 000** | |
+
+Fill sprites are built at run time, not stored, because storing all of them at the new
+heights would take about 264 KB. Each column c of a stock sprite is a bar of height c + 1
+with a white cap over a 2-D shading; the unfilled pixels are the 0xF81F key [verified].
+
+#### Result
+
+| | bytes |
+|---|---|
+| Static (Classic + New layout) | ≈ 100 000 |
+| Run-time buffers placed in the freed block (the rest, 69 966, in the stock scope buffers) | ≈ 101 000 |
+| **Used in the freed block** | **≈ 201 000 of ≈ 284 000** |
+| Margin | ≈ 83 000 (about 29 %) |
+
+- **RAM limits:** everything above is SDRAM. It is either the image's own range (written
+  at run time, as `tft-waterfall` already does in the pad) or the stock BSS buffers. Nothing
+  needs SDRAM beyond what the stock image already occupies.
+- The on-chip display RAM (0x3C000000–0x3C0BFFFF, double buffer and compose buffer) is not
+  touched.
+- **What would break the budget:** keeping separate buffers per scope mode and per layout
+  (+62 KB), or storing the fill sprites at every height (+264 KB). Both are avoided by
+  design.
+- If the bench shows the freed block or the pad is not writable at run time, the buffers
+  move to the stock BSS buffers and SDRAM above 0x0C3B3ED0. That SDRAM's size must be
+  verified first.
+
+#### Selecting the look
+
+- **Menu item 159, "DISPLAY STYLE":** CLASSIC (default) or NEW. MAIN stores it in EEPROM
+  and sends it to the TFT in **frame 0x21 byte 0x52 bit 3** (0 = Classic, 1 = New).
+  - [verified] Only bit 6 of byte 0x52 is set by stock MAIN (built by 0x2F8C2; the buffer
+    is cleared by 0x2CB7C).
+  - Bit 0 is proposed for the extended-TX indicator (#53, #74), and bits 1–2 for the
+    power-on tap state (item 158).
+  - [inferred] No TFT code reads bits 0–5 or 7 (`display_options.md` §4.2).
+  - A stock MAIN sends 0, so a fresh install looks stock.
+- **When the switch takes effect.** The TFT reads the bit when frame 0x21 arrives
+  (change-driven, so at once). It switches on the next main-screen redraw: clear the
+  shared buffers, reset the trace accumulators, select the record set.
+  - Frame 0x21 is not sent during transmit (§4), so the look cannot change while
+    transmitting.
+- **Tap states in the New layout.** The four tap states belong to Classic. In the New
+  layout a scope tap can toggle a full-height scope (one more record) or do nothing; this
+  is for the maintainer to decide.
+- **New-layout data the TFT may lack.** Whether the AGC, NB and DNR states reach the TFT is
+  open. It needs a map of the 81-byte common block (built by 0x2CBAA, §4).
+- **Research figures** for the New layout came from the coordinator and are not yet
+  checked by WS8:
+  - arc meter about 128×56 at top left;
+  - VFO-A digits at x 172–318, y 4–28, with VFO-B grey about 16 px below;
+  - four tiles 78×22 at y 59–80, and a status line at y 82–93;
+  - scope frame 316×110 at (2, 94), with about 40 spectrum rows and 66 waterfall rows.
+- The New-layout digits are rasterised at build time from an open font (Saira or a close
+  SIL OFL 1.1 font), shipped with its licence. Yaesu glyphs are never traced.
+
+## 8. Requests to other workstreams
+
+- **WS7 (menu and frame bits, issue #81):** menu item 158, "SCOPE LAYOUT", values 1–4, default 1. It
+  is sent to the TFT as value − 1 in **frame 0x21 byte 0x52 bits 1–2**.
+  - **[verified]** Only bit 6 of byte 0x52 is used today (`display_options.md` §4.1).
+    Bit 0 is proposed for the extended-TX indicator (#53, #74).
+  - **[inferred]** The TFT reads no other bit of that byte (§4.2 there).
+  - Frame 0x21 is change-driven, so a new value is sent at once. It is not sent during
+    transmit (§4), which does not matter for a setting.
+  - The TFT applies the value at power-on and whenever it changes; a tap overrides it
+    until the next change.
+- **WS7 (second item):** menu item 159, "DISPLAY STYLE", CLASSIC (default) or NEW, sent in
+  **frame 0x21 byte 0x52 bit 3** (§7.4). Same evidence as above.
+- **WS1 (derived-image tooling)**, needed before S2, plus an OFL font rasteriser and our
+  own arc-scale artwork generator for the New layout (issue #82):
+  - a codec for image types 1 and 10 (row RLE with colour key 0xF81F, row-offset table,
+    the 0x00FF empty-row marker), with round-trip tests;
+  - a patch-record kind that derives image bytes at build time from the user's stock file,
+    using our parameters (row maps, target heights, row extraction), and edits the image
+    table and headers;
+  - an allocator for the freed block 0x0C098A20–0x0C0E3F80, with the pointer-scan check
+    from §3;
+  - golden tests that pin output hashes only.
+
+  Nothing derived from Yaesu images is committed. The firmware guard should explicitly
+  allow hashes and refuse image bytes.
+
+## 9. Open questions for the bench
+
+1. Do taps on the scope still do nothing visible, with no beep or key action that differs
+   from stock? This is what S1's bench procedure checks.
+2. Does sliding a finger from a soft key onto the scope, or the reverse, behave as on
+   stock?
+3. Do pop-ups drawn over the main screen select their own touch tables? (Inferred: yes,
+   each calls 0x0C01D31E.)
+4. Is frame ' ' sent during transmit (needed for S3)?
+5. Can the pad and the freed frame block be written at run time? This is inferred from the
+   image running in SDRAM.

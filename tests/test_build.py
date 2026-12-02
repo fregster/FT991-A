@@ -7,7 +7,7 @@ from ft991a import __version__, known_files
 from ft991a.build import MANIFEST_FORMAT, MANIFEST_NAME, BuildResult, apply_patch_sets
 from ft991a.dsp_fw import L2_START, DspFirmware
 from ft991a.errors import FormatError, PatchError
-from ft991a.known_files import Kind, KnownFile, Origin
+from ft991a.known_files import Kind, KnownFile, Model, Origin
 from ft991a.main_fw import MainFirmware
 from ft991a.patchset import PatchSet
 
@@ -18,16 +18,24 @@ MAIN_SHA = known_files.sha256(MAIN_BASE)
 REGION = [(L2_START, 64)]
 
 
-def pin(
+def pin(  # noqa: PLR0913 - keyword-only knobs for test data
     monkeypatch: pytest.MonkeyPatch,
     raw: bytes = DSP_BASE,
     *,
     kind: Kind = Kind.DSP,
     origin: Origin = Origin.YAESU,
     verified: bool = True,
+    model: Model = Model.FT991A,
 ) -> KnownFile:
     known = KnownFile(
-        known_files.sha256(raw), kind, origin, "AH067_TEST.dat", "V9.99", "synthetic", verified
+        known_files.sha256(raw),
+        kind,
+        origin,
+        "AH067_TEST.dat",
+        "V9.99",
+        "synthetic",
+        verified,
+        model,
     )
     monkeypatch.setattr(known_files, "_BY_HASH", {known.sha256: known})
     return known
@@ -56,6 +64,7 @@ def test_builds_a_dsp_image_and_manifest(monkeypatch: pytest.MonkeyPatch) -> Non
         "base": {"name": "AH067_TEST.dat", "version": "V9.99", "sha256": DSP_SHA},
         "assemblers": [],
         "sections": [],
+        "reserved": [],
         "patch_sets": [{"name": "test-set", "sha256": patch_set.sha256, "entries": 1}],
         "output": {
             "name": "AH067_TEST.dat",
@@ -143,6 +152,16 @@ def test_refuses_a_third_party_base(monkeypatch: pytest.MonkeyPatch) -> None:
     pin(monkeypatch, origin=Origin.THIRD_PARTY)
     with pytest.raises(
         PatchError, match=r"AH067_TEST\.dat V9\.99 is not Yaesu stock firmware \(third-party\)"
+    ):
+        apply_patch_sets(DSP_BASE, [dsp_set(ONE)])
+
+
+@pytest.mark.parametrize("model", [Model.FTDX10, Model.FTX1, Model.SPA1])
+def test_refuses_a_base_of_another_radio(monkeypatch: pytest.MonkeyPatch, model: Model) -> None:
+    pin(monkeypatch, model=model)
+    with pytest.raises(
+        PatchError,
+        match=rf"^base AH067_TEST\.dat V9\.99 is {model} firmware, not FT-991A$",
     ):
         apply_patch_sets(DSP_BASE, [dsp_set(ONE)])
 
@@ -451,3 +470,102 @@ def test_main_section_refuses_overlap_with_stock_records(monkeypatch: pytest.Mon
         match=r"^test-set: section 0x100E\+1: new section 0x100E\+1 overlaps the record at 0x1000$",
     ):
         apply_patch_sets(MAIN_BASE, [patch_set])
+
+
+def reserve_set(
+    reserves: list[tuple[int, int]],
+    sections: list[tuple[int, str, int | None]] | None = None,
+    name: str = "test-set",
+) -> PatchSet:
+    return PatchSet.from_bytes(
+        patch_set_toml(
+            base=DSP_SHA,
+            name=name,
+            regions=[(L2_START, 0x40000)],
+            entries=[(L2_START, "00", "ff")] if name == "test-set" else [],
+            sections=sections or [(L2_START + 0x80, "01020304", None)],
+            reserves=reserves,
+        )
+    )
+
+
+def test_reserves_are_listed_in_the_manifest(monkeypatch: pytest.MonkeyPatch) -> None:
+    pin(monkeypatch)
+    one = reserve_set([(L2_START + 0x200, 8), (L2_START + 0x100, 4)])
+    other = reserve_set(
+        [(L2_START + 0x3FFF0, 0x10)], sections=[(L2_START + 0x90, "00000000", None)], name="b"
+    )
+    result = apply_patch_sets(DSP_BASE, [one, other])
+    assert json.loads(result.manifest)["reserved"] == [
+        {"patch_set": "test-set", "address": "0x11800100", "size": 4},
+        {"patch_set": "test-set", "address": "0x11800200", "size": 8},
+        {"patch_set": "b", "address": "0x1183FFF0", "size": 16},
+    ]
+    # a reserve right after a loaded record and right before another is fine
+    edge = reserve_set([(L2_START + 0x40, 0x40)])
+    assert json.loads(apply_patch_sets(DSP_BASE, [edge]).manifest)["reserved"][0]["size"] == 64
+
+
+Sets = list[tuple[list[tuple[int, int]], list[tuple[int, str, int | None]] | None, str]]
+
+
+@pytest.mark.parametrize(
+    ("sets", "match"),
+    [
+        (
+            [([(L2_START + 0x3C, 8)], None, "test-set")],
+            (
+                r"^test-set: reserve 0x1180003C\+0x8: overlaps the record loaded at "
+                r"0x11800000\.\.0x11800040$"
+            ),
+        ),
+        (
+            [([(L2_START, 4)], [(L2_START + 0x80, "01020304", None)], "b")],
+            r"^b: reserve 0x11800000\+0x4: overlaps the record loaded at 0x11800000\.\.0x11800040$",
+        ),
+        (
+            [([(L2_START + 0x7C, 8)], None, "test-set")],
+            r"^reserve test-set 0x1180007C overlaps section test-set 0x11800080$",
+        ),
+        (
+            [([(L2_START + 0x84, 4)], [(L2_START + 0x80, "0102030405060708", None)], "test-set")],
+            r"^section test-set 0x11800080 overlaps reserve test-set 0x11800084$",
+        ),
+        (
+            [
+                ([(L2_START + 0x100, 8)], None, "test-set"),
+                ([(L2_START + 0x104, 8)], [(L2_START + 0x90, "00000000", None)], "b"),
+            ],
+            r"^reserve test-set 0x11800100 overlaps reserve b 0x11800104$",
+        ),
+        (
+            [([(L2_START, 4)], None, "test-set")],
+            r"^patch test-set 0x11800000 overlaps reserve test-set 0x11800000$",
+        ),
+    ],
+)
+def test_refuses_overlapping_reserves(
+    monkeypatch: pytest.MonkeyPatch, sets: Sets, match: str
+) -> None:
+    pin(monkeypatch)
+    built = [reserve_set(reserves, sections, name) for reserves, sections, name in sets]
+    with pytest.raises(PatchError, match=match):
+        apply_patch_sets(DSP_BASE, built)
+
+
+def test_refuses_a_reserve_outside_l2(monkeypatch: pytest.MonkeyPatch) -> None:
+    pin(monkeypatch)
+    raw = patch_set_toml(
+        base=DSP_SHA,
+        regions=[(L2_START, 0x40000), (L2_START + 0x40000, 0x10), (L2_START - 0x10, 0x10)],
+        entries=[(L2_START, "00", "ff")],
+        reserves=[(L2_START + 0x40000, 0x10)],
+    )
+    with pytest.raises(
+        PatchError,
+        match=r"^test-set: reserve 0x11840000\+0x10: outside L2 RAM 0x11800000\.\.0x11840000$",
+    ):
+        apply_patch_sets(DSP_BASE, [PatchSet.from_bytes(raw)])
+    below = raw.replace(b"address = 293863424", f"address = {L2_START - 0x10}".encode())
+    with pytest.raises(PatchError, match=r"reserve 0x117FFFF0\+0x10: outside L2 RAM"):
+        apply_patch_sets(DSP_BASE, [PatchSet.from_bytes(below)])

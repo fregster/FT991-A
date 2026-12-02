@@ -1,10 +1,18 @@
 # Opt-in extended TX (`patches/ext-tx/`, WS7 D7.5)
 
-**Status: MAIN core only. Not for release.** `ext-tx-core.toml` gives the opt-in
-behaviour of [`SAFETY.md`](../../SAFETY.md) a flag and a CAT read-back, but nothing in it
-can turn the flag on. The menu item with its confirmation step and the on-screen
-indicator come in their own patch sets (see [What is missing](#what-is-missing)). Until
-then a radio with this image behaves exactly as stock: the flag's default is 0.
+**Status: MAIN complete, waiting for the TFT label and the bench run. Not for release
+yet.** Two patch sets, built together with the shared `patches/menu-ext/`:
+
+- `ext-tx-core.toml`: the flag 0xFFB468, the selector helpers and the `YX` read-back. It
+  cannot turn the flag on.
+- `ext-tx-menu.toml`: menu item 154 with its confirmation step (the only way to turn the
+  flag on) and the indicator bit for the TFT.
+
+Build: see [Build](#build-local-only-never-commit-the-output).
+
+**Release condition (maintainer, 2026-12-02): no release without WS8's TFT label**
+(issue #53), and a passed `docs/bench/ext-tx.md`. Without the TFT label the bit is sent
+but nothing is shown, which does not meet `SAFETY.md`.
 
 What this is and is not:
 
@@ -100,22 +108,94 @@ Not excluded:
 slot of the stub FK, the same way `cat-build-id` takes BG. Any parameter answers `?;`, so
 CAT can never change the setting.
 
+## Menu item 154 [verified]
+
+`ext-tx-menu.toml` fills `menu-ext` slot 0 (0x3F800) with the descriptor at 0x3F840
+(`analysis/main/menu.md` §7). The screen line reads `154 TX GNRL  EXT TX`.
+
+| Flag byte 0xFFB468 | Shown as | `+` (dial clockwise) | `-` (dial anticlockwise) |
+|---|---|---|---|
+| 0xA5 | `ON` | OFF (0x00) | OFF (0x00) |
+| 0x01 | `SURE? TURN -` (still off) | OFF (0x00) | **ON (0xA5)** |
+| anything else | `OFF` | `SURE? TURN -` (0x01) | OFF (0x00) |
+
+- Turning it on takes two deliberate steps in opposite directions on this one item:
+  `+` arms it, `-` confirms. Any step from ON turns it off.
+- The armed value 0x01 is still off for the transmit selector, which tests for exactly
+  0xA5 (§Flag byte). It **never persists**: leaving edit mode, closing the menu and the
+  start-up load all turn it OFF (next section, maintainer decision 2026-12-02).
+- Default: OFF. "Is default" is true for every value but 0xA5 and 0x01, so the menu
+  marks the item while it is armed or on. Set-default writes 0x00. The menu reset and the
+  full reset write 0x00 from the ROM default image (0x74FE).
+- CAT: `EX154;` answers `EX1540;` or `EX1541;` (1 only for 0xA5). Every `EX154` set
+  answers `?;` and leaves the flag unchanged. `EX155` and up stay out of range.
+- The cases follow the stock contracts in `menu.md` §7.2: the increment, decrement and
+  default cases write the byte and `rts`; is-default returns carry; the value text goes
+  through the stock 16-byte copy at 0x19936; EX read through the stock one-digit answer
+  at 0x1E37A (`EX` + 3 digits + value + `;`, length 7), which stock one-digit items use.
+
+`tests/golden/test_ext_tx_menu.py` runs the real bytes from each menu switch for all 256
+starting values of the flag. It checks that only `-` from 0x01 gives 0xA5, that only `+`
+from an off value gives 0x01, and that CAT can never change the byte.
+
+The two-step confirmation (`+` then `-`) is the accepted level of deliberateness
+(maintainer decision 2026-12-02); no stronger action is planned.
+
+## Armed state does not persist [verified]
+
+`SURE? TURN -` (0x01) lasts only while the operator stays in edit mode on item 154. Three
+hooks call one helper (0x3F932) that turns exactly 0x01 into 0x00 and leaves every other
+value alone (it changes only CCR):
+
+| Site | Stock | Event (`menu.md` §1, entry points) | Hook |
+|---|---|---|---|
+| 0xA76E | `btst #4,@0xFF201D:32` | the menu key leaves edit mode (bit 5 of 0xFF201D toggled clear at 0xA73C, then `jsr 0xA76E`); also called from 0x132E2 | disarm, then the stock `btst`. Its Z flag reaches the stock `beq` at 0xA776 across `rts`, so the save of the menu block (0x8420) that follows runs exactly as before, and writes 0x00 |
+| 0xA6E0 | `bclr #6,@0xFF201D:32` | menu close: the only instruction that clears bit 6 of 0xFF201D (menu open; set at 0xA7AC) | the stock `bclr`, then disarm. Only CCR can differ; the next instruction is `jsr 0x8544`, whose first instruction (`mov.w`) sets the flags afresh |
+| 0x8442 | `jsr 0x94B4` in 0x8434 | the start-up load of the menu block from EEPROM. 0x8434 has one static caller, in the start-up code (0x6E3A) | the stock read, then disarm |
+
+- **Power cycle.** Even if 0x01 reached EEPROM (for example a CAT `EX` set of another
+  item saves the block while item 154 is armed), the start-up load turns it into 0x00
+  before anything reads it. Start-up paths that do not load the block leave the default
+  0x00 (RAM is zeroed at 0x98A and the defaults come from ROM).
+- **Leaving the item.** The dial moves the cursor only outside edit mode (`menu.md` §1,
+  0x16966), and the value of item 154 changes only in edit mode, so leaving item 154
+  means leaving edit mode first.
+- No branch lands inside the three hooked ranges [verified, branch-target scan].
+- The hooks are verified code; which operator actions reach them is from `menu.md` §1
+  (edit mode bit 5, menu key 0xA722). The bench procedure checks each one (step 5.4).
+
+`tests/golden/test_ext_tx_menu.py` runs each hook for every flag value and every value
+of 0xFF201D against stock: same state byte, same Z flag, same registers, and 0x01 → 0x00.
+
+## Indicator bit [verified]
+
+While the flag is 0xA5, MAIN sets **bit 0 of byte 0x52 of the TFT settings frame 0x21**
+(and the full refresh `p`, which runs the same code). WS8 proposed this bit and draws the
+`EXT TX` label (issue #53):
+
+- 0x2F8C2 builds byte 0x52. It is called from the frame-`p` path (0x2F952) and reached
+  in line by the frame-0x21 path (0x2F8BC `add.l #0x51,er2`). Stock: `btst #7,@0xFFB445`
+  (menu 115), `beq`, `bset #6,@er2`, then `inc.l #1,er2` at 0x2F8D0. No branch lands
+  inside 0x2F8C2–0x2F8CF. [verified]
+- The patch replaces those 14 bytes with `jsr` to a helper that repeats the stock bit-6
+  test and adds `bset #0,@er2` when the flag is exactly 0xA5, then 5 `nop`s. It changes
+  only CCR, which `inc.l` at 0x2F8D0 overwrites. [verified; the golden test runs it]
+- The frame buffer is cleared before it is built, and the scope bytes are compared with
+  a shadow copy, so setting the bit resends the frame by itself (`display_options.md`
+  §4.1, WS8). [verified by WS8]
+- **A stock TFT ignores bit 0** [inferred by WS8, `display_options.md` §4.2]: no reader
+  of the bit was found. This matters only for a radio flashed with this MAIN and a stock
+  TFT, which the bench procedure forbids for release.
+
 ## What is missing
 
-1. **The menu item, with its confirmation step** (D7.5 part 2). This needs new menu
-   item 154. The stock menu switch helper 0x2C38E takes its table from the return
-   address of its `jsr` (`menu.md` §4.2), so each of the menu switches can be hooked at
-   its `jsr` without copying any Yaesu table into this repository. CAT `EX154` stays
-   rejected (`cmp.w #0x9A` unchanged), so CAT cannot set the flag.
-2. **The on-screen indicator.** MAIN sends the TFT finished text and status frames
-   (`analysis/tft/`). An indicator that is always visible needs either a field MAIN
-   already sends or a TFT change; asked of WS8 in the issue linked from the PR.
-3. **Bench run:** `docs/bench/ext-tx.md`, once the setter exists. It transmits only into
-   a dummy load. With the flag off it must match stock; with it on it must give exactly
-   the wide tables.
+1. **The TFT label** (WS8, issue #53), and WS8's check that the TFT does not depend on
+   the menu item count.
+2. **The bench run** `docs/bench/ext-tx.md` (dummy load only).
 
 ## Build (local only, never commit the output)
 
 ```sh
-uv run ft991a build path/to/AH067_V0207.SFL patches/ext-tx/ext-tx-core.toml -o build-T
+uv run ft991a build path/to/AH067_V0207.SFL patches/menu-ext/menu-ext.toml \
+    patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml -o build-T
 ```

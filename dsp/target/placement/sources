@@ -1,0 +1,8 @@
+# C sources of the placement image (repository-relative), in link order.
+dsp/target/placement/placement.c
+dsp/kernels/src/wnr.c
+dsp/kernels/src/wnr_fft.c
+dsp/kernels/src/wnr_tables.c
+dsp/kernels/src/dnf.c
+dsp/target/rt/expf.c
+dsp/target/rt/string.c
