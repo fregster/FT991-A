@@ -137,6 +137,13 @@ class Cpu:
             self.set_r8(lo, self._add(self.r8(lo), self.r8(hi), 8))
         elif op == 0x0A and hi & 8:  # add.l ers,erd
             self.er[lo & 7] = self._add(self.er[lo & 7], self.er[hi & 7], 32)
+        elif op == 0x0B and hi == 7:  # inc.l #1,erd
+            self.er[lo & 7] = (self.er[lo & 7] + 1) & 0xFFFFFFFF
+            self._flags(zero=self.er[lo & 7] == 0)
+        elif op == 0x14:  # or.b rs,rd
+            value = self.r8(lo) | self.r8(hi)
+            self.set_r8(lo, value)
+            self._flags(zero=value == 0, neg=bool(value & 0x80))
         elif op == 0x0B and hi == 0xF:  # inc.l #2,erd
             self.er[lo & 7] = (self.er[lo & 7] + 2) & 0xFFFFFFFF
             self._flags(zero=self.er[lo & 7] == 0)
@@ -219,6 +226,12 @@ class Cpu:
             self.set_r8(9, value)
             self._flags(zero=value == 0)
             size = 8
+        elif op == 0x6A and b1 in {0x28, 0x29, 0xA8, 0xA9, 0x30, 0x38}:
+            size = self._absolute(pc, b1)
+        elif op == 0x7D and not lo and self.read8(pc + 2) == 0x70 and not self.read8(pc + 3) & 0x8F:
+            address = self.er[hi & 7] & 0xFFFFFF  # bset #n,@erd
+            self.write(address, self.read8(address) | 1 << (self.read8(pc + 3) >> 4), 1)
+            size = 4
         elif op == 0x01 and b1 == 0x00:  # mov.l push / pop / @(d16,ers)
             size = self._mov_l(pc)
         elif op == 0x6E and not hi & 8:  # mov.b @(d16,ers),rd
@@ -234,12 +247,44 @@ class Cpu:
             self._sub(self.r8(op & 0x0F), b1, 8)
         elif (op >> 4) == 0xB:  # subx #imm,rd
             self.set_r8(op & 0x0F, self._sub(self.r8(op & 0x0F), b1, 8, int(self.c)))
+        elif (op >> 4) == 0xE:  # and.b #imm,rd
+            value = self.r8(op & 0x0F) & b1
+            self.set_r8(op & 0x0F, value)
+            self._flags(zero=value == 0, neg=bool(value & 0x80))
         elif (op >> 4) == 0xF:  # mov.b #imm,rd
             self.set_r8(op & 0x0F, b1)
             self._flags(zero=b1 == 0)
         else:
             self._unknown()
         self.pc = pc + size
+
+    def _absolute(self, pc: int, b1: int) -> int:
+        """The @aa:32 forms: mov.b load and store, btst, bset, bclr #n and cmp.b #imm (6A xx)."""
+        address = self.read(pc + 2, 4) & 0xFFFFFF
+        b6, b7 = self.read8(pc + 6), self.read8(pc + 7)
+        if b1 in {0x28, 0x29}:  # mov.b @aa:32,rnl
+            value = self.read8(address)
+            self.set_r8(b1 & 0x0F, value)
+            self._flags(zero=value == 0, neg=bool(value & 0x80))
+            return 6
+        if b1 in {0xA8, 0xA9}:  # mov.b rnl,@aa:32
+            value = self.r8(b1 & 0x0F)
+            self.write(address, value, 1)
+            self._flags(zero=value == 0, neg=bool(value & 0x80))
+            return 6
+        if b1 == 0x30 and b6 == 0x73 and not b7 & 0x8F:  # btst #n,@aa:32
+            self._flags(zero=not self.read8(address) >> (b7 >> 4) & 1)
+            return 8
+        if b1 == 0x38 and b6 == 0xA0:  # cmp.b #imm,@aa:32
+            self._sub(self.read8(address), b7, 8)
+            return 8
+        if b1 == 0x38 and b6 in {0x70, 0x72} and not b7 & 0x8F:  # bset / bclr #n,@aa:32
+            bit = 1 << (b7 >> 4)
+            value = self.read8(address)
+            self.write(address, value | bit if b6 == 0x70 else value & ~bit & 0xFF, 1)
+            return 8
+        self._unknown()
+        return 0
 
     def _mov_l(self, pc: int) -> int:
         b2, b3 = self.read8(pc + 2), self.read8(pc + 3)

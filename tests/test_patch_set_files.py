@@ -39,7 +39,9 @@ def test_schema_matches_the_parser() -> None:
     region = SCHEMA["properties"]["region"]["items"]
     entry = SCHEMA["properties"]["patch"]["items"]
     assert set(SCHEMA["required"]) == patchset._TOP_KEYS  # noqa: SLF001
-    assert set(SCHEMA["properties"]) == patchset._TOP_KEYS | patchset._CHANGE_KEYS  # noqa: SLF001
+    assert set(SCHEMA["properties"]) == patchset._TOP_KEYS | patchset._CHANGE_KEYS | {"reserve"}  # noqa: SLF001
+    reserve = SCHEMA["properties"]["reserve"]["items"]
+    assert set(reserve["required"]) == set(reserve["properties"]) == patchset._RESERVE_KEYS  # noqa: SLF001
     assert [set(a["required"]) for a in SCHEMA["anyOf"]] == [{"patch"}, {"section"}]
     section = SCHEMA["properties"]["section"]["items"]
     assert set(section["required"]) == patchset._SECTION_KEYS  # noqa: SLF001
