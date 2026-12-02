@@ -3,11 +3,11 @@
 | field | value |
 |---|---|
 | ID | scope-frame |
-| Version | 1 |
+| Version | 2 |
 | Owner | WS8 D8.3 |
 | Targets | MAIN, TFT |
 | Radio activity | flash, receive only |
-| Needs first | `flash-main` (rollback drill with S), `flash-tft`, `tft-waterfall` (image W works), `smoke-test` |
+| Needs first | `flash-main` (rollback drill with S), `smoke-test`, `cat-build-id` (new MAIN records are programmed), `flash-tft`, `tft-waterfall` (image W works with stock MAIN) |
 | Status | draft |
 
 Format: `docs/bench/TEMPLATE.md` (WS9 D9.1). Written by an agent; **only the human
@@ -93,7 +93,19 @@ TFT: the official `TFW.exe` as in `tft-waterfall`.
 
 ## 5. Steps
 
-### 5.1 F with a stock TFT
+The procedure runs as **three one-chip stages**, F1 to F3, matching `docs/bench/PLAN.md`.
+Each stage changes one chip compared with a state that has already been proven. Do them in
+order, preferably back to back on one day. Before each stage, check its **starts from**
+state. If a stage hits a stop condition, roll back (section 7) and do not start the next
+stage.
+
+| stage | starts from | changes | steps | prerequisites |
+|---|---|---|---|---|
+| F1 | MAIN S, TFT S | MAIN to **F** | 5.1 | `cat-build-id` passed (new MAIN records are programmed); section 4 done |
+| F2 | MAIN F, TFT S | TFT to **W** | 5.2 | F1 passed; `tft-waterfall` passed with W on stock MAIN |
+| F3 | MAIN F, TFT W | MAIN to **D**, then back to **F** | 5.3, 5.4 | F2 passed |
+
+### 5.1 Stage F1: F with a stock TFT
 
 1. Flash **F** with YFSW024, then do the reset from the guide.
    **Expect:** normal start-up; versions unchanged (MAIN V02-07).
@@ -101,13 +113,17 @@ TFT: the official `TFW.exe` as in `tft-waterfall`.
    **Expect:** identical to stock. A stock TFT ignores frame bytes 0x62–0x64, which are 0.
    **Record:** boots yes/no; any difference.
 
-### 5.2 F with the patched TFT
+### 5.2 Stage F2: F with the patched TFT
+
+Starts from MAIN F, TFT S (end of F1). Changes only the TFT.
 
 1. Flash **W** (TFT) as in `tft-waterfall` section 5.1.
 2. **Expect:** the 64-step waterfall at full range, and a trace that looks and moves like stock
    (all three values are 0).
 
-### 5.3 D: values from MAIN reach the TFT
+### 5.3 Stage F3, part 1: D, values from MAIN reach the TFT
+
+Starts from MAIN F, TFT W (end of F2). Changes only MAIN.
 
 1. Flash **D** (MAIN), then do the reset from the guide. The reset copies the bench defaults
    into the menu block.
@@ -120,9 +136,11 @@ TFT: the official `TFW.exe` as in `tft-waterfall`.
 5. Power-cycle. **Expect:** the same behaviour (the values are kept in EEPROM).
 6. Count sweeps over 30 s at 100 and 1000 kHz. **Expect:** the same as stock, within 1 sweep.
 
-### 5.4 Back to values 0
+### 5.4 Stage F3, part 2: back to values 0
 
 1. Flash **F** and do the reset. **Expect:** the 5.2 look again (the reset writes `00 00 00`).
+
+Ends at MAIN F, TFT W. To leave the radio stock, follow section 7.
 
 ## 6. Stop conditions
 
@@ -134,6 +152,8 @@ Stop and go to section 7 if any of these happens:
 - the sweep count drops by more than 1 sweep in 30 s.
 
 ## 7. Rollback
+
+Roll back the chips the stage you stopped in had changed, **MAIN first**:
 
 1. Flash **S** (stock MAIN) with YFSW024 and do the reset. MAIN program mode needs no working
    display.
@@ -154,10 +174,10 @@ Copy into `docs/bench/logs/scope-frame-<YYYY-MM-DD>.md`.
 | firmware versions before / after (MAIN, DSP, TFT) | |
 | SHA-256 of S, F, D and W as flashed | |
 | 4.2 stock-to-stock reflash | |
-| 5.1 F + stock TFT: boots; identical to stock? | |
-| 5.2 F + W: full range, stock-like trace? | |
-| 5.3 D + W: floor colour; colours at −110/−90/−73/−53 dBm; peak-hold; kept after power-cycle; sweeps / 30 s | |
-| 5.4 back to F: stock look again? | |
+| F1 (5.1) F + stock TFT: boots; identical to stock? | |
+| F2 (5.2) F + W: full range, stock-like trace? | |
+| F3 (5.3) D + W: floor colour; colours at −110/−90/−73/−53 dBm; peak-hold; kept after power-cycle; sweeps / 30 s | |
+| F3 (5.4) back to F: stock look again? | |
 | stop conditions hit | |
 | rollback done and checked | |
 | notes | |
