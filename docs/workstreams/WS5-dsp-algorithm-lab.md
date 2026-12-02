@@ -102,4 +102,12 @@ Nothing.
   is 10,204 B and tables 2,216 B for all modes (shared buffers and tables; the power and
   gain arrays are gone). Code is estimated at 7.3 to 9.0 KB, so the build fits WS2's free
   L2 (13,312 + 8,256 B) but tightly; a C6000 compiler build should confirm it.
-- Next: D5.5 (DNF, AGC, contour and APF) in value order.
+- **D5.5 contour compared** (PR, ws5-contour; the DNF and AGC entries come with
+  #59, #65 and #71): `lab/ft991a_lab/contour.py` and `contour_eval.py`,
+  `lab/reports/d5.5-contour.md`. The stock 0x11811E8C/0x11811C00 is a single
+  Regalia–Mitra peaking section (K = 10^(dB/20), −40..+40 dB, width 0 → 0.5, tan(x) ≈ x),
+  not RBJ. Its bandwidth widens with level (×1.6 from ±10 to ±20 dB), whereas the
+  FTX-1's RBJ form keeps it constant. Gain accuracy, cost and change behaviour are
+  equal. Verdict: keep the stock, with no kernel. A width remap in MAIN would be the
+  lever.
+- Next: D5.5 APF; the optional A/B listening set.
