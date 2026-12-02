@@ -18,7 +18,8 @@ Sources (ideas and parameter values only; the code is our own, CLAUDE.md rule 5)
 **Per block** (all hoisted out of the per-sample path; ``xl`` is the 176-float line)::
 
     m[k] = mu · xl[k]                   # k = 0..174 (stock forms the same product per tap)
-    s[n] = beta · (1 / (energy(x_n) + FLOOR))   # n = 0..47, x_n = xl[n .. n+127]
+    b    = beta · K                     # K = 128·P_ref; beta as the stock code passes it
+    s[n] = b · (1 / (energy(x_n) + FLOOR))      # n = 0..47, x_n = xl[n .. n+127]
 
 **Per sample** ``n``::
 
@@ -40,11 +41,12 @@ A sliding energy sum is deliberately not used: in float32 it can cancel to near 
 after an impulse leaves the window and then give a far too large step.
 
 **Retuning.** With ``r`` in the loop, the stock leak threshold
-``lambda = (1-A)/(A·mu·beta)`` becomes relative to the input power. Each step table is
-multiplied by ``128 · P_ref``, the regressor energy at a reference power ``P_ref``. At that
-power the model then takes the same steps as the table's own DNR. At any other power it
-behaves as that DNR would at ``P_ref``. The leak tables, the fast-start and the fade are
-unchanged.
+``lambda = (1-A)/(A·mu·beta)`` becomes relative to the input power. The kernel multiplies
+the ``beta`` that the stock code passes (``B[level]`` or ``0.2·B[level]``) by
+``K = 128 · P_ref``, the regressor energy at a reference power ``P_ref``. At that power the
+model takes the same steps as the table's own DNR; at any other power it behaves as that
+DNR would at ``P_ref``. The tables, the fast-start and the fade are the base DNR's own and
+unchanged, so on the radio they can be shared with stage A.
 
 On the C674x ``r`` will be RCPSP plus Newton steps, not an IEEE divide. D11.2 treats the
 reciprocal as one opaque operation; this model uses float32 division. As in
@@ -95,11 +97,17 @@ class NlmsVariant:
     """Regressor power (dB re 1.0 per sample) at which the steps equal ``base``'s."""
     floor: np.float32 = FLOOR
 
+    def scale(self) -> np.float32:
+        """``K = 128 · P_ref``, the factor applied to the stock code's ``beta``."""
+        return np.float32(d.TAPS * 10.0 ** (self.reference_dbfs / 10.0))
+
     def tables(self) -> d.Variant:
-        """``base`` with the step table multiplied by ``128 · P_ref``."""
-        scale = np.float32(d.TAPS * 10.0 ** (self.reference_dbfs / 10.0))
-        step = tuple(np.float32(b * scale) for b in self.base.step)
-        return replace(self.base, name=self.name, step=step, wrapper_scaling=False)
+        """``base`` unchanged except that the -10/+10 dB wrapper is off.
+
+        The tables stay the base DNR's own, so stage A and the NLMS can share them on the
+        radio; the NLMS kernel multiplies the ``beta`` it is passed by :meth:`scale`.
+        """
+        return replace(self.base, name=self.name, wrapper_scaling=False)
 
     def max_step(self) -> float:
         """Largest normalised step ``mu · beta_n`` over levels 1..15 (fast-start included).
@@ -107,12 +115,11 @@ class NlmsVariant:
         NLMS converges for a normalised step below 2; the one-sample-delayed update lowers
         that bound, so the variants below keep it under :data:`MAX_STEP`.
         """
-        tables = self.tables()
         betas = [
-            tables.step[level] * (1.0 if level >= 8 else float(d.STEADY_STEP_SCALE))  # noqa: PLR2004 - firmware constant
+            self.base.step[level] * (1.0 if level >= 8 else float(d.STEADY_STEP_SCALE))  # noqa: PLR2004 - firmware constant
             for level in range(1, 16)
         ]
-        return float(d.MU) * float(max(betas))
+        return float(d.MU) * float(max(betas)) * float(self.scale())
 
 
 MAX_STEP: Final = 0.5
@@ -131,6 +138,7 @@ class NlmsDnr(d.LmsDnr):
         """Boot state, as :class:`ft991a_lab.dnr_lms.LmsDnr`."""
         super().__init__(variant.tables(), trace=trace)
         self.floor = variant.floor
+        self.scale = variant.scale()
 
     def reciprocals(self) -> F32:
         """``r[n] = 1/(energy(x_n) + floor)`` for the 48 regressors of this block."""
@@ -141,7 +149,7 @@ class NlmsDnr(d.LmsDnr):
         return r
 
     def _lms(self, desired: F32, leak: np.float32, beta: np.float32) -> tuple[F32, F32]:
-        steps = (beta * self.reciprocals()).astype(np.float32)
+        steps = (np.float32(beta * self.scale) * self.reciprocals()).astype(np.float32)
         mux = (d.MU * self.line).astype(np.float32)
         y_out = np.empty(BLOCK_SIZE, dtype=np.float32)
         e_out = np.empty(BLOCK_SIZE, dtype=np.float32)

@@ -23,11 +23,11 @@ def test_energy_follows_the_lane_order() -> None:
     assert nlms.energy(_f32(np.zeros(8))) == 0.0
 
 
-def test_tables_scale_the_step_only() -> None:
+def test_tables_are_the_base_tables_without_the_wrapper() -> None:
     v = nlms.NlmsVariant("t", d.STOCK, -30.0)
     t = v.tables()
-    scale = np.float32(d.TAPS * 1e-3)
-    assert t.step[5] == np.float32(d.STOCK_STEP[5] * scale)
+    assert v.scale() == np.float32(d.TAPS * 1e-3)
+    assert t.step == d.STOCK_STEP
     assert t.leak == d.STOCK_LEAK
     assert t.name == "t"
     assert not t.wrapper_scaling
@@ -166,7 +166,10 @@ def test_lms_block_equals_the_written_specification() -> None:
     m.error_prev = np.float32(0.003)
     desired = _f32(0.05 * rng.standard_normal(48))
     a, b = d.FTDX10_LEAK[5], np.float32(0.7)
-    want_y, want_e, want_w = _reference_block(m.line, m.weights, m.error_prev, desired, a, b)
+    k = nlms.NLMS_FTDX10.scale()
+    want_y, want_e, want_w = _reference_block(
+        m.line, m.weights, m.error_prev, desired, a, np.float32(b * k)
+    )
     y, e = m._lms(desired, a, b)  # noqa: SLF001 - the specification under test
     assert np.array_equal(y, want_y)
     assert np.array_equal(e, want_e)
