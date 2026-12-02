@@ -3,7 +3,7 @@ from pathlib import Path
 from ft991a_lab import wnr_report as r
 
 TINY = r.Config(
-    modes=(0, 2),
+    modes=(0, 1),
     agree_levels=(15,),
     agree_s=1.0,
     quality_levels=(5,),
@@ -25,7 +25,7 @@ def test_main_writes_report(tmp_path: Path) -> None:
     assert r.main(["--out", str(out), "--workers", "1"], base=TINY) == 0
     text = out.read_text(encoding="utf-8")
     assert text.startswith("# D5.4 C Wiener NR kernel")
-    assert "| 256 | 256 | 5 | 240 (20.0 ms)" in text
+    assert "| 256 | 256 | 240 (20.0 ms)" in text
     assert "## Memory (all modes in one build)" in text
     assert "| 512 -> 256 |" in text
     assert "| pass |" in text

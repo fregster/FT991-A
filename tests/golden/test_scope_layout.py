@@ -27,11 +27,14 @@ SCOPE_CODE = 0xF0
 
 SCOPE_LAYOUT = REPO_ROOT / "patches" / "scope-layout" / "scope-layout.toml"
 WATERFALL = REPO_ROOT / "patches" / "tft-waterfall" / "tft-waterfall.toml"
+BENCH_TRACE = REPO_ROOT / "patches" / "scope-layout" / "bench-trace.toml"
+STATE_LITERAL = 0x0C001C3C  # the filter's literal for the state byte
 
 #: patch-set files built together -> output SHA-256
 PINS = {
     (SCOPE_LAYOUT,): "a2f825c608d7fb26c0755bddfaa7077e4ec59dd7451c5b092ef9997f64baa7db",
     (SCOPE_LAYOUT, WATERFALL): "702aa5f05f8a0223a36f4ce8df2e11ca336f1c8eb8e26ef8ede6753427c01892",
+    (BENCH_TRACE, WATERFALL): "684496b6d96442d4bbc00d5444855373ff4dcf54cdd93374ecf599eb2871065e",
 }
 
 
@@ -114,3 +117,22 @@ def test_state_byte_starts_at_zero_and_pad_tail_stays_free(images: tuple[bytes, 
     _, patched = images
     assert patched[0x1B80:0x1C00] == bytes(0x80)
     assert patched[0x1C40:0x2000] == bytes(0x3C0)
+
+
+def test_bench_trace_differs_only_in_the_state_address() -> None:
+    """The bench overlay is S1 with the counter moved onto the tft-waterfall trace mode."""
+    s1 = PatchSet.from_bytes(SCOPE_LAYOUT.read_bytes(), source=SCOPE_LAYOUT.name)
+    bench = PatchSet.from_bytes(BENCH_TRACE.read_bytes(), source=BENCH_TRACE.name)
+    assert [(e.address, e.expected) for e in bench.entries] == [
+        (e.address, e.expected) for e in s1.entries
+    ]
+    for old, new in zip(s1.entries, bench.entries, strict=True):
+        start = STATE_LITERAL - old.address
+        if 0 <= start < len(old.replacement):
+            assert old.replacement[start : start + 4] == bytes.fromhex("0c001b80")
+            assert new.replacement[start : start + 4] == bytes.fromhex("0c001802")
+            assert new.replacement[:start] + new.replacement[start + 4 :] == (
+                old.replacement[:start] + old.replacement[start + 4 :]
+            )
+        else:
+            assert new.replacement == old.replacement

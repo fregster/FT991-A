@@ -69,7 +69,17 @@ will use.
     checks, in CI, that the hook bytes match the compiler-output pin.
   - Bench procedure `docs/bench/dsp-noop-hook.md`. D6.3's gate closes when the maintainer
     runs it and commits the log.
-- Next: D6.2 placement for kernels with data (linker script for state and constants). WS5's Wiener NR needs `memset`,
-  `memcpy`, `expf`, float division and about 10 KB or more of state; the free regions are
-  13.5 KB and 8 KB (NOTES §7.3).
-- Blocked: nothing. D6.4 waits for WS5 D5.4 (branch `ws5-wiener-c`).
+- **D6.2 built, in review** (stacked on #57). It adds:
+  - `dsp/target/placement/`, which links WS5's Wiener NR and DNF kernels, our runtime
+    `dsp/target/rt/` (`expf`, `mem*`, host-tested) and libgcc into L2.
+  - The memory map in `dsp/target/README.md`: 10,300 B loaded at 0x1181EC00 and 11,436 B of
+    state.
+  - `[[reserve]]` in patch sets, so `ft991a build` refuses run-time state that overlaps
+    anything.
+  - **It does not all fit** in WS2's cleared regions. `wnr_state` (10,204 B, one object)
+    fits in neither of them. The layout uses 7,196 B of the stock DNF's RAM, so it needs
+    WS2 #60 and the two stock DNF-init calls retargeted. Options 2–4 are in the README.
+- Next: stage B (`dnr-v2b`, not for release): a dispatcher at the DNR call site, and our
+  DNF with the ±0.9 clip at the DNF call site. MAIN parameter IDs are asked of WS7 in #84.
+- Blocked: the stock DNF RAM waits on WS2 #60. New parameter IDs wait on WS7 #84 and
+  WS2 #8 (gate table, unread IDs).
