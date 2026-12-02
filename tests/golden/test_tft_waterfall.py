@@ -22,9 +22,9 @@ SIZE = 0x2A0010
 
 #: patch-set files built together -> output SHA-256
 PINS = {
-    ("tft-waterfall.toml",): "1428beb644eedc59cbfce709aa726e283ab1b98e855f3d74a54918b01c83dc5a",
+    ("tft-waterfall.toml",): "63a4883b6a2a312124250b4476b98d1883fc828c4ca88184bed22b6548f19e50",
     ("tft-waterfall.toml", "bench-window.toml"): (
-        "fe60a8142531e1a9bd9898baa76bc197bd33eebe671c2b0a7e3e532688419420"
+        "19ff061aa7db96d8404196228ca62a40f2910a4b679776a31ff5b8ea874cf830"
     ),
 }
 
@@ -55,4 +55,4 @@ def test_tft_waterfall_builds_to_the_pinned_image(
     assert differs
     assert differs <= declared
     settings = result.image[0x1800:0x1804]
-    assert settings == (b"\x20\x40\x01\x00" if len(sets) == 2 else bytes(4))
+    assert settings == (b"\x20\x10\x01\x00" if len(sets) == 2 else bytes(4))

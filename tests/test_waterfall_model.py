@@ -2,7 +2,8 @@
 
 It checks that the palettes in ``patches/tft-waterfall/tft-waterfall.toml`` are exactly our
 ramps from ``ramps.json``, and shows the mapping the hand-written SH-2A code implements: the
-window, the clamp, and the averaged and peak-hold trace.
+window on 10-bit samples (D8.4), the clamp, and the averaged and peak-hold trace. The D8.4
+gates are here: the full-range output is D8.3's, and narrow windows use more colours.
 """
 
 import importlib.util
@@ -81,25 +82,45 @@ def test_the_patch_set_holds_exactly_our_palettes_at_the_menu_slots() -> None:
 
 
 def test_full_range_window_is_v_over_4() -> None:
-    assert [wf.colour_index(v) for v in range(256)] == [v >> 2 for v in range(256)]
+    assert [wf.colour_index(w) for w in range(1024)] == [w >> 4 for w in range(1024)]
+    assert [wf.colour_index_d83(v) for v in range(256)] == [v >> 2 for v in range(256)]
+
+
+def test_full_range_output_is_d83_for_every_reference_level() -> None:
+    """D8.4 golden gate: with k = 0 the 10-bit window draws exactly what D8.3 drew."""
+    for ref in range(256):
+        assert [wf.colour_index(w, ref) for w in range(1024)] == [
+            wf.colour_index_d83(w >> 2, ref) for w in range(1024)
+        ], ref
 
 
 def test_a_window_spreads_ref_to_ref_plus_range_over_64_colours() -> None:
     ref, k = wf.window(32, 128)
-    assert (ref, k) == (32, 64)
-    indices = [wf.colour_index(v, ref, k) for v in range(256)]
+    assert (ref, k) == (32, 16)
+    indices = [wf.colour_index(4 * v, ref, k) for v in range(256)]
     assert indices[:33] == [0] * 33  # at and below the reference level: black
     assert indices[159] == 63
     assert indices[160:] == [63] * 96  # above the window: the strongest colour
     assert indices == sorted(indices)
     assert len(set(indices)) == 64
     assert wf.window(0, 256) == (0, 0)
-    assert wf.window(0, 52) == (0, 251)  # the narrowest window the k byte allows
+    assert wf.window(0, 16) == (0, 240)  # the narrowest window: one colour per 10-bit level
 
 
-@pytest.mark.parametrize(("ref", "span"), [(-1, 128), (256, 128), (0, 51), (0, 257)])
+def test_ten_bit_samples_fill_narrow_windows() -> None:
+    """D8.4 gain: below 64 counts, 8-bit samples band; 10-bit samples use all 64 colours."""
+    used = {span: wf.colours_used(*wf.window(32, span), bits=10) for span in (128, 64, 32, 16)}
+    assert used == {128: 64, 64: 64, 32: 64, 16: 64}
+    used = {span: wf.colours_used(*wf.window(32, span), bits=8) for span in (128, 64, 32, 16)}
+    assert used == {128: 64, 64: 64, 32: 33, 16: 17}
+    ref, k = wf.window(32, 16)
+    band = [wf.colour_index(4 * 40 + f, ref, k) for f in range(4)]
+    assert band == [32, 33, 34, 35]  # one 8-bit count is four colours, not one band
+
+
+@pytest.mark.parametrize(("ref", "span"), [(-1, 128), (256, 128), (0, 15), (0, 257)])
 def test_window_refuses_values_outside_the_settings_bytes(ref: int, span: int) -> None:
-    with pytest.raises(ValueError, match=r"need 0 <= ref <= 255 and 52 <= span <= 256$"):
+    with pytest.raises(ValueError, match=r"need 0 <= ref <= 255 and 16 <= span <= 256$"):
         wf.window(ref, span)
 
 
@@ -135,5 +156,6 @@ def test_command_line(capsys: pytest.CaptureFixture[str]) -> None:
     assert capsys.readouterr().out == wf.palette_entries(RAMPS) + "\n"
     assert wf.main(["window", "--ref", "32", "--range", "128"]) == 0
     out = capsys.readouterr().out.splitlines()
-    assert out[0] == "settings bytes: ref = 32, k = 64"
+    assert out[0] == "settings bytes: ref = 32, k = 16"
+    assert out[1] == "colours used: 64 from 10-bit samples, 64 from 8-bit samples"
     assert out[-1].startswith("v 248..255: 63 63")
