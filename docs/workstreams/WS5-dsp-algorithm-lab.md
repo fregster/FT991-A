@@ -111,4 +111,16 @@ Nothing.
   (stock 10.8 ms) and costs about 18k cycles per block against the stock's 135k, which
   the stock spends even when off. The maintainer approved the kernel (2026-12-02),
   with a run-time speed setting for a menu item.
-- Next: D5.5 AGC, then contour and APF; the optional A/B listening set.
+- **Wiener menu decision** (maintainer, 2026-12-02): the menu item is `DNR RESPONSE:
+  NORMAL / FAST`. NORMAL is the 512-point unspread mode (41 ms) and the default; FAST is
+  the 256-point mode (20 ms). The 57 ms spread mode stays in the kernel as an internal or
+  build fallback, not a user choice. WS7 implements the menu item.
+- **D5.5 APF done** (PR, ws5-apf): `lab/ft991a_lab/apf.py` (the stock type-0 band-pass
+  of stage 0x1180692C modelled from the disassembly: one bilinear peaking section with a
+  pole Q of 30, scaled to unity, then +6 dB; and a WS5 three-section RBJ band-pass),
+  `apf_eval.py`, `lab/reports/d5.5-apf.md`. Verdict: keep the stock and build no kernel
+  yet. Three sections at the stock's width reject 100 Hz away by 19 dB more, but there
+  is no FTX-1 APF to port: FTX-1 0x221288 is a three-section notch, not the APF that
+  NOTES records. The stock's role needs WS3. A width menu (f/30 or 50 Hz) is the option
+  if wanted later.
+- Next: the optional A/B listening set.
