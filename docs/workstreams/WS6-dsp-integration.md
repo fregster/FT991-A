@@ -69,7 +69,7 @@ will use.
     checks, in CI, that the hook bytes match the compiler-output pin.
   - Bench procedure `docs/bench/dsp-noop-hook.md`. D6.3's gate closes when the maintainer
     runs it and commits the log.
-- **D6.2 built, in review** ([#92](https://github.com/fregster/FT991-A/pull/92), into `integration`). It adds:
+- **D6.2 built, merged** ([#92](https://github.com/fregster/FT991-A/pull/92)). It adds:
   - `dsp/target/placement/`, which links WS5's Wiener NR and DNF kernels, our runtime
     `dsp/target/rt/` (`expf`, `mem*`, host-tested) and libgcc into L2.
   - The memory map in `dsp/target/README.md`: 10,300 B loaded at 0x1181EC00 and 11,436 B of
@@ -79,7 +79,7 @@ will use.
   - **It does not all fit** in WS2's cleared regions. `wnr_state` (10,204 B, one object)
     fits in neither of them. The layout uses 7,196 B of the stock DNF's RAM, so it needs
     WS2 #60 and the two stock DNF-init calls retargeted. Options 2–4 are in the README.
-- **Stage B built, in review; not for release** ([#93](https://github.com/fregster/FT991-A/pull/93), stacked on #92):
+- **Stage B built, in review; not for release** ([#93](https://github.com/fregster/FT991-A/pull/93), into `integration`):
   - `patches/dnr-v2b/` with `dsp/target/dnr_v2b/`: Wiener NR for voice; stage-A LMS for
     CW and data; a user override.
   - WS5's DNF replaces the stock DNF, behind the stock ±0.9 clip in every mode.
@@ -98,7 +98,7 @@ will use.
   WS7's MAIN PR (#84) and WS2 #8 (gate table, unread IDs). Every bench step waits for
   `dsp-noop-hook` to pass.
 - **Open, in order** (2026-12-02):
-  1. Merges: #92, then #93 (both into `integration`).
+  1. Merge #93 into `integration`.
   2. WS2 answers #60 (stock DNF RAM free once both init calls are retargeted) and #8
      (gate table, unread IDs).
   3. WS5 #95 (branch `ws5-wnr-split`): split `wnr_state`. WS6 then adds a second link
