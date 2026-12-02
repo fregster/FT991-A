@@ -5,13 +5,18 @@ the directory holding the official downloads; otherwise every test here is skipp
 The expected values are the ones verified during the initial reverse engineering.
 """
 
+import json
 import struct
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
+from ft991a import known_files
+from ft991a.build import apply_patch_sets
 from ft991a.dsp_fw import DspFirmware
 from ft991a.main_fw import MainFirmware
+from ft991a.patchset import PatchSet
 
 pytestmark = pytest.mark.firmware
 Loader = Callable[[str, str], bytes]
@@ -70,3 +75,17 @@ def test_rebuilding_third_party_dnr_retune_from_stock_is_exact(firmware_file: Lo
             if x != y:
                 rebuilt = rebuilt.patch(old.load_address + offset, bytes([y]))
     assert rebuilt.to_bytes() == modded_raw
+
+
+def test_build_rebuilds_third_party_dnr_retune_from_a_patch_set(firmware_file: Loader) -> None:
+    """The D1.1 gate: ``ft991a build`` reproduces a known modified file from a patch set."""
+    reference = Path(__file__).parent / "patchsets" / "third-party-dnr-retune.toml"
+    patch_set = PatchSet.from_bytes(reference.read_bytes())
+    stock = firmware_file("AH067_V0112.dat", "V01.12")
+    result = apply_patch_sets(stock, [patch_set])
+    assert result.image == firmware_file("AH067_V0112.dat", "V01.12+dnr-retune")
+    assert result.name == "AH067_V0112.dat"
+    assert apply_patch_sets(stock, [patch_set]) == result  # reproducible
+    manifest = json.loads(result.manifest)
+    assert manifest["base"]["sha256"] == known_files.sha256(stock)
+    assert manifest["output"]["sha256"] == known_files.sha256(result.image)

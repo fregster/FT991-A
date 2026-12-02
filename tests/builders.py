@@ -37,3 +37,43 @@ def make_dat(entry: int, sections: list[tuple[int, bytes]]) -> bytes:
     for address, data in sections:
         body += struct.pack("<II", len(data), address) + data
     return seal_dat(body + b"\x00\x00\x00\x00")
+
+
+SHA_A = "a" * 64
+
+
+def patch_set_toml(  # noqa: PLR0913 - keyword-only knobs for test data
+    *,
+    base: str = SHA_A,
+    target: str = "dsp",
+    name: str = "test-set",
+    regions: list[tuple[int, int]] | None = None,
+    entries: list[tuple[int, str, str]] | None = None,
+    evidence: str = "notes/N.md#verified-section",
+) -> bytes:
+    """Build patch-set TOML: ``regions`` are ``(start, size)``, entries ``(address, old, new)``."""
+    lines = [
+        "format = 1",
+        f'name = "{name}"',
+        'description = "A synthetic patch set."',
+        f'target = "{target}"',
+        f'base = "{base}"',
+    ]
+    for start, size in regions if regions is not None else [(0x1000, 0x10)]:
+        lines += [
+            "[[region]]",
+            f'name = "r{start:x}"',
+            f"start = {start}",
+            f"size = {size}",
+            f'evidence = "{evidence}"',
+        ]
+    for address, old, new in entries if entries is not None else [(0x1004, "0102", "0a0b")]:
+        lines += [
+            "[[patch]]",
+            f"address = {address}",
+            f'expected = "{old}"',
+            f'replacement = "{new}"',
+            'reason = "test"',
+            f'evidence = "{evidence}"',
+        ]
+    return ("\n".join(lines) + "\n").encode()

@@ -109,6 +109,8 @@ The sample rate is **[unverified]**, so the 24000-sample "kick" (0.5 s at 48 kHz
 Update (2026-12-01): the FTDX10 IFDSP shares this code base, and both images contain 1/12000 and 12000/2π
 constants and 48-sample blocks. That makes **12 kHz** the likely audio processing rate **[inferred]**. Confirming it
 from the clock and McASP setup is workstream WS1's first task.
+**Update (WS2 D2.1):** see §9. The ÷8 decimation is verified; 96 kHz (converter) and 12 kHz
+(processing) stay [inferred] (strong) because the codec, not the DSP, generates the audio clocks.
 
 ## 4. Patch assessment
 
@@ -172,7 +174,9 @@ See `out/dnr_tables.txt`. The patch changes levels 1, 3, 4, 5, 7 and 8 in bank A
 
 The audio chain at 0x11809250 calls, in order: 0x1180E560, 0x11810510 (mode 6), 0x1180CA8C (mode 5/6),
 0x118072C0, **0x1180DA0C (DNR)**, 0x11811E8C, 0x1180692C, 0x118115C8. NB, DNF (auto-notch) and AGC are presumably among
-these, but **they were not identified** in this pass.
+these, but **they were not identified** in this pass. **Update (WS2 D2.4):** see §10 for the roles of
+every chain function (0x1180E560 CW zero-in, 0x11810510 CTCSS, 0x1180CA8C notch, 0x118072C0 DNF,
+0x11811E8C contour, 0x1180692C band-pass, 0x118115C8/0x11810D38 high/low-cut). NB and AGC are still open.
 
 ## 6. FW-DSP.exe (untrusted, inspected statically only)
 
@@ -192,8 +196,447 @@ these, but **they were not identified** in this pass.
 - Nothing malicious was found in this static pass. Provenance still cannot be proven, because the binary is unsigned.
   Prefer the copy from Yaesu's website and compare hashes.
 
+## 7. Memory map and free space (WS2 D2.2)
+
+Method: every MVKL/MVKH address pair in `.text` (1,196 pairs), every B14 (DP) offset, every
+`.cinit` destination, and every aligned 32-bit word of the loaded image (`.cinit` payloads,
+`.const`, EDMA templates, switch tables) were scanned for addresses in L2 (global
+0x118xxxxx and local alias 0x008xxxxx). "No references" below means none of these
+found an address in the range. Scratch scanners are not committed; the method is
+reproducible from `out/text_stock.dis` and `out/stock/l2_flat_11800000.bin`.
+
+### 7.1 Layout of L2 (0x11800000–0x1183FFFF, 256 KB)
+
+| range | size | content | tag |
+|---|---|---|---|
+| 0x11800000–0x11801FFF | 8 KB | **not in the .dat.** The image's reset vector (0x11802000) branches to 0x11800020, so something resident (a boot loader or its vector table) lives here. **Not free.** | verified (branch target); inferred (role) |
+| 0x11802000–0x118021FF | 512 B | interrupt vector table (ISTP is written at 0x11815C70) | verified |
+| 0x11802200–0x118172DF | 86 KB | `.text` | verified |
+| 0x118172E0–0x1181A8EB | 13.8 KB | `.cinit` (consumed by `_auto_init` at boot, but rewriting it changes boot) | verified |
+| 0x1181A8F0–0x1181CF6F | 9,856 B | high-entropy blob 1 (shared with the FTDX10). **No code or data references in either image.** | verified (no refs); purpose unknown |
+| 0x1181CF70–0x1181EB23 | 7.1 KB | `.const`, RTS constants, switch tables | verified |
+| **0x1181EB24–0x11821FFF** | **13,532 B** | **gap: not loaded, no references** | inferred free |
+| 0x11822000–0x11833527 | 70 KB | run-time data: `.far`/`.bss` arrays (lowest referenced address 0x11822000), EDMA buffers (0x11825CA0, 0x118260A0), `.cinit` destinations 0x1182B110–0x11833xxx, DNR state 0x1182F578–0x118301D8, parameter window from 0x11832000 | verified (references) |
+| 0x11833528–0x11834E03 | 6,364 B | high-entropy blob 2. No references, and it lies inside the stack's growth range (§7.2), so its contents are overwritten at run time | verified (no refs); inferred (overwritten) |
+| 0x11834E04–0x11835DFF | 4 KB | stack (SP = 0x11835E00 after `and -8`, grows down) | verified (c_int00) |
+| 0x11835E08–0x11835FBF | 440 B | near `.bss` via DP: B14 = 0x11835E08, highest DP offset 436 (halfword), last `.cinit` destination 0x11835FBC (2 bytes) | verified |
+| **0x11835FC0–0x11837FFF** | **8,256 B** | **not loaded, no references; RAM in every possible L2 cache mode** | inferred free |
+| 0x11838000–0x1183FFFF | 32 KB | not loaded, no references. RAM only if L2 cache is off. The application never writes L2CFG (no 0x0184xxxx references), but the boot loader is not in the image, so its L2 mode is unknown | unverified |
+
+Why the cache caveat stops at 32 KB: C674x L2 cache is taken from the top of L2 in
+steps of 32/64/128/256 KB. Any mode above 32 KB would overlay the application's own data
+at 0x11830000–0x11835FBF, so the only possible cache modes are 0 and 32 KB. [inferred]
+
+### 7.2 Stack and heap
+
+- Stack: SP starts at 0x11835E00 (c_int00 0x11816DE0: `mvk/mvkh 0x11835E04,b15; and -8`).
+  The DNR path alone needs at least 64 (0x11804A84 register save) + 3,872 + 64 (audio chain
+  0x11808C20: `addk -3872,b15` plus the save helper) + 392 + 64 (DNR) = **4,456 bytes**, more
+  than the 4,092 bytes between SP and the end of blob 2. The stack therefore reaches at
+  least 364 bytes into blob 2's load range. [verified: frame sizes; inferred: the path is
+  taken] Whether interrupts nest on the same stack was not checked. [unverified]
+  **Do not place anything in 0x11833528–0x11835E07.**
+- Heap: no `malloc`/`.sysmem` base was found (no reference to any address that is not
+  accounted for above). [inferred: no heap]
+- Other RAM: no references to L1P/L1D SRAM (0x11E00000/0x11F00000), shared RAM
+  (0x80000000 appears only as a float sign mask) or DDR (0xC0000000; no DDR controller
+  setup). The 128 KB shared RAM of a C6746/C6748 would be a large free region if the part
+  has it and it is powered; [unverified], needs the part number and a bench test.
+
+### 7.3 Free-space totals
+
+| confidence | regions | total |
+|---|---|---|
+| inferred free (no references, RAM in all cache modes) | 0x1181EB24–0x11821FFF, 0x11835FC0–0x11837FFF | **21,788 B (21.3 KB)** |
+| plus, if the boot loader leaves L2 cache off | 0x11838000–0x1183FFFF | 54,556 B (53.3 KB) |
+| not counted (purpose unknown) | blob 1 | +9,856 B |
+
+The earlier "about 45 KB free" estimate (PROGRAM.md) counted the whole top of L2; the
+stack and `.bss` occupy part of it, and the top 32 KB depends on the cache mode.
+
+**Placement advice for patch code (WS4/WS6):** prefer 0x1181EB24 upward. It starts exactly
+where the last `.const`-area record (switch tables, 0x1181EAC4, length 0x60) ends, so a
+patch can **grow that record's length** instead of adding a new record to the `.dat`. Whether
+the boot loader accepts new or longer records is [unverified] and is part of the WS6 no-op
+hook bench test. Use 0x11835FC0–0x11837FFF for larger state buffers.
+
+## 8. DNR symbols and hook specification (WS2 D2.5, DNR part)
+
+This is the symbol table WS4 needs before WS1's `re/symbols/dsp.toml` (D1.4) exists. Every
+"verified" row is also machine-checked by `scripts/dnr_hook_check.py` against
+`AH067_V0112.dat` (25 instruction words, both tables; result: ALL OK). Corrections to §3/§5:
+the DNR entry point is **0x1180DA0C** (0x1180DA06 is inside the `lms()` epilogue), and the
+per-sample fade step is at 0x1180DD94/0x1180DDB0, not 0x1180DD18.
+
+### 8.1 Symbols
+
+| symbol | address | kind | notes | tag |
+|---|---|---|---|---|
+| `audio_chain` | 0x11808C20 | function | receive audio block chain; frame 3,872 B; called from 0x11804B68 | verified |
+| `dnr_callsite` | 0x11809294 | `callp .S2 0x1180DA0C,b3` (0x1008F193) | the only call to `dnr_process`; standard (non-compact) fetch packet 0x11809280 | verified |
+| `dnr_process` | 0x1180DA0C–0x1180DE77 | function | `void dnr_process(float *buf)`; buf = 48 float32 samples, processed in place | verified |
+| `lms` | 0x1180D900 | function | 128-tap leaky LMS, called once per block from 0x1180DC90 | verified |
+| `save_regs` / `restore_regs_ret` | 0x11817260 / 0x11817240 | RTS helpers | push/pop A10–A15, B10–B14, B3 (64 B); `callp …,a3` to save, `callp` to restore and return | verified |
+| `biquad_block` | 0x11811AA8 | function | one biquad section over n samples (A4 in, B4 coeffs, B8 = n); DNR calls it 6× on its input | inferred (role) |
+| `param_dnr_level` | 0x11832096 | s16 | DNR level from MAIN, 0 = off; clamped to 0..15 | verified |
+| `dnr_level_latched` | 0x1182F5C4 | u16 | last level seen | verified |
+| `dnr_kick_counter` | 0x1182F5C8 | u32 | fast-start sample counter (read at 0x1180DBEC, compared with 24000, stored at 0x1180DC54) | verified |
+| `dnr_leak_cur` | DP+400 = 0x11835F98 | float | current A (leak) for `lms()` | verified |
+| `lms_mu` | DP+404 = 0x11835F9C | float | 4.0, from `.cinit` | verified |
+| `dnr_weights` | 0x1182F7D8 | float[128] | LMS weights | verified |
+| `dnr_tab_leak` (A) | 0x1181E8A8 | float[17] | index = level | verified |
+| `dnr_tab_step` (B) | 0x1181E8F0 | float[17] | index = level | verified |
+
+### 8.2 Calling convention at the call site [verified unless noted]
+
+```
+11809294: 1008f193   callp .S2 0x1180da0c,b3        ; B3 <- return address
+11809298: 120302fc   || addaw .D1X b15,770,a4       ; A4 = SP+0xC08 = &buf[0]
+1180929c: 10118193   callp .S2 0x11811e8c,b3        ; next stage, same buffer
+```
+
+- TI C6000 COFF ABI: argument 1 in **A4**, return address in **B3**, SP = **B15** (8-byte
+  aligned), DP = **B14**. Callee-saved: **A10–A15, B10–B14**. Scratch: A0–A9, B0–B9,
+  A16–A31, B16–B31, ILC/RILC.
+- `dnr_process` returns nothing; the caller recomputes A4 for the next stage in the same
+  packet, so it relies on no register surviving the call.
+- `dnr_process` reads the level itself from 0x11832096; no other argument is passed. The
+  parameter window 0x11832000+ is updated by the command handler 0x1180EB20, which the
+  main loop calls before every audio block (§10.1) [verified call; inferred role]. The
+  MAIN↔DSP transport is probably UART0 at 38,400 baud (§9.4) [inferred]; WS3 traces the
+  MAIN side.
+- Output: `buf[n] = g·y[n] + (1−g)·buf[n]` written back through A4 (`stw b0,*b4++` with
+  B4 = A13 = A4). With level 0 the output stage is skipped and `buf` is unchanged.
+- **Run context: main loop, interrupts enabled.** c_int00 → main loop 0x11814EE0, which
+  repeats `callp 0x1180EB20; callp 0x11804A84` (0x11815040/0x11815044); 0x11804A84 calls
+  the chain 0x11808C20 once per 48-sample block [verified]. GIE is set before the loop
+  [verified: `set b0,0,0,b0; mvc b0,csr` at 0x11815034], so the INT4–INT8 handlers (§9.3) can pre-empt the DNR. The
+  wrapper touches only its own buffer and the stack, so pre-emption is harmless.
+
+### 8.3 Stage A patch sites (FTDX10 parameter set)
+
+| what | site | stock | FTDX10 value | patch | tag |
+|---|---|---|---|---|---|
+| leak table A, levels 1–8 | 0x1181E8AC–0x1181E8C8 | 0.9971…0.9975 | 0.99975…0.99940 (−5e-5/level) | data | verified |
+| step table B, levels 1–4 | 0x1181E8F4–0x1181E900 | 0.82/0.74/0.66/0.62 | 0.92/0.87/0.82/0.77 | data | verified |
+| fast-start limit | 0x1180DBE4 `mvk 24000,b4` (0x022EE02A) **and** 0x1180DC34 `mvk 24000,b0` (0x002EE02A) | 24000 | 15000 (FTDX10 also has two sites, 0x1180AA24/0x1180AA68) | 16-bit immediate, both sites | verified |
+| fade-in step per sample | 0x1180DDB0 `mvkh 0x38D1,b4` (0x021C68EB) | 1e-4 (0x38D1B717) | 5e-5 (0x3851B717) | change MVKH to 0x3851 only; MVKL 0xB717 (0x1180DD94) stays | verified |
+| OFF→ON reset value | 0x1180DD18/0x1180DD54 (a5) | 1e-4 | 1e-4 (FTDX10 0x1180A574/0x1180A580 kept it) | **do not change** | verified (value); inferred (role) |
+| steady-state step scale | 0x1180DC2C/0x1180DC30 | 0.2 | 0.2 | none | verified |
+| −10 dB in / +10 dB out | none in stock | — | ×0.31622776 (0x3EA1E89B) into a scaled copy; ×3.1622777 (0x404A62C2) on the cross-faded output (FTDX10 0x1180A800, 0x1180ACA4) | **code hook**, §8.4 | verified (FTDX10 behaviour) |
+
+The fade step is shared by both cross-fade loops: the second loop (0x1180DE0C) is reached
+by a branch at 0x1180DD8C whose delay slots execute the MVKL/MVKH at 0x1180DD94/0x1180DDB0,
+so one MVKH patch covers both. [verified by reading the delay slots]
+
+### 8.4 Hook for the −10 dB / +10 dB scaling
+
+**Retarget the single `callp` at 0x11809294 to a wrapper** placed in free L2 (§7.3). Only
+the 21-bit displacement changes: `word = 0x10000013 | (((W − 0x11809280) >> 2) & 0x1FFFFF) << 7`
+(check: W = 0x1180DA0C gives the stock 0x1008F193). The parallel `addaw` at 0x11809298 is
+untouched. CALLP reaches ±4 MB, so any L2 address works.
+
+Wrapper behaviour (our own code, written by WS4/WS6):
+
+1. Save B3 and one callee-saved register (e.g. A10) on the stack; keep SP 8-byte aligned.
+2. `A10 = A4`; multiply the 48 floats at A4 by 0.31622776f in place.
+3. `callp 0x1180DA0C` with A4 = A10.
+4. Multiply the 48 floats at A10 by 3.1622777f in place.
+5. Restore A10 and B3, `b b3`.
+
+Equivalence with the FTDX10 [inferred]: the FTDX10 scales a copy and processes the copy
+(pre-filter, delay line, LMS, cross-fade dry term), then writes `(g·y + (1−g)·x_s)·3.162`
+to the original buffer. Scaling the buffer in place before the stock function gives the
+same signal at every internal point, because the FT-991A uses the buffer as both the
+pre-filter input and the dry cross-fade term. Differences: with level 0 the FT-991A buffer
+comes back multiplied by 0.31622776·3.1622777 ≈ 1 (float error about 1e-7, negligible);
+the wrapper may instead skip both multiplies when `*(s16*)0x11832096 == 0`.
+
+Cost: two 48-sample multiply loops, about 120 cycles per block with SPLOOP (the budget is D2.3).
+Stack: 8 extra bytes on a path that already overruns the nominal 4 KB stack
+(§7.2), so the wrapper must not add a large frame.
+
+### 8.5 Other chain hook points (for WS6 and later DSP features)
+
+Every stage of the 48-sample chain (§10.2) is called the same way: one `callp` from
+0x11808C20 with the buffer pointer(s) set by `addaw` in the same execute packet. Each
+can be wrapped or replaced with the §8.4 displacement patch. Words are checked by
+`scripts/dnr_hook_check.py`. [verified]
+
+| call site | word | target | arguments |
+|---|---|---|---|
+| 0x11809258 | 0x100A6413 | 0x1180E560 CW zero-in (only if +0x06E is 2 or 7) | A4 = SP+0xC08 |
+| 0x1180926C | 0x100E5613 | 0x11810510 CTCSS decode (mode 6) | A4 = SP+0xC08 |
+| 0x11809284 | 0x10070193 | 0x1180CA8C manual notch (modes 5/6) | A4 = SP+0xC08 |
+| 0x1180928C | 0x1FFC0813 | 0x118072C0 DNF | A4 = SP+0xC08 |
+| 0x11809294 | 0x1008F193 | 0x1180DA0C DNR | A4 = SP+0xC08 |
+| 0x1180929C | 0x10118193 | 0x11811E8C contour | A4 = SP+0xC08 |
+| 0x118092A4 | 0x1FFAD193 | 0x1180692C band-pass (+0x0DE) | A4 = SP+0xC08 |
+| 0x118092AC | 0x10106513 | 0x118115C8 AF high-cut | A4 = SP+0xC08 in, B4 = SP+0xE48 out |
+| 0x118092B8 | 0x100F5313 | 0x11810D38 AF low-cut | A4 = SP+0xE48 in, B4 = SP+0xC08 out |
+
+For stage B (FFT Wiener NR), the natural insertion point is the DNR call site: the new
+stage can run instead of, or after, `dnr_process` inside the same wrapper. The cycle
+budget is in §11.
+
+## 9. Sample rates, clocks and interrupts (WS2 D2.1)
+
+### 9.1 Result
+
+| quantity | value | tag |
+|---|---|---|
+| decimation from converter rate to processing rate | **÷8** (384 → 48 samples per block) | verified |
+| processing (audio chain) rate | **12 kHz**; block 48 samples = 4 ms | inferred, strong (four independent lines, §9.2) |
+| converter (McASP/codec) rate | **96 kHz** | inferred, strong |
+| who sets the converter rate | the **external codec**: bit clock and frame sync are McASP inputs | verified (register values) |
+| CPU clock | **368.64 MHz** = 18.432 MHz × 20 | PLLM verified; OSCIN inferred |
+| SYSCLK2 | 184.32 MHz (hard-coded constant 184,320,000) | verified (constant) |
+
+**What the gate can and cannot reach.** The brief asked for the rate from register writes.
+The DSP does not generate the audio clocks, so no DSP register holds the rate (ACLKX/AFSX
+are inputs). What the registers do prove is the frame format, the ÷8 structure and the
+master clock the DSP sends to the codec. 96 kHz then follows from constants in the code.
+The only remaining static route is the codec's own setup, which is probably over SPI1
+(INT7) and was not decoded. A bench check is easy: measure the CW sidetone or CTCSS
+encoder frequency, which the code derives from 2π/12000 (§10). That makes it a WS9
+procedure.
+
+### 9.2 Evidence for 96 kHz → 12 kHz
+
+1. **Structure [verified].** The EDMA RX block is 64 words = 32 frames of 2 slots. The INT5
+   handler 0x11803B98 counts 12 blocks (`cmpgt 12` at 0x11804468), giving 384 samples per
+   main-loop block. 0x11808C20 low-passes them with 4 biquads (coefficients 0x118333C0/
+   0x11833390) and keeps every 8th sample. Transmit audio goes through the same filter
+   with a stride of 8 floats:
+   ```
+   1180b9d4: sploopd 2
+   1180b9d8: ldw .D1T1 *a5++(32),a0     ; stride 8 floats
+   ```
+   The computed biquad response is flat to about 0.05·fs and at least 72 dB down from
+   fs/16, the anti-alias edge for ÷8.
+2. **1/96000 [verified constant].** 0x372EC33E (1/96000) is built by 10 MVKH/MVKL pairs,
+   used as phase increments 2π·f/96000 by the interrupt-path IF code (for example the IF
+   designers of the 0x118037EC family [inferred]). One instance:
+   ```
+   11816314: mvk -32768,b4 / mvkh 0x46BB0000,b4  ; 24000.0
+   1181631c: mvk -15554,a3 / mvkh 0x372E0000,a3  ; 1/96000
+   ```
+3. **fs/4 local oscillator [verified values].** The tables 0x118332D0/0x118332E0 hold
+   {0, 19.2, 0, −19.2} and {19.2, 0, −19.2, 0}, a quadrature LO at fs/4. 0x11815664
+   multiplies a 384-sample block by them and then runs 4 biquads (n = 384). That fits an
+   IF at 24 kHz sampled at 96 kHz. [inferred meaning]
+4. **12 kHz constants after ÷8.** 1/12000, 12000 and 12000/2π are used on the 48-sample
+   chain. The CW zero-in decimates by 3 and runs a 512-point FFT with 7.8125 Hz per bin
+   (0x1180EA08), and 4000/512 = 7.8125 only if the chain runs at 12 kHz. The transmit
+   BPF passbands (§10.4) also make sense only at 12 kHz. [verified constants; inferred rate]
+5. **Master clock.** AHCLKX = AUXCLK ÷1 = OSCIN = 18.432 MHz = 192 × 96 kHz. This is a
+   standard codec ratio, but it would also be 384 × 48 kHz, so it supports the rate without
+   proving it. [inferred]
+
+The FTDX10 IFDSP has the same PLL settings but uses 1/36000, not 1/96000. Its converter
+path differs, so **do not carry the 96 kHz finding over to it**.
+
+### 9.3 Register setup (the application programs everything itself)
+
+C6748 register offsets and event numbers are from TI documentation (SPRUH79/SPRUFM1), not
+re-derived here. The values written are verified in the code.
+
+| block | setting | where |
+|---|---|---|
+| PLLC0 | CLKMODE=1 (square-wave input), PLLM=39 (×40), PREDIV ÷1, POSTDIV ÷2, PLLDIV1/2/4 = ÷1/÷2/÷4 | 0x11813FB8 (called at 0x11814F08 with B4 = 39) |
+| McASP0 | 2-slot TDM, 32-bit slots carrying 24-bit data (mask 0x00FFFFFF), AXR0 = RX, AXR1 = TX | 0x1180FA80–0x1180FB58 |
+| McASP0 | ACLKXCTL = 0x80 (**CLKXM=0, external bit clock**), AFSXCTL/AFSRCTL = 0x111 (**external frame sync**), AHCLKXCTL = 0x8000 (HCLKXM=1, ÷1 → AUXCLK out) | 0x1180FAB0–0x1180FB02 |
+| EDMA3 | ch0 RX: 0x01D02000 → ping/pong 0x118260A0/0x118262A0, ACNT=4, BCNT=64; ch1 TX: 0x11825CA0/0x11825DA0 → 0x01D02000 | templates 0x1181E978/0x1181E998 |
+| UART0 | divisor 300, 8N1 → 184.32 MHz/(16·300) = **38,400 baud** | 0x1180F234 |
+| eHRPWM1 | module clock 184.32 MHz, time-base 18.432 MHz, period 255 (72.3 kHz PWM) | 0x11814C10 |
+| Timer64P2 | 64-bit, period 2^25 (about 5.5 Hz housekeeping tick) | 0x11812D68 |
+| EMIFA CS2 | 16-bit asynchronous; **NOR flash** (AMD-style 0x555/0x2AA command writes at 0x1180AAC0) | 0x11814F78 |
+
+Interrupts (vector table 0x11802000) [verified targets; event mapping from TI docs]:
+
+| vector | handler | event |
+|---|---|---|
+| INT4 | 0x11812AE0 | Timer64P2 |
+| INT5 | 0x11803B98 | EDMA CC0 completion: **the audio block interrupt (3 kHz)** |
+| INT6 | 0x1180F454 | UART0 (MAIN link, inferred) |
+| INT7 | 0x11812E20 | SPI1 (codec setup?, unverified) |
+| INT8 | 0x1180F6C0 | McASP0 error |
+
+**Correction to §1:** the EMIFA CS2 window is a NOR flash, not an FPGA or codec FIFO. The
+table of 0x60180000–0x60500000 at 0x1181E938 lists flash sector addresses, and the
+"EDMA templates" start at 0x1181E970. [verified] The DSP writes received audio to that
+flash through 0x1180AE6C (a recorder?) [unverified].
+
+### 9.4 Consequences
+
+- At 12 kHz the DNR fast-start (24000 samples) lasts 2.0 s, the fade-in (1e-4/sample)
+  0.83 s and the FTDX10 values 1.25 s and 1.67 s. Leak τ = 1/(1−A) samples, so stock
+  levels 1–8 are 17–33 ms. [inferred, as the rate is]
+- The cycle budget is 368.64 MHz × 4 ms = **1,474,560 cycles per 48-sample block**.
+
+## 10. Audio-chain function map (WS2 D2.4)
+
+Built with FTDX10 function matching (similarity in brackets), parameter-field
+cross-references and constants. "Param +0xNNN" is an offset into the window at 0x11832000.
+Arguments follow the C6000 ABI (A4, B4, A6, B6, A8, B8; return A4).
+
+### 10.1 Call structure [verified]
+
+- `c_int00` 0x11816DE0 → main loop 0x11814EE0: initialisers, set GIE, then for ever
+  `callp 0x1180EB20` (command and parameter handler) and `callp 0x11804A84` (receive task).
+- 0x11804A84 (FTDX10 0x118036F4, 0.64) waits for the 12-block flag, toggles GPIO
+  0x01E26018 bit 17 (a timing pin a bench probe could use; [inferred]), calls 0x11814D80
+  (mode-change resets) and then **0x11808C20**: A4 = mute flag, B4 = input A 0x118270A0,
+  A6 = output pointer (DP+72).
+- 0x11808C20 (FTDX10 0x1180C904, 0.45) is the receive front end and chain:
+  1. A (384 samples) and B (0x118276A0, made by 0x11815664 from the fs/4 LO): 4 biquads,
+     ÷8, then 2 biquads (0x11831DC0/0x11831DD8).
+  2. Modes {0,1,2,3,4,7,8,9}: B through a Hilbert FIR (0x118148B0), gain-matched with
+     g = 0.6·g + 0.4·sqrt(P_A/P_B), then A + g·H(B) (modes 1,2,8,9) or A − g·H(B).
+     That is a **phasing SSB/CW demodulator** [arithmetic verified; meaning inferred].
+     Modes 5 and 6 bypass it.
+  3. The 48-sample chain, all in place on SP+0xC08 (the table below).
+  4. Optional transmit-monitor mix (+0x0B8, ring 0x1182A8A0, ×2.12); 0x1180AE6C (the
+     flash writer above); then ×8 zero-stuffing through 4 biquads back to 384 samples
+     for the codec. A muted block is zero-filled.
+
+### 10.2 The 48-sample chain
+
+| # | address | FTDX10 | role | param fields | tag |
+|---|---|---|---|---|---|
+| 1 | 0x1180E560 (modes 2/7) | 0x11806BF4 (0.18) | **CW auto zero-in**: 6 biquads, ÷3, 512-point FFT, peak bin × 7.8125 Hz, result in 10 Hz units (±99) to 0x11832050 | +0x090 CW pitch (low 12 bits × 10 Hz) | verified arithmetic, role inferred |
+| 2 | 0x11810510 (mode 6) | none | **CTCSS decoder** plus FM audio filter: 4 biquads, ÷5, 1024-point FFT (2.34 Hz/bin), bins 29–108 (0x1181E836) | +0x094, +0x052 | inferred, strong |
+| 3 | 0x1180CA8C (modes 5/6) | 0x1180D328 (0.82) | **manual notch** at audio rate: w0 = 2π·10f/12000, 6 sections, 360-sample cross-fade between coefficient sets | +0x082 bits 0–11 = f/10 Hz (0 = off), bit 12 = width | verified arithmetic, role inferred |
+| 4 | 0x118072C0 | 0x118061F0 (0.50) | **DNF (auto-notch)**: ±0.9 clip and µ×0.1 on overload, ×2 interpolation, 64-tap LMS line canceller, µ 0.003→0.03 after 20000 samples, two banks | +0x098 on/off (latched at 0x11822006; a change zeroes the weights) | inferred |
+| 5 | 0x1180DA0C | 0x1180A7CC | **DNR** (§3, §8) | +0x096 | verified |
+| 6 | 0x11811E8C | none | **contour**: RBJ peaking biquad, w0 = 2π·10f/12000, gain from the dB table 0x118327D0[dB+40] | +0x0A0 f/10 Hz, +0x0A2 dB (−40..+40), +0x0A4 width | inferred, strong |
+| 7 | 0x1180692C | 0x11805818 (0.68) | **heterodyne audio band-pass** (APF candidate): 3 oscillators, FIR per type, +3/+4/+5 dB | +0x0DE bits 12–15 type 1–3, bits 0–11 f/10 Hz | arithmetic verified; APF unverified |
+| 8 | 0x118115C8 → 0x118113A0 | 0x11813384 → 0x11812FC0 | **AF high-cut** (bilinear) | +0x0D6 × 50 Hz, clamped 700–4000 | inferred, strong |
+| 9 | 0x11810D38 → 0x11810B00 | 0x11812DE8 → 0x11812A20 | **AF low-cut**, b0 = 2fs/(2fs+ωa) | +0x0DA × 50 Hz, clamped 100–1000 | clamp verified, role inferred |
+
+Correction to §5 and to the FTDX10 notes §3.3: the "+0x0EC block with 111.265/111.286"
+is **not** inside the DNR and is not an auto-notch. It is a separate transmit-side
+function, 0x1180DF48 (just after the DNR's epilogue at 0x1180DE70), used with
+0x1180E0D0 (FTDX10 0x11810734, 0.49). The FTDX10 "bass/treble designers" are the AF
+low-cut and high-cut filters. [inferred]
+
+### 10.3 Other functions
+
+| address | FTDX10 | role | param | tag |
+|---|---|---|---|---|
+| 0x11803B98 | — | INT5 handler: 24-bit ↔ float (2^±23), 96 kHz IF filtering and the transmit path | — | target verified, role inferred |
+| 0x118037EC → 0x118024D0, 0x118028A0, 0x118032D8, 0x11802718, 0x11802698, 0x11802C68 | 0x11801FB4 (0.61) | **IF filter setup at 96 kHz** (1/96000): width/shift edges from the 16 kHz ladders | +0x06E mode, +0x070, +0x072, +0x07A, +0x07C, +0x08E | inferred |
+| 0x1180AFC0, 0x1180B28C, 0x1180B694 | — | manual notch in the interrupt path (1/48000, 3200 Hz) | +0x082, +0x06E | inferred |
+| 0x1180B8B0, 0x118132CC, 0x11813164 | 0x11810014 (0.30) | **transmit audio** (32-sample blocks): BPF cascade chosen by +0x0B6 (0–6, default 3), monitor copy to 0x1182A8A0 | +0x0AE, +0x0B6 | inferred |
+| 0x1180E0D0, 0x1180DF48 | 0x11810734 (0.49) | transmit processing: gain from signed dB via exp10, two coefficient sets | +0x0EC | unverified role |
+| 0x11815EF4 | 0x11817DB4 (0.54) | **CTCSS encoder**, tone table 0x1181E770, 2π/12000 | +0x0BA | inferred |
+| 0x11807A48, 0x118077A0 | 0x11808A68 (0.47) | 32-sample RMS → 16-bit level, dB and time-constant logic | +0x084 | **AGC or meter candidate**, unverified |
+| 0x1180AE6C → 0x1180A804, 0x1180ADC0 | 0x118086B0 (0.67) | received audio × 1/32768 to the NOR flash | +0x09A | unverified |
+
+Helpers: 0x11811AA8 biquad section, direct form II transposed, `(x A4, b[3] B4, a[2] A6,
+state B6, y A8, n B8)` [verified]; 0x118160E0 complex FFT `(data, twiddles, N)` and
+0x118169A0 bit reversal [inferred]; 0x118170A0 exp10 (double) [verified]; 0x11816EC0
+fast divide (rcpsp plus two Newton steps) [verified]; 0x11810660 IEEE divide; 0x11813D40
+sinf; 0x118136C0 cosf; 0x11814A20 sqrtf; 0x118148B0 ring-buffer FIR; 0x11816660 memset
+[inferred unless noted].
+
+### 10.4 Table sets
+
+| table | user and meaning | tag |
+|---|---|---|
+| FFT twiddles 0x1181CF70 (N=1024) and 0x1181DF70 (N=512), filling 0x1181CF70–0x1181E76F | the **only** two FFT callers are CTCSS decode (1024) and CW zero-in (512). **There is no scope FFT in the DSP**, which fits the swept scope run by MAIN and the TFT. This corrects the FTDX10 notes §3.7 ("produced its scope"). | verified (callers) |
+| biquad cascades 0x11831600–0x11831A10 (pointers 0x11831A30/0x11831A50, counts 8,8,9,9,11,4,4) | **transmit only**; −3 dB passbands at 12 kHz: 50–3130, 50–3020, 120–2920, 120–2810, 360–2710, 50–4000, 50–4000 Hz, i.e. the SSB TX BPF menu choices | response verified, role inferred |
+| ladders 0x1182CFE0–0x1182D2C8 | IF passband edges around 16 kHz: 0x1182D140 = 16000 + w/2 for 17 CW widths (50–3000 Hz); 0x1182D0E8 = 16000 + w/2 and 0x1182D090 = 32000 + w for 21 SSB widths (200–3200 Hz); 0x1182D218/0x1182D270 are ±500 edge offsets | arithmetic verified, use inferred |
+| IIR 0x1182D320–0x1182D640 | mirrored pairs for the IF filters 0x118024D0/0x118028A0 (LSB/USB?) | inferred |
+| IIR 0x1182D6A0 sets (pointers 0x1182DA10/0x1182DA20) | four choices selected by +0x07A in 0x11802C68 | role unknown |
+| FIR 291/189/101/91 taps | built by 0x11805F04/0x118061A4 and run by 0x118062D4 for the +0x0DE band-pass | inferred |
+| dB table 0x118327D0 (10^(k/20), −40..+40) | contour gain (0x11811C00) and 0x11810F60; **not** AGC | verified (users) |
+| blobs 0x1181A8F0, 0x11833528 | no MVKL/MVKH address and no 32-bit pointer anywhere refers to either | verified (both methods); indirect use not excluded |
+
+### 10.5 Not located
+
+- **Noise blanker:** no 1/3/10 ms width or 10/30/40 dB constants on the chain. It is most
+  likely in the 96 kHz INT5 body, which was not traced.
+- **AGC:** only the 0x11807A48/0x118077A0 candidate.
+- **Squelch:** not located.
+- **Mode numbering of +0x06E:** only 2/7 = CW pair and 6 = FM are supported (inferred);
+  5 = AM is a guess.
+
+## 11. Cycle budget (WS2 D2.3)
+
+**Budget per block:** 368.64 MHz × 4 ms = **1,474,560 cycles** for 48 samples at 12 kHz.
+This rests on the inferred clock and rate (§9).
+
+### 11.1 Method
+
+The listing was timed statically with a scratch estimator (not committed):
+
+- **Execute packets.** Each costs 1 cycle; `nop n` costs n, `bnop x,n` costs 1+n and
+  `callp` costs 6. In packets whose header sets the "loads protected" bit, each load costs
+  4 more cycles. objdump prints these packets with a `|| nop 5` suffix.
+- **Branch loops.** The body runs from the branch target through the 5 delay slots. The
+  trip count is traced from the counter's constant.
+- **SPLOOP loops.** Cost is ii·(trip−1) + L, where L is the length of one iteration. For
+  SPLOOPD, trip = ILC + ceil(4/ii). This rule was checked on two loops with known trip
+  counts: the biquad (n outputs) and the 384-float clear at 0x11804B30.
+- **Function cost.** Every packet is counted once, so skipped forward branches are
+  over-counted. Callees are added recursively, and mode-dependent paths were chosen by
+  hand.
+
+**Error bar: +0 to +30 % on the load.** Not modelled:
+
+- L1D misses to L2 (the working set is about 20–40 KB against a 32 KB L1D);
+- L1P misses;
+- entry and exit of about 40 interrupts per block;
+- `sploopw` loops, counted once.
+
+### 11.2 Per-block estimate, SSB-class modes (+0x06E = 0/1)
+
+| item | cycles/block | tag |
+|---|---|---|
+| INT5 × 12 (about 17k each: 0x11803A80 3.8k, copy 0.8k, 0x1180B8B0 path 12k) | ~204k (170–215k) | counted; which INT5 branch carries RX is [unverified] |
+| front end 0x11815664 (fs/4 mix, 4 biquads n=384) | 17k | verified |
+| receive task 0x11804A84, own code | 1k (max 5.5k) | counted |
+| chain filtering (8 biquads n=384, 2 n=48, ÷8, ×8) | 26.5k | verified |
+| **DNF 0x118072C0** (6 biquads n=96, 2 × adaptive filter 0x11806F20 at 96 samples × 64 iterations × 2 taps) | **135k** | verified |
+| **DNR 0x1180DA0C**: `lms()` 48 × (35 + 28 × 128) = 173,712, plus about 3.8k | **177.5k** | verified (28 cycles/tap counted twice independently) |
+| contour, band-pass, high-cut, low-cut, 12 × 0x1180AE6C, chain glue | ~15k | counted, loose |
+| INT4/6/7/8 | < 1k | inferred |
+| **total** | **≈575k = 39 %** | |
+
+### 11.3 Other modes and spare capacity
+
+| mode (+0x06E) | load | spare (incl. error bar) |
+|---|---|---|
+| 0/1 (SSB-class) | 575k, 39 % (39–51 %) | **≈180–225 MIPS** |
+| 5 (AM?) | about the same as SSB | — |
+| 6 (FM): front end 0x11810270 (atan2 discriminator) ≈143k, plus CTCSS and notch | ≈716k, 49 % | ≈140–190 MIPS |
+| 2/7 (CW?), worst case: the ISR path 0x11815A74 costs ≈34k per interrupt, plus CW zero-in | ≈768k average, **≈883k (60 %)** in the block that runs the FFT | **≈80–150 MIPS** (lower bound on load: `sploopw` counted once) |
+
+The CW zero-in FFT (N=512, 0x118160E0, about 31 cycles per butterfly) costs about 115k
+cycles once every 32 blocks (128 ms) [counted]. Each butterfly group runs under `dint`,
+which affects interrupt latency.
+
+### 11.4 Consequences for WS4/WS5/WS6
+
+- **Stage A** (tables, immediates, a 48-sample ×2 wrapper of about 120 cycles) costs
+  under 0.01 % of the budget.
+- **Stage B** (the FTX-1 Wiener NR estimate is about 1 Mcycle/s, i.e. about 4k cycles
+  per block) fits easily, even in the worst mode.
+- **Cheap headroom.** `lms()` is not software-pipelined, at 28 cycles per tap.
+  - A pipelined rewrite needs 3 MPYSP per tap on two .M units, so about 1.5 cycles per
+    tap. That is ≈10.6k cycles per block instead of 173.7k, freeing about 41 MIPS.
+    [inferred]
+  - The DNF filter 0x11806F20 (4 cycles per tap) could free about 60k cycles per block
+    more.
+
+These numbers are static. WS9 should confirm them on the bench, for example by timing
+the GPIO 0x01E26018 bit 17 pulse that 0x11804A84 toggles each block (§10.1).
+
 ## Files
 
+- `scripts/dnr_hook_check.py`: checks the DNR symbols, stage A patch sites and chain call
+  sites (§8) in `AH067_V0112.dat`; seed for WS1's drift tests.
 - `scripts/parse_dat.py`: parses the container, verifies the checksum, and dumps sections plus a flat L2 image.
 - `scripts/parse_cinit.py`, `scripts/classify_cinit.py`: decode the .cinit records.
 - `scripts/dump_words.py`: word/float dump of the flat image.

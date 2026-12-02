@@ -9,7 +9,7 @@ sub-agents for parallel or narrow tasks, but it stays accountable for the result
 Give the agent this prompt, with `<N>` filled in:
 
 > You are the director for workstream WS<N> of the FT-991A firmware project in
-> `/Users/pfrye/git/ft991a`. Read `CLAUDE.md`, `docs/PROGRAM.md`,
+> `<path to your checkout or worktree>`. Read `CLAUDE.md`, `docs/PROGRAM.md`,
 > `docs/workstreams/README.md` and `docs/workstreams/WS<N>-*.md`, then deliver the next
 > unfinished deliverable in your brief. Work on a `ws<N>-<slug>` branch and open a PR
 > when the deliverable meets its gate. Update the Status section of your brief in the

@@ -58,4 +58,10 @@ Nothing.
 
 ## Status
 
-- Not started. Next: D1.1.
+- **D1.1 in review** (branch `ws1-patch-format`): patch-set format (`patches/README.md`,
+  `patches/schema/`), `src/ft991a/{patchset,evidence,build}.py`, `ft991a build` with
+  `manifest.json`. Every refusal has a test; builds are reproducible; the golden test
+  rebuilds the third-party DNR file from `tests/golden/patchsets/third-party-dnr-retune.toml`.
+  Evidence links are resolved (file, heading, section tagged verified) by the build and by
+  a test over every committed patch set.
+- Next: D1.2 (typed values and assembled instructions), then D1.3, D1.4.
