@@ -569,3 +569,22 @@ def test_refuses_a_reserve_outside_l2(monkeypatch: pytest.MonkeyPatch) -> None:
     below = raw.replace(b"address = 293863424", f"address = {L2_START - 0x10}".encode())
     with pytest.raises(PatchError, match=r"reserve 0x117FFFF0\+0x10: outside L2 RAM"):
         apply_patch_sets(DSP_BASE, [PatchSet.from_bytes(below)])
+
+
+def test_checks_expected_sha256_against_the_base(monkeypatch: pytest.MonkeyPatch) -> None:
+    pin(monkeypatch)
+    stock = bytes(range(4, 40))  # 36 bytes: over the 32 a set may spell out
+    raw = patch_set_toml(
+        base=DSP_SHA, regions=REGION, entries=[(L2_START + 4, stock.hex(), "00" * 36)]
+    )
+    good = f'expected_sha256 = "{known_files.sha256(stock)}"'.encode()
+    hashed = raw.replace(f'expected = "{stock.hex()}"'.encode(), good)
+    built = DspFirmware.from_bytes(apply_patch_sets(DSP_BASE, [PatchSet.from_bytes(hashed)]).image)
+    assert built.read(L2_START, 44) == bytes(range(4)) + bytes(36) + bytes(range(40, 44))
+    wrong = hashed.replace(known_files.sha256(stock).encode(), b"0" * 64)
+    with pytest.raises(
+        PatchError,
+        match=rf"^test-set: the base's 36 bytes at 0x11800004 have SHA-256 "
+        rf"{known_files.sha256(stock)}, not the expected_sha256 0{{64}}$",
+    ):
+        apply_patch_sets(DSP_BASE, [PatchSet.from_bytes(wrong)])

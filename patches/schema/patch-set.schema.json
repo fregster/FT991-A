@@ -74,7 +74,6 @@
         "additionalProperties": false,
         "required": [
           "address",
-          "expected",
           "replacement",
           "reason",
           "evidence"
@@ -86,6 +85,11 @@
           "expected": {
             "$ref": "#/$defs/value"
           },
+          "expected_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "SHA-256 of the stock bytes the replacement overwrites (as many as it has). Required instead of expected when that would spell out more than 32 stock bytes."
+          },
           "replacement": {
             "$ref": "#/$defs/value"
           },
@@ -95,11 +99,23 @@
           "evidence": {
             "$ref": "#/$defs/evidence"
           }
-        }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "expected"
+            ]
+          },
+          {
+            "required": [
+              "expected_sha256"
+            ]
+          }
+        ]
       }
     },
     "section": {
-      "description": "Bytes the stock file does not hold. DSP: loaded into L2 the stock container does not load; with extends, the record loading at that address grows and must end exactly at address, otherwise a new record is added. MAIN: new S-records in flash no stock record covers (extends is refused).",
+      "description": "Bytes the stock file does not hold. DSP: loaded into L2 the stock container does not load; with extends, the record loading at that address grows and must end exactly at address, otherwise a new record is added. MAIN: new S-records in flash no stock record covers (extends is refused). Display (TFT): our own read-only bytes inside the space a [[repack]] of the same build frees, written after the repack (extends is refused).",
       "type": "array",
       "minItems": 1,
       "items": {
@@ -735,13 +751,25 @@
           "$ref": "#/$defs/colour"
         },
         "bg": {
-          "$ref": "#/$defs/colour"
+          "description": "The background colour, or \"key\": transparent (needs encoding = \"keyed-rle\"; the record's key fills the background).",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/colour"
+            },
+            {
+              "const": "key"
+            }
+          ]
         },
         "cell_width": {
           "type": "integer",
           "minimum": 1,
           "maximum": 320,
           "description": "Default: the narrowest width that holds every glyph."
+        },
+        "matte": {
+          "$ref": "#/$defs/colour",
+          "description": "bg = \"key\" only: blend edge pixels over this colour. Default: an edge pixel at least half covered takes fg, the rest stay transparent."
         }
       }
     },

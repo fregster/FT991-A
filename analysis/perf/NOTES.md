@@ -1,0 +1,420 @@
+# WS10 D10.0: second pass on the binaries (DSP, TFT, MAIN)
+
+Date: 2026-12-02. Static analysis only: nothing was executed, flashed or sent to a radio.
+Tags follow `CLAUDE.md` rule 6: **verified** (read from the bytes or the listing),
+**inferred** (strong reasoning, or a figure from TI/Renesas documentation not re-derived
+here), **unverified** (a hypothesis to check).
+
+## 0. Inputs and method
+
+- Firmware identified by SHA-256 against `src/ft991a/known_files.py` [verified]:
+  DSP V01.12 `56e94400…`, MAIN V02.07 `17e24a1a…`, TFT V02.00 `7df2119c…`.
+- DSP listing: the existing `analysis/dsp/out/text_stock.dis`. Its source image
+  `out/stock/l2_flat_11800000.bin` was re-checked against every section of the pinned
+  `.dat`: all 8 sections match byte for byte [verified]. All of `.text`
+  (0x11802200–0x118172DF) is in the listing.
+- TFT listing: the existing `analysis/tft/out/tft_sh2a.dis` (SH-2A, big-endian). Raw
+  pointer searches ran on the pinned `.bin`.
+- MAIN: the pinned `.SFL` was decoded again with `analysis/main/scripts/sfl_decode.py`.
+  The result is identical to `analysis/main/out/stock.bin` (SHA-256 `65ac45c0…`) [verified].
+  It was disassembled with GNU objdump (`h8300sx`) into a scratch file, not committed.
+- Cycle counts use the D2.3 rules (`analysis/dsp/NOTES.md` §11.1): one cycle per execute
+  packet, `nop n` = n, and a load in a protected packet costs 4 more cycles.
+- Small scratch scripts (a section-match check and an address-range scanner over MVK low
+  halves and raw 32-bit words) were run with `python -I` and are not committed.
+
+## 1. Results against the brief's "first-pass findings"
+
+| # | first-pass finding | result | tag |
+|---|---|---|---|
+| F1 | `lms()` costs about 28 cycles/tap, ~177.5k per block, and runs with DNR off | **confirmed**: 28 cycles/tap, about 34 per sample of overhead, so 48 × (34 + 28 × 128) ≈ 173.7k for `lms()` alone. It is called on every block (§2.4, §3.1) | verified |
+| F1a | the 28 cycles come from "protected-load packets" | **refuted**: the tap loop has no protected packet. The 28 cycles are 11 issue packets plus 17 cycles of explicit NOPs in a fully serial, non-pipelined schedule. Only the per-sample clip packet (0x1180D9C0) is protected (§2.2) | verified |
+| F2 | per-tap order `w = A·(w + g1·(mu·x)); y += w·x`, one sequential accumulator | **confirmed**, including `g1 = beta·e_prev`, y starting at +0.0, and y and e clipped to ±10 (§2.1, §2.3) | verified |
+| F3 | an identical rewrite is bounded at ~4 cycles/tap (~28k per block, ~150k saved) | **confirmed as an estimate**: about 548 cycles per sample, so ≈ 26.5–27k per block, saving ≈ 147k cycles/block (≈ 10 % of 1,474,560) (§2.5) | inferred |
+| F4 | the DSP main loop busy-waits for the block flag, with no `idle` | **confirmed, with a correction**: there is no IDLE opcode anywhere in the image. The wait is the main loop itself, a tight poll of `0x1180EB20; 0x11804A84`. 0x11804A84 does not spin: it returns at once while the flag is clear (§4) | verified |
+| F5 | the command handler 0x1180EB20 takes ≤ 1 byte per call | **confirmed**: one call to the driver 0x1180F3F4 per call (§5.3) | verified |
+| F6 | the main loop makes one pass per 4 ms block, so a 3-byte write takes 8–12 ms to acknowledge | **refuted**: between blocks the loop makes thousands of passes. Bytes are buffered by INT6 and wait at most for the time the chain runs, about 1–2 ms. D10.3 has almost nothing left to gain (§4.3, §5) | verified (structure); inferred (times) |
+| F7 | on OFF→ON the LMS runs on the weights evolved while off, then the reset, then a fade from 0; the fade weights that block by ≤ 0.0047 | **confirmed** from the code, with the exact order and state list in §3 | verified |
+| F8 | the waterfall scroll is 28 memmoves of 598 B in IRQ1 at each sweep start | **confirmed**: 16,744 B per sweep, all on the 32-bit shift-merge path (§6.1) | verified |
+| F9 (D10.7 premise) | full-frame (153,600 B) DMA copies are frequent | **refuted**: the only full-frame routine, 0x0C003204, is never referenced. Every live caller copies a rectangle row by row (§6.3) | verified (references) |
+
+## 2. DSP `lms()` 0x1180D900–0x1180DA0B
+
+### 2.1 Arguments and registers [verified]
+
+C6000 ABI argument order A4, B4, A6, B6, A8, B8, A10, B10, A12. The call at 0x1180DC90 from
+`dnr_process` passes:
+
+| arg | reg | value at the call | meaning |
+|---|---|---|---|
+| 1 | A4 | 0x1182FDD8 | x history (prefiltered input; 128 old + 48 new floats) |
+| 2 | B4 | 0x1182F7D8 | weights w[128] |
+| 3 | A6 | 0x118301D8 | d[48], the delay-line output |
+| 4 | B6 | 0x1182FBD8 | e[48] out |
+| 5 | A8 | 0x1182F9D8 | y[48] out |
+| 6 | B8 | beta | B[level] or 0.2·B[level] (§3.1) |
+| 7 | A10 | `*(0x1182F5BC)` | e_prev |
+| 8 | B10 | 128 | taps |
+| 9 | A12 | 48 | samples |
+
+`mu` is loaded from DP+404 and `A` from DP+400 at the start of every sample. DP+404 is
+written only by `.cinit` (record at 0x1181A8AC); no code stores to it [verified]. Sample n
+uses x[n..n+127], so the highest index read is 174.
+
+### 2.2 Inner tap loop 0x1180D974–0x1180D9B7 [verified]
+
+The fetch-packet header is the last word of each 8-word packet. Headers 0xE8000000
+(0x1180D97C, 0x1180D99C) and 0xE0200000 (0x1180D9BC) have the PROT bit (20) clear. Only
+0xE2100000 (0x1180D9DC, the per-sample clip packet) sets it.
+
+Schedule per tap, with the cycle count in brackets:
+
+```
+d974 mpysp a7,a5,a5      ; t1 = mu*x               [1]
+d978 ldw *b4,b1 / d97a add -1,a0   ; w, tap count  [2]
+d980 nop 1 / d984 mpysp a8,a5,a5 ; t2 = g1*t1      [2]
+d988 nop 4 / d98c addsp b1,a5,b16 ; t3 = w + t2    [5]
+d990 nop 3 / d994 mpysp b2,b16,b1 ; w' = A*t3      [4]
+d998 nop 3 / d99a stw b1,*b4++    ; store w'       [4]
+d9a0 ldw *a4++,a5 / d9a2 nop 3 / d9a4 [a0] b d974 ; reload x   [5]
+d9a8 mpysp b1,a5,b16 || ldw *a4,a5 ; p = w'*x, next x   [1]
+d9b0 nop 3 / d9b4 addsp b16,b3,b3  ; y = p + y     [4]
+```
+
+That is 28 cycles, with 17 of them NOPs. x is loaded twice per tap.
+
+### 2.3 Per-sample part [verified]
+
+- `g1 = beta·e_prev` (`mpysp a9,b3,a8`, packet at 0x1180D94C). For the first sample of a
+  block, e_prev is the A10 argument. After that it is the clipped e of the previous sample.
+- `y` starts as `+0.0` (`or 0,b18,b3`, B18 = 0). The first add is therefore `0.0 + p0`,
+  which matters for `p0 = −0.0`.
+- Clip (0x1180D9C0–0x1180D9EC), with B8 = 0x41200000 (+10) and B9 = 0xC1200000 (−10):
+
+  ```
+  cmpgtsp b3,b8,b1 ; [b1] or 0,b8,b3      ; y > 10  -> 10
+  cmpltsp b3,b9,b1 ; [b1] or 0,b9,b3      ; y < -10 -> -10
+  stw b3,*b7++ ; ldw *b6++,b1 ; subsp b1,b3,b3   ; store y; e = d - y
+  ```
+
+  e is then clipped with the same two pairs and stored to `*b5++`. A NaN passes both
+  compares unchanged. e is computed from the clipped y.
+- Return value: A4 = the last clipped e. The caller stores it to 0x1182F5BC (in the packet
+  at 0x1180DCC0).
+- Per-sample overhead is about 34 cycles: 7 at the top, 3 for the `nop 3` after the taps,
+  14 for the protected clip packet and 10 for the second clip and the loop branch. This
+  matches D2.3's 35.
+
+### 2.4 Memory written by `lms()` [verified]
+
+Only w[0..127] (`stw b1,*b4++`), y[0..47] and e[0..47], plus its own stack slot for B10.
+It reads x, d, DP+400 and DP+404.
+
+### 2.5 Cycle floor for an identical rewrite [inferred]
+
+The constraints are the single accumulator and the e→g1 dependency between samples. TI
+lists ADDSP and MPYSP at 4 cycles (3 delay slots) on C674x; that comes from TI
+documentation and was not re-derived here.
+
+- Serial chain per sample: `g1` MPYSP (4) → `g1·t1` MPYSP (4) → ADDSP (4) → `A·t3`
+  MPYSP (4) → `w'·x` MPYSP (4) → 128 dependent ADDSPs (512) → clip y (~6) → SUBSP (4) →
+  clip e (~6). That is ≈ 548 cycles per sample.
+- `t1 = mu·x` does not depend on e. Computing it ahead (or once per x value per block) gives
+  the same bits, because the same MPYSP gets the same operands (mu is constant, §2.1).
+- Resources per tap: 4 MPYSP (3 if `mu·x` is hoisted) on two .M units, 2 ADDSP, 2 loads
+  and 1 store. All of these fit in the 4-cycle slot, so the loop is chain-bound.
+- Result: 48 × ~548 + call overhead ≈ **26.5–27k cycles per block, against 173.7k: about
+  147k saved**, ≈ 10 % of the budget.
+
+Rules for D10.1 that follow from §2.2–§2.3:
+
+- keep one accumulator starting at +0.0;
+- keep the MPYSP/ADDSP/SUBSP/CMPGTSP/CMPLTSP instruction types and their src1/src2 placement
+  (so NaN and denormal handling cannot differ);
+- clip y before computing e;
+- still write w, y and e and return the clipped e;
+- use no reassociation and no partial sums.
+
+## 3. DSP `dnr_process` 0x1180DA0C: OFF→ON order and the D10.4 state list
+
+### 3.1 Order of operations in one call [verified]
+
+1. **Level latch.** Read the s16 `param_dnr_level` 0x11832096. If it differs from
+   `latched` (0x1182F5C4), store it there. `level = latched`, clamped to 15.
+2. **Prefilter.** 6 × biquad 0x11811AA8 on `buf` into a stack temporary. Its states are at
+   0x1182F578 + 8k, k = 0..5.
+3. **Delay line and history.** Each prefiltered sample is written into the 32-entry ring
+   0x1182F5D8 (index u16 at 0x1182F5C0). The value read from the ring goes to
+   d = 0x118301D8[48]. The prefiltered block is also copied to 0x1182FFD8, the new part of
+   x (SPLOOP at 0x1180DB84).
+4. **Step and kick.** If `level ≥ 8` and the counter 0x1182F5C8 < 24000, then
+   `beta = B[level]` and counter += 48. Otherwise `beta = 0.2·B[level]` and counter = 24000.
+   beta is stored at 0x1182F5B8.
+5. **`A = A_tab[level]`** is stored to DP+400 *in the same execute packet* as the
+   `callp 0x1180D900` at 0x1180DC90. That packet also loads e_prev into A10.
+6. **`lms()`**, whatever the level. On return, A4 (the last e) is stored to 0x1182F5BC.
+7. **History shift.** x[0..126] = x[48..174] (SPLOOPD, 127 words).
+8. **Transition test.** `prev` is the u16 at 0x1182F5C6.
+   - If `prev == latched`, skip to step 10.
+   - If `prev ≠ 0`, go to step 9 (a level change while on, or ON→OFF).
+   - Otherwise this is **OFF→ON. Reset:** weights[128] = 0; g (0x1182F5D0) = 0;
+     e_prev (0x1182F5BC) = 0; the kick counter (0x1182F5C8) = 0; 0x1182F5CC = 0;
+     u16 0x1182F5C2 = 0; 0x1182F5B8 = 1e-4 (0x38D1B717); the prefilter states
+     0x1182F578… are zeroed.
+9. `prev = latched`.
+10. **Bypass.** If `latched == 0`, return with `buf` unchanged.
+11. **Cross-fade** (two copies of the loop, chosen by an alias check): for each n,
+    `out = g·y[n] + (1−g)·buf[n]` (`addsp b6,a3` with b6 = y·g and a3 = (1−g)·x), then
+    `g = min(g + 1e-4, 1.0)`. g is written back to 0x1182F5D0.
+
+So the brief's order is right. In the OFF→ON block, `lms()` (step 6) runs with the weights
+and e_prev left over from the OFF period, and only then are they reset (step 8). The fade
+starts at g = 0: sample k of that block mixes y at g ≈ k·1e-4, at most ≈ 0.0047 for k = 47.
+
+### 3.2 Who else reads the LMS state [verified for direct addresses]
+
+The address-range scan (MVK low halves with an 0x1182 high half, plus raw 32-bit words)
+finds 0x1182F9D8 (y) and 0x1182FBD8 (e) formed only in `dnr_process` and in the
+initialiser 0x1180D800. 0x1182F578–0x1182F5DF is formed only in `dnr_process` and
+0x1180D760/0x1180D800. Hits outside those (0x11807F84, 0x1180D198, 0x11803DF8, …) are
+integer constants with other high halves. Indexed access from other bases is not modelled
+[inferred: none]. The e[48] array is written but never read.
+
+### 3.3 What a skip-while-off variant (D10.4) must keep [verified, from §3.1–§3.2]
+
+Make only the `callp 0x1180D900` at 0x1180DC90 conditional: retarget its displacement to a
+wrapper and leave the rest of `dnr_process` stock. Then everything in steps 1–5 and 7–11
+keeps running unchanged:
+
+- the prefilter states 0x1182F578–0x1182F5A7;
+- the delay ring 0x1182F5D8[32] and its index 0x1182F5C0;
+- d 0x118301D8[48] and the x history 0x1182FDD8 (new block copied in, then shifted);
+- the latch 0x1182F5C4 and `prev` 0x1182F5C6;
+- the kick counter 0x1182F5C8, beta 0x1182F5B8 and DP+400.
+
+Wrapper rules:
+
+1. **Skip condition.** Skip exactly when `*(u16*)0x1182F5C4 == 0`, the same value the stock
+   bypass tests (step 10, read at 0x1180DCE0).
+2. **Return A4 = A10** when skipping. The caller stores A4 to e_prev; returning anything
+   else changes e_prev.
+3. The DP+400 store and the A10 load sit in the `callp` packet, so a displacement-only
+   retarget keeps them.
+
+What then differs from stock:
+
+- While off, w, e_prev, y and e stop evolving. They are only consumed in the next OFF→ON
+  block: the LMS runs there (level ≠ 0) on the frozen state instead of the evolved state.
+- After that block the reset clears w and e_prev in both versions, so they agree again.
+- The output difference is confined to the 48 samples of that block:
+  `|Δout[k]| ≤ g_k·|Δy[k]| ≤ (k·1e-4)·20`, because y is clipped to ±10.
+- No other state differs (§3.2). [verified state flow; the bound is arithmetic]
+
+Saving: about 174k cycles per OFF block on stock code, about 27k after D10.1 [inferred].
+
+## 4. DSP main loop, block flag and IDLE
+
+### 4.1 Structure [verified]
+
+```
+11815030 mvc csr,b0 / set b0,0,0,b0 / mvc b0,csr   ; GIE on
+11815040 callp 0x1180eb20,b3    ; command handler (UART poll)
+11815044 callp 0x11804a84,b3    ; receive task
+11815048 nop 1 ×4 / 11815050 b 0x11815040
+```
+
+- **0x11804A84 does not wait.** It loads the u16 flag at 0x11825C9C and branches to its
+  epilogue 0x11804CC0 if it is 0 (`[!a0] bnop 0x11804cc0,5` at 0x11804A98). Otherwise it
+  stores bit 17 to GPIO 0x01E26018, clears the flag (0x11804AC0), and runs the mode reset
+  and the chain 0x11808C20.
+- **Who sets the flag.** INT5 keeps a u16 counter at 0x11825C98 (base 0x11825C88 + 16,
+  formed at 0x11803D24). On the 12th interrupt it swaps the ping/pong pointers (DP+52…72),
+  zeroes the counter and stores 1 to the flag at 0x11825C9C (0x118044F8/0x1180450C).
+- **No IDLE.** The 32-bit IDLE opcode (0x0001E000, ignoring the p-bit) occurs nowhere in
+  the loaded image, and the listing has no `idle` mnemonic [verified]. The 8 KB resident
+  region 0x11800000–0x11801FFF is not in the `.dat` and was not checked; the main loop
+  never calls into it.
+
+### 4.2 Consequence for D10.2 [inferred]
+
+The CPU never sleeps. Between blocks it runs `eb20; 4a84` back to back. When nothing is
+waiting, a pass costs on the order of a hundred to a few hundred cycles (two save/restore
+helper calls, the driver count test, the unsolicited-flag scan at 0x1180ECC4…; not counted
+exactly). The ~60 % of the budget that D2.3 leaves free is spent polling.
+
+The natural IDLE point is a wrapper on the `callp 0x11804A84` at 0x11815044 (or on the
+loop's back edge): after the stock call, IDLE if the block flag is 0 **and the UART receive
+count (0x1183336E) is 0**. Wake sources are INT5 (every 333 µs), INT6 (UART receive and
+transmit), INT4, INT7 and INT8.
+
+- **Lost wake-up.** If an interrupt lands between the test and the IDLE, the next INT5
+  wakes the CPU at most 333 µs later. The chain has more than 2 ms of slack, and a UART
+  byte would wait at most 333 µs, so this can be tolerated [inferred].
+- **Unknown.** Whether IDLE with GIE = 0 is left on an IER-enabled interrupt (which would
+  allow a strictly race-free test) is from TI's CPU guide and **unverified** here.
+
+### 4.3 Passes per block [inferred]
+
+The chain itself takes about 370k cycles of main-loop time (575k minus ~204k in INT5,
+D2.3), roughly 1.0–1.2 ms of wall time with interrupts, and up to about 2 ms in CW worst
+case. During that time no byte is taken. For the rest of the 4 ms the handler is polled
+continuously.
+
+## 5. DSP UART link
+
+### 5.1 Init 0x1180F1F4–0x1180F24C [verified writes; register names from TI documentation]
+
+| register | write | meaning |
+|---|---|---|
+| PWREMU_MGMT 0x01C42030 | 0x6001 | |
+| MDR 0x01C42034 | 0 | ×16 oversampling |
+| DLL/DLH | 44/1 | divisor 300, 38,400 baud |
+| LCR | 3 | 8N1 |
+| FCR | 7 then 1 | **16-byte FIFOs enabled, RX trigger at 1 byte** |
+
+### 5.2 INT6 0x1180F454 [verified]
+
+- It saves all registers, reads IIR 0x01C42008, and loops while an interrupt is pending.
+- For IDs 2 or 6 (receive data, receive timeout) it reads one byte from RBR 0x01C42000 into
+  a **32-byte ring at 0x11833370**. The write index is u16 0x1183336C, masked `& 31`
+  (`extu …,27,27`). It then does `count++` at 0x1183336E.
+- **There is no full check:** a 33rd unread byte would overwrite the oldest. With at most
+  ~8 bytes arriving while the chain runs (2 ms / 260 µs per byte), this does not happen in
+  practice [inferred].
+- Transmit goes through a second ring. `send` 0x1180F2E0 queues a byte and primes THR when
+  the transmitter is idle; THR-empty interrupts drain the rest. **No busy-wait on TX**
+  [verified: no backward branch in 0x1180F2E0].
+
+### 5.3 Driver 0x1180F3F4 and the handler [verified]
+
+- The driver returns −1 if count is 0. Otherwise it returns `ring[rd]`, sets
+  `rd = (rd + 1) & 31` (u16 0x1183336A), and decrements count under `dint`. It then
+  **sets** GIE rather than restoring it.
+- 0x1180EB20 makes exactly one call to the driver (0x1180EB24; that is the only `callp` to
+  0x1180F3F4 in `.text`). It processes at most one byte per call.
+
+### 5.4 Acknowledge latency and D10.3 [inferred]
+
+A 3-byte write takes 781 µs on the wire. The 0x06 acknowledgement is queued when the third
+byte is processed:
+
+- **at once** (within one poll pass, about a microsecond) if that byte arrives while the
+  loop is polling;
+- **after the chain**, at most about 1–2 ms later, if it arrives while the chain runs.
+
+Bytes queued during the chain are then drained at one per pass, a few hundred cycles
+apart. A "drain all" wrapper (D10.3) would therefore save microseconds, not the 8–12 ms the
+first pass estimated. The real cap is the chain's run time, which only D10.1 shortens.
+
+## 6. TFT (SH-2A)
+
+### 6.1 Waterfall scroll and memmove 0x0C01DEFC [verified]
+
+- **The loop** is 0x0C015F44–0x0C015F86. For i = 0..27 it calls
+  `memmove(base + (28−i)·598, base + (27−i)·598, 598)` with base 0x0C3146B8, so 28 × 598 B
+  = 16,744 B per sweep, inside IRQ1.
+- **Listing artefact.** objdump decodes 0x0C01DEFA as a 4-byte `movi20` and hides the entry
+  point. The real first instruction at 0x0C01DEFC is `e2 18` = `mov #24,r2`, then
+  `cmp/hs r2,r6`. A copy of 24 bytes or more first copies single bytes until the source is
+  4-aligned. It then takes 0x0C01E1EE if the destination is also aligned, otherwise the
+  shift-merge path 0x0C01DFAE.
+- **Path taken.** The base is 4-aligned and 598 ≡ 2 (mod 4), so source and destination
+  always differ by 2 mod 4. **Every one of the 28 calls takes 0x0C01DFAE with a 16-bit
+  offset**, i.e. the loop at 0x0C01E0B2–0x0C01E0EA: four `mov.l` loads, four `mov.l`
+  stores and `shlr16`/`shll16`/`or` merging, 16 bytes per pass, 29 instructions. **It
+  copies words, not bytes.**
+- **Cost** [inferred]: 37 passes plus edges per call, about 1.0–1.5k cycles before memory
+  stalls, so roughly 30–45k cycles per sweep. That is about 0.2–0.3 ms inside IRQ1 at
+  144 MHz; the TFT clock is unverified.
+
+### 6.2 Column painters [verified instruction counts; cycles inferred]
+
+- 0x0C015A12 (59 rows) and 0x0C015C54 (29 rows) have the same shape. Each pixel takes
+  about 38 instructions, because the code is unoptimised compiled C:
+  - two `mulr` (row·59·2 for the bitmap, row·598 for the screen);
+  - the level (0x0C31CE68) and x (0x0C31CE6C) **reloaded from RAM every pixel**;
+  - three literal-pool loads;
+  - the 0xF81F colour-key test, then one `mov.w` store of the colour or 0.
+- On odd point indexes each painter runs a second, identical column loop (0x0C015BCE…).
+- Per point: (59 + 29) pixels, doubled on odd points, plus 1–2 waterfall pixels. That is
+  about 3.3k–6.7k instructions per point and about 0.9M per 201-point sweep, all inside
+  IRQ1 [inferred].
+- A pixel-identical rewrite is straightforward. Column r of level L is
+  `bitmap[r][L]` with 0xF81F mapped to 0, so the column can be copied with the stride held
+  in registers (3–4 instructions per pixel) or from a precomputed column. The painters'
+  updates of x (0x0C31CE6C) and of the level variable must be kept, because other code may
+  read them.
+- The input space is small enough to enumerate: levels 0–58 and 0–28, the 7 colour tables,
+  x in 0–298 and point parity.
+
+### 6.3 DMA helper 0x0C00262E and full-frame copies [verified references]
+
+Pointers to 0x0C00262E sit in four literal pools: 0x0C0023CC, 0x0C003238, 0x0C0032EC and
+0x0C049D10.
+
+| caller | what it copies |
+|---|---|
+| 0x0C0021D2 | channel 3, the ADC copy |
+| 0x0C0031D6, in the rectangle copy 0x0C003132 | one DMA per row of a w×h rectangle at stride 320 px, waiting on 0x0C0027AA after each row |
+| 0x0C00328A, in 0x0C003204 | the **only full-frame** (153,600 B) copy |
+| 0x0C049B68 | a per-row image blit |
+
+- **0x0C003204 is never called.** No literal-pool word, `bsr` or raw big-endian pointer to
+  it exists anywhere in the image. Indirect calls through computed addresses are not
+  modelled [inferred: dead].
+- The rectangle copy is called from 0x0C049A24 and 0x0C049A5A, each followed by the flip
+  request 0x0C003026.
+- **So the stock firmware already copies only rectangles, row by row.** The premise of
+  D10.7 (frequent full-frame copies) is refuted.
+- A different idea is not on the selected list: one 2-D DMA per rectangle instead of one
+  waited DMA per row. It is timing-only and was not analysed further.
+
+## 7. MAIN (H8SX), optional items
+
+- **0x2A2B0, synthesiser write** [verified code]:
+  - 4 framed transfers totalling 12 bytes through bit-bang primitives. 0x2B4A0 selects
+    device 0xB on port 0xFFFF59[3:0], 0x2B514 sends 8 bits, 0x2B4E0 deselects.
+  - Each bit drives data on 0xFFFF5B.3 and pulses the clock on 0xFFFF5B.2 around a call to
+    the **delay loop 0x2B592** (5 × `dec.b`/`bne`).
+  - It is reached through 0x2A25C (`jsr 0x2A2B0; rts`), which is called from 0x2C18C and
+    0x2C23A in the scope-sweep code after 0x2BFD4 [verified call sites; once per sweep step
+    inferred].
+  - Cost: about 65 states per bit, about 7k states per call [inferred; CPU clock
+    unverified].
+- **0x2BFD4, sweep stage**: its first 0x1B0 bytes are flag tests and calls with no backward
+  branch [verified for that range]. Any time it spends is in its callees, notably the
+  synthesiser write above.
+- **0x300A4 is not an ADC routine.** It is the second super-loop stage (task service and
+  WDT, `code_placement.md` §4–5), a dispatcher of about 40 calls. It calls **0x30A2C
+  unconditionally**, which **busy-waits on the A/D**:
+
+  ```
+  30b20 bset #5,@0xffffa0   ; start
+  30b28 btst #7,@0xffffa0   ; end flag
+  30b30 beq  .-10           ; spin
+  ```
+
+  - Each channel takes two conversions (0x30B08 does a dummy conversion and a 16-pass
+    delay first).
+  - Every pass converts 3 channels (AN0–AN2 into 0xFF24D0/0xFF24CF/0xFF24C1).
+  - When bit 1 of 0xFF2007 is set, it also converts 4 groups of 4 channels through an
+    external multiplexer (0xFFFF5C bits 4–5), averaging each with the previous value
+    (0x30B3C). That is up to 38 busy-waited conversions per pass.
+  - [verified code; conversion time, the register's name for the H8SX/1653 and how often
+    bit 1 is set: unverified]
+
+These support D10.5. The MAIN pass time very likely includes tens to hundreds of µs of A/D
+busy-wait on every pass, plus a few hundred µs of bit-banging per sweep step. Both are
+candidates (M2/M3 in the first-pass report) *only* if the D10.5 measurement shows the pass
+time matters. Neither is selected.
+
+## 8. Not covered in this pass
+
+- The DNF canceller 0x11806F20 (accumulator count, first-pass D5) and the INT5 transmit
+  path (D6): not selected, not read.
+- The exact cost of an idle main-loop pass (§4.2): estimated, not counted.
+- Whether IDLE with GIE = 0 returns on an enabled interrupt (§4.2): TI documentation to be
+  checked by D10.2.
+- How the waterfall buffer 0x0C3146B8 is drawn to the screen. A ring buffer (D10.6) also
+  needs that consumer changed to a two-part blit, and the consumer is not yet located
+  [unverified].

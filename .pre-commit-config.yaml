@@ -153,4 +153,6 @@ repos:
         # The score measures src/ft991a only, so pushes that change no production code skip it.
         files: ^src/ft991a/
         pass_filenames: false
-        stages: [pre-push]
+        # Not a push hook: CI enforces the score on every batch into main (CONTRIBUTING.md).
+        # Run by hand with `uv run pre-commit run --hook-stage manual mutation`.
+        stages: [manual]

@@ -12,6 +12,9 @@ bytes and assembler version. This tool produces those bytes and re-checks them::
     uv run python tools/toolchain/assemble.py check patches/*/*.toml
 
 Code is linked at the entry's address (``ld -Ttext``), so PC-relative branches are right.
+The first byte of the source must land exactly there: an ``.align`` that raises the
+section's alignment above the address's makes the linker pad in front of the code (issue
+#140), and the tool refuses that instead of locking bytes that start with padding.
 Absolute targets are named symbols (``--symbol``), recorded in the value's ``symbols``
 table and passed to the linker; the C674x assembler rejects branches to ``.set`` constants.
 On the C674x, ``.text`` is padded to whole 32-byte fetch packets; the padding is part of the
@@ -98,6 +101,14 @@ class ToolchainError(RuntimeError):
     """A binutils program failed; the message carries its error output."""
 
 
+class PlacementError(ValueError):
+    """The linker did not place the first byte of the source at the requested address."""
+
+
+#: A label put before the source to find where the linker placed its first byte.
+_ENTRY: Final = "__ft991a_entry"
+
+
 def _run(*args: str | Path) -> str:
     result = subprocess.run(  # noqa: S603 - fixed argv from our own pinned toolchain
         [str(a) for a in args], check=False, capture_output=True, text=True
@@ -116,11 +127,17 @@ def assembler_version(arch: str) -> str:
 def assemble(
     arch: str, source: str, address: int, symbols: Mapping[str, int] | None = None
 ) -> bytes:
-    """Assemble ``source`` and link it at ``address``; return the ``.text`` bytes."""
+    """Assemble ``source`` and link it at ``address``; return the ``.text`` bytes.
+
+    Raises:
+        PlacementError: the linker placed the source's first byte after ``address``, so
+            the bytes would start with padding (an ``.align`` stricter than the address).
+    """
     spec = ARCH_TOOLS[arch]
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
-        (root / "patch.s").write_text(source.rstrip("\n") + "\n", encoding="utf-8")
+        body = source.rstrip("\n")
+        (root / "patch.s").write_text(f"{_ENTRY}:\n{body}\n", encoding="utf-8")
         _run(tool(arch, "as"), *spec.as_flags, "-o", root / "patch.o", root / "patch.s")
         _run(
             tool(arch, "ld"),
@@ -133,6 +150,14 @@ def assemble(
             root / "patch.elf",
             root / "patch.o",
         )
+        entry = _symbol_address(_run(tool(arch, "objdump"), "-t", root / "patch.elf"))
+        if entry != address:
+            msg = (
+                f"the code starts at 0x{entry:X}, not 0x{address:X}: an .align is stricter "
+                f"than the address, so the linker padded {entry - address} byte(s) in front "
+                "of it (align the address, or pad with an explicit nop instead of .align)"
+            )
+            raise PlacementError(msg)
         _run(
             tool(arch, "objcopy"),
             "-O",
@@ -143,6 +168,16 @@ def assemble(
             root / "patch.bin",
         )
         return (root / "patch.bin").read_bytes()
+
+
+def _symbol_address(table: str) -> int:
+    """The address of :data:`_ENTRY` in ``objdump -t`` output."""
+    for line in table.splitlines():
+        fields = line.split()
+        if fields and fields[-1] == _ENTRY:
+            return int(fields[0], 16)
+    msg = f"objdump -t lists no {_ENTRY}"
+    raise ToolchainError(msg)
 
 
 def disassemble(arch: str, data: bytes, address: int) -> list[str]:
@@ -191,7 +226,12 @@ def check(paths: Sequence[Path]) -> int:
         items = [a for e in patch_set.entries for a in e.assemblies]
         items += [a for s in patch_set.sections for a in s.assemblies]
         for item in items:
-            rebuilt = assemble(item.arch, item.source, item.address, dict(item.symbols))
+            try:
+                rebuilt = assemble(item.arch, item.source, item.address, dict(item.symbols))
+            except PlacementError as exc:
+                failures += 1
+                print(f"{path}: 0x{item.address:X} {item.arch}: REFUSED ({exc})")
+                continue
             ok = rebuilt == item.data
             failures += not ok
             status = "ok" if ok else f"MISMATCH (assembles to {rebuilt.hex()})"
