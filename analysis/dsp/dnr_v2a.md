@@ -189,6 +189,9 @@ scratch build re-parses with `DspFirmware.from_bytes`]
   references; inferred: free at run time].
 - That the boot loader accepts a longer record is **[unverified]**: it is the WS6 no-op hook
   bench test, and WS4's bench procedure repeats it first.
+- Alternative with the same code bytes: a **new record** of 0xAC bytes at 0x1181EB40 (WS1
+  D1.3 `add_section`, word-aligned; no padding needed; the file grows by 8 + 0xAC bytes).
+  Either container change is acceptable to WS4; both are [unverified] on the boot loader.
 - `ft991a build` cannot write outside existing records yet. WS4 asked WS1 for it in
   [issue #24](https://github.com/fregster/FT991-A/issues/24) rather than working around it.
 
