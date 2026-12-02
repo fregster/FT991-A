@@ -94,7 +94,8 @@ def test_soft_keys_unchanged_and_scope_frame_is_code_f0(images: tuple[bytes, byt
     stock, patched = images
     assert _entries(patched, 0) == [*_entries(stock, 0), (SCOPE_CODE, 2, 137, 315, 60)]
     for x, y in [(3, 209), (100, 220), (200, 236), (317, 237)]:
-        assert _hit(patched, x, y) == _hit(stock, x, y) is not None
+        assert _hit(stock, x, y) is not None
+        assert _hit(patched, x, y) == _hit(stock, x, y)
     for x, y in [(2, 137), (160, 167), (317, 197)]:
         assert _hit(stock, x, y) is None
         assert _hit(patched, x, y) == SCOPE_CODE
