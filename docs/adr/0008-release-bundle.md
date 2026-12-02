@@ -1,6 +1,6 @@
 # ADR 0008: Release bundle: tools and patch sets, built by the user from their own stock files
 
-- Status: proposed (WS9 D9.4)
+- Status: accepted (2026-12-02, maintainer)
 - Date: 2026-12-02
 
 ## Context
@@ -89,7 +89,10 @@ set hashes tie the user's files to that check.
   semantic version in `products.toml`. A change to a product's patch sets or its
   `output_sha256` needs a new product version.
 - release-please writes the changelog and the release pull request from Conventional
-  Commits.
+  Commits, and creates the version tags. **Tags are GitHub-signed** (maintainer,
+  2026-12-02): release-please creates them through the GitHub API, and no personal key is
+  used. Together with the build-provenance attestations, this ties every release asset to
+  the workflow run and the commit that built it.
 - The release workflow runs on a version tag: it builds the wheel and the bundle, runs
   `ft991a release check`, writes `SHA256SUMS`, attests provenance, and publishes the
   release. It never sees firmware: `output_sha256` values come from the golden tests,
@@ -105,10 +108,9 @@ set hashes tie the user's files to that check.
   candidates only.
 - The workflow (`.github/workflows/release.yml`) is a shared file and comes in its own PR.
 
-## Open questions for the maintainer
+## Decisions taken with this ADR (maintainer, 2026-12-02)
 
-- **Signed tags:** tags signed with the maintainer's own key (`git tag -s`), or GitHub's
-  signature on tags created by release-please? The workflow can refuse an unsigned tag
-  either way.
-- **Dry run:** the D9.4 gate needs a tagged dry run in a fork or test repository. That
-  needs the maintainer's choice of where.
+- **Signed tags:** GitHub-signed tags created by release-please, plus build-provenance
+  attestations. No personal key.
+- **Dry run:** the D9.4 gate needs a tagged dry run in a fork or test repository. Where it
+  runs is still being decided; the workflow must not depend on it.

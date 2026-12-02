@@ -59,14 +59,14 @@ Nothing for D9.1–D9.3.
     value, stock-regression record and diff, and `python -m ft991a.cat`.
 - **Bench plan, in review** (#101): `docs/bench/PLAN.md` sequences every procedure into
   one-chip sessions, checked by `tests/test_bench_plan.py`. No session has been run yet.
-- **D9.4 part 1, in review** (`ws9-release-bundle`): ADR 0008 (proposed) designs the
+- **D9.4 part 1, in review** (#106): ADR 0008 (accepted by the maintainer, 2026-12-02) designs the
   release bundle. `src/ft991a/release.py` and `ft991a release check | bundle | build` add
   the tooling, `release/products.toml` lists three candidate products (dnr-v2a,
   scope-spans, tft-waterfall), and `docs/release/README.md` is the user guide. Every
   candidate is blocked until its bench log says `Result: PASS`. A local dry run built
   every candidate from a reproducible bundle and the real stock files, to the pinned hashes.
-- Next: D9.4 part 2, the release workflow (release-please, signed tags, provenance;
-  `.github/` is shared, so its own PR), and the dry-run release (needs the maintainer's
-  choice of fork or test repo); issue #51 and `docs/bench/cat-conformance.md`; D9.3.
+- Next: D9.4 part 2, the release workflow (release-please with GitHub-signed tags,
+  provenance attestations; `.github/` is shared, so its own PR). The dry-run release waits
+  for the maintainer's choice of fork or test repo. Then D9.3.
 - Blocked: no product can ship before its bench run; extended TX also needs WS8's TFT
   indicator (#53).
