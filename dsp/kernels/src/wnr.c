@@ -1,6 +1,7 @@
 /*
- * Wiener noise reduction kernel (WS5 D5.4). See include/wnr.h for the interface and
- * lab/ft991a_lab/wiener.py for the specification this follows operation by operation.
+ * Wiener noise reduction kernel (WS5 D5.4, run-time modes D5.4b). See include/wnr.h for
+ * the interface and lab/ft991a_lab/wiener.py for the specification this follows
+ * operation by operation.
  */
 #include "wnr.h"
 
@@ -16,40 +17,99 @@
 
 enum { STEP_IDLE = -1, STEP_FFT, STEP_NOISE, STEP_GAIN, STEP_IFFT, STEP_OUTPUT };
 
-void wnr_init(wnr_state *st)
+/* Layout of each mode, from lab/ft991a_lab/wiener.py layout() (checked by the lab
+ * harness): frame length, steps per block and the pre-filled output queue. */
+typedef struct mode_layout {
+    unsigned frame;
+    unsigned steps_per_block;
+    unsigned queue;
+} mode_layout;
+
+static const mode_layout modes[WNR_MODES] = {
+    {512U, 5U, 240U}, /* WNR_MODE_512 */
+    {512U, 1U, 432U}, /* WNR_MODE_512_SPREAD */
+    {256U, 5U, 112U}, /* WNR_MODE_256 */
+};
+
+static int valid_mode(int mode)
 {
+    return mode >= 0 && mode < WNR_MODES;
+}
+
+/* Clear everything and start `mode` with a queue of zeros. After a mode change the
+ * output fades in (fade = 1); a cold start matches the model and does not (fade = 0). */
+static void restart(wnr_state *st, int mode, int fade)
+{
+    const mode_layout *m = &modes[mode];
     (void)memset(st, 0, sizeof *st);
-    st->q_count = WNR_QUEUE; /* the queue starts full of zeros */
-    st->q_tail = WNR_QUEUE;
+    st->frame_len = m->frame;
+    st->hop = m->frame / 2U;
+    st->bins = m->frame / 2U + 1U;
+    st->stride = WNR_FRAME_MAX / m->frame;
+    st->steps_per_block = m->steps_per_block;
+    st->queue_len = m->queue;
+    st->latency = m->queue + m->frame / 2U;
+    st->q_count = m->queue;
+    st->q_tail = m->queue;
     st->step = STEP_IDLE;
+    st->mode = mode;
+    st->pending_mode = -1;
+    st->since_reset = fade != 0 ? 0U : st->latency + WNR_RAMP;
+}
+
+int wnr_init(wnr_state *st, int mode)
+{
+    int ok = valid_mode(mode);
+    restart(st, ok != 0 ? mode : WNR_MODE_512, 0);
+    return ok != 0 ? 0 : -1;
+}
+
+int wnr_set_mode(wnr_state *st, int mode)
+{
+    if (valid_mode(mode) == 0) {
+        return -1;
+    }
+    st->pending_mode = mode == st->mode ? -1 : mode;
+    return 0;
+}
+
+/* Analysis or synthesis window value n (0 <= n < frame_len) from the half 512-point table. */
+static float window(const wnr_state *st, size_t n)
+{
+    size_t i = n * st->stride;
+    return i <= WNR_HOP_MAX ? wnr_window512[i] : wnr_window512[WNR_FRAME_MAX - i];
 }
 
 /* A frame has just completed: window it into the work buffer and slide the input. */
 static void start_frame(wnr_state *st, int level)
 {
     size_t n;
-    for (n = 0U; n < WNR_FRAME; n++) {
-        st->work[n] = st->frame[n] * wnr_window[n];
+    for (n = 0U; n < st->frame_len; n++) {
+        st->work[n] = st->frame[n] * window(st, n);
     }
-    (void)memmove(st->frame, &st->frame[WNR_HOP], WNR_HOP * sizeof st->frame[0]);
+    (void)memmove(st->frame, &st->frame[st->hop], st->hop * sizeof st->frame[0]);
     st->fill = 0U;
     st->floor = wnr_gain_floor[level - 1];
     st->oversub = wnr_oversub[level - 1];
     st->step = STEP_FFT;
 }
 
-/* Power spectrum and the speech-presence-probability noise tracker (Gerkmann and
- * Hendriks, 2012); the first WNR_INIT_FRAMES frames are averaged instead. */
+static float power(const wnr_state *st, size_t k)
+{
+    float re = st->work[2U * k];
+    float im = st->work[2U * k + 1U];
+    return re * re + im * im;
+}
+
+/* The speech-presence-probability noise tracker (Gerkmann and Hendriks, 2012); the
+ * first WNR_INIT_FRAMES frames are averaged instead. */
 static void step_noise(wnr_state *st)
 {
     const float ratio = WNR_XI_H1 / (1.0f + WNR_XI_H1);
     size_t k;
-    for (k = 0U; k < WNR_BINS; k++) {
-        float re = st->work[2U * k];
-        float im = st->work[2U * k + 1U];
-        float p = re * re + im * im;
+    for (k = 0U; k < st->bins; k++) {
+        float p = power(st, k);
         float noise = st->noise[k];
-        st->power[k] = p;
         if (st->frames_seen < WNR_INIT_FRAMES) {
             float seen = (float)st->frames_seen;
             st->noise[k] = (noise * seen + p) / (seen + 1.0f);
@@ -67,11 +127,12 @@ static void step_noise(wnr_state *st)
     }
 }
 
-/* Decision-directed a-priori SNR and the floored Wiener gain. */
+/* Decision-directed a-priori SNR and the floored Wiener gain, applied to the spectrum in
+ * place (so neither the power nor the gain needs its own array). */
 static void step_gain(wnr_state *st)
 {
     size_t k;
-    for (k = 0U; k < WNR_BINS; k++) {
+    for (k = 0U; k < st->bins; k++) {
         float noise = st->oversub * st->noise[k];
         float gamma;
         float ml;
@@ -80,7 +141,7 @@ static void step_gain(wnr_state *st)
         if (noise < TINY) {
             noise = TINY;
         }
-        gamma = st->power[k] / noise;
+        gamma = power(st, k) / noise;
         ml = gamma - 1.0f;
         if (ml < 0.0f) {
             ml = 0.0f;
@@ -94,21 +155,12 @@ static void step_gain(wnr_state *st)
             g = st->floor;
         }
         st->prev_g2_snr[k] = g * g * gamma;
-        st->gain[k] = g;
+        st->work[2U * k] *= g;
+        st->work[2U * k + 1U] *= g;
     }
     if (st->frames_seen < WNR_INIT_FRAMES) {
         st->frames_seen++; /* only its first values matter; saturating avoids wrap-around */
     }
-}
-
-static void step_ifft(wnr_state *st)
-{
-    size_t k;
-    for (k = 0U; k < WNR_BINS; k++) {
-        st->work[2U * k] *= st->gain[k];
-        st->work[2U * k + 1U] *= st->gain[k];
-    }
-    wnr_irfft(st->work);
 }
 
 /* Next index in the output ring (no modulo: integer division is a library call on the
@@ -123,22 +175,22 @@ static void step_output(wnr_state *st)
 {
     size_t n;
     size_t tail = st->q_tail;
-    for (n = 0U; n < WNR_HOP; n++) {
-        float first = st->work[n] * wnr_window[n];
-        float second = st->work[WNR_HOP + n] * wnr_window[WNR_HOP + n];
+    for (n = 0U; n < st->hop; n++) {
+        float first = st->work[n] * window(st, n);
+        float second = st->work[st->hop + n] * window(st, st->hop + n);
         st->queue[tail] = st->overlap[n] + first;
         st->overlap[n] = second;
         tail = next(tail);
     }
     st->q_tail = (unsigned)tail;
-    st->q_count += WNR_HOP;
+    st->q_count += st->hop;
 }
 
 static void run_step(wnr_state *st)
 {
     switch (st->step) {
     case STEP_FFT:
-        wnr_rfft(st->work);
+        wnr_rfft(st->work, st->frame_len);
         break;
     case STEP_NOISE:
         step_noise(st);
@@ -147,7 +199,7 @@ static void run_step(wnr_state *st)
         step_gain(st);
         break;
     case STEP_IFFT:
-        step_ifft(st);
+        wnr_irfft(st->work, st->frame_len);
         break;
     default: /* STEP_OUTPUT */
         step_output(st);
@@ -155,6 +207,19 @@ static void run_step(wnr_state *st)
         return;
     }
     st->step++;
+}
+
+/* Output gain for the sample `since` samples after a restart: zero until the new latency
+ * has passed (the queue holds zeros), then a linear ramp over WNR_RAMP samples. */
+static float fade_in(const wnr_state *st, unsigned since)
+{
+    if (since < st->latency) {
+        return 0.0f;
+    }
+    if (since - st->latency >= WNR_RAMP) {
+        return 1.0f;
+    }
+    return (float)(since - st->latency + 1U) / (float)(WNR_RAMP + 1);
 }
 
 int wnr_process(wnr_state *st, const float *in, float *out, int level)
@@ -166,47 +231,65 @@ int wnr_process(wnr_state *st, const float *in, float *out, int level)
         if (out != in) {
             (void)memmove(out, in, WNR_BLOCK * sizeof in[0]);
         }
+        if (level == 0 && st->pending_mode >= 0) {
+            restart(st, st->pending_mode, 1); /* nothing of the old mode is being heard */
+        }
         return level == 0 ? 0 : -1;
     }
     while (i < WNR_BLOCK) {
-        size_t room = WNR_HOP - (size_t)st->fill;
+        size_t room = (size_t)st->hop - (size_t)st->fill;
         size_t take = WNR_BLOCK - i < room ? WNR_BLOCK - i : room;
-        (void)memcpy(&st->frame[WNR_HOP + st->fill], &in[i], take * sizeof in[0]);
+        (void)memcpy(&st->frame[st->hop + st->fill], &in[i], take * sizeof in[0]);
         st->fill += (unsigned)take;
         i += take;
-        if (st->fill == WNR_HOP) {
+        if (st->fill == st->hop) {
             start_frame(st, level);
         }
     }
-    for (n = 0U; n < WNR_STEPS_PER_BLOCK && st->step != STEP_IDLE; n++) {
+    for (n = 0U; n < st->steps_per_block && st->step != STEP_IDLE; n++) {
         run_step(st);
     }
     i = st->q_head;
     for (n = 0U; n < WNR_BLOCK; n++) {
-        out[n] = st->queue[i];
+        float g = fade_in(st, st->since_reset);
+        out[n] = st->queue[i] * g;
+        if (g < 1.0f) {
+            st->since_reset++; /* stops counting once fully faded in */
+        }
         i = next(i);
     }
     st->q_head = (unsigned)i;
     st->q_count -= WNR_BLOCK;
+    if (st->pending_mode >= 0) {
+        /* Fade this block out, then start the new mode from the next block. */
+        for (n = 0U; n < WNR_BLOCK; n++) {
+            out[n] *= (float)(WNR_BLOCK - n) / (float)(WNR_BLOCK + 1);
+        }
+        restart(st, st->pending_mode, 1);
+    }
     return 0;
 }
 
-unsigned wnr_latency(void)
+unsigned wnr_latency(const wnr_state *st)
 {
-    return WNR_LATENCY;
+    return st->latency;
 }
-unsigned wnr_queue(void)
+
+unsigned wnr_mode_frame(int mode)
 {
-    return WNR_QUEUE;
+    return valid_mode(mode) != 0 ? modes[mode].frame : 0U;
 }
-unsigned wnr_frame(void)
+
+unsigned wnr_mode_steps_per_block(int mode)
 {
-    return WNR_FRAME;
+    return valid_mode(mode) != 0 ? modes[mode].steps_per_block : 0U;
 }
-unsigned wnr_steps_per_block(void)
+
+unsigned wnr_mode_queue(int mode)
 {
-    return WNR_STEPS_PER_BLOCK;
+    return valid_mode(mode) != 0 ? modes[mode].queue : 0U;
 }
+
 unsigned wnr_state_size(void)
 {
     return (unsigned)sizeof(wnr_state);
