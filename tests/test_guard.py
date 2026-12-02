@@ -140,13 +140,50 @@ def test_image_bytes_and_binary_patches_are_refused(
         b"x = '" + b"ab  " * guard.HEX_RUN_BYTES + b"'",
         b"x = '" + b"a" * (2 * guard.HEX_RUN_BYTES - 1) + b"'",
         b"# PATCH notes start with a word, not the magic\n",
-        b'data = { arch = "h8300-sx", asm = "nop\\n", bytes = "'
-        + b"ab" * guard.HEX_RUN_BYTES
-        + b'", assembler = "GNU as" }\n',
     ],
 )
 def test_hashes_and_short_hex_pass(tmp_path: Path, data: bytes) -> None:
     assert guard.reasons(_write(tmp_path, "set.toml", data)) == []
+
+
+def _assembly(size: int) -> bytes:
+    return (
+        b'# a section\ndata = { arch = "h8300-sx", asm = "nop\\n", bytes = "'
+        + b"ab" * size
+        + b'", assembler = "GNU as" }\n'
+    )
+
+
+def test_assembled_bytes_are_exempt_only_in_patch_sets_and_only_up_to_the_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    def check(name: str, data: bytes) -> list[str]:
+        path = Path(name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return guard.reasons(path)
+
+    assert check("patches/f/set.toml", _assembly(guard.HEX_RUN_BYTES)) == []
+    assert check("patches/f/set.toml", _assembly(guard.ASM_BYTES_MAX)) == []
+    assert check("patches/set.toml", _assembly(guard.ASM_BYTES_MAX)) == []
+    assert check("patches/f/set.toml", _assembly(guard.ASM_BYTES_MAX + 1)) == [
+        (
+            f"line 2: an assembly record of {guard.ASM_BYTES_MAX + 1} bytes, more than the "
+            f"{guard.ASM_BYTES_MAX} the hex rule exempts"
+        ),
+        "holds 512 or more bytes written as hex (commit image hashes, not bytes)",
+    ]
+    hex_rule = ["holds 512 or more bytes written as hex (commit image hashes, not bytes)"]
+    for elsewhere in ("set.toml", "analysis/patches/set.toml", "patches/f/set.txt"):
+        assert check(elsewhere, _assembly(guard.HEX_RUN_BYTES)) == hex_rule, elsewhere
+    assert guard.reasons(tmp_path / "patches" / "f" / "set.toml") == hex_rule  # absolute
+    # two records: the small one is exempt, the large one is refused on its own line
+    two = _assembly(guard.HEX_RUN_BYTES) + _assembly(guard.ASM_BYTES_MAX + 1)
+    assert check("patches/f/two.toml", two)[0].startswith("line 4: an assembly record of 4097")
+    lead = b"\n" + _assembly(guard.ASM_BYTES_MAX + 1)  # a newline at offset 0 counts too
+    assert check("patches/f/lead.toml", lead)[0].startswith("line 3: an assembly record")
 
 
 def _section(size: int) -> bytes:
