@@ -1,0 +1,2 @@
+- Done: `assemble.py` refuses an `asm` value whose first byte the linker places after the entry's address (an `.align` stricter than the address), in `snippet` and in `check`, PR #146, issue #140. Verified with WS8's SH-2A repro (refused at 0x0C015A12, correct at 0x0C015A14) and by re-checking every committed `asm` value (all still pass).
+- Next: the optional Ghidra headless import wrapper (D1.6), unless a workstream needs something sooner.

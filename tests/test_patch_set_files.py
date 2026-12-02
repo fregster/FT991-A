@@ -53,7 +53,7 @@ def test_schema_matches_the_parser() -> None:
     assert generated["properties"]["generator"]["enum"] == list(tft_generated.GENERATORS)
     strip = SCHEMA["$defs"]["glyph_strip"]
     assert set(strip["required"]) == {"font", "size", "chars", "fg", "bg"}
-    assert set(strip["properties"]) == set(strip["required"]) | {"cell_width"}
+    assert set(strip["properties"]) == set(strip["required"]) | {"cell_width", "matte"}
     arc = SCHEMA["$defs"]["arc_scale"]
     assert set(arc["required"]) == set(arc["properties"]) == tft_generated._ARC_KEYS  # noqa: SLF001
     image = SCHEMA["properties"]["image"]["items"]
@@ -70,7 +70,9 @@ def test_schema_matches_the_parser() -> None:
     assert set(section["required"]) == patchset._SECTION_KEYS  # noqa: SLF001
     assert set(section["properties"]) == patchset._SECTION_KEYS | {"extends"}  # noqa: SLF001
     assert set(region["required"]) == set(region["properties"]) == patchset._REGION_KEYS  # noqa: SLF001
-    assert set(entry["required"]) == set(entry["properties"]) == patchset._ENTRY_KEYS  # noqa: SLF001
+    assert set(entry["required"]) == patchset._ENTRY_KEYS  # noqa: SLF001
+    assert set(entry["properties"]) == patchset._ENTRY_KEYS | patchset._EXPECTED_KEYS  # noqa: SLF001
+    assert [a["required"] for a in entry["oneOf"]] == [["expected"], ["expected_sha256"]]
     assert SCHEMA["properties"]["format"]["const"] == patchset.FORMAT_VERSION
     assert SCHEMA["properties"]["target"]["enum"] == list(patchset.TARGETS)
     assert SCHEMA["$defs"]["address"]["maximum"] == patchset.ADDRESS_LIMIT - 1
