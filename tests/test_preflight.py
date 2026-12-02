@@ -9,7 +9,7 @@ from ft991a import __version__, known_files, preflight, sfl, srec
 from ft991a.build import apply_patch_sets
 from ft991a.dsp_fw import L2_START, DspFirmware
 from ft991a.errors import PatchError
-from ft991a.known_files import Kind, KnownFile, Origin
+from ft991a.known_files import Kind, KnownFile, Model, Origin
 from ft991a.main_fw import MainFirmware
 from ft991a.patchset import PatchSet, Region
 from ft991a.preflight import Report, Status
@@ -20,15 +20,18 @@ TFT_REGION = (0x0C001000, 0x100)
 NOP = (0x0C001000, "0000", "0009")
 
 
-def pin(
+def pin(  # noqa: PLR0913 - keyword knobs for test data
     monkeypatch: pytest.MonkeyPatch,
     raw: bytes,
     kind: Kind,
     *,
     origin: Origin = Origin.YAESU,
     verified: bool = True,
+    model: Model = Model.FT991A,
 ) -> None:
-    known = KnownFile(known_files.sha256(raw), kind, origin, "STOCK", "V9.99", "test", verified)
+    known = KnownFile(
+        known_files.sha256(raw), kind, origin, "STOCK", "V9.99", "test", verified, model=model
+    )
     monkeypatch.setattr(known_files, "_BY_HASH", {known.sha256: known})
 
 
@@ -429,6 +432,14 @@ def test_base_problems(monkeypatch: pytest.MonkeyPatch) -> None:
     pin(monkeypatch, TFT, Kind.DISPLAY)
     report = preflight.run(image, TFT, [*sets, other, third], manifest)
     assert detail(report, "G1") == "patch sets other, third name a different base"
+
+
+def test_a_stock_file_of_another_radio(monkeypatch: pytest.MonkeyPatch) -> None:
+    image, sets, manifest = built(monkeypatch, TFT, Kind.DISPLAY, [TFT_REGION], [NOP])
+    pin(monkeypatch, TFT, Kind.DISPLAY, model=Model.FTDX10)
+    report = preflight.run(image, TFT, sets, manifest)
+    assert statuses(report)["G1"] is Status.FAIL
+    assert detail(report, "G1") == f"stock STOCK V9.99 is {Model.FTDX10} firmware"
 
 
 def test_a_stock_file_of_another_kind(monkeypatch: pytest.MonkeyPatch) -> None:

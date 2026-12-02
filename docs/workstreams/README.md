@@ -31,6 +31,7 @@ when the deliverable you are asking for is marked "can start now".
 | [WS7](WS7-cat-and-menu.md) | CAT and menu, including extended TX | 4 | partly (design) | WS3; CAT catalogue |
 | [WS8](WS8-scope-and-display.md) | Scope, TFT and audio spectrum | 3–4 | partly (D8.1 selection) | WS1; WS3; WS2 for audio spectrum |
 | [WS9](WS9-validation-and-release.md) | Validation, bench tests and release | 5 | **yes** (harness) | — |
+| [WS10](WS10-performance.md) | Performance: bit-identical speedups, idle, responsiveness | 3–4 | after firmware access (D10.0) | WS1; WS6 hook; WS8 for TFT items; WS9 |
 
 ```mermaid
 graph LR
@@ -46,6 +47,9 @@ graph LR
   WS6 --> WS9
   WS7 --> WS9
   WS8 --> WS9
+  WS6 --> WS10[WS10 performance]
+  WS8 --> WS10
+  WS10 --> WS9
 ```
 
 ## Rules of engagement

@@ -1,13 +1,15 @@
-# Bench overlay for tft-waterfall.toml (WS8 D8.3 item 3): a narrow window and peak-hold.
+# Bench overlay for tft-waterfall.toml (WS8 D8.3 item 3, D8.4): a narrow window and peak-hold.
 #
 # Build it together with tft-waterfall.toml. It writes only the settings bytes the base set
 # leaves at zero: ref = 32, k = 16 (a 128-count window: v 32..159 spread over the 64 colours),
-# trace mode 1 (peak-hold). To try other values, edit the bytes (tools/display/waterfall.py
-# window --ref R --range N prints them); the output hash then differs from the pin.
+# trace mode 2 (peak-hold), and lock = 1, so the values are kept instead of being replaced by
+# MAIN's frame 0x21 bytes at every sweep (a stock MAIN sends zeros). To try other values, edit
+# the bytes (tools/display/waterfall.py window --ref R --range N prints them); the output hash
+# then differs from the pin.
 
 format = 1
 name = "tft-waterfall-bench-window"
-description = "Bench overlay: waterfall window ref 32, range 128; peak-hold spectrum trace."
+description = "Bench overlay: waterfall window ref 32, range 128; peak-hold spectrum trace; settings locked."
 target = "display"
 base = "7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4"  # TFT_AH067M_V02-00.bin
 
@@ -15,11 +17,11 @@ base = "7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4"  # TFT
 name = "settings"
 start = 0x0C001800
 size = 4
-evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-tft-v02-00-verified"
+evidence = "analysis/tft/display_options.md#15-settings-from-main-frame-0x21-bytes-0x620x64-tft-v02-00-verified"
 
 [[patch]]
 address = 0x0C001800
-expected = "000000"
-replacement = "201001"  # ref 32, k 16, mode 1 (peak-hold)
-reason = "Bench window and trace mode: settings bytes 0-2 read by the waterfall index code and the trace hook."
-evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-tft-v02-00-verified"
+expected = "00000000"
+replacement = "20100201"  # ref 32, k 16, mode 2 (peak-hold), lock 1
+reason = "Bench window and trace mode: settings bytes 0-2 read by the waterfall window routine and the trace hook; byte 3 locks them against the sweep-start refresh from frame 0x21."
+evidence = "analysis/tft/display_options.md#15-settings-from-main-frame-0x21-bytes-0x620x64-tft-v02-00-verified"

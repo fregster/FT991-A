@@ -341,6 +341,8 @@ def _base(inputs: _Inputs) -> tuple[Status, str]:
     if known is None:
         problems.append(f"stock {digest} is not pinned in known_files")
     else:
+        if known.model is not known_files.Model.FT991A:
+            problems.append(f"stock {known.name} {known.version} is {known.model} firmware")
         if known.origin is not known_files.Origin.YAESU:
             problems.append(f"stock {known.name} {known.version} is not a Yaesu file")
         if not known.provenance_verified:

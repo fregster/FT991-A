@@ -751,3 +751,112 @@ about 25 in the stock index block it replaces, which ran on every point too.
 **Why only the waterfall** [inferred]: the spectrum painters draw at most 59 px from the sample,
 so 10 bits add nothing visible to the trace. The sample array, the trace hook and both spectra
 keep the stock 8-bit value, so a full-range window draws exactly what D8.3 drew.
+
+## 15. Settings from MAIN (frame 0x21 bytes 0x62–0x64), TFT V02-00 [verified]
+
+D8.3 item 4, TFT side. Read from the stock image (SHA-256 `7df2119c…4582fd4`) and its
+disassembly. [verified unless tagged]
+
+**Where the bytes land.**
+
+- Frame 0x21 is copied by 0x0C01A00A:
+  - bytes 1–81 go to 0x0C31CF78 (`mov #81,r6` at 0x0C01A15A);
+  - bytes 82–100 go to **0x0C31CFC9**, 19 bytes (`add #82` at 0x0C01A166, `mov #19,r6` at
+    0x0C01A176).
+- The 'p' path does the same at 0x0C01A390/0x0C01A3A0.
+- Frame byte 0x52 is record byte 0, so frame bytes **0x62, 0x63 and 0x64 are record bytes 16,
+  17 and 18, at 0x0C31CFD9–0x0C31CFDB**.
+- The accessor 0x0C019D02(33) copies those 19 bytes to 0x0C31D920 and returns that pointer
+  (`rtv/n r5`). It never returns 0 for ID 33.
+- 0x0C019C74, called at 0x0C01A82E in the MAIN-link set-up, clears the record. It calls the
+  fill routine 0x0C01E22C with r4 = 0x0C31CFC9, r5 = 0 and r6 = 19 (0x0C019CA8–0x0C019CB6).
+  Until MAIN's first frame the three bytes therefore read 0. [verified code; that the set-up
+  runs once at start-up is inferred]
+- No stock code reads record bytes 16–18 (§4.2, inferred there; nothing in this patch relies on
+  that beyond "a stock TFT ignores them").
+
+**When the copy runs.**
+
+- The renderer keeps the point index in r14 (`mov r5,r14`, 0x0C0159E2).
+- The ISR's index 0x0C3747E4 is cleared only at 0x0C003470, at sweep start; the scope ISR
+  increments it.
+- So "r14 = 0" happens once per sweep, before point 0 is drawn.
+
+**Patch (TFT side of item 4).**
+
+- The renderer's hook literal now points at a refresh routine (0x0C001290–0x0C0012BB).
+- When r14 = 0 and settings byte 3 is 0, the routine copies 0x0C31CFD9–0x0C31CFDB into
+  settings bytes 0–2. It then jumps to the D8.3 trace hook (0x0C001180) as before.
+- It uses only r0, r6 and r7, which the hook sets before reading them.
+- The ISR reads the record without a lock, as the stock painters already do per point through
+  the accessor. A frame arriving mid-copy could mix old and new bytes for one sweep [inferred,
+  harmless: the next sweep corrects it].
+
+**Encoding (frame bytes = settings bytes):**
+
+| byte | meaning | 0 means |
+|---|---|---|
+| 0x62 / settings 0 | `ref`, reference level in 8-bit detector counts | window starts at 0 |
+| 0x63 / settings 1 | `k`, window span `4096 / (16 + k)` counts (D8.4) | full range |
+| 0x64 / settings 2 | trace mode: 0 raw, 1 averaged, 2 peak-hold, 3–255 raw | raw, the stock trace |
+| settings 3 | build-time lock: non-zero keeps bytes 0–2 as built (bench overlays) | follow MAIN |
+
+**Trace-mode encoding change from D8.3 item 3:** item 3 had 0 averaged, 1 peak-hold, 2+ raw.
+Now 0 is raw, so a stock MAIN (zeros) gives the stock trace. The trace hook changed two
+compares (`cmp/eq #1` for averaged and `cmp/eq #2` for peak-hold). Its branch offsets are
+unchanged.
+
+## 16. Frame bytes 0x62–0x64 on MAIN V02-07 (item 4, MAIN side) [verified unless tagged]
+
+Read from the decoded stock MAIN V02-07 and its disassembly. The MAIN patch set is not built
+yet: it needs MAIN `[[section]]` support (WS7 PR #46).
+
+**The hook site.**
+
+- The scope bytes come from 0x2F8C2. The frame-0x21 builder 0x2F8AE falls into it, and the 'p'
+  builder 0x2F93C calls it (`jsr @0x2F8C2` at 0x2F952).
+- 0x2F8C2 writes byte 0x52 (only `bset #6`), the span, three frequencies and the colours with
+  `mov.b …,@er2+`.
+- It ends `inc.l #1,er2` (0x2F936, `0B 72`), `inc.l #2,er2` (0x2F938, `0B F2`), `rts`
+  (0x2F93A). So bytes 0x62–0x64 keep the zeros the clear routine left (0x2CB7C for 0x21,
+  0x2CB88 for 'p').
+- After the return the 'p' builder uses er2 as its write pointer and copies the 19 scope bytes
+  to the shadow 0xFF26F4. Only er2 (+3) must survive; er0 is already clobbered by 0x2F8C2.
+- Planned patch:
+  - 0x2F936 `0B 72 0B F2` → `5E 03 E2 00` (`jsr @0x3E200:24`);
+  - at 0x3E200, three `mov.b @0xFFB469+i:32,r0l; mov.b r0l,@er2+`, then `rts`. That is 32
+    bytes, `6a2800ffb469 01736ca8 … 5470`, assembled with binutils 2.43.1.
+- One patch covers frames 0x21 and 'p'. A changed value changes the 19 compared bytes, so the
+  sender resends by itself (§4.1).
+
+**The RAM bytes 0xFFB469–0xFFB46B (EEPROM 0x27E–0x280).**
+
+- **No reference.** No absolute operand or 32-bit literal in the image equals 0xFFB465–0xFFB46D;
+  the byte census finds none. Every per-item base address loaded into a register lies elsewhere.
+  The neighbours are 0xFFB464 (a 4-byte `mov.l er0`, 0x70AA, saved as EEPROM 0x279–0x27C)
+  and 0xFFB46E/0xFFB46F (outside the menu block).
+- **Block operations that cover them:**
+  - 0x8420/0x8434 save and load the whole 200-byte menu block 0xFFB3A6 ↔ EEPROM 0x1BB, so the
+    values persist;
+  - the default image ROM 0x74FF–0x7501 is `00 00 00`, so a reset gives 0, which means stock
+    behaviour;
+  - 0x98A zeroes RAM at boot, before the EEPROM load.
+- **The indexed walks from 0xFFB3A6 (0x150AC, 0x15116, 0x1522C)** only ever read the first few
+  bytes:
+  - 0x15116 (inside 0x150FA) sums bytes from offset 0 until the sum exceeds a value below
+    0x63. Its count is the bound for the other two walks.
+  - 0x150AC reads at most 5 bytes (it runs only when that count is ≤ 5).
+  - 0x1522C reads at most 6 bytes when called from 0x1518C (count + 1 below 7) or 0x2BD48
+    (count below 6). From 0x151E6 it reads up to count − 1, so it too is bounded by the
+    0x15116 walk.
+  - The default bytes 0–4 are `13 14 14 14 14` (sum 0x63), so the walk stops by offset 4.
+    [verified for the defaults]
+  - Reaching offset 0xC3 (0xFFB469) would need bytes 0–194 to sum below 0x63. [inferred
+    impossible: the five leading bytes look like widths summing to 99]
+- **Caveat** [unverified]: a radio that once ran a third-party MAIN might hold non-zero bytes at
+  EEPROM 0x27E–0x280. The TFT treats every value safely (any ref/k is just a window; modes ≥ 3
+  are raw), and a menu reset or a later menu edit fixes them.
+- **Allocation (to be recorded in WS7's registry in `analysis/main/menu.md` once it exists):**
+  - 0xFFB468 / EEPROM 0x27D is WS7's extended-TX flag;
+  - 0xFFB469–0xFFB46B / 0x27E–0x280 are WS8's ref, k and trace mode;
+  - code 0x3E000–0x3E1FF is WS7's, and 0x3E200–0x3E2FF is WS8's.

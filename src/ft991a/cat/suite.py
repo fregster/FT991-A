@@ -9,6 +9,12 @@
   opposite value and reads that back. **The original value is always restored and
   checked**; if that fails, the suite stops (:class:`SuiteAbortedError`).
 
+- **Vendor reads** (always, after the documented reads): the project's own read commands
+  (:data:`ft991a.cat.vendor.VENDOR_READS`, for example ``YI;``). An answer must match the
+  registry. ``?;`` means the command is not in this build (a stock radio, or an image
+  without it) and is reported as skipped, not as a failure. Each code is probed on its
+  own, because an image can carry ``YX`` without ``YI``.
+
 Before anything else the suite checks that the radio is not transmitting and that Auto
 Information is off; otherwise it stops without sending anything else.
 """
@@ -22,6 +28,7 @@ from typing import TYPE_CHECKING, Final
 from ft991a.cat.catalogue import CATALOGUE, Command, matches, read_frames
 from ft991a.cat.denylist import check
 from ft991a.cat.errors import CatError, CatRejectedError, RefusedFrameError, SuiteAbortedError
+from ft991a.cat.vendor import VENDOR_READS, read_frame
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -145,6 +152,20 @@ def read_check(client: CatClient, frame: str) -> CheckResult:
     return CheckResult(frame, Status.FAIL if problem else Status.PASS, answer, problem or "")
 
 
+def vendor_check(client: CatClient, code: str) -> CheckResult:
+    """Send the read of vendor code ``code`` and judge the answer against the registry."""
+    frame = read_frame(code)
+    try:
+        answer = client.read(frame)
+    except CatRejectedError:
+        return CheckResult(frame, Status.SKIPPED, "?;", "not in this build")
+    except CatError as exc:
+        return CheckResult(frame, Status.FAIL, detail=str(exc))
+    if VENDOR_READS[code].fullmatch(answer) is None:
+        return CheckResult(frame, Status.FAIL, answer, "answer does not match the registry")
+    return CheckResult(frame, Status.PASS, answer)
+
+
 def _flip(answer: str) -> str:
     return answer[:-2] + ("1" if answer[-2] == "0" else "0") + ";"
 
@@ -188,12 +209,13 @@ def set_check(client: CatClient, command: Command, read_frame: str) -> CheckResu
 
 
 def run(client: CatClient, *, allow_set: bool = False) -> Report:
-    """Run the read checks, then (if ``allow_set``) the set checks."""
+    """Run the read checks, the vendor reads, then (if ``allow_set``) the set checks."""
     report = Report()
     try:
         preconditions(client)
         for command in CATALOGUE.values():
             report.results.extend(read_check(client, frame) for frame in read_frames(command))
+        report.results.extend(vendor_check(client, code) for code in VENDOR_READS)
         if allow_set:
             for command in CATALOGUE.values():
                 report.results.extend(_set_checks(client, command))

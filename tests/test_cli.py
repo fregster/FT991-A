@@ -190,6 +190,7 @@ def test_help_texts(capsys: pytest.CaptureFixture[str]) -> None:
         " images list the TFT image table: index, type, size and the data's SHA-256"
         " layout print the address and sha256 each [[image]] and [[generated]] record needs"
         " (first fit in freed space)"
+        " release check, bundle or build released products (docs/release/README.md)"
         " options:"
     ) in top
     with pytest.raises(SystemExit):

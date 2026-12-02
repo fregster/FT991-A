@@ -1,0 +1,25 @@
+# Bench overlay for tft-waterfall.toml (WS8 D8.3 item 3): full range and the averaged trace.
+#
+# Build it together with tft-waterfall.toml. With a stock MAIN the base set draws a raw
+# (stock) trace, because MAIN's frame 0x21 bytes 0x62-0x64 are zero. This overlay sets the
+# settings bytes the base set leaves at zero: ref = 0, k = 0 (full range), trace mode 1
+# (averaged), and lock = 1, so the values are kept instead of being refreshed from MAIN.
+
+format = 1
+name = "tft-waterfall-bench-averaged"
+description = "Bench overlay: full-range waterfall; averaged spectrum trace; settings locked."
+target = "display"
+base = "7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4"  # TFT_AH067M_V02-00.bin
+
+[[region]]
+name = "settings"
+start = 0x0C001800
+size = 4
+evidence = "analysis/tft/display_options.md#15-settings-from-main-frame-0x21-bytes-0x620x64-tft-v02-00-verified"
+
+[[patch]]
+address = 0x0C001800
+expected = "00000000"
+replacement = "00000101"  # ref 0, k 0, mode 1 (averaged), lock 1
+reason = "Bench trace mode: settings byte 2 read by the trace hook; byte 3 locks the settings against the sweep-start refresh from frame 0x21."
+evidence = "analysis/tft/display_options.md#15-settings-from-main-frame-0x21-bytes-0x620x64-tft-v02-00-verified"
