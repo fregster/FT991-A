@@ -1,5 +1,7 @@
 """C674x cycle and memory estimate for the C Wiener NR kernel (``dsp/kernels/``, D5.4).
 
+State and tables are for the all-modes build (:data:`ft991a_lab.wiener.MODES`).
+
 The kernel has not run on a C674x; these are estimates from operation counts of the C
 source, with deliberately pessimistic costs for the operations that a portable build
 turns into library calls. Assumptions (cycles), per :data:`COSTS`:
@@ -60,15 +62,16 @@ def step_cycles(frame: int) -> tuple[int, ...]:
     bins = half + 1
     split = COSTS["split"] * (half // 2)
     noise = bins * (2 * COSTS["div"] + COSTS["exp"] + 20 * COSTS["flop"])
-    gain = bins * (2 * COSTS["div"] + 20 * COSTS["flop"])
-    inverse = 4 * bins * COSTS["flop"] + split + fft_cycles(half) + frame * COSTS["flop"]
-    output = 6 * half * COSTS["flop"]
+    # The gain step recomputes the power (3) and applies the gain in place (4).
+    gain = bins * (2 * COSTS["div"] + 27 * COSTS["flop"])
+    inverse = split + fft_cycles(half) + frame * COSTS["flop"]
+    output = 8 * half * COSTS["flop"]  # includes the two window-table lookups
     return (fft_cycles(half) + split, noise, gain, inverse, output)
 
 
 def frame_start_cycles(frame: int) -> int:
     """Windowing the completed frame into the work buffer and sliding the input."""
-    return 3 * frame * COSTS["flop"] + frame // 2 * COSTS["flop"]
+    return 4 * frame * COSTS["flop"] + frame // 2 * COSTS["flop"]
 
 
 def block_io_cycles() -> int:
@@ -96,25 +99,81 @@ class Estimate:
         return self.worst_block / BLOCK_BUDGET
 
 
-def state_bytes(lay: w.Layout) -> int:
-    """``sizeof(wnr_state)`` for this layout, from the struct in ``include/wnr.h``."""
+FRAME_MAX: Final = 512
+QUEUE_CAP: Final = max(lay.queue for lay in w.MODES) + BLOCK_SIZE
+"""The output ring, sized for the mode with the longest queue (512 spread: 432 + 48)."""
+
+
+def state_bytes() -> int:
+    """``sizeof(wnr_state)``: one set of buffers sized for the largest mode, shared by all.
+
+    From the struct in ``include/wnr.h``. The power spectrum and the gains have no arrays
+    of their own: the gain step recomputes the power from the spectrum and scales it in
+    place.
+    """
+    bins = FRAME_MAX // 2 + 1
     floats = (
-        lay.frame  # frame
-        + lay.frame
+        FRAME_MAX  # frame
+        + FRAME_MAX
         + 2  # work
-        + 5 * lay.bins  # power, gain, noise, spp, prev_g2_snr
-        + lay.hop  # overlap
-        + lay.queue
-        + BLOCK_SIZE  # queue ring
+        + 3 * bins  # noise, spp, prev_g2_snr
+        + FRAME_MAX // 2  # overlap
+        + QUEUE_CAP  # queue ring
         + 2  # floor, oversub
     )
-    ints = 6  # fill, frames_seen, q_head, q_tail, q_count, step
+    ints = 16  # 13 unsigned (layout, counters, ring indices) + step, mode, pending_mode
     return 4 * (floats + ints)
 
 
-def table_bytes(frame: int) -> int:
-    """Read-only tables: window, FFT and split twiddles, and the two strength tables."""
-    return 4 * (frame + frame // 2 + frame // 2 + 2 + 2 * 15)
+def table_bytes() -> int:
+    """Read-only tables shared by every mode.
+
+    Half a 512-point window (257; the 256-point window is every second entry), a
+    quarter-wave twiddle table (129 complex, from which every twiddle of both frame sizes
+    follows by symmetry), the two strength tables (15 each), and the mode table (3 x 3
+    unsigned).
+    """
+    return 4 * (257 + 2 * 129 + 2 * 15 + 9)
+
+
+@dataclass(frozen=True)
+class Region:
+    """Free L2 that the kernel may use (WS2, ``analysis/dsp/NOTES.md`` §7.3)."""
+
+    name: str
+    start: int
+    end: int
+    """One past the last byte."""
+
+    @property
+    def size(self) -> int:
+        """Bytes."""
+        return self.end - self.start
+
+
+REGIONS: Final = (
+    Region("A: 0x1181EC00-0x11821FFF (after WS4's v2a wrapper)", 0x1181EC00, 0x11822000),
+    Region("B: 0x11835FC0-0x11837FFF", 0x11835FC0, 0x11838000),
+)
+"""WS2's verified-unreferenced L2, less 0x1181EB24-0x1181EBFF used by WS4's v2a wrapper."""
+HOST_CODE_BYTES: Final = 3356
+"""``.text`` of ``wnr.c`` plus ``wnr_fft.c`` built by clang 21 for armv7-a (hard float,
+-O2, ``-ffp-contract=off``): 2,280 + 1,076 bytes. There is no C6000 compiler in the
+toolchain yet, so this is the measured anchor for the code-size estimate."""
+C674X_CODE_FACTOR: Final = (2.0, 2.5)
+"""C674x code relative to the ARM build. The anchor is the stock DSP's own complex FFT
+(0x118160E0-0x1181699F, 2,240 bytes) against our ARM FFT (1,076 bytes, which also holds
+the real-FFT split steps), about 2.1x; 2.5x allows for SPLOOP prologues the TI compiler
+adds to the per-bin loops."""
+RTS_BYTES: Final = 600
+"""``expf`` and single-precision division from a run-time library, if the firmware's own
+divide (0x11816EC0) is not reused (allowance, not measured)."""
+
+
+def code_bytes() -> tuple[int, int]:
+    """Estimated C674x code size, (low, high)."""
+    low, high = C674X_CODE_FACTOR
+    return (round(HOST_CODE_BYTES * low) + RTS_BYTES, round(HOST_CODE_BYTES * high) + RTS_BYTES)
 
 
 def estimate(lay: w.Layout) -> Estimate:
@@ -141,6 +200,6 @@ def estimate(lay: w.Layout) -> Estimate:
         frame_cycles=start + sum(steps) + round(blocks_per_hop * block_io_cycles()),
         worst_block=max(costs),
         mean_block=sum(costs) / len(costs),
-        state_bytes=state_bytes(lay),
-        table_bytes=table_bytes(lay.frame),
+        state_bytes=state_bytes(),
+        table_bytes=table_bytes(),
     )

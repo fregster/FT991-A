@@ -129,3 +129,63 @@ def test_read_boundaries_that_must_be_accepted() -> None:
 def test_record_ending_exactly_at_image_end_is_accepted() -> None:
     firmware = MainFirmware.from_bytes(make_sfl([(IMAGE_SIZE - 2, b"\x12\x34")]))
     assert firmware.read(IMAGE_SIZE - 2, 2) == b"\x12\x34"
+
+
+def test_add_section_writes_stock_geometry_in_address_order() -> None:
+    original = MainFirmware.from_bytes(make_sfl([(0xFFF0, b"\x01" * 16), (0x30000, b"\x02")]))
+    data = bytes(range(40))
+    added = original.add_section(0x2000C, data)
+    new = [r for r in added.records if r not in original.records]
+    assert [(r.kind, r.address, len(r.data)) for r in new] == [
+        ("2", 0x2000C, 4),
+        ("2", 0x20010, 16),
+        ("2", 0x20020, 16),
+        ("2", 0x20030, 4),
+    ]
+    data_records = [r.address for r in added.records if r.is_data]
+    assert data_records == sorted(data_records)
+    assert added.records[0].kind == "0"
+    assert added.records[-1].kind == "8"
+    reparsed = MainFirmware.from_bytes(added.to_bytes())
+    assert reparsed.read(0x2000C, 40) == data
+    assert reparsed.read(0x2000B, 1) == reparsed.read(0x20034, 1) == b"\xff"
+    assert reparsed.computed_checksum() == original.computed_checksum() + sum(data) - 40 * 0xFF
+    assert original.records == MainFirmware.from_bytes(original.to_bytes()).records
+
+
+def test_add_section_uses_s1_below_64k_and_goes_before_higher_records() -> None:
+    original = MainFirmware.from_bytes(make_sfl([(0x20000, b"\x01")]))
+    added = original.add_section(0xFFF8, bytes(16))
+    assert [(r.kind, r.address) for r in added.records if r.is_data] == [
+        ("1", 0xFFF8),
+        ("2", 0x10000),
+        ("2", 0x20000),
+    ]
+    assert added.records[0].kind == "0"
+    assert MainFirmware.from_bytes(added.to_bytes()).read(0xFFF8, 16) == bytes(16)
+
+
+def test_add_section_may_touch_records_and_the_checksum_range_edges() -> None:
+    firmware = MainFirmware.from_bytes(make_sfl([(0x10, b"\xaa" * 4)]))
+    assert firmware.add_section(0x14, b"\x01").read(0x10, 5) == b"\xaa" * 4 + b"\x01"
+    assert firmware.add_section(0xF, b"\x01").read(0xF, 2) == b"\x01\xaa"
+    assert firmware.add_section(0, b"\x01").read(0, 1) == b"\x01"
+    assert firmware.add_section(0x5FFFF, b"\x01").read(0x5FFFF, 1) == b"\x01"
+
+
+@pytest.mark.parametrize(
+    ("address", "data", "match"),
+    [
+        (0x40, b"", r"^new section 0x40\+0 must be non-empty and inside the CHECK SUM range "),
+        (-1, b"\x00", "inside the CHECK SUM range 0x0-0x5FFFF$"),
+        (0x5FFFF, b"\x00\x00", "inside the CHECK SUM range"),
+        (0x60000, b"\x00", "inside the CHECK SUM range"),
+        (0xF, b"\x00\x00", r"^new section 0xF\+2 overlaps the record at 0x10$"),
+        (0x17, b"\x00", "overlaps the record at 0x14"),
+        (0x10, b"\x00", "overlaps the record at 0x10"),
+    ],
+)
+def test_add_section_refusals(address: int, data: bytes, match: str) -> None:
+    firmware = MainFirmware.from_bytes(make_sfl([(0x10, b"\xaa" * 4), (0x14, b"\xbb" * 4)]))
+    with pytest.raises(PatchError, match=match):
+        firmware.add_section(address, data)

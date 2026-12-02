@@ -442,18 +442,33 @@ def test_refuses_bad_sections(sections: list[tuple[int, str, int | None]], match
         PatchSet.from_bytes(patch_set_toml(entries=[], sections=sections), source="s.toml")
 
 
-def test_refuses_unknown_section_keys_and_main_sections() -> None:
+def test_refuses_unknown_section_keys() -> None:
     raw = patch_set_toml(entries=[], sections=[(0x1004, "00", None)])
     with pytest.raises(PatchSetError, match=r"section\[0\]: unknown key\(s\) colour$"):
         PatchSet.from_bytes(raw.replace(b'reason = "new code"', b'reason = "x"\ncolour = 1'))
     with pytest.raises(PatchSetError, match=r"section\[0\]: missing key\(s\) reason$"):
         PatchSet.from_bytes(raw.replace(b'reason = "new code"\n', b""))
-    main = patch_set_toml(target="main", entries=[], sections=[(0x1004, "00", None)])
+    display = patch_set_toml(target="display", entries=[], sections=[(0x1004, "00", None)])
     with pytest.raises(
         PatchSetError,
-        match=r"only DSP images have sections; MAIN and display patches overwrite bytes$",
+        match=r"display patches overwrite bytes; only DSP and MAIN images have sections$",
     ):
-        PatchSet.from_bytes(main)
+        PatchSet.from_bytes(display)
+
+
+def test_main_sections_parse_but_cannot_extend() -> None:
+    main = PatchSet.from_bytes(
+        patch_set_toml(target="main", entries=[], sections=[(0x1004, "00", None)])
+    )
+    assert main.sections == (
+        NewSection(0x1004, b"\x00", None, "new code", "notes/N.md#verified-section"),
+    )
+    extends = patch_set_toml(target="main", entries=[], sections=[(0x1004, "00", 0x1000)])
+    with pytest.raises(
+        PatchSetError,
+        match=r"^s\.toml: section\[0\]: extends is DSP-only; a MAIN section always adds new",
+    ):
+        PatchSet.from_bytes(extends, source="s.toml")
 
 
 @pytest.mark.parametrize(

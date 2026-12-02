@@ -4,8 +4,6 @@
 #ifndef WNR_TABLES_H
 #define WNR_TABLES_H
 
-#include "wnr.h"
-
 #define WNR_ALPHA_DD 0x1.f5c29p-1f
 #define WNR_XI_MIN 0x1.9e7c6ep-9f
 #define WNR_XI_H1 0x1.f9f6e4p+4f
@@ -17,11 +15,10 @@
 /* Strength for DNR levels 1..15 (index level - 1). */
 extern const float wnr_gain_floor[15];
 extern const float wnr_oversub[15];
-/* Periodic square-root Hann window. */
-extern const float wnr_window[WNR_FRAME];
-/* exp(-2 pi i k / (FRAME/2)), k = 0 .. FRAME/4 - 1, interleaved (re, im). */
-extern const float wnr_fft_tw[WNR_FRAME / 2];
-/* exp(-2 pi i k / FRAME), k = 0 .. FRAME/4, interleaved (re, im). */
-extern const float wnr_split_tw[WNR_FRAME / 2 + 2];
+/* Periodic square-root Hann window of 512 points, n = 0..256 (w[512-n] = w[n]);
+ * the 256-point window is every second entry. */
+extern const float wnr_window512[257];
+/* exp(-2 pi i q / 512), q = 0..128, interleaved (re, im). */
+extern const float wnr_tw512[258];
 
 #endif /* WNR_TABLES_H */

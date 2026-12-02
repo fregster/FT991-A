@@ -103,11 +103,12 @@ class Entry:
 
 @dataclass(frozen=True, slots=True)
 class NewSection:
-    """Bytes the DSP container does not load today, loaded at ``address``.
+    """Bytes the stock file does not load or hold today, placed at ``address``.
 
-    With ``extends`` set, the record that loads at ``extends`` grows: it must end exactly at
-    ``address`` in the base, which also pins its length (``address - extends``). Without
-    it, a new record is added. Either way the bytes may not overlap anything loaded.
+    DSP: with ``extends`` set, the record that loads at ``extends`` grows: it must end
+    exactly at ``address`` in the base, which also pins its length (``address - extends``).
+    Without it, a new record is added. MAIN: new S-records in unused flash (``extends`` is
+    refused). Either way the bytes may not overlap anything loaded.
     """
 
     address: int
@@ -267,8 +268,11 @@ def _entry(
 def _section(
     table: dict[str, object], regions: tuple[Region, ...], target: known_files.Kind, where: str
 ) -> NewSection:
-    if target is not known_files.Kind.DSP:
-        msg = f"{where}: only DSP images have sections; MAIN and display patches overwrite bytes"
+    if target is known_files.Kind.DISPLAY:
+        msg = f"{where}: display patches overwrite bytes; only DSP and MAIN images have sections"
+        raise PatchSetError(msg)
+    if "extends" in table and target is not known_files.Kind.DSP:
+        msg = f"{where}: extends is DSP-only; a MAIN section always adds new records"
         raise PatchSetError(msg)
     _check_keys(table, _SECTION_KEYS, where, optional=frozenset({"extends"}))
     address = _address(table, "address", where)

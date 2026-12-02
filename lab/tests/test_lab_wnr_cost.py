@@ -15,4 +15,14 @@ def test_spreading_bounds_the_worst_block() -> None:
     assert e.worst_fraction < 0.05
     assert e.mean_block < e.worst_block
     assert e.frame_cycles > sum(e.steps)
-    assert c.table_bytes(512) == 4 * (512 + 256 + 258 + 30)
+
+
+def test_memory_of_the_all_modes_build() -> None:
+    assert c.QUEUE_CAP == 480
+    assert c.state_bytes() == 10_204
+    assert c.table_bytes() == 4 * (257 + 258 + 30 + 9)
+    low, high = c.code_bytes()
+    assert c.RTS_BYTES < low < high
+    a, b = c.REGIONS
+    assert (a.size, b.size) == (13_312, 8_256)
+    assert c.state_bytes() + c.table_bytes() <= a.size
