@@ -126,3 +126,10 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
     about 10 spare rows [verified; M0OAI reached the same result]. Compacting that column
     gains about 4–5 rows.
   - Revisit with the FTDX10-style layout record (`scope_layouts.md` §7.1, `digits_style`).
+- **MAIN: send AGC, NB and DNR to the TFT (backlog, maintainer 2026-12-02).** The New-layout
+  tiles show known states first (ATT, IPO/AMP, TUNER, SPLIT or VOX; `scope_layouts.md` §7.5).
+  AGC, NB and DNR have no fixed bits in the common block (`status_block.md` §2.5): they reach
+  the TFT only as SWAP-key values. A later MAIN patch should add them, for example in spare
+  bits or a spare byte of the block, with the same census as `tx_status_bit.md` to show the
+  stock TFT ignores the bits. Sources: NB 0xFF206C bit 1, DNR 0xFF2070 bit 4 [verified]; AGC
+  per-mode bits 6–4 [inferred]. Not started.
