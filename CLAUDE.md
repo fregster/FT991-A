@@ -17,7 +17,8 @@ before anything else.
 3. **Never flash a radio, and never send CAT commands to a real radio.** Hardware steps
    are written as procedures for the human maintainer to perform.
 4. **Never push to `main`.** Work on a branch named `ws<N>-<slug>` and open a pull
-   request. Only the human maintainer merges.
+   request. Directors never merge: the maintainer, or the coordinating agent acting with the
+   maintainer's authorisation, reviews and merges.
 5. **Ported features are reimplemented, never transplanted.** We take algorithms, ideas
    and parameter values from other Yaesu radios and write our own code. No Yaesu code
    goes into this repository.

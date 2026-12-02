@@ -62,20 +62,25 @@ Nothing.
   format, `ft991a build`, the manifest, the evidence resolver, the golden rebuild of the
   third-party DNR file, the import layers, the schema hook and the mutation ratchet to
   96. The mutation-gate fix is #13 (merged).
-- **D1.2 in review** (PR #23):
+- **D1.2 done:** merged in #23.
   - Typed values: `f32_le`/`f32_be`/`u16_*`/`u32_*` (`src/ft991a/values.py`).
   - Locked `asm` values for `tic6x` and `h8300-sx`, produced and re-checked by
-    `tools/toolchain/assemble.py`.
-  - Assembler versions are recorded in the manifest.
-  - Assembler output is checked against objdump. Those checks skip when the toolchain is
-    absent; they ran locally against binutils 2.43.1.
-- **D1.3 done:** merged in #27.
-  - `DspFirmware.add_section()` keeps the L2, overlap and 256 KiB checks, and adds word
-    alignment, matching every stock section.
-  - New `file_size` property.
-  - Golden test: stock plus a section in the inferred-free gap at 0x1181EB24 re-parses.
-  - Patch-set support for new sections (a `[[section]]` table) is not yet built. WS4 needs
-    it for the DNR v2a wrapper (issue #24), and WS6 will too.
+    `tools/toolchain/assemble.py`. Assembler versions are recorded in the manifest.
+  - The assembler checks skip when the toolchain is absent (as in CI). They ran locally
+    against binutils 2.43.1.
+- **D1.3 done:** merged in #27. `DspFirmware.add_section()` checks L2 bounds, overlaps,
+  the 256 KiB limit and word alignment, and adds a `file_size` property.
+- **Issue #24 done:** merged in #32. `[[section]]` in patch sets, for WS4's DNR v2a wrapper and
+  later WS6.
+  - With `extends`, the named record grows; it must end exactly at the new address,
+    which pins its length. Without it, a new record is added.
+  - `DspFirmware.extend_section()` is new.
+  - Build refusals and manifest `sections` entries (record, old and new size) are
+    documented in `patches/README.md#new-dsp-sections`.
+  - Golden test: record 0x1181EAC4 (0x60 bytes) grows into the gap at 0x1181EB24, and
+    every other record is unchanged.
+  - WS4 golden test (`tests/golden/test_dnr_v2a.py`): every `patches/dnr-v2a/*.toml`
+    must be pinned. It builds to the output SHA-256 in that README, and changes only the
+    bytes it declares.
+- **D1.4 in review** (PR #30): symbol database and drift tests.
 - Issue #17 (WS3): golden test pinning the stock TX-limit selection, merged in #20.
-- Next: `[[section]]` patch-set support (issue #24), then D1.4 (symbol database and drift
-  tests).

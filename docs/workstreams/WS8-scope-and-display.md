@@ -42,6 +42,7 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
 | D8.1 | **Selection.** Start from the ranked list in `analysis/tft/NOTES.md`: 5/10/20 kHz spans (one MAIN clamp plus the menu range), full 10-bit ADC with level control, peak-hold or averaging, new palettes, faster sweep. Resolve the open questions each candidate depends on (synthesiser tuning word, MAIN tick, 201→299 px mapping, TFT serial link). Pick at most three. | Maintainer agrees the selection. |
 | D8.2 | **Audio-spectrum over CAT.** The DSP computes AF bins (reusing its FFT), MAIN relays them through a vendor command, and a host viewer draws a spectrum and waterfall. | Host tests with simulated data. Bench test. CPU budget respected. |
 | D8.3 | **The selected scope and TFT improvements**, built as patch sets. | Per-item gates set in D8.1. |
+| D8.4 | **Full 10-bit ADC samples** for the scope and waterfall. Use the existing 10-bit getter (0x0C00250A) instead of the top-8-bit value, and carry the extra resolution through D8.3's reference-level/range window, so a narrow window doesn't band into a few colours. Display-only. Builds on D8.3 item 1. | Host model shows the gain from 10-bit samples at narrow windows (number of distinct colours used, banding). Wide-window output identical to D8.3 alone (golden test). Bench: no extra sweep time or display lag. |
 
 ## Risks and open questions
 
@@ -50,4 +51,21 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
 
 ## Status
 
-- TFT/CAT analysis merged (`analysis/tft`, `analysis/cat`). Next: D8.1.
+- TFT/CAT analysis merged (`analysis/tft`, `analysis/cat`).
+- **D8.1 delivered for review** (PR `ws8-display-options`): `analysis/tft/display_options.md`.
+  - Display: 320 × 240 RGB565, double-buffered in on-chip RAM; the waterfall is limited by its
+    29-colour palettes and fixed full-range mapping, not by the colour depth.
+  - Resolved: 201 → 299 px (odd steps drawn twice), TFT link (SCIF channel 2, fixed-length
+    frames, 3 reserved bytes in frame 0x21), MAIN tick (1 ms, inferred). Corrected: the scope
+    sample is not smoothed; palettes are 29 colours; the waterfall is 29 rows.
+  - MAIN data: no meter value crosses the serial link (the bar meter is analogue); no
+    temperature, fan or time-on-air data exists in MAIN.
+  - Update path: MAIN-driven (F + BAND + MODE), receiver in a separate TFT loader; recovery
+    with TFW is expected to work unless a patch writes the NOR flash. WS9 bench checklist in §6.4.
+  - **Selection approved by the maintainer (2026-12-02):** (1) 64-step waterfall palettes with a
+    reference-level/range window, (2) 5/10/20 kHz spans, (3) peak-hold/averaged spectrum.
+- **D8.4 added by the maintainer (2026-12-02):** full 10-bit ADC samples, after D8.3 item 1.
+- Next: D8.3 in this order: 5/10/20 kHz spans (MAIN only, ships first); then one TFT patch set
+  with the 64-step waterfall and window plus peak-hold (needs WS1 TFT image support); then MAIN
+  menu control of the window via the reserved frame-0x21 bytes. D8.4 follows item 1.
+  Open questions for WS3 are listed in `display_options.md` §10.

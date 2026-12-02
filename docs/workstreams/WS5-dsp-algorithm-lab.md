@@ -29,9 +29,10 @@ WS6 then only has to prove that integration is faithful.
 
 ## Owns
 
-`src/ft991a/models/` (Python reference models), `dsp/kernels/` (C99 sources, headers and
-host tests), `lab/` (signal generation, metrics, reports). It also owns a `lab`
-dependency group in `pyproject.toml` (numpy/scipy; dev-only, via a shared-file PR).
+`lab/` (Python reference models in `lab/ft991a_lab/`, signal generation, metrics, reports
+and their tests), `dsp/kernels/` (C99 sources, headers and host tests). It also owns the
+`lab` dependency group in `pyproject.toml` (numpy; dev-only, via a shared-file PR). The
+models moved from `src/ft991a/models/` to `lab/` by ADR 0004.
 
 ## Depends on
 
@@ -61,4 +62,27 @@ Nothing.
 
 ## Status
 
-- Not started. Next: D5.1 and D5.2 (D5.2 unblocks WS4).
+- Lab infrastructure (ADR 0004: models in `lab/`, numpy `lab` group, `pytest-lab` hook):
+  PR "chore(lab)", ws5-lab-infra. Must merge before D5.1.
+- **D5.1 done** (PR, ws5-metrics-signals): `lab/ft991a_lab/signals.py` (voice-like SSB,
+  CW, AM carrier, white, pink and impulsive noise, Rayleigh fading; all seeded and
+  synthetic) and `lab/ft991a_lab/metrics.py` (aligned SNR and SNR gain, segmental SNR,
+  log-spectral distance, convergence time, kurtosis-ratio residual-tone indicator,
+  full-scale stability check), each with known-answer tests.
+- **D5.2 done** (PR, ws5-dnr-models): `lab/ft991a_lab/dnr_lms.py` (float32 stock,
+  third-party, FTDX10-tables-unscaled, stage A and FTDX10-native models matched to the
+  disassembly), `lab/ft991a_lab/dnr_eval.py`, and `lab/reports/d5.2-dnr-lms-evaluation.md`
+  with generated tables in `d5.2-dnr-lms-results.md`. Verdict: without the -10 dB input
+  scaling the FTDX10 tables diverge at full scale, as stock does, with no more headroom
+  where the tables differ; the wrapper adds about 10 dB. No LMS variant, stock included,
+  survives full-scale input, so the WS4 gate needs a maintainer decision (relative gate
+  proposed). DNR facts for WS2: issue #31.
+- **D5.3 done** (PR, ws5-wiener): `lab/ft991a_lab/wiener.py` (512/256 STFT Wiener NR,
+  SPP noise tracker, decision-directed SNR, level 1-15 mapped to a -3..-15 dB floor;
+  no divergence by construction; about 1.1 Mcycles/s and 18 KB estimated),
+  `lab/ft991a_lab/wiener_eval.py` and `lab/reports/d5.3-wiener-nr.md`. It beats stage A
+  on speech in white, pink and fading noise with far less residual-tone noise and is
+  level-independent. It is behind on impulsive noise, attenuates steady carriers with
+  the noise, and has a higher log-spectral distance (a listening check is needed).
+- Next: D5.4 (C99 kernel of the Wiener NR, host-tested against the model, with the frame
+  spread over the blocks of a hop).

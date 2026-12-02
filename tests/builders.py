@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import struct
+from typing import TYPE_CHECKING
 
 from ft991a import sfl, srec
 from ft991a.main_fw import MainFirmware
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 SYNTHETIC_PREAMBLE: tuple[bytes, ...] = (
     b"; ******************************************",
@@ -50,8 +54,13 @@ def patch_set_toml(  # noqa: PLR0913 - keyword-only knobs for test data
     regions: list[tuple[int, int]] | None = None,
     entries: list[tuple[int, str, str]] | None = None,
     evidence: str = "notes/N.md#verified-section",
+    sections: Sequence[tuple[int, str, int | None]] = (),
 ) -> bytes:
-    """Build patch-set TOML: ``regions`` are ``(start, size)``, entries ``(address, old, new)``."""
+    """Build patch-set TOML.
+
+    ``regions`` are ``(start, size)``, ``entries`` ``(address, old, new)`` and ``sections``
+    ``(address, data, extends)``. An empty ``entries`` list omits ``[[patch]]``.
+    """
     lines = [
         "format = 1",
         f'name = "{name}"',
@@ -76,4 +85,8 @@ def patch_set_toml(  # noqa: PLR0913 - keyword-only knobs for test data
             'reason = "test"',
             f'evidence = "{evidence}"',
         ]
+    for address, data, extends in sections:
+        lines += ["[[section]]", f"address = {address}", f'data = "{data}"']
+        lines += [] if extends is None else [f"extends = {extends}"]
+        lines += ['reason = "new code"', f'evidence = "{evidence}"']
     return ("\n".join(lines) + "\n").encode()

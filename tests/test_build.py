@@ -33,9 +33,9 @@ def pin(
     return known
 
 
-def dsp_set(entries: list[tuple[int, str, str]], name: str = "test-set", **kw: str) -> PatchSet:
+def dsp_set(entries: list[tuple[int, str, str]], name: str = "test-set") -> PatchSet:
     return PatchSet.from_bytes(
-        patch_set_toml(base=DSP_SHA, name=name, regions=REGION, entries=entries, **kw)
+        patch_set_toml(base=DSP_SHA, name=name, regions=REGION, entries=entries)
     )
 
 
@@ -55,6 +55,7 @@ def test_builds_a_dsp_image_and_manifest(monkeypatch: pytest.MonkeyPatch) -> Non
         "target": "dsp",
         "base": {"name": "AH067_TEST.dat", "version": "V9.99", "sha256": DSP_SHA},
         "assemblers": [],
+        "sections": [],
         "patch_sets": [{"name": "test-set", "sha256": patch_set.sha256, "entries": 1}],
         "output": {
             "name": "AH067_TEST.dat",
@@ -256,3 +257,105 @@ def test_manifest_records_assembler_versions(monkeypatch: pytest.MonkeyPatch) ->
         "GNU assembler (GNU Binutils) 2.43.1",
         "GNU assembler (GNU Binutils) 2.44",
     ]
+
+
+WIDE = [(L2_START, 0x100)]
+
+
+def section_set(
+    sections: list[tuple[int, str, int | None]],
+    entries: list[tuple[int, str, str]] | None = None,
+    name: str = "test-set",
+) -> PatchSet:
+    return PatchSet.from_bytes(
+        patch_set_toml(
+            base=DSP_SHA, name=name, regions=WIDE, entries=entries or [], sections=sections
+        )
+    )
+
+
+def test_section_extends_a_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    pin(monkeypatch)
+    result = apply_patch_sets(
+        DSP_BASE, [section_set([(L2_START + 64, "a1a2a3a4b1b2b3b4", L2_START)])]
+    )
+    built = DspFirmware.from_bytes(result.image)
+    assert len(built.sections) == 1
+    assert built.read(L2_START + 60, 12) == bytes(range(60, 64)) + bytes.fromhex("a1a2a3a4b1b2b3b4")
+    assert json.loads(result.manifest)["sections"] == [
+        {
+            "patch_set": "test-set",
+            "address": "0x11800040",
+            "size": 8,
+            "record": "0x11800000",
+            "record_size": [64, 72],
+        }
+    ]
+
+
+def test_section_adds_a_record_and_combines_with_patches(monkeypatch: pytest.MonkeyPatch) -> None:
+    pin(monkeypatch)
+    patch_set = section_set([(L2_START + 0x80, "01020304", None)], entries=[(L2_START, "00", "ff")])
+    result = apply_patch_sets(DSP_BASE, [patch_set])
+    built = DspFirmware.from_bytes(result.image)
+    assert [s.load_address for s in built.sections] == [L2_START, L2_START + 0x80]
+    assert built.read(L2_START, 1) == b"\xff"
+    (record,) = json.loads(result.manifest)["sections"]
+    assert record["record"] == "0x11800080"
+    assert record["record_size"] == [0, 4]
+
+
+def test_sections_grow_one_record_in_address_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    pin(monkeypatch)
+    later = section_set([(L2_START + 68, "0b0b0b0b", L2_START)], name="b")
+    first = section_set([(L2_START + 64, "0a0a0a0a", L2_START)], name="a")
+    result = apply_patch_sets(DSP_BASE, [later, first])
+    sizes = [r["record_size"] for r in json.loads(result.manifest)["sections"]]
+    assert sizes == [[64, 68], [68, 72]]
+    assert DspFirmware.from_bytes(result.image).read(L2_START + 64, 8) == bytes.fromhex(
+        "0a0a0a0a0b0b0b0b"
+    )
+
+
+@pytest.mark.parametrize(
+    ("sections", "entries", "match"),
+    [
+        (
+            [(L2_START + 64, "00000000", L2_START + 4)],
+            None,
+            r"^test-set: section 0x11800040\+4: no record loads at 0x11800004 in the base$",
+        ),
+        (
+            [(L2_START + 68, "00000000", L2_START)],
+            None,
+            (
+                r"^test-set: section 0x11800044\+4: record 0x11800000 is 0x40 bytes and ends at "
+                r"0x11800040, so it cannot grow from 0x11800044$"
+            ),
+        ),
+        (
+            [(L2_START + 64, "000000", L2_START)],
+            None,
+            r"^test-set: section 0x11800040\+3: extension of 0x11800000 by 3 bytes must be",
+        ),
+        (
+            [(L2_START + 60, "00000000", None)],
+            None,
+            r"^test-set: section 0x1180003C\+4: cannot add section 0x1180003C\+4: sections overlap",
+        ),
+        (
+            [(L2_START + 4, "00", None)],
+            [(L2_START + 4, "04", "05")],
+            r"^patch test-set 0x11800004 overlaps section test-set 0x11800004$",
+        ),
+    ],
+)
+def test_section_refusals(
+    monkeypatch: pytest.MonkeyPatch,
+    sections: list[tuple[int, str, int | None]],
+    entries: list[tuple[int, str, str]] | None,
+    match: str,
+) -> None:
+    pin(monkeypatch)
+    with pytest.raises(PatchError, match=match):
+        apply_patch_sets(DSP_BASE, [section_set(sections, entries)])
