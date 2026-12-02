@@ -46,7 +46,12 @@ _RESERVE_KEYS: Final = frozenset({"address", "size", "reason", "evidence"})
 #: Word alignment for new DSP bytes and reservations (as every stock section).
 _DSP_ALIGN: Final = 4
 _REGION_KEYS: Final = frozenset({"name", "start", "size", "evidence"})
-_ENTRY_KEYS: Final = frozenset({"address", "expected", "replacement", "reason", "evidence"})
+_ENTRY_KEYS: Final = frozenset({"address", "replacement", "reason", "evidence"})
+#: Exactly one of these: the stock bytes themselves, or (for more than EXPECTED_MAX bytes)
+#: their SHA-256, so a patch set never carries a whole stock function (CLAUDE.md rule 1).
+_EXPECTED_KEYS: Final = frozenset({"expected", "expected_sha256"})
+#: The longest ``expected`` a patch set may spell out; longer ones use ``expected_sha256``.
+EXPECTED_MAX: Final = 32
 _SYMBOL_RE: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ASM_KEYS: Final = frozenset({"asm", "arch", "bytes", "assembler"})
 #: GNU assembler targets, and the firmware each one may patch.
@@ -95,14 +100,33 @@ class Assembly:
 
 @dataclass(frozen=True, slots=True)
 class Entry:
-    """One guarded change: ``expected`` must be at ``address`` before ``replacement`` is written."""
+    """One guarded change: ``expected`` must be at ``address`` before ``replacement`` is written.
+
+    ``expected`` is ``None`` when the set gives only ``expected_sha256``: the SHA-256 of the
+    stock bytes the replacement overwrites (as many as it has).
+    """
 
     address: int
-    expected: bytes
+    expected: bytes | None
     replacement: bytes
     reason: str
     evidence: str
     assemblies: tuple[Assembly, ...] = ()
+    expected_sha256: str | None = None
+
+    @property
+    def expected_digest(self) -> str:
+        """The SHA-256 of the expected stock bytes, given or computed."""
+        if self.expected is None:
+            assert self.expected_sha256 is not None  # noqa: S101 - the parser gives one
+            return self.expected_sha256
+        return known_files.sha256(self.expected)
+
+    def holds(self, actual: bytes) -> bool:
+        """True if ``actual`` (the base's bytes at ``address``) is what the entry expects."""
+        if self.expected is None:
+            return known_files.sha256(actual) == self.expected_sha256
+        return actual == self.expected
 
     @property
     def end(self) -> int:
@@ -349,18 +373,37 @@ def _region(table: dict[str, object], where: str) -> Region:
 def _entry(
     table: dict[str, object], regions: tuple[Region, ...], target: known_files.Kind, where: str
 ) -> Entry:
-    _check_keys(table, _ENTRY_KEYS, where)
-    address = _address(table, "address", where)
-    expected, old_asm = _value(table, "expected", address, target, where)
-    replacement, new_asm = _value(table, "replacement", address, target, where)
-    if len(expected) != len(replacement):
-        msg = f"{where}: expected is {len(expected)} bytes but replacement is {len(replacement)}"
+    _check_keys(table, _ENTRY_KEYS, where, optional=_EXPECTED_KEYS)
+    if len(_EXPECTED_KEYS & set(table)) != 1:
+        msg = f"{where}: give expected or expected_sha256 (exactly one)"
         raise PatchSetError(msg)
-    if expected == replacement:
+    address = _address(table, "address", where)
+    replacement, new_asm = _value(table, "replacement", address, target, where)
+    expected: bytes | None = None
+    old_asm = digest = None
+    if "expected" in table:
+        expected, old_asm = _value(table, "expected", address, target, where)
+        if len(expected) != len(replacement):
+            msg = (
+                f"{where}: expected is {len(expected)} bytes but replacement is {len(replacement)}"
+            )
+            raise PatchSetError(msg)
+        if len(expected) > EXPECTED_MAX:
+            msg = (
+                f"{where}: expected spells out {len(expected)} stock bytes, more than "
+                f"{EXPECTED_MAX}: give expected_sha256 (their SHA-256) instead"
+            )
+            raise PatchSetError(msg)
+    else:
+        digest = _text(table, "expected_sha256", where)
+        if not _SHA256_RE.fullmatch(digest):
+            msg = f"{where}: expected_sha256 must be a lower-case hex SHA-256, not {digest!r}"
+            raise PatchSetError(msg)
+    if (expected or b"") == replacement or digest == known_files.sha256(replacement):
         msg = f"{where}: replacement is identical to expected (a no-op)"
         raise PatchSetError(msg)
-    if not any(region.contains(address, len(expected)) for region in regions):
-        msg = f"{where}: 0x{address:X}+{len(expected)} is outside every declared region"
+    if not any(region.contains(address, len(replacement)) for region in regions):
+        msg = f"{where}: 0x{address:X}+{len(replacement)} is outside every declared region"
         raise PatchSetError(msg)
     assemblies = tuple(a for a in (old_asm, new_asm) if a is not None)
     return Entry(
@@ -370,6 +413,7 @@ def _entry(
         _text(table, "reason", where),
         _evidence(table, where),
         assemblies,
+        digest,
     )
 
 

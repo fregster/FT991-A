@@ -146,15 +146,22 @@ def _apply_entries(firmware: _Image, entries: Sequence[tuple[Entry, str]]) -> _I
     """Check each entry's ``expected`` bytes against the base, then write its replacement."""
     for entry, name in entries:
         try:
-            actual = firmware.read(entry.address, len(entry.expected))
+            actual = firmware.read(entry.address, len(entry.replacement))
         except ValueError as exc:
             msg = f"{name}: cannot read the base at 0x{entry.address:X}: {exc}"
             raise PatchError(msg) from exc
-        if actual != entry.expected:
-            msg = (
-                f"{name}: the base holds {actual.hex()} at 0x{entry.address:X}, "
-                f"not the expected {entry.expected.hex()}"
-            )
+        if not entry.holds(actual):
+            if entry.expected is None:
+                msg = (
+                    f"{name}: the base's {len(actual)} bytes at 0x{entry.address:X} have "
+                    f"SHA-256 {known_files.sha256(actual)}, not the expected_sha256 "
+                    f"{entry.expected_sha256}"
+                )
+            else:
+                msg = (
+                    f"{name}: the base holds {actual.hex()} at 0x{entry.address:X}, "
+                    f"not the expected {entry.expected.hex()}"
+                )
             raise PatchError(msg)
         firmware = firmware.patch(entry.address, entry.replacement)
     return firmware

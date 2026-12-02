@@ -44,6 +44,12 @@ _EXEMPT: Final = (
     (_ASSEMBLED, ASM_BYTES_MAX, "an assembly record"),
     (_SECTION_DATA, SECTION_BYTES_MAX, "section data"),
 )
+#: A patch entry's ``expected`` spells out stock bytes, so it is kept short: a longer one is
+#: refused here, before any exemption, in favour of ``expected_sha256`` (their SHA-256).
+#: Equal to :data:`ft991a.patchset.EXPECTED_MAX`, which the parser enforces for every form.
+EXPECTED_HEX_MAX: Final = 32
+_EXPECTED_LINE: Final = re.compile(rb"(?m)^expected[ \t]*=[^\n]*")
+_HEX_STRING: Final = re.compile(rb'"([0-9A-Fa-f \t]+)"')
 MAX_BYTES: Final = 256 * 1024
 #: Generated text files that may legitimately exceed MAX_BYTES (content checks still apply).
 SIZE_EXEMPT_NAMES: Final = frozenset({"uv.lock"})
@@ -76,6 +82,7 @@ def reasons(path: Path) -> list[str]:
 def _hex_reasons(path: Path, raw: bytes) -> list[str]:
     found = []
     if _is_patch_set(path):
+        found += _expected_reasons(raw)
         for pattern, cap, what in _EXEMPT:
             for match in pattern.finditer(raw):
                 size = len(match[2]) // 2
@@ -90,6 +97,21 @@ def _hex_reasons(path: Path, raw: bytes) -> list[str]:
         found.append(
             f"holds {HEX_RUN_BYTES} or more bytes written as hex (commit image hashes, not bytes)"
         )
+    return found
+
+
+def _expected_reasons(raw: bytes) -> list[str]:
+    """Refuse an ``expected`` that writes more than EXPECTED_HEX_MAX stock bytes as hex."""
+    found = []
+    for line in _EXPECTED_LINE.finditer(raw):
+        for string in _HEX_STRING.finditer(line[0]):
+            size = len(re.sub(rb"[ \t]", b"", string[1])) // 2
+            if size > EXPECTED_HEX_MAX:
+                number = raw.count(b"\n", 0, line.start()) + 1
+                found.append(
+                    f"line {number}: expected spells out {size} stock bytes as hex, more than "
+                    f"{EXPECTED_HEX_MAX}: give expected_sha256 (their SHA-256) instead"
+                )
     return found
 
 

@@ -25,6 +25,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -141,12 +142,14 @@ def refresh(settings: bytes, record: bytes) -> bytes:
 def palette_entries(ramps: dict[str, list[Point]]) -> str:
     """The TOML ``[[patch]]`` entries for the eight palettes, as in the patch set."""
     blocks = []
+    stock = bytes(2 * STEPS)  # the slots are zero fill in stock V02-00
+    digest = hashlib.sha256(stock).hexdigest()
     for slot, name in enumerate(MENU_ORDER):
         words = ", ".join(f"0x{w:04X}" for w in palette(ramps[name]))
         blocks.append(
             "[[patch]]\n"
             f"address = 0x{PALETTE_BASE + 0x80 * slot:08X}  # {name}\n"
-            f'expected = "{"00" * 2 * STEPS}"\n'
+            f'expected_sha256 = "{digest}"  # the {len(stock)} stock bytes this replaces\n'
             f"replacement = {{ u16_be = [{words}] }}\n"
             f'reason = "64-step waterfall palette for menu 118 value {slot} ({name})."\n'
             f'evidence = "{EVIDENCE}"\n'

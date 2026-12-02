@@ -33,6 +33,19 @@ evidence = "analysis/dsp/NOTES.md#4-patch-assessment"
 
 - **Bytes** (`expected`, `replacement`) take one of three forms; see
   [Values](#values).
+- **`expected` is capped at 32 bytes.** A patch set must not carry a stock function, or
+  any long run of stock bytes (`CLAUDE.md` rule 1). For a longer replacement, give
+  `expected_sha256` instead of `expected`: the lower-case hex SHA-256 of the stock bytes the
+  replacement overwrites (as many as it has). The build hashes the base's bytes at
+  `address` and refuses a mismatch. Give exactly one of the two keys. The firmware guard
+  also refuses an `expected` line that spells out more than 32 bytes as hex.
+
+  ```toml
+  [[patch]]
+  address = 0x0C001400
+  expected_sha256 = "38723a2e…"   # the 128 stock bytes this replaces
+  replacement = { u16_be = [0x0000, 0x0001, …] }
+  ```
 - **Addresses** are CPU addresses, not file offsets. TOML hex integers (`0x…`) are fine.
 - **Regions** may not overlap each other. Every entry must lie wholly inside one region.
 - **Evidence** is `<repo-relative path>.md#<heading anchor>` (GitHub's anchor for the
@@ -246,7 +259,8 @@ evidence = "analysis/tft/scope_layouts.md#7-layout-engine-plan-s2-s3"
 
 ## Values
 
-`expected` and `replacement` must come out the same length. Each one is written in one of
+`expected` and `replacement` must come out the same length (`expected_sha256` covers as many
+bytes as `replacement` has). Each one is written in one of
 these forms:
 
 | Form | Example | Bytes |
@@ -296,7 +310,7 @@ The build **refuses**, with exit status 2 and a message, when:
 |---|---|
 | The base is not pinned in `known_files.py`, is not Yaesu firmware, or its provenance is not verified | build |
 | The base file's SHA-256 differs from the patch set's `base`, patch sets name different bases, or the `target` does not match the base | build |
-| An entry's `expected` bytes are not what the base holds | build |
+| An entry's `expected` bytes, or the SHA-256 of the base's bytes under `expected_sha256`, are not what the base holds | build |
 | Two entries or sections overlap (in one patch set or across several) | build |
 | A section's `extends` record is missing, or does not end exactly at `address`; a section overlaps loaded bytes, leaves L2, is not word-aligned, or makes the file exceed 256 KiB | build |
 | A reserve leaves L2, or overlaps loaded bytes, a patched or new byte, or another reserve (in any patch set) | build |
@@ -305,7 +319,8 @@ The build **refuses**, with exit status 2 and a message, when:
 | A MAIN section overlaps a stock data record or leaves the header `CHECK SUM` range | build |
 | A section is outside every declared region, targets the display, names `extends` on MAIN, or names `extends` at or above `address` | patch-set parser |
 | An entry lies outside every declared region, or regions overlap | patch-set parser |
-| Any key is missing, unknown or of the wrong type; `expected` and `replacement` differ in length or are identical | patch-set parser |
+| Any key is missing, unknown or of the wrong type; `expected` and `replacement` differ in length or are identical; `expected` is over 32 bytes; neither or both of `expected` and `expected_sha256` are given, or `expected_sha256` is not a lower-case hex SHA-256 | patch-set parser |
+| An `expected` line in `patches/**/*.toml` spells out more than 32 bytes as hex | firmware guard (pre-commit) |
 | An evidence link points to a missing file or heading, outside the repository, or to a section not tagged verified | `ft991a build` (resolved against `--root`, default `.`) |
 
 Builds are reproducible: the same base and patch sets always give byte-identical images

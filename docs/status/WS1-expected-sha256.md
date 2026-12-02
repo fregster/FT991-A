@@ -1,0 +1,2 @@
+- Done: `[[patch]]` entries may give `expected_sha256` (SHA-256 of the stock bytes) instead of `expected`. The parser and the firmware guard refuse an `expected` over 32 bytes, so no patch set carries a stock function (CLAUDE.md rule 1). The 13 entries over 32 bytes (scope-layout, bench-trace, tft-waterfall) are converted. Verified: each converted entry has the same address, stock hash and replacement as before, and the golden builds still pass.
+- Next: WS10's perf-lms (stock lms(), 256 bytes) can use `expected_sha256`.
