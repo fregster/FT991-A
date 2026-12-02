@@ -617,3 +617,73 @@ either target (their range ends below 0x08000000). [verified, SH-2A encoding]
 
 The image has no whole-image checksum and TFW sends it unchanged, so the build changes only
 the patched bytes; the file size (0x2A0010) never changes. [verified, §6.2]
+
+## 13. Waterfall and trace patch sites, TFT V02-00 [verified]
+
+The facts `patches/tft-waterfall/` relies on. Every address and byte below was read from the
+stock image `TFT_AH067M_V02-00.bin` (SHA-256 `7df2119c…4582fd4`) and its disassembly.
+[verified]
+
+**Renderer 0x0C0159E0** (called by the IRQ1 ISR once per sweep point):
+
+| address | bytes | instruction | role |
+|---|---|---|---|
+| 0x0C0159E0 | `4d f0` | `movmu.l r13,@-r15` | saves r13, r14 and PR |
+| 0x0C0159E2 | `6e 53` | `mov r5,r14` | r14 = point index |
+| 0x0C0159E4 | `6d 43` | `mov r4,r13` | r13 = sample array (0x0C2A0084) |
+| 0x0C0159E6–ED | `64 d3 65 e3 b0 12 00 09` | `mov r13,r4; mov r14,r5; bsr 0x0C015A12; nop` | full-height spectrum painter |
+| 0x0C0159EE–F5 | `02 6a d7 2d 22 79 42 6a` | `sts fpscr,r2; mov.l (0xFFE7FFFF),r7; and r7,r2; lds r2,fpscr` | FPSCR fix-up |
+| 0x0C0159F6–0x0C015A05 | | the same for the half-height painter 0x0C015C54, then the fix-up | |
+| 0x0C015A06–0D | | `mov r13,r4; mov r14,r5; bsr 0x0C015E98; nop` | waterfall painter |
+| 0x0C015A0E | `4d f4 00 6b` | `movmu.l @r15+,r13; rts/n` | restores r13, r14, PR |
+
+Nothing branches into 0x0C0159E8–0x0C015A05 from outside (branch census). The patch replaces
+0x0C0159E6–ED with `mov.l @(literal),r3; jsr/n @r3; nop; .long hook` (0x0C0159E4 is kept as
+it is). The hook calls both spectrum painters itself, does both FPSCR fix-ups, and jumps to
+0x0C015A06, so the waterfall painter still runs on the raw samples. [verified]
+
+**Spectrum painters 0x0C015A12 and 0x0C015C54** read the sample once, `mov.b @(r0,r4),r2` with
+r0 = index (0x0C015A1E, 0x0C015C60), and then overwrite r4 (`mov #33,r4` at 0x0C015A26,
+0x0C015C68). So giving them a different array in r4 changes only the value they draw.
+[verified]
+
+**Waterfall painter 0x0C015E98:**
+
+- It stores the sample as a byte at `@(4,r15)` (0x0C015EAA). The palette base goes in r12,
+  chosen by the low nibble of settings byte 15, from the literal pool: 0x0C015FD8 (nibble 1),
+  0x0C015FDC (2), 0x0C015FE0 (3), 0x0C015FE4 (4), 0x0C015FE8 (5), 0x0C015FEC (6), 0x0C015FF0 (7),
+  and 0x0C015FF4 (0, other values, or no settings record). The stock values are 0x0C0E4628 +
+  0x54·(n−1) and 0x0C0989CC. These literals are loaded only by this switch. [verified]
+- The index block 0x0C015F88–0x0C016037 computes `|clamp(round(29v/255)−1, 0, 28) − 28|`
+  through the variable 0x0C31CE78, then `shll` gives the byte offset in r0. At 0x0C016038,
+  `mov.w @(r0,r12),r4` loads the colour. 0x0C015F88 is entered only from 0x0C015F36 (`bt`),
+  0x0C015F4A (`bt`) and by falling through from 0x0C015F86. No branch from outside lands in
+  0x0C015F8A–0x0C015FC3. 0x0C31CE78 is referenced only inside this painter (six loads).
+  From 0x0C01603A on, the painter reloads every register it uses (r1, r2, r5, r6, r7) except
+  r4 (the colour), r12 and r13. [verified]
+- The patch overwrites 0x0C015F88–0x0C015FBB with its own index code. That code ends with
+  `bra 0x0C016038` and has its own literal. It leaves the stock literal pool at 0x0C015FC4 and
+  after unchanged, except for the 8 palette pointers above. [verified bytes]
+
+**Free pad 0x0C001174–0x0C001FFF:**
+
+- All 3724 bytes are zero.
+- No aligned word in the image points into the pad, and no PC-relative `mov.l`, `mov.w` or
+  `mova` loads from it.
+- No branch lands in it. Two halfword pairs, at 0x0C0023D4 and 0x0C00252C, decode as `bra`
+  into the pad. They are not code: each is the literal 0xAAAAAAAB (the divide-by-3 constant),
+  loaded by `mov.l` at 0x0C0022CA and 0x0C002424.
+- The patch uses it as follows:
+  - hook code at 0x0C001180–0x0C001213;
+  - 8 palettes of 64 RGB565 words at 0x0C001400–0x0C0017FF;
+  - a state block at 0x0C001800–0x0C001B03:
+    - settings bytes 0–3;
+    - a u16 accumulator per point at +4;
+    - the drawn trace (u8 per point) at +0x204.
+
+  The state starts zero because the pad is zero in the image. [verified: zero bytes and
+  reference census. That the loader copies these bytes to SDRAM is inferred, as for the whole
+  image, §6.1]
+
+**Point index range:** the hook only uses its state when the index is below 256. At 256 or above it
+draws the raw sample. The sweep has 201 points (§2.1). [verified code; the bound is our own guard]

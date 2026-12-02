@@ -1,6 +1,6 @@
 # ADR 0006: Vendor CAT namespace and grammar
 
-- Status: proposed
+- Status: accepted (2026-12-02, maintainer)
 - Date: 2026-12-02
 
 ## Context

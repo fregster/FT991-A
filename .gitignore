@@ -19,6 +19,7 @@
 /analysis/*/out/
 /build/
 /dist/
+dsp/kernels/build/
 
 # Python / tooling
 __pycache__/

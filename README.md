@@ -20,7 +20,7 @@ Yaesu yourself. The tools recognise the supported stock files by SHA-256
 |---|---|---|
 | `AH067_V0207.SFL` (MAIN) | V02.07 | `17e24a1a…4622cd` |
 | `AH067_V0112.dat` (DSP) | V01.12 | `56e94400…03dc2c5` |
-| `TFT_AH067M_V02-00.bin` (display) | V02.00 | `7df2119c…ae432c7a` |
+| `TFT_AH067M_V02-00.bin` (display) | V02.00 | `7df2119c…4582fd4` |
 
 ## Quick start
 

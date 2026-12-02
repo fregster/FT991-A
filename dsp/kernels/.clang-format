@@ -1,0 +1,10 @@
+# C kernels (WS5): LLVM style, 4-space indent, 100 columns, braces on their own line for
+# functions only.
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 100
+BreakBeforeBraces: Linux
+AllowShortFunctionsOnASingleLine: None
+AlignConsecutiveMacros: Consecutive
+IndentCaseLabels: false
+SortIncludes: Never
