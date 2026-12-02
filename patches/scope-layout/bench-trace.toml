@@ -7,7 +7,9 @@
 # 0 averaged. It exists so the bench can see S1 work; S2 replaces it.
 #
 # Do not combine with the frame-0x21 settings copy of PR #62 (TFT side): that copy rewrites
-# the trace-mode byte at every sweep and would undo the taps.
+# the trace-mode byte at every sweep and would undo the taps. This is machine-enforced: the
+# last patch below claims the first word of the pad slot 0x0C001290, where #62 puts that
+# copy, so `ft991a build` refuses the combination as an overlap.
 #
 # Design: analysis/tft/scope_layouts.md §5. Credit: see patches/scope-layout/README.md.
 
@@ -34,6 +36,12 @@ name = "hit-test-hit-path"
 start = 0x0C01DB34
 size = 16
 evidence = "analysis/tft/scope_layouts.md#2-touch-input-on-the-main-screen-verified"
+
+[[region]]
+name = "pad-settings-refresh-claim"
+start = 0x0C001290
+size = 4
+evidence = "analysis/tft/scope_layouts.md#5-s1-catch-scope-taps-inside-the-tft-verified"
 
 [[region]]
 name = "pad-scope-layout"
@@ -67,4 +75,11 @@ address = 0x0C001C00
 expected = "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
 replacement = { arch = "sh2a", asm = "\tmov.l 9f,r1\n\tmov.l @r1,r2\n\tmov r2,r0\n\tmov #10,r3\n\tmulr r0,r3\n\tadd r6,r3\n\tmov.b @(8,r3),r0\n\tcmp/eq #-16,r0\n\tbt 1f\n\tmov.b r0,@r11\n\tmov.l r2,@r10\n\trts\n\tmov #0,r2\n\t1:\tmov #0,r0\n\tmov.b r0,@r11\n\tmov.l 9f+4,r1\n\tmov.l @(16,r1),r0\n\ttst r0,r0\n\tbf 2f\n\tmov.l 9f+8,r1\n\tmov.b @r1,r0\n\tadd #1,r0\n\tand #3,r0\n\tmov.b r0,@r1\n\t2:\trts\n\tmov #-1,r2\n\t.align 2\n\t9:\t.long 0x0C31FC0C, 0x0C31F1D4, 0x0C001802\n", bytes = "d10c62126023e30a4380336c843888f089032b002a22000be200e0002b00d106501420088b04d10560107001c9032100000be2ff0c31fc0c0c31f1d40c001802", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
 reason = "Filter: any code but 0xF0 -> stock hit result (*r11 = code, *r10 = index, r2 = 0). 0xF0 -> stock miss result (*r11 = 0, r2 = -1); on touch-down (touch record +16, the previous event, not pressed) also advance the byte 0x0C001802 (tft-waterfall trace mode) modulo 4."
+evidence = "analysis/tft/scope_layouts.md#5-s1-catch-scope-taps-inside-the-tft-verified"
+
+[[patch]]
+address = 0x0C001290
+expected = "00000000"
+replacement = "53314254"  # ASCII "S1BT"
+reason = "Build guard, never executed or read: tags the free pad word 0x0C001290 with 'S1BT'. PR #62 (frame-0x21 settings copy) places its settings refresh here and rewrites the trace-mode byte every sweep, which would undo the taps; claiming the word makes `ft991a build` refuse that combination as an overlap. With the current tft-waterfall the word is unused."
 evidence = "analysis/tft/scope_layouts.md#5-s1-catch-scope-taps-inside-the-tft-verified"

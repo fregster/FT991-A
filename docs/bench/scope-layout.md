@@ -61,8 +61,8 @@ TFT only. Build locally and check the SHA-256 before flashing. Never commit imag
 |---|---|---|---|
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
 | **L** | S1 scope layout alone | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml -o build-L` | `a2f825c608d7fb26c0755bddfaa7077e4ec59dd7451c5b092ef9997f64baa7db` |
-| **LW** | S1 with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/tft-waterfall/tft-waterfall.toml -o build-LW` | `702aa5f05f8a0223a36f4ce8df2e11ca336f1c8eb8e26ef8ede6753427c01892` |
-| **LT** | bench only, never released: S1 counter on the trace mode, with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/bench-trace.toml patches/tft-waterfall/tft-waterfall.toml -o build-LT` | `684496b6d96442d4bbc00d5444855373ff4dcf54cdd93374ecf599eb2871065e` |
+| **LW** | S1 with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/tft-waterfall/tft-waterfall.toml -o build-LW` | `3c1cae694188379b5799e3f37056d3f72cfa7818cb3195897dfa547bdbfec440` |
+| **LT** | bench only, never released: S1 counter on the trace mode, with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/bench-trace.toml patches/tft-waterfall/tft-waterfall.toml -o build-LT` | **not buildable** since #62: `ft991a build` refuses the pair (see step 5.5) |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a`.
@@ -141,6 +141,9 @@ Do each of these in both WATER FALL and SPECTRUM mode (menu 115).
    - **Expect:** no freeze and no garbage on the screen.
 
 ### 5.5 Optional: see the counter (LT, bench only)
+
+**Not available at present.** Since #62 the `tft-waterfall` set copies MAIN's trace mode into the same byte at every sweep, so `ft991a build` refuses LT. Skip this step until a replacement is agreed (WS8 is proposing one).
+
 
 1. Flash **LT**, then run `smoke-test`. SPECTRUM or WATER FALL mode, a steady band noise or
    carrier on the scope.
