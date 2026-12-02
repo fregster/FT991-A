@@ -50,6 +50,7 @@ binaries; results and evidence are in `analysis/perf/NOTES.md` (§ numbers below
 | the waterfall scroll is 28 memmoves of 598 B inside IRQ1 at each sweep start | **confirmed**; all 28 calls take the 32-bit shift-merge path (word copy), ~30–45k cycles per sweep (§6.1) | verified (path); inferred (cycles) | D10.6 |
 | full-frame (153,600 B) DMA copies are frequent | **refuted**: the full-frame routine 0x0C003204 is never referenced; every live caller copies rectangles row by row (§6.3) | verified (references) | D10.7 |
 | the painters' inner loops are slow per-pixel colour-key loops | **confirmed**: ~38 instructions per pixel, unoptimised (§6.2) | verified (instructions); inferred (cycles) | D10.8 |
+| D10.9 | **Wiener stage B cost (prerequisite for WS11's "BOTH" DNR mode).** Static study in NOTES §9: the frame block is about 250k cycles, FFTs 142k, per-bin 88k. GCC cannot pipeline float loops on c6x. Order: (a) **settle the target output**: the c6x build divides by RCPSP plus Newton, so it is not bit-identical to the host build `test_wnr.c` checks; model it on the host and compare against the d5.4 tolerances; (b) **spread a frame over 2–3 blocks** (worst block about 90–125k); (c) C-level FFT restructure as an interim; (d) hand-scheduled SPLOOP FFT, then (e) window, copy and overlap-add loops, then (f) the per-bin loops. Target about 40k worst block. Edits `dsp/target/dnr_v2b` (WS6): coordinate with WS6, each step as its own PR. | identical (b–f); (a) is a measurement | (b): the `wnr_ref` bit-identity test across level and mode changes. (c–f): host bit identity, and D10.1-style translation validation after extending `tests/c674x_emu.py` (LDDW/STDW, BITR, shifts). Bench: TSCL or GPIO timing of `wnr_process` (a D10.5 variant). |
 
 ## Owns
 
@@ -181,3 +182,6 @@ objdump listings, which only tests may produce).
   - The model checks every input combination from the built image. A port of the
     NOTES §7.4 reference scan shows the pads are dead.
   - Pinned images I, IL and ID for the D10.5 bench. The model adds about 12 cycles to an idle pass.
+- 2026-12-02: **D10.9 added** at the maintainer's direction: Wiener optimisation is a WS10
+  prerequisite for WS11 (DSP features, new director). Static study in NOTES §9: about 250k cycles
+  per frame block today, about 40k achievable with identical output. Next: D10.9 (a) and (b).

@@ -497,3 +497,61 @@ time matters. Neither is selected.
 - How the waterfall buffer 0x0C3146B8 is drawn to the screen. A ring buffer (D10.6) also
   needs that consumer changed to a two-part blit, and the consumer is not yet located
   [unverified].
+
+## 9. Wiener stage B (`dsp/target/dnr_v2b`): where the cycles go (D10.9 input)
+
+Static study, 2026-12-02. Our own GCC-built code, not firmware. Rebuilt from `integration`
+cb5a187; the build reproduces the pinned SHA-256 [verified]. Method: one cycle per execute
+packet, `nop n` counts as n cycles, branch delay slots counted, trip counts from the C, and the bit-reversal
+and twiddle paths simulated. Every word is 32-bit, so there are no compact headers or PROT stalls
+[verified, objdump]. Cache misses are not counted.
+
+### 9.1 Frame block, NORMAL (512) [verified listing counts; totals inferred]
+
+| part | cycles | per item |
+|---|---:|---|
+| 2 × `cfft` butterflies | 103.4k | 48 cycles (q ≤ 128) or 56 (q > 128) × 1024 per FFT |
+| 2 × `cfft` bit reversal | 17.8k | about 35 per index |
+| 2 × `cfft` overhead, `__c6xabi_divu` | 6.7k | the divu cost is estimated |
+| rfft split and irfft merge | 8.8k | 34 × 127 each |
+| irfft 1/N scaling | 5.2k | 10 × 512 |
+| `update_noise` | 62.2k | 242 per bin (`expf` body 121, call and spills about 36) |
+| `apply_gain` | 26.2k | 102 per bin |
+| window, ring copy, synthesis and overlap-add | 17.4k | 29 / 7 / 32 per sample |
+| I/O and glue | about 2k | |
+| **total** | **about 250k** | FAST (256): about 120k |
+
+This is 1.5× below the `patches/dnr-v2b` README's 371k (gcov attribution, pre-#95 kernel; cause
+not established) and 3× above WS5's 84k model. WS5 charged about 20k for both FFTs, assumed
+pipelining, and did not model bit reversal.
+
+### 9.2 Why GCC is slow [verified]
+
+- **GCC 16.2 c6x never software-pipelines a loop with float multiplies.** In
+  `config/c6x/c6x.cc`, `split_delayed_nonbranch` says "We don't handle floating point
+  multiplies yet". The `mach` dump marks every FFT loop as bad, and the Wiener and FFT
+  objects contain no `sploop`. No flag helps: `-O3` and `-funroll-loops` leave the
+  butterfly at 47–56 cycles.
+- **The divides are already inlined.** The c6x port enables `-freciprocal-math` at every
+  level, so `a/b` compiles to RCPSP plus two Newton steps, and there is no `__c6xabi_divf`.
+  **The target build is therefore not bit-identical to the host build** that `test_wnr.c`
+  checks; the target's output against the model is not yet established.
+- **`expf` is called out of line.** Each call costs 8 stack stores and 8 loads per bin, plus a
+  latency-bound 7-term Horner chain.
+
+### 9.3 Options (cycles saved per worst block; output class)
+
+| | option | saved | class | effort |
+|---|---|---:|---|---|
+| A | hand-scheduled SPLOOP radix-2 FFT, same twiddles and per-butterfly op order; BITR bit reversal | 120–128k | identical | high |
+| B | hand-scheduled `update_noise`/`apply_gain`, as 2 SPLOOPs over about 32-bin chunks (about 46 MPYSP per bin exceeds ii 14) with a 128 B temporary | about 75k | identical | highest |
+| C | C-level FFT restructure: load before store, split the twiddle branch, shifts for divides. Butterfly 26 cycles; 20,000 host rfft/irfft calls bit-identical; +288 B | about 50k | identical | low |
+| D | spread one frame's work over 2–3 blocks (the 240-sample queue gives slack) | worst block 250k → 90–125k | identical | low–medium |
+| E | SPLOOP the window, copy and overlap-add loops | about 15k | identical | medium |
+| G | one Newton step and a shorter `exp`: about 1.5e-5 relative error in the gain, which the lab metrics could detect | 10–12k | near-identical | low |
+
+C is superseded by A. Inlining `expf` and branch-free C were tried: dead ends.
+Realistic target with A + B + E: **about 40k worst block (+20k / −10k)** [inferred].
+Not settled by static analysis: L1P/L1D misses and L2 bank conflicts (perhaps 2–15k), the clock,
+and the reason for the 371k figure. A D10.5 bench variant that logs TSCL around
+`wnr_process` would settle them.
