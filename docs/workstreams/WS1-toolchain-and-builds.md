@@ -79,7 +79,8 @@ Nothing.
     documented in `patches/README.md#new-dsp-sections`.
   - Golden test: record 0x1181EAC4 (0x60 bytes) grows into the gap at 0x1181EB24, and
     every other record is unchanged.
-  - The WS4 golden test for `patches/dnr-v2a/*.toml` follows once those files are on
-    main.
+  - WS4 golden test (`tests/golden/test_dnr_v2a.py`): every `patches/dnr-v2a/*.toml`
+    must be pinned. It builds to the output SHA-256 in that README, and changes only the
+    bytes it declares.
 - **D1.4 in review** (PR #30): symbol database and drift tests.
 - Issue #17 (WS3): golden test pinning the stock TX-limit selection, merged in #20.
