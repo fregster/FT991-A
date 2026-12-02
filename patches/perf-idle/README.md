@@ -179,8 +179,8 @@ Pinned outputs, each 123,972 bytes (the stock size). These are the images
 | Image | Sets | SHA-256 |
 |---|---|---|
 | I | `perf-idle` | `778b338e339332f285bf34cbfa69898114ee55b283a839a7cfb7bc166c01eb2c` |
-| IL | `perf-idle` + `perf-lms` | `68b287856d779971bcd9391a1ec6e24c856fcdc02b9560a28658137a41eee8ec` |
-| ID | `perf-idle` + `perf-lms-dnroff` | `6b5cf4134b24e8edd31b67c2796ca5008674214809431f46580ec33a7570f226` |
+| IL | `perf-idle` + `perf-lms` | `f25b6efa45c9722ceb8f14ccdef54096ea77ed356d9349090ff8db6d38fbaee9` |
+| ID | `perf-idle` + `perf-lms-dnroff` | `f24ea466ded3c572f01281af32836e8ac1baa17b0355a26ebdcc3411cb266609` |
 
 ## Release gate
 

@@ -6,9 +6,10 @@ on the same values, in the same order and with the same operand order. DNR outpu
 therefore bit-identical; only the cycle count changes.
 
 - **Effect (cycle model, not yet measured on hardware):** one 48-sample DNR block goes from
-  179,870 cycles to 26,795 cycles, 6.7 times fewer. That frees about 153k cycles per block
-  while DNR is on. Nothing changes while DNR is off: `lms()` is not called then
-  (`analysis/perf/NOTES.md` §3.1).
+  179,870 cycles to 26,795 cycles, 6.7 times fewer. That frees about 153k cycles in every
+  block, with DNR on or off: stock `dnr_process` calls `lms()` whatever the level
+  (`analysis/perf/NOTES.md` §3.1, step 6). D10.4 (`perf-lms-dnroff.toml`) also skips the
+  remaining ~27k while DNR is off.
 - **Status:** proved equal to stock by translation validation (below). It has not been on
   a radio yet. The bench check is WS10 D10.5 (`docs/workstreams/WS10-performance.md`).
 - Composes with `dnr-v2a` and `dsp-noop-hook`; the tests build each pair.
@@ -43,7 +44,9 @@ Hardware facts relied on, all **verified**:
 | Fact | Source |
 |---|---|
 | MPYSP, ADDSP and SUBSP have 3 delay slots; CMPGTSP, CMPLTSP and SET have 0; LDW has 4 (0 for the address update) | SPRUFE8B, instruction pages |
-| ILC is written at least 4 cycles, and outside the 3 execute packets, before an unconditional SPLOOP. ILC = 0 runs no iterations. | SPRUFE8B §7.5.1.1, §7.9.1, §7.9.7 |
+| Hardware: ILC is written at least 4 cycles before an unconditional SPLOOP (its write latency); an ILC write in the 3 cycles before one is an exception. ILC = 0 runs no iterations. | SPRUFE8B §7.5.1.1, §7.9.1, §7.9.7 |
+| Assembler only: an MVC to ILC in parallel with, or in the 3 execute packets before, an SPLOOP is an assembler error or warning, not a hardware rule. Here the MVC is 4 execute packets and 4 cycles before the SPLOOP. | SPRUFE8B §7.9.7 |
+| A side reads at most one register from the other side's file per cycle (the 1X or 2X cross path); several units on that side may read that same register. The first schedule read a6 and a8 over 2X in one packet; the fix moves `mv .d2x a8,b20` one packet later. | SPRUFE8B §2.4, §3.8.3 |
 | `SPKERNEL fstg,fcyc`: post-loop code starts `fstg·ii + fcyc` cycles into the epilog. `6,1` = 25 = dynlen 29 − ii 4, so it starts after the epilog. | SPRUFE8B §7.6, §7.9.4 |
 | MVC and register branches cannot be in a loop body | SPRUFE8B §7.18 |
 | FADCR = FMCR = 0 (round to nearest on .L1, .L2, .M1 and .M2). c_int00 sets both, and nothing else writes them. Moving operations from .L2/.M2 to .L1/.M1 keeps the rounding mode. | `analysis/perf/NOTES.md` §2.6 |
@@ -53,7 +56,7 @@ Hardware facts relied on, all **verified**:
 
 Assembled by `tools/toolchain/assemble.py` (GNU binutils 2.43.1) and disassembled with
 `tic6x-elf-objdump -D -EL`. This is our code, not Yaesu's. The 256 bytes have SHA-256
-`20f7ee04660562df28c641186fdb3531ed5b17531b8ed00dc25e9026c822a2ec`.
+`8a4cf2f2b60b4b96ebfe51e21a83bab242822eb4c300f2df28188be13fe67097`.
 
 ```
 1180d900: 00b00ad9   cmplt .L1 0,a12,a1          ; a1 = samples > 0
@@ -66,10 +69,10 @@ Assembled by `tools/toolchain/assemble.py` (GNU binutils 2.43.1) and disassemble
 1180d91c: 0a9806a3   || or .S2 0,b6,b21          ; b21 = &e_out
 1180d920: 03a80fd9   || or .L1 0,a10,a7          ; a7 = e = e_prev
 1180d924: 09981fdb   || or .L2X 0,a6,b19         ; b19 = &d
-1180d928: 0a2018f3   || or .D2X 0,a8,b20         ; b20 = &y_out
-1180d92c: 04a018f0   || or .D1X 0,b8,a9          ; a9 = beta
-1180d930: 7b00002b   [!b2] mvk .S2 0,b22         ; taps <= 0: ILC = 0 runs no taps
-1180d934: 0f000028   || mvk .S1 0,a30
+1180d928: 04a018f0   || or .D1X 0,b8,a9          ; a9 = beta
+1180d92c: 7b00002b   [!b2] mvk .S2 0,b22         ; taps <= 0: ILC = 0 runs no taps
+1180d930: 0f000029   || mvk .S1 0,a30
+1180d934: 0a2018f2   || or .D2X 0,a8,b20         ; b20 = &y_out (2X: one source per packet)
 1180d938: 0f209068   mvkh .S1 1092616192,a30     ; a30 = +10.0f
 1180d93c: 0ffbff88   set .S1 a30,31,31,a31       ; a31 = -10.0f
 1180d940: 0900656d   ldw .D2T1 *+b14(404),a18    ; sample: mu
@@ -155,7 +158,7 @@ uv run ft991a build path/to/AH067_V0112.dat patches/perf-lms/perf-lms.toml -o bu
 ```
 
 Pinned output: SHA-256
-`33a4eeec7d3e6079ea72686aa0abbb7b12ff35689f027bf2ab98b9490fe2ff29`, 123,972 bytes. The
+`bab8d0043287eced982863071c1b8e122b5ee311c53946ea601aefd34643ea88`, 123,972 bytes. The
 size is the same as stock; only the bytes of `lms()` change.
 
 ## Release gate
@@ -197,11 +200,12 @@ rewritten routine needs no new space, and the set composes with `dnr-v2a` and
 
 The variant is the listing above with two instructions added and the `nop 1` before
 `SPLOOP` and the final padding word removed. The 256 bytes have SHA-256
-`0b4169d9974da9c770c166c8ad284972475fcbb54d823676ff48d4c92e9776a2`. The changed packets:
+`4fb230bb64ac9bcd9add9db8c3bde5ec7db6ffa3475b151c55cfbfa1497df80a`. The changed packets:
 
 ```
-1180d930: 7b00002b   [!b2] mvk .S2 0,b22
-1180d934: 0f000029   || mvk .S1 0,a30            ; mvkl 0x41200000
+1180d92c: 7b00002b   [!b2] mvk .S2 0,b22
+1180d930: 0f000029   || mvk .S1 0,a30            ; mvkl 0x41200000
+1180d934: 0a2018f3   || or .D2X 0,a8,b20         ; b20 = &y_out (moved here as in perf-lms)
 1180d938: 012c0204   || ldhu .D1T1 *+a11(0),a2   ; a2 = latched DNR level (lands 5 cycles later)
 ...
 1180d96c: 02cc36e4   ldw .D2T1 *b19++(4),a5
@@ -253,7 +257,7 @@ uv run ft991a build path/to/AH067_V0112.dat patches/perf-lms/perf-lms-dnroff.tom
 ```
 
 Pinned output: SHA-256
-`085a1bccefb7b8e8d59ac6b118d4bf8ee3e39f78e90a211011502b8dc43e84b6`, 123,972 bytes.
+`96b1638d07842c2728e26c75de6a6b7018cd58e5122da3de783ec298525cecf6`, 123,972 bytes.
 
 Release gate: the tests above, and the D10.5 bench steps for D10.4. Switch DNR off and
 on repeatedly at several levels and listen at the switch-on instant, compared with stock.
