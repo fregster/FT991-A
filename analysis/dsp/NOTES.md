@@ -215,12 +215,12 @@ reproducible from `out/text_stock.dis` and `out/stock/l2_flat_11800000.bin`.
 | 0x118172E0–0x1181A8EB | 13.8 KB | `.cinit` (consumed by `_auto_init` at boot, but rewriting it changes boot) | verified |
 | 0x1181A8F0–0x1181CF6F | 9,856 B | high-entropy blob 1 (shared with the FTDX10). **No code or data references in either image.** | verified (no refs); purpose unknown |
 | 0x1181CF70–0x1181EB23 | 7.1 KB | `.const`, RTS constants, switch tables | verified |
-| **0x1181EB24–0x11821FFF** | **13,532 B** | **gap: not loaded, no references** | inferred free |
-| 0x11822000–0x11833527 | 70 KB | run-time data: `.far`/`.bss` arrays (lowest referenced address 0x11822000), EDMA buffers (0x11825CA0, 0x118260A0), `.cinit` destinations 0x1182B110–0x11833xxx, DNR state 0x1182F578–0x118301D8, parameter window from 0x11832000 | verified (references) |
+| **0x1181EB24–0x11821FFF** | **13,532 B** | **gap: not loaded, no references** | free: verified (static), see §7.4 |
+| 0x11822000–0x11833527 | 70 KB | run-time data: `.far`/`.bss` arrays (lowest referenced address 0x11822000; its first 15,480 B, 0x11822000–0x11825C77, belong to the stock DNF alone, §7.4), EDMA buffers (0x11825CA0, 0x118260A0), `.cinit` destinations 0x1182B110–0x11833xxx, DNR state 0x1182F578–0x118301D8, parameter window from 0x11832000 | verified (references) |
 | 0x11833528–0x11834E03 | 6,364 B | high-entropy blob 2. No references, and it lies inside the stack's growth range (§7.2), so its contents are overwritten at run time | verified (no refs); inferred (overwritten) |
 | 0x11834E04–0x11835DFF | 4 KB | stack (SP = 0x11835E00 after `and -8`, grows down) | verified (c_int00) |
 | 0x11835E08–0x11835FBF | 440 B | near `.bss` via DP: B14 = 0x11835E08, highest DP offset 436 (halfword), last `.cinit` destination 0x11835FBC (2 bytes) | verified |
-| **0x11835FC0–0x11837FFF** | **8,256 B** | **not loaded, no references; RAM in every possible L2 cache mode** | inferred free |
+| **0x11835FC0–0x11837FFF** | **8,256 B** | **not loaded, no references; RAM in every possible L2 cache mode** | free: verified (static), see §7.4 |
 | 0x11838000–0x1183FFFF | 32 KB | not loaded, no references. RAM only if L2 cache is off. The application never writes L2CFG (no 0x0184xxxx references), but the boot loader is not in the image, so its L2 mode is unknown | unverified |
 
 Why the cache caveat stops at 32 KB: C674x L2 cache is taken from the top of L2 in
@@ -247,7 +247,8 @@ at 0x11830000–0x11835FBF, so the only possible cache modes are 0 and 32 KB. [i
 
 | confidence | regions | total |
 |---|---|---|
-| inferred free (no references, RAM in all cache modes) | 0x1181EB24–0x11821FFF, 0x11835FC0–0x11837FFF | **21,788 B (21.3 KB)** |
+| free, verified (static, §7.4; RAM in all cache modes) | 0x1181EB24–0x11821FFF, 0x11835FC0–0x11837FFF | **21,788 B (21.3 KB)** |
+| reusable only once the stock DNF is fully replaced (§7.4) | 0x11822000–0x11825C77 | +15,480 B |
 | plus, if the boot loader leaves L2 cache off | 0x11838000–0x1183FFFF | 54,556 B (53.3 KB) |
 | not counted (purpose unknown) | blob 1 | +9,856 B |
 
@@ -259,6 +260,96 @@ where the last `.const`-area record (switch tables, 0x1181EAC4, length 0x60) end
 patch can **grow that record's length** instead of adding a new record to the `.dat`. Whether
 the boot loader accepts new or longer records is [unverified] and is part of the WS6 no-op
 hook bench test. Use 0x11835FC0–0x11837FFF for larger state buffers.
+
+### 7.4 Who touches the free regions and the stock DNF RAM (issue #60)
+
+"Verified (static)" in this section means: every check below was run over the whole
+loaded image and found nothing, and the remaining gaps are named. It does not cover the
+resident boot loader at 0x11800000 (not in the image), which runs only before `c_int00`.
+
+**The two free regions.** `scripts/gap_scan.py … 1181EB24 11822000` and
+`… 11835FC0 11838000` report nothing for either region: no data
+value at any byte offset, no `.cinit` destination, no MVKL/MVKH pair, no branch target.
+For the top region, which lies above DP, the DP reach was checked separately: the
+largest real B14 offset is 436 (halfword, 0x11835FBC); the only larger offsets in the
+listing (26008–109960 at 0x118171B0–0x11817204) are a constant table inside `.text`
+decoded as instructions next to undefined opcodes. `addaw b14,n` (address-of) uses n ≤ 106
+words. **Both regions: free, verified (static).**
+
+**The stock DNF RAM, 0x11822000–0x11825C77 (15,480 B).** Layout [verified from the
+init 0x11807240 and the formed addresses]:
+
+| range | size | content |
+|---|---|---|
+| 0x11822000–0x11822E1B | 3,612 B | canceller struct 1 (0x11822006: latched DNF on/off, +0x098) |
+| 0x11822E1C–0x11823C37 | 3,612 B | canceller struct 2 (0x11823C30 = 1.0 at init) |
+| 0x11823C38–0x11823C77 | 64 B | DNF state (zeroed by the init) |
+| 0x11823C78–0x11825C77 | 8,192 B | ring of 2,048 floats, index DP+340 masked to 11 bits (`extu b0,21,21` at 0x118076E0) |
+
+The next object, at 0x11825C78, is a 40-byte block cleared by 0x11804800 and used by
+INT5 and the command handler with positive offsets only; the EDMA TX buffers start at
+0x11825CA0. Nothing lies below 0x11822000 except the gap.
+
+`scripts/dnf_ram_scan.py` checks, over the whole image [all verified, exit status 0]:
+
+1. No data value (any byte offset, every record including both blobs, global or local
+   alias) lies in the range, and no `.cinit` record writes it.
+2. All 37 MVKL/MVKH pairs that form an address in the range are inside the DNF family
+   0x11806B00–0x1180779F (uncalled clear helper 0x11806B00, reset 0x11806B74, on/off latch
+   0x11806CCC, canceller 0x11806F20, init 0x11807240, DNF 0x118072C0).
+3. B14-relative accesses cannot reach it (unsigned offsets, DP = 0x11835E08).
+4. Code outside the family enters it only by three direct calls: the chain
+   (0x1180928C → 0x118072C0), the INT5 path (0x11804118 → 0x11807240) and start-up
+   (0x11814FE8 → 0x11807240). The meter 0x118077A0 starts after the family.
+5. No data word and no MVKL/MVKH pair outside the family holds a family code address, so
+   no indirect call can reach it. The only data words pointing into it are the family's
+   own switch table 0x1181EB14–0x1181EB23, whose address is formed only at 0x118072E0.
+6. The DP variables the family owns (DP+328..343: a float, two state halfwords,
+   the state-machine word at DP+336 and the ring index at DP+340) are used only inside it.
+   None holds a pointer; the family stores pointers into its RAM only into its own structs
+   and its stack frames [store survey: inferred].
+7. EDMA: the two PaRAM templates move 256 B between McASP0 and 0x118260A0 (RX) or
+   0x11825CA0 (TX). PaRAM is written by the EDMA setup 0x1180F868–0x1180F9B4 (through
+   0x11804D48/0x11804E64, the only callers) with the buffers 0x118260A0/0x118262A0 and
+   0x11825CA0/0x11825DA0, and by INT5 at 0x11803C6C with 0x11825CA0/0x11825DA0 [verified].
+   The other uses of the CC base (built as `7 << 22` at 0x1180FA18, 0x11812BE6,
+   0x11812C18) pass channel numbers to 0x11805100/0x11805260 [inferred: enable/trigger,
+   no addresses]. No IDMA (0x0182xxxx) address is formed. The family passes its RAM only
+   to `memset` 0x11816660 and the biquad 0x11811AA8, as arguments.
+
+When the init 0x11807240 runs [verified call sites; condition meaning unverified]:
+
+- **Start-up, once:** 0x11814FE8 in `main`'s list of initialisers, before GIE is set
+  (0x11815034) and before the main loop.
+- **INT5, repeatedly:** 0x11804118 is in the INT5 path, after `callp 0x1180E0D0`
+  (0x118040B0) returns non-zero: the 32-sample block buffer is zeroed, then the AGC init
+  0x11807884 and the DNF init run. 0x1180E0D0 returns 0 when the halfword 0x11832AFA is 0,
+  and 0x11832AFA holds bits 12–15 of parameter id 0x70 (+0x0EC), latched whenever that
+  field changes (0x1180E100–0x1180E128). So while bits 12–15 of id 0x70 are non-zero the
+  DNF is re-initialised **on every INT5 block (3 kHz), in interrupt context**. What id
+  0x70 means is unknown (MAIN sender 0x697A, analysis/main/dsp_link.md §4).
+- **Not** on mode or band changes: the mode-change routine 0x11814D80 and every other
+  caller were checked (item 4). The DNF's own reset 0x11806B74 is called only from inside
+  the DNF (0x118074D4); the on/off latch 0x11806CCC clears the structs itself when +0x098
+  changes.
+
+**Verdict: SAFE TO BORROW once all three calls are redirected** [verified (static)]. A
+patch that reuses the range must retarget 0x1180928C, 0x11804118 and 0x11814FE8 (or
+neutralise the last two), and then nothing in the stock image reads or writes
+0x11822000–0x11825C77. Notes for the replacement reset:
+
+- It runs from INT5 at 3 kHz while id 0x70 bits 12–15 are set, so it pre-empts the main
+  loop, possibly in the middle of our own DNF or Wiener block. It should only set a flag
+  that our main-loop code acts on, and must not touch state the main loop is using.
+- Stock DNF semantics to keep: full reset at start-up and on every such INT5 block; the
+  structs are also cleared on an on/off change of +0x098.
+
+Residual risk [unverified]: an address built some other way than MVKL/MVKH or a data
+pointer (for example a far index from a `.const` base, the nearest of which is 13.5 KB
+below) was not modelled; none was seen in the store survey. A bench step would settle it:
+retarget the two init calls to a stub that fills the range with a canary pattern, and let
+the no-op DNR hook check the canary every block and toggle the GPIO timing pin
+(0x01E26018 bit 17) or mute on a mismatch; run all modes, TX/RX and band changes.
 
 ## 8. DNR symbols and hook specification (WS2 D2.5, DNR part)
 
@@ -633,13 +724,126 @@ which affects interrupt latency.
 These numbers are static. WS9 should confirm them on the bench, for example by timing
 the GPIO 0x01E26018 bit 17 pulse that 0x11804A84 toggles each block (§10.1).
 
+## 12. MAIN parameter link, DSP side (issue #8)
+
+The MAIN side is `analysis/main/dsp_link.md` (WS3). This section is the DSP side: the
+receive state machine, the gate table, query replies and start-up defaults.
+`scripts/param_link_check.py` regenerates the gate set and the defaults from the image
+and checks the facts below that §12.5 relies on (result: ALL OK).
+
+### 12.1 Layout [verified]
+
+| address | size | content |
+|---|---|---|
+| 0x11832008 | 4 B | receiver state byte, then id, lo, hi |
+| 0x1183200C + 2·id | 128 × s16 | **parameter array**, id 0x00–0x7F (`field(id)`; NOTES "+0xNNN" = 0xC + 2·id) |
+| 0x1183210C + 2·id | 128 × s16 | **gate table**: a write to id is stored only if gate[id] ≠ 0 |
+| 0x1183220C | s16 | link-up flag |
+| 0x1183220E–0x11832221 | | flags for unsolicited messages (§12.4) |
+
+### 12.2 Receive state machine 0x1180EB20 [verified]
+
+Called once per main-loop pass (0x11815040). It takes at most one byte from the UART0
+driver (0x1180F3F4; nothing to do if it returns ≤ 0) and then:
+
+- **State 0** stores the byte as the id. Until the link-up flag is set, every byte other
+  than 0xF0 is dropped here. The flag is set by an 0xF0 byte, or by the Timer64P2 handler
+  INT4 when its DP+300 countdown reaches zero (0x11812CC8–0x11812CE0).
+- **Id with bit 7 clear (write):** state 1 stores lo, state 2 stores hi, then
+  `if (gate[id & 0x7F]) field(id & 0x7F) = (hi << 8) | lo` (0x1180EB98–0x1180EBD4) and
+  **0x06 is sent whether or not the value was stored** (0x1180EBE0). State returns to 0.
+  The store index is masked to 7 bits, so a write can never reach the gate table.
+- **Id with bit 7 set (query):** handled at once, no further bytes.
+  - 0xA1 first calls 0x118080A8, which recomputes field 0x21 from a level through
+    `log10f` (0x11815380) and also depends on 0x1180E08C, the id 0x70 flag of §7.4
+    [verified calls; meaning unverified]. 0xA5 first calls 0x11809F80, which recomputes
+    field 0x25.
+  - 0xF0 replies **0x0C, 0x01** (0x1180EC90/0x1180EC98) [verified]: the version 1.12 of
+    this image [inferred]. MAIN stores this pair in 0xFFB1F0/1 for CAT `VE`.
+  - Every other query, including 0xA1, 0xA2 and 0xA5, replies **lo, hi of
+    field(id & 0x7F)** (0x1180EC68–0x1180EC98). So 0xA2 returns field 0x22 = 0x11832050,
+    the CW zero-in result (§10.2).
+- No send site in the handler passes 0x15 [verified: 16 send sites in the handler, plus
+  the uncalled buffer sender 0x1180F3C0]. Where the 0x15 that makes MAIN restart (WS3)
+  comes from is open; the boot loader is one candidate [unverified].
+
+### 12.3 Start-up: what clears and enables the gate table [verified]
+
+`main` calls the initialiser **0x1180EF84** once (0x11814FC0, before GIE and the main
+loop). It:
+
+1. `memset(0x11832008, 0, 538)`: clears the state, all 128 parameters, the whole gate
+   table, the link-up flag and the message flags;
+2. writes the defaults below;
+3. sets gate[id] = 1 for exactly these 53 ids:
+   **0x10, 0x21, 0x22, 0x25, 0x31–0x38, 0x3B–0x3E, 0x40–0x47, 0x4A–0x4C, 0x51, 0x52,
+   0x55–0x69, 0x70–0x72.**
+
+Nothing else writes the gate table. The only addresses formed inside it are the
+handler's base 0x1183210C (a load) and 0x1183212C in 0x1180EEB4–0x1180EF83, a copy of the
+same gate-setting code with no direct caller, no code pointer and no data pointer to it;
+it writes the same 53 ids. No other code forms an address in 0x1183210C–0x1183220B.
+Indexed writes from other bases into the table were not modelled [inferred: none].
+
+Defaults written before MAIN's first message (s16 values; names from §10 where known):
+
+| id | field | default | | id | field | default |
+|---|---|---|---|---|---|---|
+| 0x21 | +0x04E | 255 | | 0x41 | +0x08E | −150 |
+| 0x31 | +0x06E (mode) | 1 | | 0x42 | +0x090 (CW pitch) | 0x8050 |
+| 0x32 | +0x070 | 20 | | 0x51 | +0x0AE | 1 |
+| 0x33 | +0x072 | 12 | | 0x52 | +0x0B0 | 50 |
+| 0x34 | +0x074 | 9 | | 0x55 | +0x0B6 (TX BPF) | 3 |
+| 0x37 | +0x07A | 3 | | 0x65 | +0x0D6 (high-cut, ×50 Hz) | 60 (3000 Hz) |
+| 0x3C | +0x084 (AGC on) | 1 | | 0x67 | +0x0DA (low-cut, ×50 Hz) | 2 (100 Hz) |
+| 0x3D | +0x086 (AGC P1) | 254 | | 0x72 | +0x0F0 | 0x1005 |
+| 0x3E | +0x088 (AGC P2) | 120 | | 0x40 | +0x08C (AGC P3) | 3000 |
+
+Every other field starts at 0, including DNR (0x45), DNF (0x46), contour (0x4A–0x4C)
+and the band-pass (0x69).
+
+### 12.4 Unsolicited messages [verified bytes; meaning unverified]
+
+When no byte is waiting, 0x1180ECC4–0x1180EEAC checks flags in 0x1183220E–0x11832221.
+For each non-zero flag it sends two bytes to MAIN, 0xC7 and then 0x10, 0x20, 0x30 or 0x40
+plus ((flag − 1) & 15), and clears the flag. The
+flags are set by the NOR-flash code 0x1180A804–0x1180AE6C (§9.3), so these are probably
+recorder status reports.
+
+### 12.5 Consequences
+
+- **The stock DSP ignores ids 0x7A–0x7D** [verified]. Their gate entries are cleared at
+  start-up and never set, so writes are dropped (and still acknowledged with 0x06). No
+  code forms an address in 0x11832100–0x11832107, and the only indexed parameter readers
+  (the query path and 0x118110B0, which reads ids 0x5C–0x64 in threes) do not reach them.
+  A query 0xFA–0xFD to a stock DSP returns 0x00 0x00.
+- **Ids MAIN sends that the stock DSP drops:** 0x39, 0x3A, 0x3F and 0x49 (gate 0) [verified
+  DSP side; MAIN list from WS3].
+- **Free ids** for new controls (gate 0, not sent by MAIN, no address formed in code):
+  0x01–0x0F, 0x11–0x20, 0x24, 0x26–0x30, 0x48, 0x4D–0x50, 0x53, 0x54, 0x6A–0x6F and
+  0x73–0x7F [verified for direct addresses]. Ids inside the dense ranges could still be
+  read through a base plus offset (several functions form the base 0x1183206E, id 0x31)
+  [not modelled]. 0x73–0x7F is the safest block: the highest base
+  formed, 0x118320EE (id 0x71), is read at offset 0 only [inferred]. Id 0x23 (+0x052) is
+  read at 0x1180FF74 but never stored, so it always reads 0.
+- **A patched DSP must set its gates itself**, after 0x1180EF84 has run, because that
+  routine clears the table. The DNR hook runs only once the first audio block arrives, so
+  writes MAIN sends before then would be dropped [inferred]. Retargeting the `callp
+  0x1180EF84` at 0x11814FC0 to a wrapper that calls it and then sets gate[0x7A..0x7D] avoids
+  that window. Writing gates from a patch also makes 0xFA–0xFD read back the stored values,
+  which MAIN can use to detect a patched DSP.
+
 ## Files
 
 - `scripts/dnr_hook_check.py`: checks the DNR symbols, stage A patch sites and chain call
   sites (§8) in `AH067_V0112.dat`; seed for WS1's drift tests.
+- `scripts/gap_scan.py`: whole-image scan for anything that reaches an L2 range (§7.4;
+  optional `LO HI` arguments in hex).
+- `scripts/dnf_ram_scan.py`: the stock DNF RAM checks of §7.4 (issue #60).
 - `scripts/parse_dat.py`: parses the container, verifies the checksum, and dumps sections plus a flat L2 image.
 - `scripts/parse_cinit.py`, `scripts/classify_cinit.py`: decode the .cinit records.
 - `scripts/dump_words.py`: word/float dump of the flat image.
+- `scripts/param_link_check.py`: gate table, defaults and link facts of §12 (issue #8).
 - `scripts/dnr_tables.py`: DNR tables, stock vs custom, with derived τ and μβ.
 - `scripts/README_build_disassembler.txt`: how the tic6x objdump was built and used.
 - `out/`: section dumps (`stock/`, `custom/`), full disassembly, excerpts, and table dumps.
