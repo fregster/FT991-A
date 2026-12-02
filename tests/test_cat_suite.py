@@ -16,10 +16,12 @@ from ft991a.cat.suite import (
     run,
     set_check,
     validate_answer,
+    vendor_check,
 )
 from ft991a.cat.transport import CatClient
 
 ALL_READS = [f for c in CATALOGUE.values() for f in read_frames(c)]
+VENDOR = ["YI;", "YX;"]
 
 
 def _sent(radio: SimulatedRadio) -> list[str]:
@@ -27,6 +29,8 @@ def _sent(radio: SimulatedRadio) -> list[str]:
 
 
 def _is_set(text: str) -> bool:
+    if text in VENDOR:
+        return False
     frame = classify(text)
     assert frame is not None
     return not frame.is_read
@@ -37,11 +41,15 @@ def test_read_only_run_passes_on_the_simulated_radio() -> None:
     report = run(CatClient(radio))
     assert report.ok
     assert report.aborted is None
-    assert [r.frame for r in report.results] == ALL_READS
+    assert [r.frame for r in report.results] == ALL_READS + VENDOR
     assert report.count(Status.DENIED) == 2
     assert {r.frame for r in report.results if r.status is Status.DENIED} == {"EX039;", "EX087;"}
     assert report.count(Status.PASS) == len(ALL_READS) - 2
     assert report.count(Status.FAIL) == 0
+    assert report.results[-2:] == [
+        CheckResult("YI;", Status.SKIPPED, "?;", "not in this build"),
+        CheckResult("YX;", Status.SKIPPED, "?;", "not in this build"),
+    ]
 
 
 def test_read_only_run_sends_only_allowed_reads() -> None:
@@ -49,12 +57,14 @@ def test_read_only_run_sends_only_allowed_reads() -> None:
     run(CatClient(radio))
     sent = _sent(radio)
     assert sent[:2] == ["TX;", "AI;"]
-    for text in sent:
+    assert sent[-2:] == VENDOR
+    for text in sent[:-2]:
         frame = classify(text)
         assert frame is not None
         assert frame.is_read, text
         assert is_allowed(text)
-    assert sorted(sent[2:]) == sorted(f for f in ALL_READS if f not in {"EX039;", "EX087;"})
+    assert all(is_allowed(text) for text in VENDOR)
+    assert sorted(sent[2:-2]) == sorted(f for f in ALL_READS if f not in {"EX039;", "EX087;"})
 
 
 @pytest.mark.parametrize(
@@ -278,3 +288,59 @@ def test_report() -> None:
     assert failed.count(Status.PASS) == 0
     assert Report([CheckResult("FA;", Status.SKIPPED)]).ok
     assert not Report([CheckResult("FA;", Status.PASS)], aborted="stopped").ok
+
+
+def test_vendor_reads_on_a_project_build() -> None:
+    radio = SimulatedRadio(answers={"YI;": "YI01CATID001;", "YX;": "YX1;"})
+    report = run(CatClient(radio))
+    assert report.ok
+    assert report.results[-2:] == [
+        CheckResult("YI;", Status.PASS, "YI01CATID001;"),
+        CheckResult("YX;", Status.PASS, "YX1;"),
+    ]
+
+
+def test_each_vendor_read_is_probed_on_its_own() -> None:
+    report = run(CatClient(SimulatedRadio(answers={"YX;": "YX0;"})))
+    assert report.results[-2:] == [
+        CheckResult("YI;", Status.SKIPPED, "?;", "not in this build"),
+        CheckResult("YX;", Status.PASS, "YX0;"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("answers", "faults", "expected"),
+    [
+        (
+            {"YI;": "YI1CATID001;"},
+            {},
+            CheckResult("YI;", Status.FAIL, "YI1CATID001;", "answer does not match the registry"),
+        ),
+        (
+            {"YI;": "YI01catid001;"},
+            {},
+            CheckResult("YI;", Status.FAIL, "YI01catid001;", "answer does not match the registry"),
+        ),
+        (
+            {"YI;": "YI01CATID0011;"},
+            {},
+            CheckResult("YI;", Status.FAIL, "YI01CATID0011;", "answer does not match the registry"),
+        ),
+        ({"YI;": "YI01CATID-01;"}, {}, CheckResult("YI;", Status.PASS, "YI01CATID-01;")),
+        (
+            {"YX;": "YX2;"},
+            {},
+            CheckResult("YX;", Status.FAIL, "YX2;", "answer does not match the registry"),
+        ),
+        (
+            {},
+            {"YI;": b""},
+            CheckResult("YI;", Status.FAIL, detail="'YI;': no complete answer within 1.0 s"),
+        ),
+    ],
+)
+def test_vendor_check_outcomes(
+    answers: dict[str, str], faults: dict[str, bytes], expected: CheckResult
+) -> None:
+    client = CatClient(SimulatedRadio(answers=answers, faults=faults))
+    assert vendor_check(client, expected.frame[:2]) == expected

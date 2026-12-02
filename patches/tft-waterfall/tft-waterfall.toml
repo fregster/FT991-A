@@ -8,16 +8,20 @@
 #    >> 8, 0, 63), w the 10-bit sample, ref and k in settings bytes 0 and 1 at 0x0C001800.
 #    Both are zero here, which is the full detector range (v >> 2, as in D8.3 alone); overlay
 #    sets such as bench-window.toml change them.
-# 4. An averaged (settings byte 2 = 0, the default here) or peak-hold (1) spectrum trace.
+# 4. A raw (settings byte 2 = 0, stock), averaged (1) or peak-hold (2) spectrum trace.
+# 5. Settings from MAIN (D8.3 item 4): at point 0 of every sweep, settings bytes 0-2 are copied
+#    from frame 0x21 bytes 0x62-0x64 (scope record bytes 16-18), unless settings byte 3 (a
+#    build-time lock, used by the bench overlays) is non-zero. A stock MAIN sends zeros: full
+#    range and a raw trace.
 #
-# Evidence: analysis/tft/display_options.md sections 13 and 14. All code is hand-written SH-2A,
+# Evidence: analysis/tft/display_options.md sections 13 to 15. All code is hand-written SH-2A,
 # locked GNU binutils 2.43.1 output (assemble.py check), and was read back with
 # sh-elf-objdump -m sh2a. Bench procedure: docs/bench/tft-waterfall.md. Keep MAIN stock while
 # testing.
 
 format = 1
 name = "tft-waterfall"
-description = "64-step waterfall palettes with a reference-level/range window on full 10-bit samples, and an averaged or peak-hold spectrum trace."
+description = "64-step waterfall palettes with a reference-level/range window on full 10-bit samples, and an averaged or peak-hold spectrum trace, set from MAIN through frame 0x21."
 target = "display"
 base = "7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4"  # TFT_AH067M_V02-00.bin
 
@@ -64,6 +68,12 @@ size = 0x4C
 evidence = "analysis/tft/display_options.md#14-full-10-bit-samples-tft-v02-00-verified"
 
 [[region]]
+name = "pad-settings-refresh"
+start = 0x0C001290
+size = 0x2C
+evidence = "analysis/tft/display_options.md#15-settings-from-main-frame-0x21-bytes-0x620x64-tft-v02-00-verified"
+
+[[region]]
 name = "pad-palettes"
 start = 0x0C001400
 size = 0x400
@@ -72,8 +82,8 @@ evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-t
 [[patch]]
 address = 0x0C0159E4
 expected = "6d4364d365e3b0120009026a"
-replacement = { arch = "sh2a", asm = "\tmov r4,r13\n\tmov.l 9f,r3\n\tjsr/n @r3\n\tnop\n\t.align 2\n9:\t.long 0x0C001180\n", bytes = "6d43d301434b00090c001180", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
-reason = "Renderer: call the trace hook instead of the full-height spectrum painter (0x0C0159E4 is kept as it is: mov r4,r13). The hook paints both spectra and jumps on to the waterfall call at 0x0C015A06."
+replacement = { arch = "sh2a", asm = "\tmov r4,r13\n\tmov.l 9f,r3\n\tjsr/n @r3\n\tnop\n\t.align 2\n\t9:\t.long 0x0C001290\n", bytes = "6d43d301434b00090c001290", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Renderer: call the settings refresh and then the trace hook instead of the full-height spectrum painter (0x0C0159E4 is kept as it is: mov r4,r13). The hook paints both spectra and jumps on to the waterfall call at 0x0C015A06."
 evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-tft-v02-00-verified"
 
 [[patch]]
@@ -107,9 +117,16 @@ evidence = "analysis/tft/display_options.md#14-full-10-bit-samples-tft-v02-00-ve
 [[patch]]
 address = 0x0C001180
 expected = "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
-replacement = { arch = "sh2a", asm = "\tmov r14,r2\n\tmov r2,r0\n\tmov.b @(r0,r13),r1\n\textu.b r1,r1\n\tmov.l 7f,r6\n\tmov #1,r7\n\tshll8 r7\n\tcmp/hs r7,r2\n\tbt 5f\n\tmov r2,r3\n\tshll r3\n\tadd r6,r3\n\tmov.w @(4,r3),r0\n\textu.w r0,r4\n\tmov r1,r5\n\tshll8 r5\n\tmov.b @(2,r6),r0\n\ttst r0,r0\n\tbt 2f\n\tcmp/eq #1,r0\n\tbf 4f\n\tmov.w 8f,r0\n\tsub r0,r4\n\tcmp/ge r5,r4\n\tbt 3f\n\tmov r5,r4\n\tbra 3f\n\tnop\n2:\tsub r4,r5\n\tshar r5\n\tshar r5\n\tadd r5,r4\n3:\tmov r4,r0\n\tmov.w r0,@(4,r3)\n\tmov r4,r1\n\tshlr8 r1\n4:\tmov.w 9f,r4\n\tadd r6,r4\n\tmov r2,r0\n\tmov.b r1,@(r0,r4)\n\tbra 6f\n\tnop\n5:\tmov r13,r4\n6:\tmov.l r4,@-r15\n\tmov r14,r5\n\tmov.l 7f+4,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 7f+12,r7\n\tand r7,r2\n\tlds r2,fpscr\n\tmov.l @r15+,r4\n\tmov r14,r5\n\tmov.l 7f+8,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 7f+12,r7\n\tand r7,r2\n\tlds r2,fpscr\n\tmov.l 7f+16,r0\n\tjmp @r0\n\tnop\n8:\t.word 0x0400\n9:\t.word 0x0204\n\t.align 2\n7:\t.long 0x0C001800, 0x0C015A12, 0x0C015C54, 0xFFE7FFFF, 0x0C015A06\n", bytes = "62e3602301dc611cd61de70147183272892063234300336c8532640d6513451884622008890888018b0e90273408345389066453a0040009354845214521345c60438132614341199419346c60230414a001000964d32f4665e3d30a434b026ad70a2279426a64f665e3d307434b026ad7062279426ad006402b0009040002040c0018000c015a120c015c54ffe7ffff0c015a06", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
-reason = "Trace hook in the free pad: per-point averaged (mode 0) or peak-hold (mode 1) value in 8.8 fixed point, drawn by both spectrum painters; mode 2 or more, or a point index of 256 or more, draws the raw sample."
+replacement = { arch = "sh2a", asm = "\tmov r14,r2\n\tmov r2,r0\n\tmov.b @(r0,r13),r1\n\textu.b r1,r1\n\tmov.l 7f,r6\n\tmov #1,r7\n\tshll8 r7\n\tcmp/hs r7,r2\n\tbt 5f\n\tmov r2,r3\n\tshll r3\n\tadd r6,r3\n\tmov.w @(4,r3),r0\n\textu.w r0,r4\n\tmov r1,r5\n\tshll8 r5\n\tmov.b @(2,r6),r0\n\tcmp/eq #1,r0\n\tbt 2f\n\tcmp/eq #2,r0\n\tbf 4f\n\tmov.w 8f,r0\n\tsub r0,r4\n\tcmp/ge r5,r4\n\tbt 3f\n\tmov r5,r4\n\tbra 3f\n\tnop\n\t2:\tsub r4,r5\n\tshar r5\n\tshar r5\n\tadd r5,r4\n\t3:\tmov r4,r0\n\tmov.w r0,@(4,r3)\n\tmov r4,r1\n\tshlr8 r1\n\t4:\tmov.w 9f,r4\n\tadd r6,r4\n\tmov r2,r0\n\tmov.b r1,@(r0,r4)\n\tbra 6f\n\tnop\n\t5:\tmov r13,r4\n\t6:\tmov.l r4,@-r15\n\tmov r14,r5\n\tmov.l 7f+4,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 7f+12,r7\n\tand r7,r2\n\tlds r2,fpscr\n\tmov.l @r15+,r4\n\tmov r14,r5\n\tmov.l 7f+8,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 7f+12,r7\n\tand r7,r2\n\tlds r2,fpscr\n\tmov.l 7f+16,r0\n\tjmp @r0\n\tnop\n\t8:\t.word 0x0400\n\t9:\t.word 0x0204\n\t.align 2\n\t7:\t.long 0x0C001800, 0x0C015A12, 0x0C015C54, 0xFFE7FFFF, 0x0C015A06\n", bytes = "62e3602301dc611cd61de70147183272892063234300336c8532640d6513451884628801890888028b0e90273408345389066453a0040009354845214521345c60438132614341199419346c60230414a001000964d32f4665e3d30a434b026ad70a2279426a64f665e3d307434b026ad7062279426ad006402b0009040002040c0018000c015a120c015c54ffe7ffff0c015a06", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Trace hook in the free pad: per-point averaged (mode 1) or peak-hold (mode 2) value in 8.8 fixed point, drawn by both spectrum painters; mode 0 (stock) or 3 and more, or a point index of 256 or more, draws the raw sample."
 evidence = "analysis/tft/display_options.md#13-waterfall-and-trace-patch-sites-tft-v02-00-verified"
+
+[[patch]]
+address = 0x0C001290
+expected = "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+replacement = { arch = "sh2a", asm = "\ttst r14,r14\n\tbf 1f\n\tmov.l 9f,r6\n\tmov.b @(3,r6),r0\n\ttst r0,r0\n\tbf 1f\n\tmov.l 9f+4,r7\n\tmov.b @r7,r0\n\tmov.b r0,@r6\n\tmov.b @(1,r7),r0\n\tmov.b r0,@(1,r6)\n\tmov.b @(2,r7),r0\n\tmov.b r0,@(2,r6)\n\t1:\tmov.l 9f+8,r0\n\tjmp @r0\n\tnop\n\t.align 2\n\t9:\t.long 0x0C001800, 0x0C31CFD9, 0x0C001180\n", bytes = "2ee88b0ad606846320088b06d705607026008471806184728062d003402b00090c0018000c31cfd90c001180", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Settings refresh: at point 0 of each sweep, unless settings byte 3 (build-time lock) is set, copy scope record bytes 16-18 (frame 0x21 bytes 0x62-0x64: ref, k, trace mode) into settings bytes 0-2, then go on to the trace hook."
+evidence = "analysis/tft/display_options.md#15-settings-from-main-frame-0x21-bytes-0x620x64-tft-v02-00-verified"
 
 [[patch]]
 address = 0x0C015FD8
