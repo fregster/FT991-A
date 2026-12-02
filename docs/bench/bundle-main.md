@@ -1,4 +1,4 @@
-# Bench procedure: MAIN release bundle (smoke and regression)
+# Bench procedure: MAIN release bundle, release 1 (smoke and regression)
 
 | field | value |
 |---|---|
@@ -7,7 +7,7 @@
 | Owner | WS9 D9.4 |
 | Targets | MAIN |
 | Radio activity | flash, receive only |
-| Needs first | `flash-main` (rollback drill with S), `smoke-test`, `cat-conformance` (stock recording), `cat-build-id`, `scope-spans`, `scope-frame`, `menu-dsp` |
+| Needs first | `flash-main` (rollback drill with S), `smoke-test`, `cat-conformance` (stock recording), `cat-build-id`, `scope-spans` |
 | Status | draft |
 
 Format: `docs/bench/TEMPLATE.md` (WS9 D9.1). Written by an agent; **only the human
@@ -39,10 +39,11 @@ update clears all memories and settings: save them before you start.
 
 ## 1. Purpose
 
-Decide whether the MAIN bundle **MB** (menu extension, scope spans 5/10/20 kHz, scope
-settings in frame 0x21, vendor CAT `YI`, and DNR/DNF menu items 160–162, in one image) can
-be released: every part still works as its own procedure found, no stock behaviour
-changes, and rollback works. It is the gate of the `main-bundle` product.
+Decide whether the release-1 MAIN bundle **MB** (scope spans 5/10/20 kHz, vendor CAT
+`YI`, and the menu extension with no item installed, in one image) can be released:
+every part still works as its own procedure found, no stock behaviour changes, and
+rollback works. It is the gate of the `main-bundle` product. The release-2 MAIN, with the
+DNR/DNF menu items, has its own procedure, `bundle-main-dnr`.
 
 ## 2. Images under test
 
@@ -54,7 +55,7 @@ official `AH067_V0207.SFL`.
 | label | what | how to get it | expected SHA-256 |
 |---|---|---|---|
 | **S** | stock MAIN V02-07 | official download | `17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd` |
-| **MB** | MAIN bundle | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/scope-spans/scope-spans.toml patches/scope-frame/scope-frame.toml patches/cat-build-id/cat-build-id.toml patches/menu-dsp/menu-dsp.toml -o build-MB` | `f5868370b115806d73b02480f17a3126a4cf07a08cfcaf0494f1944e3e4925e7` |
+| **MB** | MAIN bundle, release 1 | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/scope-spans/scope-spans.toml patches/cat-build-id/cat-build-id.toml -o build-MB` | `48ab04479e013badff522fce6ce2a34faefe0bf61250a3c07aecd4f6e02631e7` |
 
 Updater: the official `YFSW024.exe`, SHA-256
 `039f6b51e2ea71465a0e6be5346b867fa057450fed440a85110bc4b1075bbb24`, on your own Windows PC.
@@ -93,9 +94,9 @@ Updater: the official `YFSW024.exe`, SHA-256
 1. `YI;` in a CAT terminal. **Expect:** `YI01CATID001;`. `BG;` **Expect:** `?;`.
 2. Menu 116: turn down from 100 kHz. **Expect:** 50, 20, 10, 5 kHz, then it stops.
    At 5 kHz with a carrier or a signal near the centre, the scope shows a peak.
-3. Menu: the end of the list. **Expect:** 154–159 show `--- (NOT INSTALLED)`, then 160,
-   161 and 162 with the values in `menu-dsp` 5.2; 162 wraps to 001.
-4. `EX160;` `EX161;` `EX162;`. **Expect:** `EX1600;` `EX1611;` `EX1620;` (defaults).
+3. Menu: the end of the list. **Expect:** it ends at 153, as stock: one more step wraps to
+   001, and one step down from 001 shows 153 (the menu extension with no item installed).
+4. `EX153;` **Expect:** the stock answer. `EX154;` **Expect:** `?;`.
    **Record:** pass/fail per line.
 
 ### 5.3 Stock behaviour unchanged
@@ -136,7 +137,7 @@ Copy into `docs/bench/logs/bundle-main-<YYYY-MM-DD>.md`, under the common header
 |---|---|
 | SHA-256 of S and MB as flashed | |
 | 5.1 boot, `smoke-test` | |
-| 5.2 `YI;`/`BG;`; menu 116; menu end; `EX160–162` | |
+| 5.2 `YI;`/`BG;`; menu 116; menu end and wrap; `EX153;`/`EX154;` | |
 | 5.3 `cat-conformance` summary and diff; 15 min receive | |
 | stop conditions hit | |
 | rollback done and checked | |

@@ -7,7 +7,7 @@
 | Owner | WS9 D9.4 |
 | Targets | TFT |
 | Radio activity | flash, receive only |
-| Needs first | `flash-tft` (rollback drill with S), `smoke-test`, `tft-waterfall`, `scope-frame`, `bundle-main`, `bundle-dsp` |
+| Needs first | `flash-tft` (rollback drill with S), `smoke-test`, `tft-waterfall`, `bundle-main`, `bundle-dsp` |
 | Status | draft |
 
 Format: `docs/bench/TEMPLATE.md` (WS9 D9.1). Written by an agent; **only the human
@@ -40,8 +40,8 @@ update clears all memories and settings: save them before you start.
 ## 1. Purpose
 
 Decide whether the TFT bundle **TB** (the 64-step waterfall, the full-range window and
-trace, and the frame-0x21 settings copy from MAIN) can be released with the MAIN and DSP
-bundles in the radio. After this session the radio holds all three bundles, as a user
+trace, and the frame-0x21 settings copy from MAIN) can be released with the release-1
+MAIN and DSP bundles in the radio. After this session the radio holds all three bundles, as a user
 would. It is the gate of the `tft-bundle` product.
 
 ## 2. Images under test
@@ -90,12 +90,13 @@ with Microsoft .NET Framework 3.5.
 
 1. Scope in SPECTRUM, then WATER FALL, at 100 kHz, 1000 kHz and 5 kHz.
    **Expect:** the 64-step palettes, the full-range waterfall and the raw (stock) trace,
-   since MB sends zeros in frame 0x21 bytes 0x62–0x64; the 5 kHz span shows a peak.
+   since stock MAIN code sends zeros in frame 0x21 bytes 0x62–0x64 (release 1 has no
+   `scope-frame`); the 5 kHz span shows a peak.
    Photograph each.
 2. Change the menu 118 colour through all eight values. **Expect:** eight palettes, no
    corruption.
 3. Use the radio for 30 minutes on a band with signals: tune, change mode and band, DNR and
-   DNF on and off, menus 160–162, touch the scope and the menu screens.
+   DNF on and off, touch the scope and the menu screens.
    **Expect:** no freeze, reset, artefact or audio change.
    **Record:** photos; pass/fail per step.
 

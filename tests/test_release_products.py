@@ -35,13 +35,32 @@ def test_documents_exist() -> None:
         assert (ROOT / document).is_file(), document
 
 
-def test_each_chip_has_a_bundle_holding_every_feature_of_that_chip() -> None:
-    bundles = {p.target: p for p in PRODUCTS if p.name.endswith("-bundle")}
-    assert {p.name for p in bundles.values()} == {"main-bundle", "dsp-bundle", "tft-bundle"}
+BUNDLES = [p for p in PRODUCTS if "-bundle" in p.name]
+#: Products that ship in no bundle: nothing visible until its menu items 155-157 exist.
+NO_BUNDLE = frozenset({"scope-frame"})
+
+
+def test_release_1_has_a_bundle_per_chip_that_needs_no_other_product() -> None:
+    release_1 = {"main-bundle", "dsp-bundle", "tft-bundle"}
+    assert {p.name for p in BUNDLES} >= release_1
+    first = [p for p in BUNDLES if p.name in release_1]
+    assert len({p.target for p in first}) == len(first)
+    assert not any(p.requires for p in first)
+
+
+def test_every_bundle_has_its_own_bench_procedure() -> None:
+    for bundle in BUNDLES:
+        procedure = "bundle-" + bundle.name.replace("-bundle", "")
+        assert procedure in bundle.bench, bundle.name
+
+
+def test_every_feature_ships_in_a_bundle_of_its_chip() -> None:
     for product in PRODUCTS:
-        if product.name.endswith("-bundle") or product.name == "dnr-v2a":  # v2a: the fallback
+        if product in BUNDLES or product.name in NO_BUNDLE:
             continue
-        bundle = bundles[product.target]
-        assert set(product.patch_sets) <= set(bundle.patch_sets), product.name
-        assert set(product.bench) <= set(bundle.bench), product.name
-        assert f"bundle-{bundle.name.removesuffix('-bundle')}" in bundle.bench
+        assert any(
+            b.target is product.target
+            and set(product.patch_sets) <= set(b.patch_sets)
+            and set(product.bench) <= set(b.bench)
+            for b in BUNDLES
+        ), product.name

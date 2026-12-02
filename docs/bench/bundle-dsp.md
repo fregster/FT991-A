@@ -1,4 +1,4 @@
-# Bench procedure: DSP release bundle (smoke and regression)
+# Bench procedure: DSP release bundle, release 1 (smoke and regression)
 
 | field | value |
 |---|---|
@@ -7,7 +7,7 @@
 | Owner | WS9 D9.4 |
 | Targets | DSP |
 | Radio activity | flash, receive only |
-| Needs first | `flash-dsp` (rollback drill with S), `smoke-test`, `dsp-noop-hook`, `dnr-v2b` (phases 1 and 2), or `dnr-v2a` for the fallback; `bundle-main` |
+| Needs first | `flash-dsp` (rollback drill with S), `smoke-test`, `dnr-v2a`, `bundle-main` |
 | Status | draft |
 
 Format: `docs/bench/TEMPLATE.md` (WS9 D9.1). Written by an agent; **only the human
@@ -39,14 +39,13 @@ update clears all memories and settings: save them before you start.
 
 ## 1. Purpose
 
-Decide whether the DSP bundle can be released under the MAIN bundle **MB**: DNR v2b with
-the v2a parameter rows (**DB**), or, if `dnr-v2b` has not passed, DNR v2a alone (**DV**,
-the fallback). It is the gate of the `dsp-bundle` product. Record which image you ran; the
-product's `output_sha256` must be that image's hash.
+Decide whether the release-1 DSP bundle **DV** (DNR v2 stage A) can be released under the
+release-1 MAIN bundle **MB**. It is the gate of the `dsp-bundle` product. DNR v2 stage B
+(Wiener) is release 2, with its own procedure, `bundle-dsp-wiener`.
 
 ## 2. Images under test
 
-DSP only. MAIN holds **MB**, which passed `bundle-main` (`f5868370…4925e7`); TFT stays
+DSP only. MAIN holds **MB**, which passed `bundle-main` (`48ab0447…2631e7`); TFT stays
 stock.
 
 Build locally and check the SHA-256 before flashing. Never commit images. `<stock>` is the
@@ -55,8 +54,7 @@ official `AH067_V0112.dat`.
 | label | what | how to get it | expected SHA-256 |
 |---|---|---|---|
 | **S** | stock DSP V01.12 | official download | `56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5` |
-| **DB** | DSP bundle: DNR v2b, no-borrow layout, with the v2a parameter rows | `uv run ft991a build <stock> patches/dnr-v2b/dnr-v2b-noborrow.toml patches/dnr-v2a/dnr-v2a-params.toml -o build-DB` | `5f9da9c60abae935d96a0d14bd792da9ea0e457ba74e5380222b8b79979fec74` |
-| **DV** | fallback: DNR v2a alone | `uv run ft991a build <stock> patches/dnr-v2a/dnr-v2a.toml -o build-DV` | `f7bbffbfcfbd75f8d1052a7bfd32ff483705dd19aac04f70dbd6acc034e47072` |
+| **DV** | DSP bundle, release 1: DNR v2a | `uv run ft991a build <stock> patches/dnr-v2a/dnr-v2a.toml -o build-DV` | `f7bbffbfcfbd75f8d1052a7bfd32ff483705dd19aac04f70dbd6acc034e47072` |
 
 Updater: the official `FW-DSP.exe` 2.1.0.3, SHA-256
 `07ca8d4d1627548dab2d66aa7f0e1f138a8dacdaac030fad42d8856a330c6a95`, on your own Windows PC.
@@ -68,7 +66,7 @@ Updater: the official `FW-DSP.exe` 2.1.0.3, SHA-256
 - PC audio recorder on the radio's USB audio output: 48 kHz, 16-bit, mono, input level
   fixed for the whole run.
 - Settings held fixed: USB mode on a band with voice signals; IPO on, ATT off, RF gain max;
-  AGC AUTO; NB and notch off; menus 160–162 at their defaults.
+  AGC AUTO; NB and notch off.
 
 ## 4. Before you start
 
@@ -76,14 +74,13 @@ Updater: the official `FW-DSP.exe` 2.1.0.3, SHA-256
 2. **Prove the rollback with stock first:** flash **S** with `flash-dsp` as a
    stock-to-stock reflash, with **MB** in MAIN, and pass `smoke-test`. This proves the
    DSP update path through MB's bridge before a modified DSP image goes in.
-3. Check the logs of every procedure in "Needs first" say PASS, and decide **DB** or
-   **DV** (DV only if `dnr-v2b` did not pass).
+3. Check the logs of every procedure in "Needs first" say PASS.
 
 ## 5. Steps
 
 ### 5.1 Flash and boot
 
-1. Flash **DB** (or **DV**), power-cycle, then `smoke-test`.
+1. Flash **DV**, power-cycle, then `smoke-test`.
    **Expect:** normal start-up; DSP still shows V01.12; `smoke-test` passes.
    **Record:** image and hash; boots yes/no; `smoke-test` result.
 
@@ -91,9 +88,8 @@ Updater: the official `FW-DSP.exe` 2.1.0.3, SHA-256
 
 1. USB, DNR off then on at levels 5 and 15: record 30 s each.
    **Expect:** clean audio, noise lower with DNR on, no clicks, dropouts or tones.
-2. With **DB**: menu 162 `AUTO`, `WIENER`, `LMS` on USB, 30 s each; then CW and DATA-U
-   with `AUTO`. **Expect:** the same character as the `dnr-v2b` step 5.7 recordings.
-   With **DV**: skip this step (menus 160–162 have no effect on DV).
+2. CW and DATA-U with DNR at level 5, 30 s each. **Expect:** the same character as the
+   `dnr-v2a` recordings.
 3. DNF on, with a carrier or a tone in the passband: **Expect:** it is notched.
 4. Receive for 30 minutes on USB with DNR on (level 8) and DNF on.
    **Expect:** no reset, silence, crackle or change.
@@ -125,9 +121,9 @@ Copy into `docs/bench/logs/bundle-dsp-<YYYY-MM-DD>.md`, under the common header 
 
 | field | value |
 |---|---|
-| image run (DB or DV) and SHA-256 as flashed; MAIN image in the radio | |
+| SHA-256 of S and DV as flashed; MAIN image in the radio | |
 | 5.1 boot, `smoke-test` | |
-| 5.2 DNR levels; menu 162 (DB only); DNF; 30 min soak | |
+| 5.2 DNR levels; CW and DATA-U; DNF; 30 min soak | |
 | recordings (file names and SHA-256) | |
 | stop conditions hit | |
 | rollback done and checked | |
