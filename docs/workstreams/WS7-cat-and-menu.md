@@ -72,7 +72,7 @@ radio automatically.
   label (issue #53). Bench procedure `docs/bench/ext-tx.md` (dummy load only, clone
   note). Golden test over all 256 flag values. Waiting for WS8's TFT label and the bench
   run; no release without WS8's TFT label (maintainer's release condition).
-- Items 160 DNR RESPONSE and 161 DNF SPEED and the MAIN→DSP IDs 0x7A (mode class), 0x7C,
-  0x7D for WS6's DNR v2b (issue #84): `patches/menu-dsp/`. Item 162 DNR ALGORITHM (0x7B)
-  reserved pending the maintainer. PR: ws7-menu-dsp.
+- Items 160 DNR RESPONSE, 161 DNF SPEED and 162 DNR ALGORITHM and the MAIN→DSP IDs 0x7A
+  (mode class), 0x7B, 0x7C, 0x7D for WS6's DNR v2b (issue #84): `patches/menu-dsp/`, PR
+  #94.
 - Next: D7.3 (YN/YL/YP) and D7.4.

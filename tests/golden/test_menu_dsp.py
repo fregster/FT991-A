@@ -1,11 +1,11 @@
-"""Golden test for items 160 and 161 and the DSP senders (``patches/menu-dsp/``).
+"""Golden test for items 160-162 and the DSP senders (``patches/menu-dsp/``).
 
 Built on stock MAIN V02.07 together with ``menu-ext``. The H8SX interpreter
 (``tests/h8sx_emu.py``) runs the real bytes:
 
-- every case of both items for all 256 values of the setting byte 0xFFB46D;
+- every case of the three items for all 256 values of the setting byte 0xFFB46D;
 - the apply-routine hook at 0x27C2C against stock, with the queue routine 0x5786 replaced
-  by a recorder: the stock DNR-level message is unchanged, IDs 0x7C, 0x7D and 0x7A go out
+  by a recorder: the stock DNR-level message is unchanged, IDs 0x7C, 0x7D, 0x7B and 0x7A go out
   only when their value differs from the shadow, nothing extra is sent while transmitting,
   and the registers after the hook equal stock's.
 """
@@ -28,10 +28,10 @@ SETS = [
     REPO_ROOT / "patches" / "menu-ext" / "menu-ext.toml",
     REPO_ROOT / "patches" / "menu-dsp" / "menu-dsp.toml",
 ]
-PIN = ("689da94099bde6ebc40085ff8d721c4e9de7ecd3b56929a70784755fa4edd2cb", 720_160)
+PIN = ("9608ee5220098f85d4ce7766cae6b6b6217abd40cbbf6aa478d3fa47ed0d3eb3", 721_056)
 
 CFG = 0xFFB46D
-RESPONSE, DNF = 159, 160  # indices of items 160 and 161
+RESPONSE, DNF, ALGORITHM = 159, 160, 161  # indices of items 160, 161 and 162
 INC, DEC, IS_DEFAULT, SET_DEFAULT = 0x16A06, 0x175F8, 0x1817E, 0x18C32
 FORMAT, EX_SET, EX_READ = 0x19640, 0x1C968, 0x1E0A6
 VALUE_COPY, EX_DIGIT, EX_OK, EX_REFUSE = 0x19936, 0x1E37A, 0x1C95C, 0x1C958
@@ -39,10 +39,11 @@ PARAM = 0xFF8FF9
 APPLY_CALL, ENQUEUE = 0x27C2C, 0x5786
 TX_STATE, DNR, MODE = 0xFF200B, 0xFF2070, 0xFF206A
 SHADOW_DNR = 0xFF2C34
-SHADOWS = {0x7C: 0xFF2D98, 0x7D: 0xFF2D99, 0x7A: 0xFF2D9A}
+SHADOWS = {0x7C: 0xFF2D98, 0x7D: 0xFF2D99, 0x7A: 0xFF2D9A, 0x7B: 0xFF2D9B}
 CALLER = 0xABCDE0
 STACK = 0xFFC000
 DNF_TEXT = [b"SLOW            ", b"NORMAL          ", b"FAST            "]
+ALGO_TEXT = [b"AUTO            ", b"WIENER          ", b"LMS             "]
 POS_OF_WIRE = [1, 0, 2, 1]  # wire 0 NORMAL, 1 SLOW, 2 FAST; 3 (never written) reads NORMAL
 WIRE_OF_POS = [1, 0, 2]
 CLASS = [1, 1, 2, 2, 1, 1, 3, 3, 3, 3, 3, 1, 0, 0, 0, 0]  # low nibble of the mode byte
@@ -85,9 +86,11 @@ def test_defaults_and_names(image: bytes) -> None:
     assert image[0x743C + (CFG - 0xFFB3A6)] == 0  # ROM default: NORMAL, NORMAL
     assert run(image, IS_DEFAULT, RESPONSE, 0).c
     assert run(image, IS_DEFAULT, DNF, 0).c
+    assert run(image, IS_DEFAULT, ALGORITHM, 0).c
     for index, name in (
         (RESPONSE, b"160 RX DSP      DNR RESPONSE"),
         (DNF, b"161 RX DSP      DNF SPEED"),
+        (ALGORITHM, b"162 RX DSP      DNR ALGORITHM"),
     ):
         cpu = Cpu(image, 0x2E300, er=[index, index * 0x28, 0, 0, 0, 0, 0, STACK])
         cpu.run_until({0x2E306})
@@ -136,6 +139,35 @@ def test_dnf_item(image: bytes) -> None:
                 assert (cpu.pc, cpu.read8(CFG)) == (EX_REFUSE, cfg)
 
 
+def algorithm(cfg: int) -> int:
+    wire = cfg >> 3 & 3
+    return 0 if wire == 3 else wire
+
+
+def with_algorithm(cfg: int, value: int) -> int:
+    return (cfg & ~0x18) | value << 3
+
+
+def test_algorithm_item(image: bytes) -> None:
+    for cfg in range(256):
+        value = algorithm(cfg)
+        up = run(image, INC, ALGORITHM, cfg).read8(CFG)
+        down = run(image, DEC, ALGORITHM, cfg).read8(CFG)
+        assert up == (cfg if value == 2 else with_algorithm(cfg, value + 1)), cfg
+        assert down == (cfg if value == 0 else with_algorithm(cfg, value - 1)), cfg
+        assert run(image, SET_DEFAULT, ALGORITHM, cfg).read8(CFG) == cfg & ~0x18
+        assert run(image, IS_DEFAULT, ALGORITHM, cfg).c == (value == 0)
+        assert text(run(image, FORMAT, ALGORITHM, cfg)) == ALGO_TEXT[value]
+        read = run(image, EX_READ, ALGORITHM, cfg)
+        assert (read.pc, read.r8(8)) == (EX_DIGIT, value)
+        for digit in range(0x30, 0x3A):
+            cpu = run(image, EX_SET, ALGORITHM, cfg, digit)
+            if digit <= 0x32:
+                assert (cpu.pc, cpu.read8(CFG)) == (EX_OK, with_algorithm(cfg, digit - 0x30))
+            else:
+                assert (cpu.pc, cpu.read8(CFG)) == (EX_REFUSE, cfg)
+
+
 def apply(image: bytes, ram: dict[int, int]) -> tuple[Cpu, list[tuple[int, int]]]:
     """Run the hooked call at 0x27C2C, recording every message instead of queueing it."""
     regs = [0x01010101 * k for k in range(1, 8)]
@@ -154,7 +186,7 @@ def apply(image: bytes, ram: dict[int, int]) -> tuple[Cpu, list[tuple[int, int]]
 
 def test_senders(stock: bytes, image: bytes) -> None:
     cases = [(cfg, 0x01) for cfg in range(256)]
-    cases += [(cfg, mode) for cfg in (0x00, 0x01, 0x02, 0x04, 0x07) for mode in range(256)]
+    cases += [(cfg, mode) for cfg in (0x00, 0x01, 0x02, 0x04, 0x0F, 0x18) for mode in range(256)]
     for (cfg, mode), tx in ((case, tx) for case in cases for tx in (0x00, 0x40)):
         ram = {CFG: cfg, MODE: mode, TX_STATE: tx, DNR: 0x13, SHADOW_DNR: 0}
         before, stock_sent = apply(stock, ram)
@@ -164,6 +196,7 @@ def test_senders(stock: bytes, image: bytes) -> None:
         wanted = [
             (0x7C, cfg & 1),
             (0x7D, WIRE_OF_POS[position(cfg)]),
+            (0x7B, algorithm(cfg)),
             (0x7A, CLASS[mode & 0x0F]),
         ]
         expected = [] if tx else [(i, v) for i, v in wanted if v]  # shadows start at 0
@@ -174,7 +207,7 @@ def test_senders(stock: bytes, image: bytes) -> None:
 
 def test_senders_send_on_change_only(image: bytes) -> None:
     ram = {CFG: 0x05, MODE: 0x08, DNR: 0, SHADOW_DNR: 0}
-    ram |= {SHADOWS[0x7C]: 1, SHADOWS[0x7D]: 2, SHADOWS[0x7A]: 3}  # already sent
+    ram |= {SHADOWS[0x7C]: 1, SHADOWS[0x7D]: 2, SHADOWS[0x7A]: 3}  # already sent (0x7B: 0)
     assert apply(image, ram)[1] == []
     ram[CFG] = 0x00  # back to NORMAL / NORMAL: the zeros are sent
     _, sent = apply(image, ram)
