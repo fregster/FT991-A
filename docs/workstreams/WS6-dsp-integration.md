@@ -72,38 +72,36 @@ will use.
 - **D6.2 built, merged** ([#92](https://github.com/fregster/FT991-A/pull/92)). It adds:
   - `dsp/target/placement/`, which links WS5's Wiener NR and DNF kernels, our runtime
     `dsp/target/rt/` (`expf`, `mem*`, host-tested) and libgcc into L2.
-  - The memory map in `dsp/target/README.md`: 10,300 B loaded at 0x1181EC00 and 11,436 B of
-    state.
+  - The memory map in `dsp/target/README.md` (at merge: one 10,204-B Wiener state that
+    fitted only by borrowing the stock DNF's RAM; superseded by stage B's two layouts).
   - `[[reserve]]` in patch sets, so `ft991a build` refuses run-time state that overlaps
     anything.
-  - **It does not all fit** in WS2's cleared regions. `wnr_state` (10,204 B, one object)
-    fits in neither of them. The layout uses 7,196 B of the stock DNF's RAM, so it needs
-    WS2 #60 and the two stock DNF-init calls retargeted. Options 2–4 are in the README.
-- **Stage B built, in review; not for release** ([#93](https://github.com/fregster/FT991-A/pull/93), into `integration`):
-  - `patches/dnr-v2b/` with `dsp/target/dnr_v2b/`: Wiener NR for voice; stage-A LMS for
-    CW and data; a user override.
-  - WS5's DNF replaces the stock DNF, behind the stock ±0.9 clip in every mode.
-  - The two stock DNF-init calls are retargeted to our reset, which frees the stock
-    DNF's RAM.
+- **Stage B built, in review; not for release** ([#93](https://github.com/fregster/FT991-A/pull/93), into `integration`, stacked on WS5's #105):
+  - `dsp/target/dnr_v2b/dnr_v2b.c`: Wiener NR for voice; stage-A LMS for CW and data; a
+    user override; WS5's DNF in place of the stock DNF, behind the stock ±0.9 clip in
+    every mode.
+  - Five stock calls retargeted, decoded in place: the DNR and DNF call sites; all three
+    calls into the stock DNF (WS2 #60, NOTES §7.4), with the **INT5 one reduced to a
+    flag** that the DNF acts on at its next block (never a reset in interrupt context;
+    `build.sh` checks the entry is a stack-free leaf); and the parameter initialiser at
+    0x11814FC0, wrapped so the **gates of IDs 0x7A–0x7D open right after start-up**
+    (WS2 #8, NOTES §12 in #103).
+  - **Two layouts, both built and pinned** with WS5's split state (#95, PR #105):
+    `dnr-v2b-noborrow` (WS2's two cleared regions only; 952 B spare in A, 792 B in B;
+    **recommended for the bench**) and `dnr-v2b` (Wiener core in the stock DNF's RAM;
+    safe to borrow per #60). Plus `dnr-v2b-canary` (bench only): the no-borrow image with
+    WS2's canary over the stock DNF's RAM, run in phase 2 session 2.
   - MAIN→DSP IDs 0x7A–0x7D are agreed with WS7 in #84 (menus 160, 161 and 162; 162
     approved by the maintainer).
   - Cycle estimate: worst block 46 % of the budget on SSB (67 % if Wiener is forced on
-    CW).
-  - Bench procedure `docs/bench/dnr-v2b.md`: phase 1 (MAIN stock), then phase 2 in two
-    sessions (WS7's MAIN alone with stock DSP, then B under it; maintainer decision).
-    Nothing goes on a radio until `dsp-noop-hook` passes and WS2 #60 is answered.
-  - Memory: the borrowed stock-DNF layout stays primary (gated on #60). WS5 is asked in
-    #95 to split `wnr_state` so that a layout without stock RAM exists.
-- Blocked: the stock DNF RAM waits on WS2 #60. The Wiener path on the bench waits for
-  WS7's MAIN PR (#84) and WS2 #8 (gate table, unread IDs). Every bench step waits for
-  `dsp-noop-hook` to pass.
+    CW), measured before #95 and not re-measured (inferred: a few thousand cycles more).
+  - Bench procedure `docs/bench/dnr-v2b.md` (version 3).
 - **Open, in order** (2026-12-02):
-  1. Merge #93 into `integration`.
-  2. WS2 answers #60 (stock DNF RAM free once both init calls are retargeted) and #8
-     (gate table, unread IDs).
-  3. WS5 #95 (branch `ws5-wnr-split`): split `wnr_state`. WS6 then adds a second link
-     script with no stock RAM next to the #60-gated one, both built and pinned.
-  4. Bench order: `dsp-noop-hook`; then `dnr-v2b` phase 1 (MAIN stock); then phase 2
-     session 1 (WS7's MAIN alone, stock DSP) and session 2 (B under it). Nothing goes on
-     a radio until `dsp-noop-hook` passes and #60 is answered.
-- WS6 is on standby until the #95 PR is up.
+  1. Merge WS5's #105, then #93 (both into `integration`). WS2's #103 (NOTES §12) is cited
+     by the stage-B docs.
+  2. Bench order: `dsp-noop-hook`; then `dnr-v2b` phase 1 (MAIN stock, image B =
+     no-borrow); then phase 2 session 1 (WS7's MAIN alone, stock DSP) and session 2 (B
+     under it, then the canary image). Nothing goes on a radio until `dsp-noop-hook`
+     passes.
+  3. The Wiener path on the bench waits for WS7's MAIN PR (#84).
+- WS6 is on standby.

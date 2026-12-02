@@ -1,18 +1,28 @@
-"""Golden test for WS6's DNR v2b patch set (``patches/dnr-v2b/``, stage B, not for release).
+"""Golden tests for WS6's DNR v2b patch sets (``patches/dnr-v2b/``, stage B, not for release).
 
-The code bytes come from GCC (ADR 0007), which CI does not run. These checks tie the
-patch set to the committed C and to its pinned symbol map:
+Three sets share one C file (``dsp/target/dnr_v2b/dnr_v2b.c``) and differ in placement:
+
+- ``dnr-v2b-noborrow``: WS2's two cleared regions only (the recommended bench image);
+- ``dnr-v2b``: the Wiener core state in the stock DNF's RAM (WS2 #60: safe to borrow once
+  all three calls into the stock DNF are redirected);
+- ``dnr-v2b-canary``: the no-borrow image built with a canary over the stock DNF's RAM
+  (bench only).
+
+The code bytes come from GCC (ADR 0007), which CI does not run. These checks tie each set to
+the committed C and to its pinned symbol map:
 
 - **CI, without firmware:** the code section hashes to the pin that
-  ``dsp/target/build.sh dnr_v2b`` checks locally; every retargeted ``callp`` reaches the
-  symbol the layout file names; and every reservation is exactly the NOLOAD state the
-  layout file lists.
-- **With firmware:** the set builds on stock DSP V01.12 into the pinned image, alone and
+  ``dsp/target/build.sh <image>`` checks locally; every retargeted ``callp`` decodes to its
+  stock target before and reaches the symbol the layout file names after; the INT5 entry is
+  the interrupt-context leaf the build checks; and every reservation is exactly the NOLOAD
+  state the layout file lists (plus the canary range in the canary set).
+- **With firmware:** each set builds on stock DSP V01.12 into its pinned image, alone and
   with ``dnr-v2a-params.toml``, and differs from stock only at declared addresses.
 """
 
 import hashlib
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -24,38 +34,85 @@ from ft991a.patchset import PatchSet
 
 Loader = Callable[[str, str], bytes]
 REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "patches").is_dir())
-SET = REPO_ROOT / "patches" / "dnr-v2b" / "dnr-v2b.toml"
+SETS = REPO_ROOT / "patches" / "dnr-v2b"
 PARAMS = REPO_ROOT / "patches" / "dnr-v2a" / "dnr-v2a-params.toml"
-TARGET = REPO_ROOT / "dsp" / "target" / "dnr_v2b"
 CODE_ADDRESS = 0x1181EC00
-IMAGE = ("213b6d73aef617be944e6822f27dd15271568e6b3af45756bb31b5d64eac9074", 135_516)
-IMAGE_WITH_PARAMS = ("4d9498c58131276f6bd233e9d4523321a341845121333b64620b0ce49fa98487", 135_516)
-#: Call site -> symbol it must call after the patch.
+STOCK_DNF_RAM = (0x11822000, 0x11825C78)  # analysis/dsp/NOTES.md 7.4
+#: Call site -> (stock target, symbol it must call after the patch). NOTES 7.4 and 12.3.
 CALLS = {
-    0x11809294: "dnr_v2b",
-    0x1180928C: "dnf_v2b",
-    0x11804118: "dnf_v2b_reset",
-    0x11814FE8: "dnf_v2b_reset",
+    0x11809294: (0x1180DA0C, "dnr_v2b"),  # DNR call site in audio_chain
+    0x1180928C: (0x118072C0, "dnf_v2b"),  # DNF call site in audio_chain
+    0x11804118: (0x11807240, "dnf_v2b_int5"),  # INT5 path: stock DNF init
+    0x11814FC0: (0x1180EF84, "params_v2b"),  # start-up: parameter initialiser
+    0x11814FE8: (0x11807240, "dnf_v2b_reset"),  # start-up: stock DNF init
 }
+INT5_ENTRY_MAX = 0x20  # dnf_v2b_int5: one store and a return (the build checks the leaf)
 
 
-def patch_set() -> PatchSet:
-    """The committed patch set."""
-    return PatchSet.from_bytes(SET.read_bytes(), source=SET.name)
+@dataclass(frozen=True)
+class Image:
+    """One patch set, its build directory and its pinned results."""
+
+    toml: str
+    target: str
+    borrow: bool
+    canary: bool
+    image: tuple[str, int]
+    with_params: tuple[str, int]
+
+    def patch_set(self) -> PatchSet:
+        """The committed patch set."""
+        path = SETS / self.toml
+        return PatchSet.from_bytes(path.read_bytes(), source=path.name)
+
+    def dir(self) -> Path:
+        """``dsp/target/<target>``."""
+        return REPO_ROOT / "dsp" / "target" / self.target
 
 
-def layout() -> tuple[dict[str, tuple[int, int, str]], dict[str, int]]:
-    """Sections (address, size, kind) and symbol addresses from ``dnr_v2b.layout``."""
+IMAGES = (
+    Image(
+        "dnr-v2b-noborrow.toml",
+        "dnr_v2b_noborrow",
+        borrow=False,
+        canary=False,
+        image=("71b0324382017ba1691f47124d5fb65cda89ea64e7e42fa316a324e6daf7eb5a", 135_396),
+        with_params=("5f9da9c60abae935d96a0d14bd792da9ea0e457ba74e5380222b8b79979fec74", 135_396),
+    ),
+    Image(
+        "dnr-v2b.toml",
+        "dnr_v2b",
+        borrow=True,
+        canary=False,
+        image=("f8e718de39e9d2123e5d7ad0b20d148232fa821d39e89b62bb229acd999a03a1", 135_396),
+        with_params=("9352112176d0968bb4a8a806961c405e3c1aabb25f9d5a2c47e93c9f4f9ca464", 135_396),
+    ),
+    Image(
+        "dnr-v2b-canary.toml",
+        "dnr_v2b_canary",
+        borrow=False,
+        canary=True,
+        image=("92a000a28b73de651ccd5ee1af221a8e3dd7aca4f46ac916a4c4e458861eea84", 135_940),
+        with_params=("3b5d0b98bc03cbc397ba0577a222634217583845606b4704f91f18f6a34dcd05", 135_940),
+    ),
+)
+BY_NAME = pytest.mark.parametrize("img", IMAGES, ids=[i.target for i in IMAGES])
+
+
+def layout(img: Image) -> tuple[dict[str, tuple[int, int, str]], dict[str, tuple[int, int]]]:
+    """Sections (address, size, kind) and symbols (address, size; 0 if none) from the layout."""
     sections: dict[str, tuple[int, int, str]] = {}
-    symbols: dict[str, int] = {}
-    for line in (TARGET / "dnr_v2b.layout").read_text(encoding="utf-8").splitlines():
+    symbols: dict[str, tuple[int, int]] = {}
+    text = (img.dir() / f"{img.target}.layout").read_text(encoding="utf-8")
+    for line in text.splitlines():
         fields = line.split()
         if line.startswith("#"):
             continue
         if fields[0].startswith(".") and fields[3] in {"LOAD", "NOLOAD"}:
             sections[fields[0]] = (int(fields[1], 16), int(fields[2], 16), fields[3])
         else:
-            symbols[fields[0]] = int(fields[1], 16)
+            size = 0 if fields[2] == "-" else int(fields[2], 16)
+            symbols[fields[0]] = (int(fields[1], 16), size)
     return sections, symbols
 
 
@@ -68,46 +125,70 @@ def callp_target(address: int, word: bytes) -> int:
     return (address & ~0x1F) + 4 * offset
 
 
-def test_code_bytes_are_the_pinned_compiler_output() -> None:
-    (code,) = [s for s in patch_set().sections if s.address == CODE_ADDRESS]
-    digest, name, size, _, _, at, *_ = (TARGET / "dnr_v2b.sha256").read_text("utf-8").split()
-    assert (name, int(size), int(at, 16)) == ("dnr_v2b.bin", len(code.data), CODE_ADDRESS)
+def overlaps(span: tuple[int, int], other: tuple[int, int]) -> bool:
+    """Whether two half-open ranges share a byte."""
+    return span[0] < other[1] and other[0] < span[1]
+
+
+@BY_NAME
+def test_code_bytes_are_the_pinned_compiler_output(img: Image) -> None:
+    (code,) = [s for s in img.patch_set().sections if s.address == CODE_ADDRESS]
+    pin = (img.dir() / f"{img.target}.sha256").read_text("utf-8").split()
+    digest, name, size, _, _, at, *_ = pin
+    assert (name, int(size), int(at, 16)) == (f"{img.target}.bin", len(code.data), CODE_ADDRESS)
     assert hashlib.sha256(code.data).hexdigest() == digest
 
 
-def test_calls_reach_the_pinned_symbols() -> None:
-    _, symbols = layout()
-    entries = {e.address: e for e in patch_set().entries}
+@BY_NAME
+def test_calls_decode_to_stock_and_reach_the_pinned_symbols(img: Image) -> None:
+    _, symbols = layout(img)
+    entries = {e.address: e for e in img.patch_set().entries}
     assert set(entries) == set(CALLS)
-    for address, symbol in CALLS.items():
-        assert callp_target(address, entries[address].replacement) == symbols[symbol]
+    for address, (stock, symbol) in CALLS.items():
+        assert callp_target(address, entries[address].expected) == stock
+        assert callp_target(address, entries[address].replacement) == symbols[symbol][0]
         # the parallel bit is the stock instruction's
         assert entries[address].replacement[0] & 1 == entries[address].expected[0] & 1
-    assert symbols["dnr_v2b"] == CODE_ADDRESS
+    assert symbols["dnr_v2b"][0] == CODE_ADDRESS
 
 
-def test_stock_words_decode_to_the_stock_targets() -> None:
-    stock = {0x11809294: 0x1180DA0C, 0x1180928C: 0x118072C0}
-    stock |= {0x11804118: 0x11807240, 0x11814FE8: 0x11807240}
-    for entry in patch_set().entries:
-        assert callp_target(entry.address, entry.expected) == stock[entry.address]
+@BY_NAME
+def test_int5_entry_is_the_checked_leaf(img: Image) -> None:
+    _, symbols = layout(img)
+    isr = (img.dir() / "isr").read_text(encoding="utf-8").split("\n")
+    assert "dnf_v2b_int5" in [line.split("#")[0].strip() for line in isr]
+    assert 0 < symbols["dnf_v2b_int5"][1] <= INT5_ENTRY_MAX
 
 
-def test_reserves_cover_exactly_the_noload_state() -> None:
-    sections, _ = layout()
-    state = sorted((a, a + n) for a, n, kind in sections.values() if kind == "NOLOAD")
-    reserved = sorted((r.address, r.end) for r in patch_set().reserves)
-    merged: list[tuple[int, int]] = []
-    for start, end in reserved:  # the Wiener state is split at 0x11822000 into two
-        if merged and merged[-1][1] == start:
-            merged[-1] = (merged[-1][0], end)
-        else:
-            merged.append((start, end))
-    assert merged == state
+@BY_NAME
+def test_reserves_cover_exactly_the_state(img: Image) -> None:
+    sections, _ = layout(img)
+    state = [(a, a + n) for a, n, kind in sections.values() if kind == "NOLOAD"]
+    if img.canary:
+        state.append(STOCK_DNF_RAM)
+    reserved = [(r.address, r.end) for r in img.patch_set().reserves]
+    assert sorted(reserved) == sorted(state)
 
 
-def test_evidence_resolves() -> None:
-    evidence.check(patch_set().evidence_links(), REPO_ROOT)
+@BY_NAME
+def test_stock_dnf_ram_is_used_only_as_declared(img: Image) -> None:
+    sections, _ = layout(img)
+    regions = {r.name for r in img.patch_set().regions}
+    wnr = sections.get(".far.wnr")
+    if img.borrow:
+        assert wnr is not None
+        assert STOCK_DNF_RAM[0] <= wnr[0]
+        assert wnr[0] + wnr[1] <= STOCK_DNF_RAM[1]
+    else:
+        assert wnr is None  # the core state is in .bss, in region B
+        noload = [(a, a + n) for a, n, kind in sections.values() if kind == "NOLOAD"]
+        assert not any(overlaps(s, STOCK_DNF_RAM) for s in noload)
+    assert ("stock-dnf-ram" in regions) == (img.borrow or img.canary)
+
+
+@BY_NAME
+def test_evidence_resolves(img: Image) -> None:
+    evidence.check(img.patch_set().evidence_links(), REPO_ROOT)
 
 
 def loaded(firmware: DspFirmware) -> dict[int, int]:
@@ -120,19 +201,21 @@ def loaded(firmware: DspFirmware) -> dict[int, int]:
 
 
 @pytest.mark.firmware
-def test_dnr_v2b_builds_to_the_pinned_image(firmware_file: Loader) -> None:
+@BY_NAME
+def test_dnr_v2b_builds_to_the_pinned_image(img: Image, firmware_file: Loader) -> None:
     stock_raw = firmware_file("AH067_V0112.dat", "V01.12")
-    result = apply_patch_sets(stock_raw, [patch_set()])
-    assert (known_files.sha256(result.image), len(result.image)) == IMAGE
-    assert apply_patch_sets(stock_raw, [patch_set()]) == result  # reproducible
+    patch_set = img.patch_set()
+    result = apply_patch_sets(stock_raw, [patch_set])
+    assert (known_files.sha256(result.image), len(result.image)) == img.image
+    assert apply_patch_sets(stock_raw, [patch_set]) == result  # reproducible
 
-    declared = {e.address + i for e in patch_set().entries for i in range(len(e.replacement))}
-    declared |= {s.address + i for s in patch_set().sections for i in range(len(s.data))}
+    declared = {e.address + i for e in patch_set.entries for i in range(len(e.replacement))}
+    declared |= {s.address + i for s in patch_set.sections for i in range(len(s.data))}
     stock = loaded(DspFirmware.from_bytes(stock_raw))
     built = loaded(DspFirmware.from_bytes(result.image))
     differs = {a for a in stock.keys() | built.keys() if stock.get(a) != built.get(a)}
     assert differs <= declared
 
     params = PatchSet.from_bytes(PARAMS.read_bytes(), source=PARAMS.name)
-    both = apply_patch_sets(stock_raw, [patch_set(), params])
-    assert (known_files.sha256(both.image), len(both.image)) == IMAGE_WITH_PARAMS
+    both = apply_patch_sets(stock_raw, [patch_set, params])
+    assert (known_files.sha256(both.image), len(both.image)) == img.with_params

@@ -1,0 +1,3 @@
+# Functions that run in interrupt context (dsp/target/build.sh checks each is a
+# stack-free leaf): the INT5 call to the stock DNF init, 0x11804118 (NOTES 7.4).
+dnf_v2b_int5

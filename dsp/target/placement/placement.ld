@@ -11,13 +11,11 @@ ENTRY(placement_hook)
 
 MEMORY
 {
-    /* 0x1181EC00-0x11821FFF: rest of the WS2 gap (v2a's wrapper ends at 0x1181EBFF), then
-     * 0x11822000-0x11825C77: the stock DNF's RAM, usable only once our DNF replaces the
-     * stock one (WS2 issue #60). One region, because the Wiener state is one object that
-     * has to cross 0x11822000. */
-    SPAN  (rwx) : ORIGIN = 0x1181EC00, LENGTH = 0x11825C78 - 0x1181EC00
-    /* 0x11835FC0-0x11837FFF: free top of the data area (NOTES 7.1), not loaded. */
-    TOP_B (rw)  : ORIGIN = 0x11835FC0, LENGTH = 0x11838000 - 0x11835FC0
+    /* Region A, 0x1181EC00-0x11821FFF: rest of the WS2 gap (v2a's wrapper ends at
+     * 0x1181EBFF). */
+    GAP_A  (rwx) : ORIGIN = 0x1181EC00, LENGTH = 0x11822000 - 0x1181EC00
+    /* Region B, 0x11835FC0-0x11837FFF: free top of the data area (NOTES 7.1), not loaded. */
+    TOP_B  (rw)  : ORIGIN = 0x11835FC0, LENGTH = 0x11838000 - 0x11835FC0
 }
 
 SECTIONS
@@ -26,7 +24,7 @@ SECTIONS
     {
         KEEP(*(.text.hook))          /* the entry must be the first byte */
         *(.text .text.*)
-    } > SPAN
+    } > GAP_A
     .const ALIGN(8) :
     {
         *(.const .const.* .rodata .rodata.*)
@@ -34,22 +32,20 @@ SECTIONS
            here, because nothing clears L2 at boot */
         *(.data .data.* .fardata .fardata.* .neardata .neardata.*)
         . = ALIGN(4);
-    } > SPAN
+    } > GAP_A
     __loaded_end = .;
 
-    .far.wnr (NOLOAD) : ALIGN(8) { *(.far.wnr) } > SPAN
-    __span_end = .;
+    .far.wnrbuf (NOLOAD) : ALIGN(8) { *(.far.wnrbuf) } > GAP_A
 
     .bss (NOLOAD) : ALIGN(8)
     {
         *(.far.dnf)
+        *(.far.wnr)
         *(.bss .bss.* .far .far.* .neardata.bss)
         . = ALIGN(4);
     } > TOP_B
-    __top_end = .;
 
     /DISCARD/ : { *(.comment) *(.note .note.*) *(.c6xabi.exidx* .c6xabi.extab*) }
 }
 
 ASSERT(placement_hook == 0x1181EC00, "the entry is not at 0x1181EC00")
-ASSERT(__loaded_end <= 0x11822000, "loaded bytes run past the WS2 gap into the stock DNF RAM")

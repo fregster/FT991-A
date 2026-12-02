@@ -3,7 +3,7 @@
 | field | value |
 |---|---|
 | ID | dnr-v2b |
-| Version | 2 |
+| Version | 3 |
 | Owner | WS6 (stage B) |
 | Targets | DSP |
 | Radio activity | flash, receive only |
@@ -17,10 +17,12 @@ Phase 1 (sections 5.1–5.6) runs with MAIN stock. Phase 2 (section 5.7) runs wi
 MAIN image, which must first be proven alone. **Do not run either before `dsp-noop-hook`
 has passed.** That procedure is the only test
 that our compiled C returns correctly through the DNR call site on a real radio. If it
-has not passed, a failure here cannot be told apart from an integration fault. This
-procedure is also gated on **WS2 #60** (the stock DNF's RAM is free once the stock DNF
-stops running). **Nothing goes on a radio until `dsp-noop-hook` has passed and #60 is
-answered** (maintainer decision).
+has not passed, a failure here cannot be told apart from an integration fault. WS2 #60
+is answered: the stock DNF's RAM is safe to borrow once all three calls into the stock DNF
+are redirected (`analysis/dsp/NOTES.md` §7.4, verified static). Image **B** does not
+borrow it anyway (the no-borrow layout, recommended in `patches/dnr-v2b/README.md`); the
+canary image **C** (session 2, step 9) tests WS2's residual risk on the radio. **Nothing
+goes on a radio until `dsp-noop-hook` has passed** (maintainer decision).
 
 ## Safety
 
@@ -50,11 +52,15 @@ radio and the generator's step attenuator.
 
 ## 1. Purpose
 
-Image **B** runs our compiled C at three stock call sites (`patches/dnr-v2b/README.md`):
+Image **B** runs our compiled C at five stock call sites (`patches/dnr-v2b/README.md`):
 
 - the DNR call site;
 - the DNF call site, where WS5's DNF replaces the stock one;
-- both other calls to the stock DNF init.
+- the start-up call to the stock DNF init (our set-up);
+- the INT5 call to the stock DNF init, which now only raises a flag; the DNF is reset at
+  the start of its next block, never in interrupt context;
+- the start-up call to the parameter initialiser, after which the gates of IDs
+  0x7A–0x7D are opened, before the first audio block.
 
 MAIN stays stock in this version, so MAIN never sends the new parameter IDs (WS7 #84). In
 that state B is designed to behave as follows:
@@ -68,8 +74,8 @@ that state B is designed to behave as follows:
 
 Phase 1 decides whether B is safe and correct with MAIN stock. It covers:
 
-- the boot loader accepts the record grown to 11,640 bytes;
-- the stock DNF's RAM and the top of the data area are free at run time;
+- the boot loader accepts the record grown to 11,520 bytes;
+- the top of the data area is free at run time;
 - the DSP keeps up with the cycle load;
 - the LMS path is unchanged;
 - WS5's DNF works on the radio.
@@ -90,17 +96,14 @@ sessions, in the order the maintainer decided:
    with WS7's bench procedure.
 2. **Session 2: DSP only.** Keep that proven MAIN, and change only the DSP to **B**.
 
-**Why session 1 is safe** [inferred until WS2 #8 is resolved]:
+**Why session 1 is safe** [verified static; WS2 #8, NOTES §12.3 and §12.5 in #103]:
 
 - **Stock start-up.** The stock DSP's start-up (the parameter initialiser 0x1180EF84,
-  called at 0x11814FC0) clears the link's gate table at `0x1183210C + 2·id`.
+  called at 0x11814FC0) clears the link's gate table at `0x1183210C + 2·id` and opens
+  exactly 53 IDs; 0x7A–0x7D are not among them, and nothing else writes the table.
 - **Stock DSP ignores our IDs.** The receiver skips the store for any ID whose gate
-  halfword is zero (`analysis/main/dsp_link.md` §2). So a stock DSP ignores IDs
-  0x7A–0x7D: it acknowledges them and stores nothing, and its audio is unchanged.
-- **What is verified.** The start-up call order and the gate test in the receive
-  routine are verified from the listing.
-- **What is inferred.** That nothing else opens those gates, and that the stock DSP
-  never reads those fields. WS2 #8 is to confirm both.
+  halfword is zero, and still acknowledges it. No stock code reads those fields. So a
+  stock DSP's audio is unchanged whatever MAIN sends there.
 
 ## 2. Images under test
 
@@ -111,7 +114,12 @@ flashing. Never commit images. `<stock>` is the official `AH067_V0112.dat`.
 |---|---|---|---|
 | **S** | stock DSP V01.12 | official download | `56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5` |
 | **V** | v2a complete (from `dnr-v2a`) | `uv run ft991a build <stock> patches/dnr-v2a/dnr-v2a.toml -o build-V` | `f7bbffbfcfbd75f8d1052a7bfd32ff483705dd19aac04f70dbd6acc034e47072` (124,192 bytes) |
-| **B** | v2b with the v2a parameter rows (**not for release**) | `uv run ft991a build <stock> patches/dnr-v2b/dnr-v2b.toml patches/dnr-v2a/dnr-v2a-params.toml -o build-B` | `4d9498c58131276f6bd233e9d4523321a341845121333b64620b0ce49fa98487` (135,516 bytes) |
+| **B** | v2b, no-borrow layout, with the v2a parameter rows (**not for release**) | `uv run ft991a build <stock> patches/dnr-v2b/dnr-v2b-noborrow.toml patches/dnr-v2a/dnr-v2a-params.toml -o build-B` | `5f9da9c60abae935d96a0d14bd792da9ea0e457ba74e5380222b8b79979fec74` (135,396 bytes) |
+| **C** | B's code plus the canary over the stock DNF's RAM (**bench only**; session 2, step 9) | `uv run ft991a build <stock> patches/dnr-v2b/dnr-v2b-canary.toml patches/dnr-v2a/dnr-v2a-params.toml -o build-C` | `3b5d0b98bc03cbc397ba0577a222634217583845606b4704f91f18f6a34dcd05` (135,940 bytes) |
+
+The borrow layout (`patches/dnr-v2b/dnr-v2b.toml`, with the parameter rows
+`9352112176d0968bb4a8a806961c405e3c1aabb25f9d5a2c47e93c9f4f9ca464`) is not run in this
+version; C decides whether a later version may use it.
 
 Updater: the official `FW-DSP.exe` 2.1.0.3, SHA-256
 `07ca8d4d1627548dab2d66aa7f0e1f138a8dacdaac030fad42d8856a330c6a95`. Run it on your own
@@ -149,8 +157,8 @@ Windows PC.
    [F(M-LIST)] + [MENU(SETUP)] + [BAND] while pressing [POWER].
 3. **Prove the rollback first.** Flash **S** with FW-DSP.exe (`flash-dsp`, stock to
    stock) and pass `smoke-test`.
-4. Check the SHA-256 of **V**, **B** and FW-DSP.exe against section 2, and record them. A
-   mismatch is a stop condition.
+4. Check the SHA-256 of **V**, **B**, **C** and FW-DSP.exe against section 2, and record
+   them. A mismatch is a stop condition.
 5. Set the radio up as in section 3 and save the settings (power-cycle once and check
    they persist).
 6. Make the reference recordings of steps 5.2–5.4 with **S** (file names `S-…`), then
@@ -168,8 +176,8 @@ Windows PC.
    **Record:** passed yes or no.
 
 *B runs our code on every block (the DNF call site, whether DNF is on or off) and at
-start-up (the DNF reset). A fault in the load or the memory layout would show here: no
-audio, a crash or repeated resets.*
+start-up (the parameter initialiser and the DNF set-up). A fault in the load or the memory
+layout would show here: no audio, a crash or repeated resets.*
 
 ### 5.2 DNR off, DNF off
 
@@ -220,9 +228,10 @@ DATA-USB (`<img>-cw-L08.wav`, `<img>-data-L08.wav`).
 
 1. DNF on, tone at −90 dBm. Change mode USB → CW → USB, then band 20 m → 40 m → 20 m, then
    power-cycle. Listen after each change (`B-resets.wav` across the sequence).
-   **Expect:** audio returns after each change, as with S. The DNF re-adapts (our reset
-   runs where the stock DNF init ran: at start-up, and at the call 0x11804118, whose
-   trigger is not yet known).
+   **Expect:** audio returns after each change, as with S. The DNF re-adapts. Our reset
+   runs at start-up, and whenever INT5 raises the flag: the stock INT5 path re-runs the
+   DNF init on every block while bits 12–15 of parameter ID 0x70 are set (NOTES §7.4; what
+   ID 0x70 means is not known). B then resets the DNF at the start of its next block.
    **Record:** any change that gives silence, noise bursts or a reset.
 
 ### 5.6 Long run under the heaviest load
@@ -231,8 +240,8 @@ DATA-USB (`<img>-cw-L08.wav`, `<img>-data-L08.wav`).
    the weak tone. Leave the radio receiving for 30 minutes, then listen and record 10 s
    (`B-long.wav`).
    **Expect:** no change in sound, no resets, no lock-up, no audio dropouts. This catches
-   a cycle overrun, a stack fault or a run-time collision in the stock DNF's RAM that the
-   short steps would miss.
+   a cycle overrun, a stack fault or a run-time collision in the top of the data area
+   that the short steps would miss.
    **Record:** any reset, silence, crackle or change, and when it happened.
 
 ### 5.7 Phase 2: WS7's MAIN image (two sessions)
@@ -280,12 +289,30 @@ pinned there. Each session changes one CPU only.
    **Expect:** the tone falls faster at FAST and slower at SLOW.
 8. **Long run.** Repeat 5.6 in USB (Wiener, level 8, DNF on) for 30 minutes
    (`MB-long.wav`).
+9. **Canary over the stock DNF's RAM (image C; WS2's check, NOTES §7.4).** C is B plus a
+   check: at start-up it fills the whole stock DNF RAM (0x11822000–0x11825C77, which B and
+   C never use) with a known pattern, checks 64 words of it on every block (the whole range
+   about every quarter second), and **mutes the receive audio for good** if any word has
+   changed. Only a power cycle clears the mute. A mute means something in the stock image
+   still writes that RAM, so the borrow layout must not be used.
+   1. Flash **C** (`flash-dsp`), power-cycle and run `smoke-test`.
+      **Expect:** it passes, as with B.
+   2. With DNR at level 8 and DNF on, go through: USB, LSB, CW, DATA-USB, AM and FM (one
+      minute each); band changes 20 m → 40 m → 80 m → 20 m; DNR off and on; DNF off and
+      on; menus 160, 161 and 162 through all their values; a power cycle (`MC-sweep.wav`
+      across the sequence).
+      **Expect:** receive audio never goes silent apart from the normal short gaps.
+      **Record:** "muted" yes or no, and if yes, the last action before it.
+   3. Transmit is not covered: this procedure is receive only. WS2 also suggests the
+      check across TX/RX changes; that needs a later version with the standard
+      dummy-load blocks.
+   4. Flash **B** back (or S at the end of the session, section 7).
 
 ## 6. Stop conditions
 
 Stop testing B and **roll back to S (section 7) immediately** if any of these happen:
 
-- `dsp-noop-hook` has not passed (section 4, step 1), or WS2 #60 is unanswered.
+- `dsp-noop-hook` has not passed (section 4, step 1).
 - Phase 2: M with stock DSP sounds different from S (session 1), or session 2 is
   started without session 1 having passed.
 - A hash in section 2 does not match.
@@ -299,6 +326,10 @@ Stop testing B and **roll back to S (section 7) immediately** if any of these ha
   overrun.
 - The radio gets hot, smells or draws unusual current.
 - Anything makes you unsure whether the radio is safe. Stopping is always allowed.
+
+A canary mute in session 2, step 9 is **not** a safety stop: B and C do not use that RAM.
+Record the last action before it, power-cycle (which clears it), and end step 9; it means
+the borrow layout must not be used.
 
 When a stop condition is hit, record it with the step, mode, level and file name.
 
@@ -323,7 +354,7 @@ maintainer decides to; list their names and SHA-256.
 ```
 dsp-noop-hook passed (log): …
 Rollback proven with S before testing (4.3): yes/no
-V, B and FW-DSP.exe SHA-256 checked: yes/no
+V, B, C and FW-DSP.exe SHA-256 checked: yes/no
 Settings as in section 3: yes/no (differences: …)
 
 | step | S | V | B | B same as V | notes |
@@ -355,6 +386,7 @@ Phase 2, session 2 (M + B):
 | 5.7.6 DNR ALGORITHM LMS on USB / WIENER on CW 10 min | | |
 | 5.7.7 DNF SPEED slow / normal / fast | | |
 | 5.7.8 30 min USB, Wiener level 8, DNF on | | |
+| 5.7.9 canary (C): muted in the sweep (last action before it) | | |
 
 Stop condition hit (where): none / …
 Rollback to S at the end: done / result:

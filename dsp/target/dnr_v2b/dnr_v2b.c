@@ -1,17 +1,30 @@
 /*
  * DNR v2b (WS6 stage B): NOT FOR RELEASE until benched (docs/bench/dnr-v2b.md).
  *
- * Three entry points, each reached by retargeting a stock callp
- * (patches/dnr-v2b/dnr-v2b.toml); all are our own code (CLAUDE.md rule 5):
+ * Five entry points, each reached by retargeting a stock callp (the patch sets in patches/dnr-v2b/;
+ * call sites in analysis/dsp/NOTES.md 7.4 and 12.3, verified); all are our own code
+ * (CLAUDE.md rule 5):
  *
  *   dnr_v2b(buf)      DNR call site 0x11809294. Wiener NR (WS5) for voice, and the stock
  *                     leaky-LMS DNR with v2a's -10/+10 dB scaling ("stage A") for CW and
  *                     data, unless the user overrides it.
  *   dnf_v2b(buf)      DNF call site 0x1180928C. The stock chain's +-0.9 clip, in every mode
  *                     as stock does, then WS5's DNF in place of the stock one.
- *   dnf_v2b_reset()   The two other calls to the stock DNF init 0x11807240 (0x11804118 and
- *                     0x11814FE8, in the start-up sequence): they now reset our DNF and
- *                     open the gates for our IDs, so the stock DNF's RAM is free.
+ *   dnf_v2b_reset()   Start-up call to the stock DNF init 0x11807240 (0x11814FE8, before
+ *                     GIE): sets up our state.
+ *   dnf_v2b_int5()    INT5 call to the same init (0x11804118). It runs in interrupt
+ *                     context, on every 3 kHz INT5 block while bits 12-15 of ID 0x70 are
+ *                     set, so it can pre-empt dnf_v2b or dnr_v2b mid-block (NOTES 7.4). It
+ *                     only raises a flag; dnf_v2b resets the DNF at its next block boundary.
+ *   params_v2b()      Start-up call to the parameter initialiser 0x1180EF84 (0x11814FC0,
+ *                     before GIE): runs it, then opens the gates of our IDs at once, so
+ *                     no MAIN write to them is dropped (NOTES 12.3, 12.5).
+ *
+ * With all three calls into the stock DNF redirected, the stock DNF never runs and nothing
+ * else in the stock image touches its RAM (NOTES 7.4, verified static). The link script
+ * decides whether our state borrows that RAM (dnr_v2b.ld) or not (dnr_v2b_noborrow.ld).
+ * Built with -DDNR_V2B_CANARY (dnr_v2b_canary), the image also fills that RAM with a
+ * canary and mutes the output for good if it ever changes (bench, docs/bench/dnr-v2b.md).
  *
  * Every block is 48 float32 samples at 12 kHz in A4, processed in place (NOTES 8.2).
  * MAIN's values come from the parameter array (analysis/main/dsp_link.md): the DNR level
@@ -25,17 +38,21 @@
 
 #define BLOCK 48
 
-/* Stock leaky-LMS DNR, void dnr_process(float *buf) (NOTES 8.1); dnr_v2b.ld defines it. */
+/* Stock leaky-LMS DNR, void dnr_process(float *buf) (NOTES 8.1), and the parameter
+ * initialiser, void (void) (NOTES 12.3); the link script defines both. */
 extern void dnr_process(float *buf);
+extern void stock_params_init(void);
 
 void dnr_v2b(float *buf);
 void dnf_v2b(float *buf);
 void dnf_v2b_reset(void);
+void dnf_v2b_int5(void);
+void params_v2b(void);
 
 /* field(id) = 0x1183200C + 2 id [verified, dsp_link.md 2]. */
 #define PARAM(id) (*(volatile const short *)(0x1183200Cu + 2u * (unsigned)(id)))
 /* The receiver drops a write unless the halfword at 0x1183210C + 2 id is non-zero
- * [inferred, dsp_link.md 2; WS2 issue #8]. */
+ * [verified, NOTES 12.2]. */
 #define GATE(id) (*(volatile short *)(0x1183210Cu + 2u * (unsigned)(id)))
 
 #define ID_DNR_LEVEL 0x45 /* 0 = off, 1..15 */
@@ -52,33 +69,72 @@ void dnf_v2b_reset(void);
 #define CLIP 0.9f /* 0x3F666666, the stock chain's clip (issue #60, point 5) */
 
 /*
- * Run-time state, NOLOAD (dnr_v2b.ld routes the sections; the patch set reserves them).
- * Nothing clears L2 at boot, so only `ready`, which is loaded with the image, may be
- * trusted before start() has run.
+ * Run-time state, NOLOAD (the link script routes the sections; the patch set reserves
+ * them). Nothing clears L2 at boot, so only `ready`, which is loaded with the image, may
+ * be trusted before start() has run.
  */
 static wnr_state wnr __attribute__((section(".far.wnr")));
+static wnr_buffers wnr_buf __attribute__((section(".far.wnrbuf")));
 static dnf_state dnf __attribute__((section(".far.dnf")));
 static int in_wiener __attribute__((section(".far.hook")));
+static volatile int dnf_reset_pending __attribute__((section(".far.hook")));
 static int ready __attribute__((section(".fardata.hook"))) = 0;
 
-/*
- * Let the link receiver accept our IDs. The stock start-up sequence clears the gate table
- * (the parameter initialiser, called at 0x11814FC0) and then calls the DNF init at
- * 0x11814FE8, which now reaches dnf_v2b_reset: so the gates are opened again every time,
- * before MAIN's first values arrive [call order verified; gate meaning inferred].
- */
-static void open_gates(void)
+#ifdef DNR_V2B_CANARY
+/* The stock DNF's RAM, 0x11822000-0x11825C77 (NOTES 7.4), which this image leaves free. */
+#define CANARY_RAM   ((volatile unsigned *)0x11822000u)
+#define CANARY_WORDS (0x3C78u / 4u)
+#define CANARY_SLICE 64u /* words checked per block: the whole range every 61 blocks */
+
+static unsigned canary_pos __attribute__((section(".far.hook")));
+static int canary_bad __attribute__((section(".far.hook")));
+
+static unsigned canary_word(unsigned i)
 {
-    GATE(ID_CLASS) = 1;
-    GATE(ID_ALGO) = 1;
-    GATE(ID_RESPONSE) = 1;
-    GATE(ID_DNF_SPEED) = 1;
+    return 0xC5A50000u ^ i;
 }
+
+static void canary_fill(void)
+{
+    unsigned i;
+
+    for (i = 0; i < CANARY_WORDS; i++) {
+        CANARY_RAM[i] = canary_word(i);
+    }
+    canary_pos = 0;
+    canary_bad = 0;
+}
+
+/* Check the next slice; once any word has changed, mute every block from then on. */
+static void canary_check(float *buf)
+{
+    unsigned i;
+    unsigned end = canary_pos + CANARY_SLICE;
+
+    if (end > CANARY_WORDS) {
+        end = CANARY_WORDS;
+    }
+    for (i = canary_pos; i < end; i++) {
+        if (CANARY_RAM[i] != canary_word(i)) {
+            canary_bad = 1;
+        }
+    }
+    canary_pos = end == CANARY_WORDS ? 0u : end;
+    if (canary_bad) {
+        for (i = 0; i < BLOCK; i++) {
+            buf[i] = 0.0f;
+        }
+    }
+}
+#endif
 
 static void start(void)
 {
-    open_gates();
+#ifdef DNR_V2B_CANARY
+    canary_fill();
+#endif
     dnf_init(&dnf);
+    dnf_reset_pending = 0;
     in_wiener = 0; /* the first Wiener block initialises wnr */
     ready = 1;
 }
@@ -131,18 +187,15 @@ static void stage_a(float *buf)
     }
 }
 
-__attribute__((section(".text.hook"))) void dnr_v2b(float *buf)
+static void noise_reduction(float *buf)
 {
-    if (!ready) {
-        start();
-    }
     if (!use_wiener()) {
         in_wiener = 0;
         stage_a(buf);
         return;
     }
     if (!in_wiener) { /* entering Wiener: start clean, in the selected response */
-        (void)wnr_init(&wnr, wiener_mode());
+        (void)wnr_init(&wnr, &wnr_buf, wiener_mode());
         in_wiener = 1;
     } else {
         (void)wnr_set_mode(&wnr, wiener_mode()); /* applied by the kernel between frames */
@@ -151,12 +204,27 @@ __attribute__((section(".text.hook"))) void dnr_v2b(float *buf)
     (void)wnr_process(&wnr, buf, buf, PARAM(ID_DNR_LEVEL));
 }
 
+__attribute__((section(".text.hook"))) void dnr_v2b(float *buf)
+{
+    if (!ready) {
+        start();
+    }
+    noise_reduction(buf);
+#ifdef DNR_V2B_CANARY
+    canary_check(buf); /* the DNR call is the chain's later one (0x11809294) */
+#endif
+}
+
 void dnf_v2b(float *buf)
 {
     int i;
 
     if (!ready) {
         start();
+    }
+    if (dnf_reset_pending) { /* raised by INT5 (dnf_v2b_int5); acted on between blocks */
+        dnf_reset_pending = 0;
+        dnf_init(&dnf);
     }
     for (i = 0; i < BLOCK; i++) { /* strict, as stock: exactly +-0.9 passes unchanged */
         if (buf[i] > CLIP) {
@@ -171,10 +239,23 @@ void dnf_v2b(float *buf)
 
 void dnf_v2b_reset(void)
 {
-    if (!ready) {
-        start();
-        return;
-    }
-    open_gates();
-    dnf_init(&dnf);
+    start();
+}
+
+/* Interrupt context: a single store, no call, no other state (NOTES 7.4). A set that lands
+ * between dnf_v2b's test and its clear is covered by the reset that follows. */
+void dnf_v2b_int5(void)
+{
+    dnf_reset_pending = 1;
+}
+
+/* Our IDs' gates, opened right after the stock initialiser has cleared the whole table and
+ * opened its own 53 (NOTES 12.3), before GIE and the main loop. */
+void params_v2b(void)
+{
+    stock_params_init();
+    GATE(ID_CLASS) = 1;
+    GATE(ID_ALGO) = 1;
+    GATE(ID_RESPONSE) = 1;
+    GATE(ID_DNF_SPEED) = 1;
 }
