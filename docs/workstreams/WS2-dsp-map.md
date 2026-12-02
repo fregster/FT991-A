@@ -66,6 +66,12 @@ Nothing for D2.1–D2.4. D2.5 needs WS1 D1.4.
   converter and 12 kHz processing rate are inferred (strong): the external codec is the
   clock master, so no DSP register holds the rate. Closing it needs a bench check
   (sidetone/CTCSS frequency, WS9) or decoding the SPI1 codec setup.
+- **Issue #8 answered** (PR from branch `ws2-param-link`): NOTES §12, DSP side of the
+  MAIN link. Start-up `memset`s the parameter array and the gate table, then enables 53
+  ids. **Ids 0x7A–0x7D are dropped by the stock DSP** (gate 0, still acknowledged with
+  0x06, never read) [verified, `scripts/param_link_check.py`]. Query replies (0xF0 → 0x0C
+  0x01; others → field(id & 0x7F)), defaults and free ids are recorded. A patched DSP must
+  set its own gates after 0x1180EF84.
 - **D2.4 delivered** (same PR): NOTES §10. Roles of all nine chain stages (CW zero-in,
   CTCSS, manual notch, DNF, DNR, contour, band-pass, AF high/low-cut), the phasing SSB
   demodulator, the TX path, IF filter designers and every table set. No scope FFT runs on
