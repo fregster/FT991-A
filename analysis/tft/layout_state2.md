@@ -341,7 +341,55 @@ delay.
 sweeps keeps a painter and a blit from using different heights. [design; the ISR path is
 verified in `display_options.md` §13]
 
-## 7. Open items
+## 7. The engine's blit hook (S2b piece b1) [verified]
+
+Every frame, buffer, label, marker, meter and box site of §2 that is not a painter or scroll
+loop count (26 sites), and the six overlay sites of §3.1, is an **argument of one stock blit**.
+This lets the engine change them without rewriting the routines that set them. All facts
+below are from static reading of the stock TFT V02-00 image.
+
+- **The blit 0x0C025A00** takes r4 = context, r5 = a pointer to an image cell, r6 = x,
+  r7 = y and three stacked words: @r15 = w, @(4,r15) = h, @(8,r15) = a flag. It reads
+  them at @(36,r15), @(40,r15), @(44,r15), after saving r10-r14, PR (`movmu.l`) and MACL.
+  [verified]
+- **It does not read r0-r3 as inputs.** It writes r1 (0x0C025A12) and r2 (0x0C025A18)
+  before its first exit (0x0C025A2E), and r7 at 0x0C025A0C. r3 is not written on its
+  early exits, and r0 is not written before the first call inside it. So a caller sees r0
+  and r3 as it left them. [verified]
+- **21 calls carry the sites.** They go through seven literal-pool words, all holding
+  0x0C025A00: 0x0C00AD28, 0x0C00AF24, 0x0C015004, 0x0C015340, 0x0C0154DC, 0x0C015828 and
+  0x0C015AB0. Every one of the 31 loads from those words is followed by `jsr/n` through
+  the loaded register, so changing a word redirects only calls to the blit. [verified]
+- **Where each site lands.** A forward model of the instructions between each site and its
+  call (`tools/display/layouts.py`, `trace_call`) shows which argument each site sets:
+  r7 (y), the last push (w) or the push before it (h). For example, frame h 0x0C015902
+  is h and frame y 0x0C015914 is y. The table `BLIT_CALLS` lists all 21 calls. The model
+  stops on any instruction it does not know. [verified on firmware by
+  `tests/test_layouts_model.py`]
+- **`jsr/n` has no delay slot.** PR is the call's address + 2, so the return address
+  identifies the call site. [verified: SH-2A instruction set; the 21 return addresses are
+  distinct]
+
+**The hook.** The engine points the seven words at its own routine at 0x0C001C40. It is our
+own code (`hook_asm`).
+
+1. It finds the call by PR in a table of 21 entries.
+2. For the current state it writes y into r7, and w and h into @r15 and @(4,r15). The value
+   0xFFFF leaves the stock argument.
+3. It then jumps to 0x0C025A00. It uses only r1-r3, and loads r3 with the blit address
+   before the jump, as the stock caller did. It leaves r0, PR, MACL and r4-r6 alone.
+
+A call that is not in the table goes to the blit with every register and stack word as stock
+left it, except r1, r2 and T, which the blit overwrites before any exit. The table holds, for
+each state, the values of `all_site_values(record)`. For state 1 these are the stock
+immediates: the test reads each one from the image. **So with state 1 every argument is the
+stock value, and the blit draws exactly what stock draws.**
+
+The painters' and the waterfall scroll's row counts (§2, 20 sites) and the bar-zone clear
+(§3.1, two sites, arguments of 0x0C03740C) are not blit arguments. They come in a later
+piece.
+
+## 8. Open items
 
 - The timer unit, and therefore the redraw period: unverified (bench: time to the new layout
   after a tap).

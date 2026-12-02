@@ -311,6 +311,216 @@ def centre_line_rows(layout: Layout) -> list[int]:
     return [i % LINE_PERIOD for i in range(layout.full_h - 1)] + [LINE_END]
 
 
+# --- The engine's blit hook (S2b piece b1) ---------------------------------------------
+#
+# Every record-driven frame, buffer, label, marker, meter and box site of §7.2 is an
+# argument of the stock blit 0x0C025A00 (r7 = y, stack @r15 = w, @(4,r15) = h), called
+# through one of seven literal-pool words. The engine points those words at its own hook,
+# which finds the call by its return address and, for the current state, replaces y, w or
+# h with the value the record gives, then jumps to the blit. Calls not in the table pass
+# through untouched.
+
+#: Load address of the TFT image; the stock blit, the engine's hook in the pad, and the
+#: state byte S1 cycles.
+BASE: Final = 0x0C000000
+BLIT: Final = 0x0C025A00
+HOOK: Final = 0x0C001C40
+STATE_BYTE: Final = 0x0C001B80
+#: The literal-pool words that hold the blit's address in the routines of §7.2. Every load
+#: from them is followed by ``jsr/n`` through the loaded register (checked on firmware).
+HOOK_LITERALS: Final = (
+    0x0C00AD28,  # main screen 0x0C00AC28: box 124
+    0x0C00AF24,  # main screen 0x0C00AC28: meter background
+    0x0C015004,  # meter routine 0x0C014EBE: overlays 144/131, meter bar
+    0x0C015340,  # meter routine 0x0C014EBE: meter bar (second path)
+    0x0C0154DC,  # labels 0x0C01518A: span labels
+    0x0C015828,  # markers 0x0C01518A: off-span arrows, centre lines, R/T markers
+    0x0C015AB0,  # frames and buffers 0x0C01584C
+)
+#: Blit parameters a hook entry can replace.
+PARAMS: Final = ("y", "w", "h")
+KEEP: Final = 0xFFFF
+#: Each hooked call: its return address (``jsr/n`` + 2) and the site that sets each
+#: parameter. Derived from the firmware by :func:`trace_call` (the test re-derives it).
+BLIT_CALLS: Final[tuple[tuple[int, dict[str, int]], ...]] = (
+    (0x0C015924, {"h": 0x0C015902, "y": 0x0C015914}),  # frame (WATER FALL)
+    (0x0C01594C, {"h": 0x0C01592A, "y": 0x0C01593C}),  # spectrum buffer
+    (0x0C015974, {"h": 0x0C015952, "y": 0x0C015964}),  # waterfall buffer
+    (0x0C0159AE, {"h": 0x0C01598C, "y": 0x0C01599E}),  # frame (SPECTRUM)
+    (0x0C0159D8, {"h": 0x0C0159B4, "y": 0x0C0159C8}),  # SPECTRUM buffer
+    (0x0C0153B2, {"y": 0x0C01539E}),  # span label, x 280
+    (0x0C0153EA, {"y": 0x0C0153DA}),  # span label, x 10
+    (0x0C015530, {"y": 0x0C01551C}),  # off-span arrow, x 295
+    (0x0C01556E, {"y": 0x0C01555E}),  # off-span arrow, x 12
+    (0x0C01560E, {"h": 0x0C0155F0, "y": 0x0C015600}),  # TX centre line
+    (0x0C015654, {"h": 0x0C015636, "y": 0x0C015646}),  # RX centre line
+    (0x0C015750, {"y": 0x0C015742}),  # R/T marker
+    (0x0C01578C, {"y": 0x0C01577E}),  # R/T marker
+    (0x0C0157CE, {"y": 0x0C0157C0}),  # R/T marker
+    (0x0C015814, {"y": 0x0C015806}),  # R/T marker
+    (0x0C00ADA0, {"h": 0x0C00AD82}),  # meter background
+    (0x0C00ACB2, {"h": 0x0C00AC96}),  # box 124
+    (0x0C014FEC, {"h": 0x0C014FD0}),  # meter bar
+    (0x0C0150F8, {"h": 0x0C0150DC}),  # meter bar
+    (0x0C014F14, {"h": 0x0C014EF8, "w": 0x0C014EFC, "y": 0x0C014F08}),  # overlay 144
+    (0x0C014F68, {"h": 0x0C014F4C, "w": 0x0C014F50, "y": 0x0C014F5C}),  # overlay 131
+)
+#: Meter row maps per meter style: (label column drops, scale area drops).
+STYLE_DROPS: Final = {
+    STOCK_BAR: (frozenset[int](), frozenset[int]()),
+    COMPACT_BAR: (COMPACT_LABEL_DROP, COMPACT_SCALE_DROP),
+}
+
+
+def all_site_values(layout: Layout) -> dict[int, int]:
+    """Every hooked site's value under ``layout``: record sites and meter-style sites.
+
+    Raises:
+        ValueError: the layout's meter style has no row maps (a hidden meter, S3).
+    """
+    if layout.meter_style not in STYLE_DROPS:
+        msg = f"meter style {layout.meter_style} has no row maps"
+        raise ValueError(msg)
+    return {**site_values(layout), **meter_style_sites(*STYLE_DROPS[layout.meter_style])}
+
+
+def hook_entry_size(states: int) -> int:
+    """Bytes per hook entry: the return address, then y, w, h and a pad per state."""
+    return 4 + 8 * states
+
+
+def hook_table(layouts: Sequence[Layout]) -> bytes:
+    """The hook's table: one entry per :data:`BLIT_CALLS` call, then a zero word.
+
+    An entry is the return address (u32), then for each layout in state order y, w, h
+    (u16 each, :data:`KEEP` = leave the stock argument) and a zero u16.
+    """
+    values = [all_site_values(layout) for layout in layouts]
+    out = bytearray()
+    for ret, params in BLIT_CALLS:
+        out += ret.to_bytes(4, "big")
+        for by_site in values:
+            for param in PARAMS:
+                site = params.get(param)
+                out += (KEEP if site is None else by_site[site]).to_bytes(2, "big")
+            out += bytes(2)
+    return bytes(out + bytes(4))
+
+
+def hook_asm(table: int, states: int) -> str:
+    """SH-2A source of the hook (our own code), linked at :data:`HOOK`.
+
+    It uses only r1-r3 and leaves r3 = the blit address, r0, PR, MACL and r4-r6 as the
+    caller set them, so a call it does not know is exactly the stock call. It reads the
+    state byte; a value not below ``states`` selects the first record.
+    """
+    entry = hook_entry_size(states)
+    return "\n".join(
+        (
+            "\tsts pr,r3",
+            "\tmov.l 7f,r1",
+            "1:\tmov.l @r1,r2",
+            "\ttst r2,r2",
+            "\tbt 6f",
+            "\tcmp/eq r2,r3",
+            "\tbf/s 1b",
+            f"\tadd #{entry},r1",
+            "\tmov.l 8f,r2",
+            "\tmov.b @r2,r2",
+            "\textu.b r2,r2",
+            f"\tmov #{states},r3",
+            "\tcmp/hs r3,r2",
+            "\tbf 2f",
+            "\tmov #0,r2",
+            "2:\tshll2 r2",
+            "\tshll r2",
+            "\tadd r2,r1",
+            f"\tadd #{4 - entry},r1",
+            "\tmov.w @r1+,r2",
+            "\tcmp/pz r2",
+            "\tbf 3f",
+            "\tmov r2,r7",
+            "3:\tmov.w @r1+,r2",
+            "\tcmp/pz r2",
+            "\tbf 4f",
+            "\tmov.l r2,@r15",
+            "4:\tmov.w @r1,r2",
+            "\tcmp/pz r2",
+            "\tbf 6f",
+            "\tmov.l r2,@(4,r15)",
+            "6:\tmov.l 9f,r3",
+            "\tjmp @r3",
+            "\tnop",
+            "\t.align 2",
+            f"7:\t.long 0x{table:08X}",
+            f"8:\t.long 0x{STATE_BYTE:08X}",
+            f"9:\t.long 0x{BLIT:08X}",
+            "",
+        )
+    )
+
+
+#: How far :func:`trace_call` looks for the call, in bytes.
+_REACH: Final = 64
+#: (mask, value, kind) of the instructions :func:`trace_call` models, in match order.
+_OPS: Final = (
+    (0xF0FF, 0x404B, "call"),  # jsr/n @Rn
+    (0xF000, 0xE000, "imm"),  # mov #imm,Rn
+    (0xF00F, 0x0000, "imm20"),  # movi20 #imm,Rn (4 bytes)
+    (0xF00F, 0x6003, "copy"),  # mov Rm,Rn
+    (0xF00F, 0x600F, "copy"),  # exts.w Rm,Rn (small positive values pass unchanged)
+    (0xFF0F, 0x2F06, "push"),  # mov.l Rm,@-r15
+    (0xF000, 0xD000, "clobber"),  # mov.l @(disp,PC),Rn
+    (0xF00F, 0x6002, "clobber"),  # mov.l @Rm,Rn
+    (0xF0FF, 0x006A, "clobber"),  # sts fpscr,Rn
+    (0xF00F, 0x2009, "clobber"),  # and Rm,Rn
+    (0xF0FF, 0x406A, "none"),  # lds Rm,fpscr
+)
+
+
+def trace_call(image: bytes, start: int, sites: Sequence[int]) -> tuple[int, dict[str, int]]:
+    """Follow ``sites`` from ``start`` to the next ``jsr/n`` and say where each value lands.
+
+    A tiny forward model of the stock code between the sites and the call: immediate
+    moves, register moves and sign extensions carry a site's value; ``mov.l Rm,@-r15``
+    pushes it. At the call, r7 is the blit's y, the last push its w and the one before its
+    h. Any instruction outside the small set seen at these call sites stops the model.
+
+    Returns:
+        The return address (``jsr/n`` + 2) and parameter -> site for every site that
+        reaches y, w or h.
+
+    Raises:
+        ValueError: an instruction the model does not know, or no call within 64 bytes.
+    """
+    regs: dict[int, int | None] = {}
+    pushes: list[int | None] = []
+    address = start
+    while address < start + _REACH:
+        op = int.from_bytes(image[address - BASE : address - BASE + 2], "big")
+        kind = next((k for mask, value, k in _OPS if op & mask == value), None)
+        n, m = (op >> 8) & 15, (op >> 4) & 15
+        if kind == "call":
+            found = {"y": regs.get(7)}
+            if len(pushes) >= len(("w", "h")):
+                found |= {"w": pushes[-1], "h": pushes[-2]}
+            return address + 2, {k: v for k, v in found.items() if v is not None}
+        if kind is None:
+            msg = f"0x{op:04X} at 0x{address:08X} is outside the model"
+            raise ValueError(msg)
+        if kind in {"imm", "imm20"}:
+            regs[n] = address if address in sites else None
+        elif kind == "copy":
+            regs[n] = regs.get(m)
+        elif kind == "push":
+            pushes.append(regs.get(m))
+        elif kind == "clobber":
+            regs[n] = None
+        address += 4 if kind == "imm20" else 2
+    msg = f"no call within 64 bytes of 0x{start:08X}"
+    raise ValueError(msg)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Command-line entry point: print the four records."""
     del argv

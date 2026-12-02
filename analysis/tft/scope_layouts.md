@@ -356,6 +356,13 @@ The four records (§6):
 
 ### 7.2 How the engine draws
 
+- **Blit arguments go through one hook (S2b piece b1).** The frame, buffer, label, marker,
+  meter, box and overlay sites are all arguments of the stock blit 0x0C025A00. The engine
+  points the seven literal-pool words that call it at a hook of our own, which writes the
+  record's y, w and h for the call it finds by return address
+  (`layout_state2.md` §7). The routines that set these sites are therefore not rewritten.
+  Only the painters and the waterfall scroll, whose row counts are loop bounds, need our
+  own routines.
 - **Our own routines take over the scope drawing.** They replace frame/buffer drawing,
   labels and markers, and the three painters. They take every y and h from the record.
   - They are re-implementations of what the stock routines do (§1, §3), written by us. The

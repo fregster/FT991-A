@@ -1,12 +1,13 @@
-"""Golden test for WS8's scope-layout stage S2, piece (a): the state-2 images.
+"""Golden test for WS8's scope-layout stage S2: the state-2 images and the engine's hook.
 
 ``scope-layout-s2.toml`` repacks the WATER FALL frame images 825-832 as row-RLE and places
 27 images derived from stock (row maps, ``analysis/tft/layout_state2.md`` §4-§5) in the
 freed space. It builds on stock TFT V02-00 into a pinned image, alone, with the S1 set and
 with ``tft-waterfall`` (no overlap, order-independent). The image differs from stock only
 inside the declared regions, every repacked image keeps its stock pixels and every derived
-image decodes to its row map of the stock image. No code uses the images yet. The pins are
-in the README.
+image decodes to its row map of the stock image. No code uses the images yet; the blit
+hook (piece b1) has state 1 only and is checked by ``tests/test_layouts_model.py``. The pins
+are in the README.
 """
 
 from collections.abc import Callable
@@ -30,9 +31,9 @@ WATERFALL = REPO_ROOT / "patches" / "tft-waterfall" / "tft-waterfall.toml"
 
 #: patch-set files built together -> output SHA-256
 PINS = {
-    (S2,): "e95bbaa7d9189481a1aa24aacb68fe6c9d76cbf1334bbae10aee94124937d81e",
-    (S1, S2): "1787ad8138a4dd9645bb0d9e987bc5d149288f04060b78ea53c47c2d1a7edb19",
-    (S1, S2, WATERFALL): "a3a129d8f47fd9d62f798fbc7af058511f10144d4a3e58cfa4c92cd5c0ed056e",
+    (S2,): "6f36acb58403498f2e95d854dd840020596ebcaf6bb96ad54e24f2f7fdce9301",
+    (S1, S2): "e408c71496ab59a249d6ec8209ae1827ab545a8138b4bbca7e6db93ddeb1f7e7",
+    (S1, S2, WATERFALL): "6bf058123181081f39a4ef7ddac6c9892937853c6282d9aa77ef70e4addf62d2",
 }
 
 

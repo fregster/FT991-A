@@ -9,6 +9,7 @@ reproduce M0OAI's published Patch C values (``analysis/tft/layout_state2.md``).
 import dataclasses
 import importlib.util
 import sys
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -312,3 +313,145 @@ def test_state_2_image_row_maps_follow_from_the_record() -> None:
         assert list(rows(name)[0].rows) == lm.centre_line_rows(STATE_2)
     assert len(rows("box-124-118")[0].rows) == STATE_2.box_h
     assert len(rows("box-145-36")[0].rows) == lm.BOX_145_ROWS
+
+
+# --------------------------------------------------------------------------- blit hook (b1)
+
+PAINTER_SITES = {a for a, *_ in lm.GEOMETRY_SITES if a >= 0x0C015A12}
+
+
+def test_hook_calls_cover_every_blit_site_once() -> None:
+    sites = [s for _, params in lm.BLIT_CALLS for s in params.values()]
+    assert len(sites) == len(set(sites)) == 32
+    geometry = {a for a, *_ in lm.GEOMETRY_SITES} - PAINTER_SITES
+    assert set(sites) == geometry | set(lm.OVERLAY_SITES)
+    assert len(PAINTER_SITES) == 20
+    returns = [ret for ret, _ in lm.BLIT_CALLS]
+    assert len(set(returns)) == len(returns) == 21
+    assert all(set(params) <= set(lm.PARAMS) for _, params in lm.BLIT_CALLS)
+
+
+def test_hook_table_layout() -> None:
+    table = lm.hook_table(lm.STATES[:2])
+    entry = lm.hook_entry_size(2)
+    assert entry == 20
+    assert len(table) == 21 * entry + 4
+    assert table[-4:] == bytes(4)
+    values = [lm.all_site_values(s) for s in lm.STATES[:2]]
+    for k, (ret, params) in enumerate(lm.BLIT_CALLS):
+        raw = table[k * entry : (k + 1) * entry]
+        assert int.from_bytes(raw[:4], "big") == ret
+        for state in range(2):
+            fields = raw[4 + 8 * state : 12 + 8 * state]
+            got = [int.from_bytes(fields[2 * i : 2 * i + 2], "big") for i in range(4)]
+            want = [values[state][params[p]] if p in params else lm.KEEP for p in lm.PARAMS]
+            assert got == [*want, 0]
+    one = lm.hook_table(lm.STATES[:1])
+    assert one[:4] == table[:4]
+    assert int.from_bytes(one[4:6], "big") == lm.STATES[0].frame_y
+    assert int.from_bytes(one[8:10], "big") == lm.STATES[0].frame_h
+
+
+def test_all_site_values_needs_meter_row_maps() -> None:
+    assert lm.all_site_values(STATE_1)[0x0C014EF8] == 14
+    assert lm.all_site_values(STATE_2)[0x0C014EFC] == 35
+    with pytest.raises(ValueError, match="meter style 2 has no row maps"):
+        lm.all_site_values(STATE_3)
+
+
+def test_hook_asm_names_its_table_and_state_count() -> None:
+    text = lm.hook_asm(0x0C001C90, 2)
+    assert "\tadd #20,r1" in text
+    assert "\tadd #-16,r1" in text
+    assert "\tmov #2,r3" in text
+    assert "7:\t.long 0x0C001C90" in text
+    assert "8:\t.long 0x0C001B80" in text
+    assert text.endswith("9:\t.long 0x0C025A00\n")
+
+
+def code(*halfwords: int) -> bytes:
+    """A synthetic image: ``halfwords`` at the load address."""
+    return b"".join(h.to_bytes(2, "big") for h in halfwords) + bytes(64)
+
+
+def test_trace_call_follows_moves_and_pushes() -> None:
+    image = code(
+        0xE13D,  # mov #61,r1 (site)
+        0x2F16,  # mov.l r1,@-r15 -> h
+        0x0D00,  # movi20 #316,r13 (not a site)
+        0x013C,
+        0x2FD6,  # mov.l r13,@-r15 -> w
+        0x026A,  # sts fpscr,r2
+        0x2219,  # and r1,r2
+        0x426A,  # lds r2,fpscr
+        0x0900,  # movi20 #137,r9 (site)
+        0x0089,
+        0x6893,  # mov r9,r8
+        0x678F,  # exts.w r8,r7 -> y
+        0xD401,  # mov.l @(4,PC),r4
+        0x6442,  # mov.l @r4,r4
+        0x434B,  # jsr/n @r3
+    )
+    assert lm.trace_call(image, BASE, [BASE, BASE + 16]) == (
+        BASE + 30,
+        {"h": BASE, "y": BASE + 16},
+    )
+    # the site's register is overwritten before the call: nothing lands
+    clobbered = code(0xE75A, 0xD701, 0x434B)
+    assert lm.trace_call(clobbered, BASE, [BASE]) == (BASE + 6, {})
+
+
+def test_trace_call_stops_on_unknown_code() -> None:
+    with pytest.raises(ValueError, match="0x7F0C at 0x0C000002 is outside the model"):
+        lm.trace_call(code(0xE75A, 0x7F0C), BASE, [BASE])
+    with pytest.raises(ValueError, match="no call within 64 bytes of 0x0C000000"):
+        lm.trace_call(code(*[0x426A] * 40), BASE, [BASE])
+
+
+@pytest.mark.firmware
+def test_hook_calls_and_literals_on_firmware(
+    firmware_file: Callable[[str, str], bytes],
+) -> None:
+    """State 1 through the hook is stock: each site lands where the table writes it."""
+    image = firmware_file("TFT_AH067M_V02-00.bin", "V02.00")
+
+    def half(address: int) -> int:
+        return int.from_bytes(image[address - BASE : address - BASE + 2], "big")
+
+    for ret, params in lm.BLIT_CALLS:
+        start = min(params.values())
+        assert lm.trace_call(image, start, list(params.values())) == (ret, params)
+        load = half(ret - 4)  # the mov.l before jsr/n loads a hooked word
+        assert load >> 12 == 0xD
+        assert ((ret - 4) & ~3) + 4 + 4 * (load & 0xFF) in lm.HOOK_LITERALS
+    for word in lm.HOOK_LITERALS:
+        assert int.from_bytes(image[word - BASE : word - BASE + 4], "big") == lm.BLIT
+        loads = [
+            a
+            for a in range(BASE, 0x0C070000, 2)
+            if half(a) >> 12 == 0xD and (a & ~3) + 4 + 4 * (half(a) & 0xFF) == word
+        ]
+        assert loads
+        for a in loads:
+            register = (half(a) >> 8) & 15
+            assert half(a + 2) == 0x400B | register << 8 | 0x40, hex(a)
+
+
+def test_engine_patches_match_the_model() -> None:
+    from ft991a.patchset import PatchSet  # noqa: PLC0415 - the model itself needs no package
+
+    path = REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml"
+    entries = {e.address: e for e in PatchSet.from_bytes(path.read_bytes()).entries}
+    table = lm.HOOK + 0x50
+    assert entries[table].replacement == lm.hook_table(lm.STATES[:1])
+    hook = entries[lm.HOOK]
+    assert len(hook.replacement) == 0x50
+    assert hook.replacement[-12:] == bytes.fromhex("0c001c900c001b800c025a00")
+    for word in lm.HOOK_LITERALS:
+        assert entries[word].expected == lm.BLIT.to_bytes(4, "big")
+        assert entries[word].replacement == lm.HOOK.to_bytes(4, "big")
+    with path.open("rb") as handle:
+        raw = tomllib.load(handle)
+    (asm,) = [p["replacement"]["asm"] for p in raw["patch"] if p["address"] == lm.HOOK]
+    lines = lm.hook_asm(table, 1).splitlines()
+    assert asm == "".join(f"{x if x.startswith(chr(9)) else chr(9) + x}\n" for x in lines)
