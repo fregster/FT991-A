@@ -35,7 +35,12 @@ def test_committed_patch_set_is_valid_and_evidenced(path: Path) -> None:
 def test_schema_matches_the_parser() -> None:
     region = SCHEMA["properties"]["region"]["items"]
     entry = SCHEMA["properties"]["patch"]["items"]
-    assert set(SCHEMA["required"]) == set(SCHEMA["properties"]) == patchset._TOP_KEYS  # noqa: SLF001
+    assert set(SCHEMA["required"]) == patchset._TOP_KEYS  # noqa: SLF001
+    assert set(SCHEMA["properties"]) == patchset._TOP_KEYS | patchset._CHANGE_KEYS  # noqa: SLF001
+    assert [set(a["required"]) for a in SCHEMA["anyOf"]] == [{"patch"}, {"section"}]
+    section = SCHEMA["properties"]["section"]["items"]
+    assert set(section["required"]) == patchset._SECTION_KEYS  # noqa: SLF001
+    assert set(section["properties"]) == patchset._SECTION_KEYS | {"extends"}  # noqa: SLF001
     assert set(region["required"]) == set(region["properties"]) == patchset._REGION_KEYS  # noqa: SLF001
     assert set(entry["required"]) == set(entry["properties"]) == patchset._ENTRY_KEYS  # noqa: SLF001
     assert SCHEMA["properties"]["format"]["const"] == patchset.FORMAT_VERSION

@@ -41,6 +41,35 @@ evidence = "analysis/dsp/NOTES.md#4-patch-assessment"
   the symbol database (WS1 D1.4).
 - Unknown keys are errors, so a typo cannot silently drop a field.
 
+## New DSP sections
+
+`[[patch]]` changes bytes the stock file already has. If code or data must go into L2
+memory that the stock `.dat` does not load, use `[[section]]` instead. Sections are
+DSP-only. A patch set needs at least one `[[patch]]` or `[[section]]`.
+
+```toml
+[[section]]
+address = 0x1181EB24      # first byte the new data loads at; must be inside a [[region]]
+extends = 0x1181EAC4      # optional: grow the record that loads here instead of adding one
+data = "…"                # any value form: hex, typed or asm (assembled at `address`)
+reason = "DNR v2a: -10/+10 dB wrapper"
+evidence = "analysis/dsp/NOTES.md#71-layout-of-l2-0x118000000x1183ffff-256-kb"
+```
+
+- **With `extends`**, the record that loads at `extends` in the base must end exactly at
+  `address`. That pins its length (here 0x60) as a guard: a base with a different record
+  is refused. The record count is unchanged.
+  - WS2 recommends this for the gap at 0x1181EB24 (`analysis/dsp/NOTES.md` §7.3).
+- **Without `extends`**, a new record is appended (`DspFirmware.add_section`).
+- **Either way**, the new bytes must be word-aligned in address and length, stay inside
+  L2, not overlap any loaded byte or any `[[patch]]`, and keep the file within the
+  flasher's 256 KiB.
+- **Run-time safety is not checked.** The container cannot show whether the range is
+  really free at run time. Take it from WS2's memory map. Whether the boot loader accepts
+  longer or extra records is [unverified] until the WS6 no-op hook bench test.
+- **Order:** sections are applied after all entries, in address order, so several
+  sections can grow the same record one after another.
+
 ## Values
 
 `expected` and `replacement` must come out the same length. Each one is written in one of
@@ -94,7 +123,9 @@ The build **refuses**, with exit status 2 and a message, when:
 | The base is not pinned in `known_files.py`, is not Yaesu firmware, or its provenance is not verified | build |
 | The base file's SHA-256 differs from the patch set's `base`, patch sets name different bases, or the `target` does not match the base | build |
 | An entry's `expected` bytes are not what the base holds | build |
-| Two entries overlap (in one patch set or across several) | build |
+| Two entries or sections overlap (in one patch set or across several) | build |
+| A section's `extends` record is missing, or does not end exactly at `address`; a section overlaps loaded bytes, leaves L2, is not word-aligned, or makes the file exceed 256 KiB | build |
+| A section is outside every declared region, targets MAIN, or names `extends` at or above `address` | patch-set parser |
 | An entry lies outside every declared region, or regions overlap | patch-set parser |
 | Any key is missing, unknown or of the wrong type; `expected` and `replacement` differ in length or are identical | patch-set parser |
 | An evidence link points to a missing file or heading, outside the repository, or to a section not tagged verified | `ft991a build` (resolved against `--root`, default `.`) |
@@ -112,6 +143,8 @@ command line does not matter.
   "format": 1,
   "output": {"name": "AH067_V0112.dat", "sha256": "…", "size": 123972},
   "patch_sets": [{"entries": 9, "name": "…", "sha256": "<SHA-256 of the TOML file>"}],
+  "sections": [{"address": "0x1181EB24", "patch_set": "…", "record": "0x1181EAC4",
+                "record_size": [96, 324], "size": 228}],
   "target": "dsp",
   "tool": {"name": "ft991a", "version": "0.1.0"}
 }

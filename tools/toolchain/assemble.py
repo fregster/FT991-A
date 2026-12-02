@@ -187,13 +187,14 @@ def check(paths: Sequence[Path]) -> int:
     failures = 0
     for path in paths:
         patch_set = PatchSet.from_bytes(path.read_bytes(), source=str(path))
-        for entry in patch_set.entries:
-            for item in entry.assemblies:
-                rebuilt = assemble(item.arch, item.source, item.address, dict(item.symbols))
-                ok = rebuilt == item.data
-                failures += not ok
-                status = "ok" if ok else f"MISMATCH (assembles to {rebuilt.hex()})"
-                print(f"{path}: 0x{item.address:X} {item.arch}: {status}")
+        items = [a for e in patch_set.entries for a in e.assemblies]
+        items += [a for s in patch_set.sections for a in s.assemblies]
+        for item in items:
+            rebuilt = assemble(item.arch, item.source, item.address, dict(item.symbols))
+            ok = rebuilt == item.data
+            failures += not ok
+            status = "ok" if ok else f"MISMATCH (assembles to {rebuilt.hex()})"
+            print(f"{path}: 0x{item.address:X} {item.arch}: {status}")
     return failures
 
 
