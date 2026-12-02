@@ -37,8 +37,17 @@ code or data), **inferred** (strong reasoning from the code), or **unverified** 
 
 - **Checksum:**
   - The per-frame SUM8 is the only checksum on the PC side. There is no whole-image CRC [verified].
-  - The receiver lives in a TFT boot ROM or loader that is not in this image. The TFT-side check was
-    not located [unverified].
+    TFW never reads back [verified, decompiled source].
+  - The receiver is **not in this image**: no handler for 0x11/0x12/0x13, and the NOR driver at
+    0x0C002A86–0x0C002F10 (AMD command set, base 0x20000000, 128 KB sectors) is dead code with no
+    pointer to it [verified]. It lives in a separate TFT loader in CS0 flash that also sets up
+    SDRAM and the display and copies this image to 0x0C000000 [inferred, strong]. The SH7264 boot
+    ROM is not it (that ROM boots only from serial flash or NAND) [inferred].
+  - After the 0x13 write command, 0x14 replies drive TFW's progress bar, so 0x14 is most likely
+    write progress rather than only "resume" [inferred].
+  - Update mode is entered by MAIN (F + BAND + MODE at power-on; MAIN resets the TFT and bridges
+    USB to the TFT link at 0x2FEF0) [verified MAIN code]. Recovery and the bench procedure are in
+    `display_options.md` §6.
   - Acceptance test (any checksum validates): **the algorithm is known, but it has not been validated
     against a captured frame.**
 
@@ -74,6 +83,13 @@ code or data), **inferred** (strong reasoning from the code), or **unverified** 
   | SCIF0/2/3 | | generic driver; descriptor table at .data 0x0C260928 |
   | on-chip RAM | 0x3C0C0000 | non-cached mirror |
 
+- **Display** (details in `display_options.md` §1):
+  - 320 × 240 RGB565 [verified: 153 600-byte frame copy, 320-pixel stride].
+  - Display buffers 0x3C000000 and 0x3C040000, compose buffer 0x3C080000 (on-chip RAM, non-cached
+    mirror) [verified addresses]; flip on the VDC3 interrupt 0x0C003036 [inferred].
+  - The application touches only the VDC3 layer control words 0xFFFF2800/0xFFFF3000 and the
+    flag 0xFFFF3804; panel timing, layer format and SDRAM are set up before it runs [verified
+    absence; inferred owner: the loader].
 - **RTOS and graphics library:**
   - No RTOS or graphics-library signatures [verified absence of strings and known kernel patterns].
   - It looks like a bare-metal main loop plus ISRs [inferred].
@@ -123,9 +139,12 @@ code or data), **inferred** (strong reasoning from the code), or **unverified** 
 1. **ADC ISR (vector 206, 0x0C002224)** copies ADDRA–D into 0x3C0C0000 [verified].
 2. **IRQ1 ISR (vector 65, 0x0C00348C)**, one interrupt per sweep step:
    - It only acts while the gate is active.
-   - It reads channel 1 via 0x0C0023F0. That routine smooths the reading with a 6-sample boxcar
-     (5 history samples plus the current one, ×0xAAAAAAAB = ÷6) and **keeps only the top 8 of the 10
-     ADC bits** [verified]. An unused 10-bit getter exists at 0x0C00250A [verified].
+   - It reads channel 1 via **0x0C0024F0, a raw getter returning the top 8 of the 10 ADC bits**
+     (`>> 8`) [verified, call at 0x0C0034A0]. **Correction:** earlier notes said it went through
+     the 6-sample boxcar at 0x0C0023F0; that routine has no caller (no literal-pool or `bsr`
+     reference), so the scope sample is not smoothed [verified]. The 10-bit getter 0x0C00250A is
+     used only by the touch-panel readers 0x0C01CFC4/0x0C01D084/0x0C01D192 [verified callers;
+     touch role inferred].
    - It stores the byte at `0x0C2A0084[idx]` and calls the renderer 0x0C0159E0(array, idx)
      [verified].
 3. **MTU2 ISR (vector 187)** resets idx to 0 at each sweep start [verified].
@@ -140,37 +159,49 @@ code or data), **inferred** (strong reasoning from the code), or **unverified** 
      0x0C0E3F80 … 0x0C0E69BC; buffer 0x0C318A76 [verified]. Probably the compact or split layout
      [inferred].
    - **0x0C015E98, the waterfall:**
-     - At x = 0 it scrolls 28 rows of 598 bytes down by one row with memmove (0x0C01DEFC) in the
-       buffer at 0x0C3146B8.
-     - It maps v × 29 / 255 to a 29-step palette index and writes one RGB565 pixel per point
-       [verified].
+     - At idx = 0 it scrolls the buffer at 0x0C3146B8 down one row with 28 memmoves of 598 bytes
+       (0x0C01DEFC), so the waterfall is **29 rows** (0–28) [verified].
+     - Index `i = clamp(round(29·v/255) − 1, 0, 28)`, colour `palette[|i − 28|]`, so palette[0]
+       (white) is the strongest signal; one RGB565 pixel per point [verified].
+   - **All three painters write a second, identical column when the point index is odd**, so 201
+     points span 301 columns (1.5 px per step) and x wraps at 299 [verified code]. This resolves
+     the 201 → 299 question.
    - Colour selection comes from the settings record fetched by 0x0C019D02(33): the high nibble picks
      the spectrum colour and the low nibble the waterfall colour [verified code; field meaning
      inferred].
-5. **Waterfall palettes** (RGB565, 42 entries, 0x54 bytes apart) [verified data]:
-   - default at 0x0C0989CC;
-   - 7 more at 0x0C0E4628 … 0x0C0E4820;
-   - the last is a red→yellow→green→cyan→blue rainbow, which is the MULTI colour [inferred].
+5. **Waterfall palettes** (0x54 bytes apart) [verified data]:
+   - each is **29 RGB565 colours, a 0x0000 word and a 24-byte image descriptor** (a 1 × 29
+     image; earlier notes counted 42 entries by including the descriptor);
+   - default (BLUE) at 0x0C0989CC; GRAY, GREEN, ORANGE, PURPLE, RED, SKY BLUE and MULTI at
+     0x0C0E4628 + 0x54·k, in menu 118 order [verified order against the manual's list];
+   - MULTI is a red→yellow→green→cyan→blue→black rainbow; the others run white → hue → near
+     black.
 
-   That gives 8 palettes in total, matching the 8 colours in the menu. Each is a monotonic ramp,
-   white at the top.
-6. **No peak hold, max-hold or trace averaging** beyond the 6-sample ADC boxcar was found
-   [inferred: none seen in the painters].
+   That gives 8 palettes in total, matching the 8 colours in the menu. Only the waterfall painter
+   references them.
+6. **No peak hold, max-hold or trace averaging** was found, and the ADC sample is not smoothed
+   either [inferred: none seen in the painters; the boxcar routine is unused, verified].
 7. **Rate:**
-   - The display width is 299 px, but MAIN takes 201 steps per sweep [verified both]. How the x
-     index relates to the step index (scaling or a partial width) is not resolved [unverified].
-   - Sweep time is 201 × dwell × the MAIN tick, and the tick period is unknown [open].
+   - The display width is 299 px and MAIN takes 201 steps per sweep [verified both]; odd steps are
+     drawn twice (item 4 above) [verified].
+   - Sweep time is 201 × dwell × the MAIN tick. The tick is 1 ms [inferred, strong: the MAIN TX
+     timeout reloads 6000 per minute on a 10-tick gate; see `display_options.md` §8]; the dwell
+     value is still open.
    - Each point is an 8-bit value delivered in hardware (IRQ1 plus ADC), not over a serial link.
+8. **The bar meter is analogue too** [inferred, strong]: MAIN writes the selected meter value to
+   its D/A (DA0, 0xFFFF68) every 10 ticks, and the TFT reads ADC channel 0 with 0x0C0024F0 at
+   0x0C014EC4 into 0x0C31CEA4 (peak-hold logic at 0x0C01504E). No serial frame carries meter
+   values. See `display_options.md` §8.
 
 ### 3.4 Summary
 
 The chain runs:
 
 1. MAIN steps the synthesiser LO 201 times and pulses IRQ1 once per step.
-2. On each pulse the TFT samples the detector with its ADC: 10 bits, 6-sample smoothing, keeping 8
-   bits.
+2. On each pulse the TFT reads the detector from its ADC: one 10-bit conversion, top 8 bits kept,
+   no smoothing.
 3. The TFT draws one column into the spectrum buffer (59 px or 29 px high).
-4. On the waterfall it adds one pixel per point and scrolls 28 rows per sweep.
+4. On the waterfall it adds one pixel per point and scrolls the 29-row buffer once per sweep.
 5. Separately, a UART frame 0x21 carries the scope settings from MAIN.
 
 ## 4. Improvement candidates (ranked)
@@ -185,17 +216,25 @@ The chain runs:
 | 6 | Trace over CAT (new read command) | MAIN can't see the samples; would need TFT→MAIN return path | high | the trace exists only on the TFT. Needs the TFT TX path to MAIN, plus a new frame |
 | 7 | More points per sweep (201 → 299 to match the width) | MAIN 0xC9 count, step table; TFT x mapping | medium | step table rescale, sweep time, TFT index semantics (open) |
 
+This list is superseded by the ranked table and selection in `display_options.md` (WS8 D8.1),
+which adds MAIN-data display options and corrects item 4 (palettes are 29 colours) and item 7
+(the 201 → 299 mapping is resolved).
+
 Calibration note: service item "01-15 SCOPE" sits in the VCO-adjust group. It is a scope LO alignment
 and is **dangerous**; none of the above should touch it.
 
 ## 5. Open questions
 
 - Synthesiser chip and the exact units of the tuning word.
-- MAIN tick period and therefore sweep time and update rate.
-- How x maps between 201 steps and 299 px.
-- Which TFT SCIF is the MAIN link, and where the TFT parses frame 0x21.
-- TFT-side flash/update checksum (in boot ROM?).
-- Exact SH-2A part number.
+- MAIN tick period: 1 ms [inferred, strong]; the sweep dwell value, and so the sweep time, is still
+  open.
+- ~~How x maps between 201 steps and 299 px~~: resolved (odd steps drawn twice).
+- ~~Which TFT SCIF is the MAIN link, and where the TFT parses frame 0x21~~: resolved, see
+  `display_options.md` §4.2 (SCIF channel 2, parser 0x0C01AF78, length table 0x0C0F4EE0).
+- TFT-side update checksum: not in the application; the loader is not in the `.bin`
+  (`display_options.md` §6).
+- Exact SH-2A part number (1 MB on-chip RAM suggests SH7264, inferred).
+- Panel interface width and the loader's VDC3 set-up.
 
 ## 6. Scripts (analysis/tft/scripts) and outputs (out/, git-ignored)
 
@@ -206,5 +245,7 @@ and is **dangerous**; none of the above should touch it.
 - `find_palettes.py`, `find_ramps.py`: colour-ramp search. They found nothing; the palettes were found
   through code references instead.
 - `tfw_dotnet_dump.py`: .NET metadata dump of the flasher.
+- `palette_mockup.py`: our own waterfall colour ramps (data, RGB565-quantised) rendered on
+  synthetic data to a local PNG; reads no firmware. See `display_options.md` §2.6.
 - Main disassembly: GNU objdump 2.43.1 (sh-elf), with
   `-b binary -m sh2a -EB --adjust-vma=0x0C000000`, written to `out/tft_sh2a.dis`.
