@@ -182,6 +182,8 @@ def make_font(  # noqa: PLR0913 - keyword knobs for test data
     advances: Sequence[int] = (),
     long_loca: bool = False,
     ranged: dict[int, int] | None = None,
+    ranged_delta: int = 0,
+    mac_first: bool = False,
     skip: Sequence[str] = (),
     platform: tuple[int, int] = (3, 1),
     version: int = 0x00010000,
@@ -189,7 +191,8 @@ def make_font(  # noqa: PLR0913 - keyword knobs for test data
     """A minimal TrueType font: glyph 0 is empty; ``glyphs`` follow (contours, or raw bytes).
 
     ``chars`` map code points to glyph indices through idDelta segments; ``ranged`` maps
-    consecutive code points through the glyphIdArray (idRangeOffset). ``advances`` give the
+    consecutive code points through the glyphIdArray (idRangeOffset), adding
+    ``ranged_delta``. ``mac_first`` puts a (1, 0) record first. ``advances`` give the
     leading hmtx metrics (the rest repeat the last). Tables in ``skip`` are left out.
     """
     bodies = [b""] + [g if isinstance(g, bytes) else _glyph(g) for g in glyphs]
@@ -214,7 +217,7 @@ def make_font(  # noqa: PLR0913 - keyword knobs for test data
     ranged = ranged or {}
     if ranged:
         first, last = min(ranged), max(ranged)
-        segments.append((first, last, 0, -1))
+        segments.append((first, last, ranged_delta & 0xFFFF, -1))
     segments.append((0xFFFF, 0xFFFF, 1, 0))
     n = len(segments)
     ids = [ranged.get(c, 0) for c in range(min(ranged), max(ranged) + 1)] if ranged else []
@@ -227,7 +230,10 @@ def make_font(  # noqa: PLR0913 - keyword knobs for test data
         struct.pack(">H", 2 * (n - k) if s[3] == -1 else 0) for k, s in enumerate(segments)
     )
     sub += b"".join(struct.pack(">H", i) for i in ids)
-    cmap = struct.pack(">HHHHI", 0, 1, *platform, 12) + sub
+    if mac_first:  # a Macintosh record first, pointing at the same subtable
+        cmap = struct.pack(">HHHHIHHI", 0, 2, 1, 0, 20, *platform, 20) + sub
+    else:
+        cmap = struct.pack(">HHHHI", 0, 1, *platform, 12) + sub
     tables = {"cmap": cmap, "glyf": glyf, "head": bytes(head), "hhea": bytes(hhea)}
     tables |= {"hmtx": hmtx, "loca": loca, "maxp": maxp}
     tables = {k: v for k, v in tables.items() if k not in skip}

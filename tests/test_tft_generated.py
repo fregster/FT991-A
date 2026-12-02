@@ -168,11 +168,23 @@ def _nested(**changes: object) -> dict[str, object]:
         ("arc-scale", arc_params(width=321), r"width must be an integer from 1 to 320$"),
         ("arc-scale", arc_params(height=0), r"height must be an integer from 1 to 320$"),
         ("arc-scale", _without(arc_params(), "fg"), r"missing key\(s\) \['fg'\]$"),
+        ("arc-scale", arc_params(fg=-1), r"^w: params: fg must be an integer from 0"),
+        ("arc-scale", arc_params(bg=-1), r"^w: params: bg must be an integer from 0"),
+        ("arc-scale", arc_params(label_font=""), r"^w: params: label_font must be a non-empty"),
+        ("arc-scale", arc_params(cy=641), r"^w: params: cy must be a number from -320 to 640$"),
+        ("arc-scale", _nested(needle__inner=641), r"^w: params: needle: inner must be a number"),
+        (
+            "arc-scale",
+            arc_params(labels=[{"text": "1", "at": 1.5}]),
+            r"^w: params: labels\[0\]: at must be a number from 0 to 1$",
+        ),
     ],
 )
 def test_parse_refuses(generator: str, params: dict[str, object], message: str) -> None:
-    with pytest.raises(PatchSetError, match=message):
+    with pytest.raises(PatchSetError, match=message) as exc:
         tg.parse(generator, params, "w")
+    assert str(exc.value).startswith("w: ")
+    assert "None" not in str(exc.value)
 
 
 def test_parse_accepts_the_edges() -> None:
@@ -188,8 +200,9 @@ def test_parse_accepts_the_edges() -> None:
             radius=640,
             label_radius=0,
             label_size=320,
-            arc={"thickness": 0.5, "colour": 0xFFFFFF},
-            needle={"inner": 0, "outer": 640},
+            arc={"thickness": 0.5, "colour": 0},
+            needle={"inner": 0, "outer": 0.5},
+            fg=0,
             ticks=[{"at": 0, "length": 320}, {"at": 1, "length": 1}],
         ),
         "w",
@@ -219,6 +232,17 @@ def test_glyph_strip_cells_and_baseline() -> None:
     assert strip.pixmap.rows[0][9:18] == (white,) * 9  # "1": 9 px
     assert strip.pixmap.rows[8][18:27] == (white,) * 3 + (black,) * 6  # ".": below baseline
     assert strip.pixmap.rows[0][27:] == (black,) * 9  # " ": no ink
+
+
+def test_glyph_strip_ink_left_of_the_origin() -> None:
+    overhang = [[(-200, 0, True), (-200, 700, True), (300, 700, True), (300, 0, True)]]
+    font = glyphs.Font.from_bytes(make_font([BOX, overhang], {0x30: 1, 0x31: 2}))
+    strip = tg.glyph_strip(tg.GlyphStrip("f", 10, "01", 0xFFFFFF, 0), font)
+    # ink from x -2 (the overhang) to 5: cells 7 wide, every glyph shifted right by 2
+    assert strip.cell_width == 7
+    white, black = 0xFFFF, 0x0000
+    assert strip.pixmap.rows[0][:7] == (black,) * 2 + (white,) * 5
+    assert strip.pixmap.rows[0][7:] == (white,) * 5 + (black,) * 2
 
 
 def test_glyph_strip_cell_width_and_refusals() -> None:
@@ -324,6 +348,8 @@ def test_labels_must_not_overlap(saira: dict[str, glyphs.Font]) -> None:
         return any("overlap" in p for p in tg.arc_problems(arc, 100, 100))
 
     assert overlap((1, 1, 5, 5), (5, 5, 9, 9))  # touching corners overlap (inclusive)
+    assert overlap((5, 1, 9, 5), (1, 1, 5, 5))  # a's left edge on b's right edge
+    assert overlap((1, 5, 5, 9), (1, 1, 5, 5))  # a's top edge on b's bottom edge
     assert not overlap((1, 1, 5, 5), (6, 1, 9, 5))
     assert not overlap((1, 1, 5, 5), (1, 6, 5, 9))
     assert not overlap((6, 1, 9, 5), (1, 1, 5, 5))

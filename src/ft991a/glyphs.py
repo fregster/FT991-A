@@ -141,8 +141,10 @@ class Font:
         if count < 0:
             msg = f"glyph {index} is a composite glyph, which is not supported"
             raise FormatError(msg)
+        if not count:
+            return []
         ends = [_u16(self.raw, offset + 10 + 2 * k) for k in range(count)]
-        total = ends[-1] + 1 if ends else 0
+        total = ends[-1] + 1
         cursor = offset + 10 + 2 * count
         cursor += 2 + _u16(self.raw, cursor)  # skip the instructions
         flags: list[int] = []
@@ -187,7 +189,7 @@ def _format4(raw: bytes, table: int) -> dict[int, int]:
         first, last = _u16(raw, starts + 2 * k), _u16(raw, ends + 2 * k)
         delta, at = _i16(raw, deltas + 2 * k), ranges + 2 * k
         offset = _u16(raw, at)
-        for code in range(first, min(last, 0xFFFE) + 1):
+        for code in range(first, last + 1):  # the final 0xFFFF segment maps to glyph 0
             if offset:
                 index = _u16(raw, at + offset + 2 * (code - first))
                 index = (index + delta) & 0xFFFF if index else 0

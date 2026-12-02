@@ -42,19 +42,28 @@ FONTS: Final = (
 _BY_NAME: Final = {font.name: font for font in FONTS}
 
 
+def pinned(name: str) -> FontFile:
+    """The pin for font ``name``.
+
+    Raises:
+        FormatError: ``name`` is not pinned.
+    """
+    if name not in _BY_NAME:
+        msg = f"font {name!r} is not pinned (known: {', '.join(sorted(_BY_NAME))})"
+        raise FormatError(msg)
+    return _BY_NAME[name]
+
+
 def parse(name: str, raw: bytes) -> glyphs.Font:
     """The pinned font ``name`` from ``raw``.
 
     Raises:
         FormatError: ``name`` is not pinned, or ``raw`` is not the pinned file.
     """
-    pinned = _BY_NAME.get(name)
-    if pinned is None:
-        msg = f"font {name!r} is not pinned (known: {', '.join(sorted(_BY_NAME))})"
-        raise FormatError(msg)
+    pin = pinned(name)
     digest = hashlib.sha256(raw).hexdigest()
-    if digest != pinned.sha256:
-        msg = f"{pinned.path} has SHA-256 {digest}, not the pinned {pinned.sha256}"
+    if digest != pin.sha256:
+        msg = f"{pin.path} has SHA-256 {digest}, not the pinned {pin.sha256}"
         raise FormatError(msg)
     return glyphs.Font.from_bytes(raw)
 
@@ -66,8 +75,6 @@ def load(root: Path, names: Iterable[str]) -> dict[str, glyphs.Font]:
         FormatError: a name is not pinned, or a file differs from its pin.
         OSError: a file cannot be read.
     """
-    out = {}
-    for name in sorted(set(names)):
-        pinned = _BY_NAME.get(name)
-        out[name] = parse(name, (root / pinned.path).read_bytes() if pinned else b"")
-    return out
+    return {
+        name: parse(name, (root / pinned(name).path).read_bytes()) for name in sorted(set(names))
+    }

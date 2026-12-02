@@ -40,6 +40,21 @@ def test_long_loca_and_ranged_cmap() -> None:
     assert parsed.contours(2) == ROUND
 
 
+def test_ranged_delta_second_cmap_record_and_wide_advances() -> None:
+    parsed = g.Font.from_bytes(
+        make_font(
+            [SQUARE, ROUND, SQUARE],
+            {65: 1},
+            ranged={66: 1, 67: 0, 68: 2},
+            ranged_delta=1,
+            mac_first=True,
+            advances=[0, 40000, 300],
+        )
+    )
+    assert parsed.cmap == {65: 1, 66: 2, 68: 3}  # glyphIdArray entries + 1; 0 stays unmapped
+    assert parsed.advances == (0, 40000, 300, 300)
+
+
 def test_unicode_platform_and_true_tag() -> None:
     parsed = g.Font.from_bytes(make_font([SQUARE], {65: 1}, platform=(0, 3), version=0x74727565))
     assert parsed.glyph("A") == 1
@@ -104,9 +119,10 @@ def test_flatten() -> None:
     two = g.flatten([(0, 0, True), (0, 8, False), (8, 8, False)])
     assert two[g.CURVE_STEPS] == (4.0, 8.0)
     # a contour of only off-curve points starts between its first two
-    circle = g.flatten([(0, 0, False), (8, 0, False), (8, 8, False), (0, 8, False)])
-    assert circle[0] == (4.0, 0.0)
-    assert circle[-1] == (4.0, 0.0)
+    circle = g.flatten([(0, 2, False), (8, 4, False), (8, 8, False), (0, 8, False)])
+    assert circle[0] == (4.0, 3.0)
+    assert circle[-1] == (4.0, 3.0)
+    assert circle[g.CURVE_STEPS] == (8.0, 6.0)
     assert len(circle) == 4 * g.CURVE_STEPS + 1
     # an off-curve last point closes with a curve back to the start
     closing = g.flatten([(0, 0, True), (8, 0, True), (8, 8, False)])

@@ -159,6 +159,8 @@ forbidden_modules = ["numpy", "scipy"]
 # --------------------------------------------------------------------------- mutmut
 [tool.mutmut]
 source_paths = ["src/ft991a/"]
+# The vendored fonts that generated-image tests draw with (ADR 0008).
+also_copy = ["assets/"]
 # Coverage gates and random ordering would make partial test runs "fail" for the wrong reason.
 pytest_add_cli_args = ["--no-cov", "-p", "no:randomly", "-x", "-q"]
 
