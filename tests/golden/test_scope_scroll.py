@@ -125,17 +125,18 @@ def test_the_scroll_moves_every_row_once(images: dict[str, bytes]) -> None:
         assert written[address] << 8 | written[address + 1] == old & 0xFFFF, row
 
 
-def with_rows(image: bytes, rows: int) -> bytes:
-    """The image with the scroll hook's state-1 entry set to ``rows`` (a test-only image)."""
-    table = lm.SCROLL + 0x90
-    offset = table - lm.BASE
-    assert int.from_bytes(image[offset : offset + 4], "big") == lm.STOCK_WATERFALL_ROWS
-    return image[:offset] + rows.to_bytes(4, "big") + image[offset + 4 :]
+def in_state_2(image: bytes) -> bytes:
+    """The image with the state byte at 1 (state 2), as a tap leaves it; its rows are 50."""
+    offset = lm.STATE_BYTE - lm.BASE
+    rows = lm.SCROLL_ROWS - lm.BASE
+    assert image[offset] == 0
+    assert image[rows : rows + 8] == lm.scroll_rows(lm.STATES[:2])
+    return image[:offset] + b"\x01" + image[offset + 1 :]
 
 
 def test_another_height_scrolls_once_bottom_up(images: dict[str, bytes]) -> None:
-    """The state-2 path, run with a 50-row entry: rows 1..49 take rows 0..48, once."""
-    image = with_rows(images["s2"], 50)
+    """State 2 (50 rows): rows 1..49 take rows 0..48, once."""
+    image = in_state_2(images["s2"])
     calls: list[tuple[int, int, int]] = []
 
     def counted(cpu: Cpu) -> None:
@@ -171,7 +172,7 @@ def test_another_height_scrolls_once_bottom_up(images: dict[str, bytes]) -> None
 def test_unrecognised_calls_reach_the_copy_routine(
     images: dict[str, bytes], pr: int, dst_row: int, src_delta: int, size: int
 ) -> None:
-    for image in (images["s2"], with_rows(images["s2"], 50)):
+    for image in (images["s2"], in_state_2(images["s2"])):
         calls: list[int] = []
         cpu = Cpu(image)
         cpu.r[15] = STACK
@@ -190,7 +191,7 @@ def test_unrecognised_calls_reach_the_copy_routine(
 
 
 def test_later_stock_calls_return_without_side_effects(images: dict[str, bytes]) -> None:
-    cpu = Cpu(with_rows(images["s2"], 50))
+    cpu = Cpu(in_state_2(images["s2"]))
     cpu.r[15] = STACK
     dst = lm.WATERFALL_BUFFER + 5 * lm.ROW_BYTES
     cpu.r[4], cpu.r[5], cpu.r[6] = dst, dst - lm.ROW_BYTES, lm.ROW_BYTES

@@ -214,6 +214,13 @@ class Cpu:
                 self.macl = (_s16(r[n] & 0xFFFF) * _s16(r[m] & 0xFFFF)) & MASK
                 return None
         if top == 3:
+            if low == 1:  # the 32-bit @(disp12,Rn) moves
+                if in_slot:
+                    msg = f"32-bit instruction in a delay slot at 0x{pc:08X}"
+                    raise ModelError(msg)
+                self._disp12(n, m, self.read(pc + 2, 2), pc)
+                self.pc = pc + 4
+                return None
             a, b = _s32(r[n]), _s32(r[m])
             if low == 0:  # cmp/eq
                 self.t = int(r[n] == r[m])
@@ -345,6 +352,17 @@ class Cpu:
             if sub == 0x80:  # mulr r0,Rn
                 r[n] = (r[0] * r[n]) & MASK
                 return None
+            if sub in {0x84, 0x94}:  # divu / divs r0,Rn (SH-2A): Rn = Rn / r0, toward 0
+                if r[0] == 0:
+                    msg = f"division by zero at 0x{pc:08X}"
+                    raise ModelError(msg)
+                if sub == 0x84:
+                    r[n] = r[n] // r[0]
+                else:
+                    a_, b_ = _s32(r[n]), _s32(r[0])
+                    q = abs(a_) // abs(b_)
+                    r[n] = (-q if (a_ < 0) != (b_ < 0) else q) & MASK
+                return None
             if low in (0xC, 0xD):  # shad / shld Rm,Rn
                 shift = _s32(r[m])
                 if shift >= 0:
@@ -454,6 +472,27 @@ class Cpu:
             return None
         msg = f"0x{op:04X} at 0x{pc:08X} is outside the model"
         raise ModelError(msg)
+
+    def _disp12(self, n: int, m: int, second: int, pc: int) -> None:
+        """SH-2A ``0011nnnnmmmm0001 kkkkdddddddddddd``: k = 0-2 ``mov.b/w/l Rm,@(disp,Rn)``,
+        4-6 ``mov.b/w/l @(disp,Rm),Rn`` (sign-extended), 8-9 ``movu.b/w @(disp,Rm),Rn``
+        (zero-extended); the 12-bit disp is unsigned and scaled by the size."""
+        kind, disp = second >> 12, second & 0xFFF
+        r = self.r
+        if kind in {0, 1, 2}:
+            size = 1 << kind
+            self.write((r[n] + disp * size) & MASK, r[m], size)
+        elif kind in {4, 5, 6}:
+            size = 1 << (kind - 4)
+            r[n] = self._extend(self.read((r[m] + disp * size) & MASK, size), size)
+        elif kind in {8, 9}:
+            size = 1 << (kind - 8)
+            r[n] = self.read((r[m] + disp * size) & MASK, size)
+        else:
+            msg = (
+                f"0x{0x3001 | n << 8 | m << 4:04X} {second:04X} at 0x{pc:08X} is outside the model"
+            )
+            raise ModelError(msg)
 
     @staticmethod
     def _extend(value: int, size: int) -> int:

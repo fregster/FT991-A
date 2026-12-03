@@ -9,8 +9,8 @@ the stock mode test at 0x0C015850 to the first instruction of a scope path:
   byte 0, with the same r4, r13-r15;
 - state 5 always takes the SPECTRUM path.
 
-Our filter alone (S1, our code) cycles the state byte through the table on touch-down
-only. The stock bytes come only from the local image, found by hash.
+Our filter alone (S1, our code) cycles the state byte through the table (1 -> 2 -> 5) on
+touch-down only. The stock bytes come only from the local image, found by hash.
 """
 
 import importlib.util
@@ -74,7 +74,7 @@ def test_the_stub_replaces_the_stock_mode_test(images: tuple[bytes, bytes]) -> N
     assert _at(ours, lm.FORCE_POOL, 4) == lm.HOOK.to_bytes(4, "big")
     assert lm.PATH_CODE == lm.HOOK - 128
     assert _at(ours, lm.PATH_TABLE, 5) == lm.path_table((0, 0, 0, 0, lm.PATH_SPECTRUM))
-    assert _at(ours, lm.WRAP_TABLE, 5) == lm.wrap_table((0, 4))
+    assert _at(ours, lm.WRAP_TABLE, 5) == lm.wrap_table(lm.CYCLE)
 
 
 def _path(image: bytes, state: int, byte0: int) -> tuple[int, tuple[int, ...]]:
@@ -125,12 +125,13 @@ def _tap(image: bytes, state: int, *, code: int = 0xF0, pressed: int = 0) -> tup
     return cpu.read8(lm.STATE_BYTE), cpu.r[2], cpu.read8(OUT_CODE), cpu.read(OUT_INDEX, 4)
 
 
-def test_scope_taps_cycle_state_1_and_5(images: tuple[bytes, bytes]) -> None:
+def test_scope_taps_cycle_states_1_2_and_5(images: tuple[bytes, bytes]) -> None:
     _, ours = images
     miss = (0xFFFFFFFF, 0)
-    assert _tap(ours, 0) == (4, *miss, 0)
+    assert _tap(ours, 0) == (1, *miss, 0)
+    assert _tap(ours, 1) == (4, *miss, 0)
     assert _tap(ours, 4) == (0, *miss, 0)
-    for state in (1, 2, 3):
+    for state in (2, 3):
         assert _tap(ours, state) == (0, *miss, 0)
     assert _tap(ours, 0, pressed=1) == (0, *miss, 0)  # a held finger does not advance
     assert _tap(ours, 4, code=0x12) == (4, 0, 0x12, 2)  # any other code passes through

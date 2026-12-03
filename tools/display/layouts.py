@@ -73,9 +73,10 @@ FIELDS: Final = tuple(f.name for f in fields(Layout))
 STATES: Final = (
     # 1 Original (stock): every value read in the stock image.
     Layout(STOCK_BAR, 90, 38, 87, 115, 129, 137, 61, 138, 29, 168, 29, 138, 59, 187, 137, 60, 0, 0),
-    # 2 Compact (M0OAI's Patch C geometry): meter 30 rows, spectrum 20, waterfall 50.
+    # 2 Compact (M0OAI's Patch C geometry): meter 30 rows, spectrum 20, waterfall 50. In
+    # SPECTRUM mode the stock 59-row buffer sits at the frame bottom (option (b), §13.1).
     Layout(
-        COMPACT_BAR, 90, 30, 87, 118, 121, 129, 73, 130, 20, 151, 50, 130, 71, 191, 129, 72, 1, 0
+        COMPACT_BAR, 90, 30, 87, 118, 121, 129, 73, 130, 20, 151, 50, 142, 59, 191, 129, 72, 1, 0
     ),
     # 3 Full screen, original proportions (design, S3).
     Layout(HIDDEN, 0, 0, 87, 118, 88, 96, 106, 97, 51, 149, 52, 97, 104, 191, 96, 105, 0, 0),
@@ -122,8 +123,9 @@ def violations(layout: Layout, count: int = len(STATES)) -> list[str]:
     frame_end, box_end = lay.frame_y + lay.frame_h, lay.box_y + lay.box_h
     rules = (
         (lay.frame_h == lay.spec_h + lay.wf_h + 3, "WATER FALL mode: H != S + W + 3"),
-        (lay.full_h == lay.frame_h - 2, "SPECTRUM mode: N != H - 2"),
-        (lay.spec_y == lay.full_y == lay.frame_y + 1, "spectrum y != frame y + 1"),
+        (lay.full_h <= lay.frame_h - 2, "SPECTRUM mode: N > H - 2"),
+        (lay.full_y + lay.full_h == frame_end - 1, "SPECTRUM mode: y + N != frame y + H - 1"),
+        (lay.spec_y == lay.frame_y + 1, "spectrum y != frame y + 1"),
         (lay.wf_y == lay.spec_y + lay.spec_h + 1, "waterfall y != spectrum y + S + 1"),
         (lay.label_y == frame_end - 11, "label y != frame y + H - 11"),
         # The hit test is inclusive (y <= ty <= y + h), so the frame's entry has h = H - 1.
@@ -268,8 +270,6 @@ BORDER, SECOND, INTERIOR, QUARTER, DIVIDER, WF_INTERIOR, WF_LAST = 0, 1, 2, 15, 
 SPECTRUM_LAST_TWO: Final = (59, 60)
 #: Box 145 (the other screens' box) in state 2: 36 rows (WS8 decision on S2a).
 BOX_145_ROWS: Final = 36
-#: Centre marker lines 152/167: a dash pattern of period 6, then a solid end row (58).
-LINE_PERIOD, LINE_END = 6, 58
 
 
 def meter_rows(
@@ -304,11 +304,6 @@ def spectrum_frame_rows(layout: Layout) -> list[int]:
         for r in range(2, h - 2)
     ]
     return [BORDER, SECOND, *middle, *SPECTRUM_LAST_TWO]
-
-
-def centre_line_rows(layout: Layout) -> list[int]:
-    """Source rows of a centre marker line for the record's SPECTRUM height N."""
-    return [i % LINE_PERIOD for i in range(layout.full_h - 1)] + [LINE_END]
 
 
 # --- The engine's blit hook (S2b piece b1) ---------------------------------------------
@@ -384,57 +379,126 @@ def all_site_values(layout: Layout) -> dict[int, int]:
     return {**site_values(layout), **meter_style_sites(*STYLE_DROPS[layout.meter_style])}
 
 
+#: What a hook entry's per-state word means (piece c2): nothing; the buffer the call's RAM
+#: descriptor must point at (written with the h at blit time); or the cell map, a list of
+#: (stock cell, derived cell) pairs ending in a zero word, searched for r5.
+KIND_NONE, KIND_BUFFER, KIND_CELLS = 0, 1, 2
+#: The current screen frame's ID (read by 0x0C01A66C). Rule P0: the hook treats every state
+#: as state 1 unless it is 0x20 or 0x21, the two IDs the main-screen redraw serves (§6).
+FRAME_ID: Final = 0x0C37D30C
+SCOPE_FRAME_IDS: Final = (0x20, 0x21)
+#: The image table (``analysis/tft/images.md`` §1): r5 of an image blit is ``&table[index]``,
+#: the stock cell of that image.
+IMAGE_TABLE: Final = 0x0C0F34F8
+#: The scope buffers (§12): A (waterfall), B (WATER FALL spectrum, A + 29 rows), C (SPECTRUM).
+BUFFER_A, BUFFER_B, BUFFER_C = 0x0C3146B8, 0x0C318A76, 0x0C374888
+#: The three buffer blits, by return address, and each state's buffer (state 1: the
+#: descriptors' stock buffers; state 2: §15, the waterfall in A, both spectra in C).
+BUFFER_CALLS: Final = {
+    0x0C01594C: (BUFFER_B, BUFFER_C),  # WATER FALL spectrum, cell 0x0C37D2AC
+    0x0C015974: (BUFFER_A, BUFFER_A),  # waterfall, cell 0x0C37D2A8
+    0x0C0159D8: (BUFFER_C, BUFFER_C),  # SPECTRUM, cell 0x0C37D2A4
+}
+#: The image blits whose art state 2 replaces through the cell map (frames, meter, box).
+IMAGE_CALLS: Final = frozenset(
+    {0x0C015924, 0x0C0159AE, 0x0C00ADA0, 0x0C00ACB2, 0x0C014FEC, 0x0C0150F8, 0x0C014F14, 0x0C014F68}
+)
+
+
 def hook_entry_size(states: int) -> int:
-    """Bytes per hook entry: the return address, then y, w, h and a pad per state."""
-    return 4 + 8 * states
+    """Bytes per hook entry: the return address, then per state y, w, h, kind and a word."""
+    return 4 + 12 * states
 
 
-def hook_table(layouts: Sequence[Layout]) -> bytes:
+def call_word(ret: int, state: int, cell_map: int) -> tuple[int, int]:
+    """``(kind, word)`` of the call returning at ``ret`` in state index ``state``.
+
+    State 1 (index 0) keeps every stock cell, so only its buffer calls carry a word: the
+    stock buffer, which the descriptor already holds.
+    """
+    if ret in BUFFER_CALLS:
+        return KIND_BUFFER, BUFFER_CALLS[ret][state]
+    if state and ret in IMAGE_CALLS:
+        return KIND_CELLS, cell_map
+    return KIND_NONE, 0
+
+
+def hook_table(layouts: Sequence[Layout], cell_map: int) -> bytes:
     """The hook's table: one entry per :data:`BLIT_CALLS` call, then a zero word.
 
     An entry is the return address (u32), then for each layout in state order y, w, h
-    (u16 each, :data:`KEEP` = leave the stock argument) and a zero u16.
+    (u16 each, :data:`KEEP` = leave the stock argument), the kind (u16) and its word (u32).
     """
     values = [all_site_values(layout) for layout in layouts]
     out = bytearray()
     for ret, params in BLIT_CALLS:
         out += ret.to_bytes(4, "big")
-        for by_site in values:
+        for state, by_site in enumerate(values):
             for param in PARAMS:
                 site = params.get(param)
                 out += (KEEP if site is None else by_site[site]).to_bytes(2, "big")
-            out += bytes(2)
+            kind, word = call_word(ret, state, cell_map)
+            out += kind.to_bytes(2, "big") + word.to_bytes(4, "big")
     return bytes(out + bytes(4))
+
+
+def cell_map(cells: dict[int, int]) -> bytes:
+    """(stock cell, derived cell) pairs for ``{stock image index: derived cell}``, then 0."""
+    pairs = sorted((IMAGE_TABLE + 4 * index, cell) for index, cell in cells.items())
+    return b"".join(a.to_bytes(4, "big") + b.to_bytes(4, "big") for a, b in pairs) + bytes(4)
+
+
+def state_asm(states: int) -> tuple[str, ...]:
+    """r2 = the state index, under rule P0; r3 is scratch. Labels 81-82 are used."""
+    return (
+        "\tmov.l 92f,r2",
+        "\tmov.b @r2,r2",
+        "\textu.b r2,r2",
+        f"\tmov #{states},r3",
+        "\tcmp/hs r3,r2",
+        "\tbf 81f",
+        "\tmov #0,r2",
+        "81:\tmov.l 93f,r3",
+        "\tmov.b @r3,r3",
+        "\textu.b r3,r3",
+        f"\tadd #-{SCOPE_FRAME_IDS[0]},r3",
+        "\tshlr r3",
+        "\ttst r3,r3",
+        "\tbt 82f",
+        "\tmov #0,r2",
+        "82:",
+    )
 
 
 def hook_asm(table: int, states: int) -> str:
     """SH-2A source of the hook (our own code), linked at :data:`HOOK`.
 
-    It uses only r1-r3 and leaves r3 = the blit address, r0, PR, MACL and r4-r6 as the
-    caller set them, so a call it does not know is exactly the stock call. It reads the
-    state byte; a value not below ``states`` selects the first record.
+    It finds the call by PR; a call it does not know goes to the blit exactly as stock.
+    Otherwise it takes the state (a value not below ``states``, or a screen other than
+    :data:`SCOPE_FRAME_IDS`, means state 1) and writes y (r7), w (@r15) and h (@(4,r15))
+    unless 0xFFFF. Then, by the entry's kind: a buffer call writes that buffer and the h
+    it passes into the descriptor its cell points at (+16 and +4; the size at +12 is left
+    stock); an image call replaces r5 when the cell map lists it. It uses r1-r3 (r3 = the
+    blit address at the jump, as the stock caller had it) and r5 only as described, and
+    never moves r15.
     """
     entry = hook_entry_size(states)
     return "\n".join(
         (
             "\tsts pr,r3",
-            "\tmov.l 7f,r1",
+            "\tmov.l 91f,r1",
             "1:\tmov.l @r1,r2",
             "\ttst r2,r2",
-            "\tbt 6f",
+            "\tbt 9f",
             "\tcmp/eq r2,r3",
             "\tbf/s 1b",
             f"\tadd #{entry},r1",
-            "\tmov.l 8f,r2",
-            "\tmov.b @r2,r2",
-            "\textu.b r2,r2",
-            f"\tmov #{states},r3",
-            "\tcmp/hs r3,r2",
-            "\tbf 2f",
-            "\tmov #0,r2",
-            "2:\tshll2 r2",
-            "\tshll r2",
-            "\tadd r2,r1",
+            *state_asm(states),
+            "\tmov r2,r3",
+            "\tshll r3",
+            "\tadd r2,r3",
+            "\tshll2 r3",
+            "\tadd r3,r1",
             f"\tadd #{4 - entry},r1",
             "\tmov.w @r1+,r2",
             "\tcmp/pz r2",
@@ -444,17 +508,37 @@ def hook_asm(table: int, states: int) -> str:
             "\tcmp/pz r2",
             "\tbf 4f",
             "\tmov.l r2,@r15",
-            "4:\tmov.w @r1,r2",
+            "4:\tmov.w @r1+,r2",
             "\tcmp/pz r2",
-            "\tbf 6f",
+            "\tbf 5f",
             "\tmov.l r2,@(4,r15)",
-            "6:\tmov.l 9f,r3",
+            "5:\tmov.w @r1+,r2",
+            "\tmov.l @r1,r1",
+            "\tshlr r2",
+            "\tbt 7f",
+            "\ttst r2,r2",
+            "\tbt 9f",
+            "6:\tmov.l @r1+,r2",
+            "\ttst r2,r2",
+            "\tbt 9f",
+            "\tcmp/eq r2,r5",
+            "\tbf/s 6b",
+            "\tmov.l @r1+,r2",
+            "\tbra 9f",
+            "\tmov r2,r5",
+            "7:\tmov.l @r5,r3",
+            "\tmov.l r1,@(16,r3)",
+            "\tmov.l @(4,r15),r2",
+            "\tadd #4,r3",
+            "\tmov.w r2,@r3",
+            "9:\tmov.l 94f,r3",
             "\tjmp @r3",
             "\tnop",
             "\t.align 2",
-            f"7:\t.long 0x{table:08X}",
-            f"8:\t.long 0x{STATE_BYTE:08X}",
-            f"9:\t.long 0x{BLIT:08X}",
+            f"91:\t.long 0x{table:08X}",
+            f"92:\t.long 0x{STATE_BYTE:08X}",
+            f"93:\t.long 0x{FRAME_ID:08X}",
+            f"94:\t.long 0x{BLIT:08X}",
             "",
         )
     )
@@ -535,15 +619,17 @@ PAINT: Final = 0x0C001D90
 #: The parameter blocks, moved in piece c1 to the end of the pad so the painter can grow:
 #: the SPECTRUM painter's blocks, then the WATER FALL painter's (state 1: 48 bytes each).
 BLOCKS: Final = 0x0C001F84
-#: Bytes per parameter block: N, S (u16), buffer, &X, &L, default sprite, six sprites,
-#: column map (u32 each).
-PARAMS_SIZE: Final = 48
+#: Bytes per parameter block (piece c2, §15.2): mode and N (u8), S (u16), buffer, &X, &L,
+#: default sprite, six sprites, column map (u32 each), then split, fill (u8), source rows
+#: (u16), second part and row map (u32). c2 builds split 0 and fill 0 only.
+PARAMS_SIZE: Final = 60
 #: The column limit both painters wrap at.
 COLUMNS: Final = 299
 #: Painter modes, the high byte of a block's row count (piece c1): paint always (state 1),
 #: only while the scope shows WATER FALL mode (frame-0x21 record byte 0 bit 6 set), or only
 #: in SPECTRUM mode (bit 6 clear). A gated block paints nothing without a frame record.
-ALWAYS, WATERFALL_ONLY, SPECTRUM_ONLY = 0, 1, 2
+#: Mode 3 paints nothing (§14.2: the gate's arithmetic never matches it).
+ALWAYS, WATERFALL_ONLY, SPECTRUM_ONLY, NEVER = 0, 1, 2, 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -593,43 +679,77 @@ PAINTERS: Final = (
 )
 
 
-def painter_params(painter: Painter, layout: Layout) -> bytes:
-    """The parameter block of ``painter`` under ``layout`` (state 1 only in piece b2a).
+#: Where piece c2 puts the state-2 fill sprites and the column map: the derived images'
+#: cells (``scope-layout-s2.toml``; the data follows the 4-byte cell) and the tail table.
+WF_SPRITE_CELLS: Final = (
+    0x0C0AF32C,
+    0x0C0AF7CC,
+    0x0C0AFC6C,
+    0x0C0B010C,
+    0x0C0B05AC,
+    0x0C0B0A4C,
+    0x0C0B0EEC,
+)
+
+
+def painter_params(painter: Painter, layout: Layout, column_map_at: int = 0) -> bytes:
+    """The parameter block of ``painter`` under ``layout`` (state 1 or state 2).
+
+    State 1 is the stock painter in every mode. In state 2 the SPECTRUM painter keeps its
+    stock constants but paints only in SPECTRUM mode, and the WATER FALL painter paints
+    ``spec_h`` rows into C from the derived sprites, through the column map at
+    ``column_map_at``, only in WATER FALL mode (§12.2, §13.1).
 
     Raises:
-        ValueError: a layout other than state 1 (state 2 comes with piece c).
+        ValueError: a layout other than states 1 and 2 (S3 adds the others).
     """
-    if layout != STATES[0]:
-        msg = "only state 1 has painter parameters so far"
+    words = (painter.buffer, painter.column, painter.level, painter.default, *painter.sprites)
+    if layout == STATES[0]:
+        return params_block(ALWAYS, painter.rows, painter.rows, words, 0)
+    if layout != STATES[1]:
+        msg = "only states 1 and 2 have painter parameters so far"
         raise ValueError(msg)
-    return params_block(
-        ALWAYS,
-        painter.rows,
-        painter.rows,
-        (painter.buffer, painter.column, painter.level, painter.default, *painter.sprites),
-        0,  # no column map: the level is the sprite column
-    )
+    if painter.mode == SPECTRUM_ONLY:
+        return params_block(SPECTRUM_ONLY, layout.full_h, painter.rows, words, 0)
+    data = tuple(cell + 4 for cell in WF_SPRITE_CELLS)
+    derived = (BUFFER_C, painter.column, painter.level, *data)
+    return params_block(WATERFALL_ONLY, layout.spec_h, painter.rows, derived, column_map_at)
 
 
-def params_block(mode: int, rows: int, stride: int, words: Sequence[int], column_map: int) -> bytes:
-    """One 48-byte parameter block.
+def params_block(  # noqa: PLR0913 - one argument per block field
+    mode: int,
+    rows: int,
+    stride: int,
+    words: Sequence[int],
+    column_map: int,
+    *,
+    split: int = 0,
+    fill: int = 0,
+) -> bytes:
+    """One 60-byte parameter block.
 
     ``mode`` (u8) and the row count (u8), the sprite stride (u16), then ``words``: buffer,
     column and level variables, default sprite and six sprites (u32 each), then the column
-    map's address (0 = none).
+    map's address (0 = none), then split and fill (u8), the sprites' rows (u16, = rows: no
+    row map), the second part and the row map (u32, 0).
 
     Raises:
-        ValueError: a field does not fit, or ``words`` is not 10 words.
+        ValueError: a field does not fit, ``words`` is not 10 words, or a split or fill
+            other than 0 (the split painter comes with S3).
     """
     if len(words) != len(("buffer", "X", "L", "default")) + 6:
         msg = "a block holds buffer, X, L, the default and six sprites"
         raise ValueError(msg)
     byte = 0xFF
-    if not (0 <= mode <= SPECTRUM_ONLY and 0 < rows <= byte and 0 < stride <= byte):
+    if not (0 <= mode <= NEVER and 0 < rows <= byte and 0 < stride <= byte):
         msg = f"mode {mode}, rows {rows} or stride {stride} out of range"
         raise ValueError(msg)
+    if split or fill:
+        msg = "piece c2 builds split 0 and fill 0 only"
+        raise ValueError(msg)
     out = bytes((mode, rows)) + stride.to_bytes(2, "big")
-    return out + b"".join(w.to_bytes(4, "big") for w in (*words, column_map))
+    out += b"".join(w.to_bytes(4, "big") for w in (*words, column_map))
+    return out + bytes((split, fill)) + rows.to_bytes(2, "big") + bytes(8)
 
 
 def nearest(index: int, source: int, target: int) -> int:
@@ -654,9 +774,9 @@ def column_map(levels: int, columns: int) -> bytes:
     return bytes(nearest(level, columns, levels) for level in range(levels))
 
 
-def params_table(painter: Painter, layouts: Sequence[Layout]) -> bytes:
+def params_table(painter: Painter, layouts: Sequence[Layout], column_map_at: int = 0) -> bytes:
     """The painter's blocks in state order."""
-    return b"".join(painter_params(painter, layout) for layout in layouts)
+    return b"".join(painter_params(painter, layout, column_map_at) for layout in layouts)
 
 
 def entry_asm(params: int) -> str:
@@ -1034,6 +1154,124 @@ def path_asm() -> str:
             "\trts/n",
         )
     )
+
+
+# ------------------------------------------------------------- piece c2: state 2 is live
+
+#: The engine's state count from piece c2: states 1 and 2. State byte 4 (state 5, 5-lite)
+#: counts as state 1 everywhere except the path byte.
+ENGINE_STATES: Final = 2
+#: The tap cycle 1 -> 2 -> 5 -> 1 (state bytes) and each state byte's path.
+CYCLE: Final = (0, 1, 4)
+PATHS: Final = (PATH_AUTO, PATH_AUTO, PATH_AUTO, PATH_AUTO, PATH_SPECTRUM)
+#: The bar-zone clear: the meter routine calls the rectangle routine 0x0C03740C (r4 = the
+#: rectangle, r5 = x0, r6 = top, r7 = x1, @r15 = bottom) through the literal-pool word
+#: 0x0C015348, whose two loads are both followed by ``jsr/n`` (0x0C015148, 0x0C0151AE).
+RECT: Final = 0x0C03740C
+RECT_LITERAL: Final = 0x0C015348
+#: Return address of the bar-zone clear's call (``jsr/n`` at 0x0C01514A).
+RECT_RETURN: Final = 0x0C01514C
+#: Our tables and the rectangle hook live in the frame block's freed tail (a ``[[section]]``
+#: after the derived images, read only). Each table's address follows from the sizes.
+TAIL: Final = 0x0C0B2000
+RECT_HOOK: Final = TAIL
+HOOK_TABLE: Final = TAIL + 0x60
+HOOK_TABLE_SIZE: Final = len(BLIT_CALLS) * hook_entry_size(ENGINE_STATES) + 4
+CELL_MAP: Final = HOOK_TABLE + HOOK_TABLE_SIZE
+#: The derived cells state 2 draws instead of the stock images (``scope-layout-s2.toml``).
+DERIVED_CELLS: Final = {
+    136: 0x0C09E9DC,
+    137: 0x0C09F528,
+    138: 0x0C0A05DC,
+    139: 0x0C0A15D4,
+    140: 0x0C0A2724,
+    141: 0x0C0A3924,
+    126: 0x0C0A4790,
+    129: 0x0C0A4934,
+    134: 0x0C0A5400,
+    135: 0x0C0A55A4,
+    142: 0x0C0A6070,
+    143: 0x0C0A6214,
+    144: 0x0C0A6CE0,
+    131: 0x0C0A6E08,
+    124: 0x0C0A6FB4,
+    825: 0x0C0A7F8C,
+    826: 0x0C0A8B74,
+    827: 0x0C0A975C,
+    828: 0x0C0AA340,
+    829: 0x0C0AAF28,
+    830: 0x0C0ABB10,
+    831: 0x0C0AC6F8,
+    832: 0x0C0AD2E0,
+    159: 0x0C0ADEC8,
+}
+CELL_MAP_SIZE: Final = 8 * len(DERIVED_CELLS) + 4
+BLOCKS_C2: Final = CELL_MAP + CELL_MAP_SIZE
+BLOCKS_SIZE: Final = PARAMS_SIZE * ENGINE_STATES
+COLUMN_MAP: Final = BLOCKS_C2 + len(PAINTERS) * BLOCKS_SIZE
+SCROLL_ROWS: Final = COLUMN_MAP + STATES[1].spec_h
+RECT_TABLE: Final = SCROLL_ROWS + 4 * ENGINE_STATES
+
+
+def rect_table(layouts: Sequence[Layout]) -> bytes:
+    """Per state the bar-zone clear's top and bottom (u16 each), from the meter style."""
+    out = bytearray()
+    for layout in layouts:
+        sites = meter_style_sites(*STYLE_DROPS[layout.meter_style])
+        top, bottom = (sites[a] for a in BAR_CLEAR_SITES)
+        out += top.to_bytes(2, "big") + bottom.to_bytes(2, "big")
+    return bytes(out)
+
+
+def rect_asm(table: int, states: int) -> str:
+    """SH-2A source of the rectangle hook (our code), linked at :data:`RECT_HOOK`.
+
+    The literal-pool word :data:`RECT_LITERAL` points here. For the bar-zone clear (PR =
+    :data:`RECT_RETURN`) in a state other than 1 (rule P0 applies) it writes the state's top
+    into r6 and its bottom into @r15; every call then goes to 0x0C03740C, which reads none
+    of r1-r3 before writing them. It never moves r15.
+    """
+    return "\n".join(
+        (
+            "\tsts pr,r1",
+            "\tmov.l 91f,r2",
+            "\tcmp/eq r1,r2",
+            "\tbf 9f",
+            *state_asm(states),
+            "\ttst r2,r2",
+            "\tbt 9f",
+            "\tshll2 r2",
+            "\tmov.l 95f,r1",
+            "\tadd r2,r1",
+            "\tmov.w @r1+,r6",
+            "\tmov.w @r1,r2",
+            "\tmov.l r2,@r15",
+            "9:\tmov.l 94f,r3",
+            "\tjmp @r3",
+            "\tnop",
+            "\t.align 2",
+            f"91:\t.long 0x{RECT_RETURN:08X}",
+            f"92:\t.long 0x{STATE_BYTE:08X}",
+            f"93:\t.long 0x{FRAME_ID:08X}",
+            f"94:\t.long 0x{RECT:08X}",
+            f"95:\t.long 0x{table:08X}",
+            "",
+        )
+    )
+
+
+def engine_tail() -> bytes:
+    """The data part of the tail, from :data:`HOOK_TABLE` to the end of :data:`RECT_TABLE`."""
+    layouts = STATES[:ENGINE_STATES]
+    parts = (
+        hook_table(layouts, CELL_MAP),
+        cell_map(DERIVED_CELLS),
+        *(params_table(p, layouts, COLUMN_MAP) for p in PAINTERS),
+        column_map(STATES[1].spec_h, PAINTERS[1].rows),
+        scroll_rows(layouts),
+        rect_table(layouts),
+    )
+    return b"".join(parts)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
