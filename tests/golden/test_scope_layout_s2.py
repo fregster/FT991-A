@@ -1,13 +1,14 @@
 """Golden test for WS8's scope-layout stage S2: the state-2 images and the engine's hook.
 
 ``scope-layout-s2.toml`` repacks the WATER FALL frame images 825-832 as row-RLE and places
-27 images derived from stock (row maps, ``analysis/tft/layout_state2.md`` §4-§5) in the
-freed space. It builds on stock TFT V02-00 into a pinned image, alone, with the S1 set and
-with ``tft-waterfall`` (no overlap, order-independent). The image differs from stock only
+27 state-2 images and seven 20-row WATER FALL fill sprites (piece c1), all derived from
+stock (row maps, ``analysis/tft/layout_state2.md`` §4-§5, §13), in the freed space. It
+builds on stock TFT V02-00 into a pinned image, alone, with the S1 set and with
+``tft-waterfall`` (no overlap, order-independent). The image differs from stock only
 inside the declared regions, every repacked image keeps its stock pixels and every derived
 image decodes to its row map of the stock image. No code uses the images yet; the blit
-hook (piece b1) has state 1 only and is checked by ``tests/test_layouts_model.py``. The pins
-are in the README.
+hook (piece b1) has state 1 only and is checked by ``tests/test_layouts_model.py``. The
+pins are in the README.
 """
 
 from collections.abc import Callable
@@ -31,9 +32,9 @@ WATERFALL = REPO_ROOT / "patches" / "tft-waterfall" / "tft-waterfall.toml"
 
 #: patch-set files built together -> output SHA-256
 PINS = {
-    (S2,): "fcff4ee0e0e29f8ab8d435ba6ce70a3dd1a42538e020aaa899e3fa5173aed859",
-    (S1, S2): "12006cac4f17ab7e6c01ea11ff86de3f956285daa49746f48cac167e7190fb97",
-    (S1, S2, WATERFALL): "ff7a19fcb43a9e52b8215df90c52bb58e4d30bc9efeab337cbfe6bfbfa310b0c",
+    (S2,): "f0c3e076052d6b53c56f54858486605806cba227b293b271ecd81ff5319f2faa",
+    (S1, S2): "618c304c525e6a5f8c5160b1fa1be36957e15958ceb1e16b2b446b814beffc2b",
+    (S1, S2, WATERFALL): "9bb698c6764dd817a75f3a182040be89ab8b3b2a0cf5daac5aa22b7850047c3a",
 }
 
 
@@ -75,13 +76,13 @@ def test_images_keep_or_derive_their_pixels(firmware_file: Loader) -> None:
     assert repack.images == tuple(range(825, 833))
     for index in repack.images:
         assert t.stock_image(image, index).pixmap() == t.stock_image(stock, index).pixmap()
-    assert len(s2.images) == 27
+    assert len(s2.images) == 34
     for item in s2.images:
         header = int.from_bytes(image[item.address - t.LOAD_ADDRESS :][:4], "big")
         built = t.read_image(image, header)
         encoded = derive(stock, item)
         assert built.sha256 == item.sha256 == encoded.sha256
-        assert item.source is not None
+        assert item.source is not None  # every S2 image is derived, none is [[generated]]
         source = t.stock_image(stock, item.source).pixmap()
         expected = source
         for transform in item.transforms:
@@ -97,6 +98,7 @@ def test_images_keep_or_derive_their_pixels(firmware_file: Loader) -> None:
     assert heights["box-145-36"] == 36
     assert {heights[n] for n in heights if n.startswith("frame-")} == {73}
     assert {heights[n] for n in heights if n.startswith("centre-line-")} == {71}
+    assert {heights[n] for n in heights if n.startswith("wf-sprite-")} == {20}
 
 
 def _cell(image: bytes, address: int) -> int:

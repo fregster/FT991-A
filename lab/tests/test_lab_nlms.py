@@ -106,6 +106,8 @@ TINY = ev.Config(
     sweep_levels=(1,),
     sweep_dbfs=(-30.0,),
     references=(-24.0,),
+    gate_levels=(1,),
+    gate_dbfs=(-30.0,),
     workers=1,
 )
 
@@ -116,7 +118,7 @@ def test_main_writes_the_report(tmp_path: Path) -> None:
     assert ev.main(["--out", str(out), "--workers", "1"], base=TINY) == 0
     text = out.read_text(encoding="utf-8")
     assert text.startswith("# D11.1 NLMS DNR: generated results")
-    for heading in ("## 1. Stability", "## 2. Full-scale", "## 3. Choice", "## 4. Quality"):
+    for heading in ("## 1. Stability", "## 2. Full-scale", "## 3. Choice", "## 6. D11.1"):
         assert heading in text
     assert "| 1 |" in text
 
@@ -174,3 +176,110 @@ def test_lms_block_equals_the_written_specification() -> None:
     assert np.array_equal(y, want_y)
     assert np.array_equal(e, want_e)
     assert np.array_equal(m.weights, want_w)
+
+
+def test_gate_rule() -> None:
+    def q(gain: float, kurt: float) -> dnr_eval.Quality:
+        return dnr_eval.Quality(gain, 0.0, 0.0, kurt, float("nan"))
+
+    assert ev.gate_ok(q(3.0, 2.0), q(3.9, 1.9))
+    assert not ev.gate_ok(q(2.8, 2.0), q(3.9, 2.0))
+    assert not ev.gate_ok(q(5.0, 2.3), q(3.0, 2.0))
+    assert ev.exempt("carrier 1 kHz + white 0 dB", 2)
+    assert not ev.exempt("carrier 1 kHz + white 0 dB", 5)
+    assert not ev.exempt("voice + white 5 dB", 1)
+    assert ev.verdict("carrier 1 kHz + white 0 dB", 1, q(0.0, 9.0), q(9.0, 1.0)) == "exempt"
+    assert ev.verdict("voice + white 5 dB", 1, q(0.0, 9.0), q(9.0, 1.0)) == "FAIL"
+    assert ev.verdict("voice + white 5 dB", 1, q(9.0, 1.0), q(9.0, 1.0)) == "ok"
+    assert ev.verdict("voice + white 5 dB", 1, q(4.0, 3.0), q(-35.0, 1.0)) == "n/a"
+
+
+# ---------------------------------------------------------------- D11.1b
+REFINED = nlms.NlmsVariant(
+    "refined",
+    d.FTDX10_TABLES_UNSCALED,
+    -34.0,
+    references=tuple(-40.0 + level for level in range(1, 16)),
+    smoothing_s=0.25,
+    cap=8,
+)
+
+
+def test_lane_sum_starts_each_lane_from_plus_zero() -> None:
+    total = nlms.lane_sum(_f32(np.full(8, -0.0)))
+    assert total == 0.0
+    assert not np.signbit(total)
+
+
+def test_refined_fields_are_checked() -> None:
+    with pytest.raises(ValueError, match="15 entries"):
+        nlms.NlmsVariant("bad", d.STOCK, -30.0, references=(-30.0,))
+    with pytest.raises(ValueError, match="power of two"):
+        nlms.NlmsVariant("bad", d.STOCK, -30.0, cap=6)
+    with pytest.raises(ValueError, match="power of two"):
+        nlms.NlmsVariant("bad", d.STOCK, -30.0, cap=0)
+
+
+def test_per_level_reference_and_bounds() -> None:
+    assert REFINED.reference_for(0) == -34.0
+    assert REFINED.reference_for(1) == -39.0
+    assert REFINED.reference_for(15) == -25.0
+    assert REFINED.scale(15) == np.float32(d.TAPS * 10.0 ** (-25.0 / 10.0))
+    assert nlms.NLMS_FTDX10.reference_for(7) == -34.0
+    assert REFINED.worst_step() == REFINED.max_step() * 8
+    assert REFINED.max_step() == max(REFINED.step_at(level) for level in range(1, 16))
+    assert nlms.NLMS_FTDX10.worst_step() == nlms.NLMS_FTDX10.max_step()
+    assert nlms.NLMS_FTDX10.smoothing() == (np.float32(0.0), np.float32(1.0))
+    a, b = REFINED.smoothing()
+    assert a == np.float32(np.exp(-1.0 / 3000.0))
+    assert b == np.float32(1.0 - a)
+    assert REFINED.cap_inverse() == np.float32(0.125)
+
+
+def test_refined_reciprocals_follow_the_written_order() -> None:
+    rng = np.random.default_rng(3)
+    m = nlms.NlmsDnr(REFINED)
+    m.line[:] = _f32(0.05 * rng.standard_normal(d.LINE))
+    m.power = np.float32(0.4)
+    a, b = REFINED.smoothing()
+    ps = np.float32(0.4)
+    want = []
+    for n in range(48):
+        p = nlms.energy(m.line[n : n + d.TAPS])
+        ps = np.float32(np.float32(a * ps) + np.float32(b * p))
+        pe = max(ps, np.float32(p * np.float32(0.125)))
+        want.append(np.float32(np.float32(1.0) / np.float32(pe + nlms.FLOOR)))
+    assert np.array_equal(m.reciprocals(), np.array(want, dtype=np.float32))
+    assert m.power == ps
+
+
+def test_refined_power_cap_after_a_jump() -> None:
+    """From ps = 0 the cap gives at most C times the plain NLMS step."""
+    m = nlms.NlmsDnr(REFINED)
+    m.line[:] = 1.0
+    p = np.float32(d.TAPS)
+    assert m.reciprocals()[0] == np.float32(1.0) / np.float32(np.float32(p / 8) + nlms.FLOOR)
+
+
+def test_refined_state_follows_level_and_reset() -> None:
+    x = dnr_eval.at_dbfs(signals.white_noise(0.2, seed=8), -30.0)
+    m = nlms.NlmsDnr(REFINED)
+    m.process(x, 12)
+    assert m.scale == REFINED.scale(12)
+    assert m.power > 0.0
+    m.process(x, 0)
+    m.process_block(_f32(x[:48]), 3)  # OFF -> ON: full reset after the block
+    assert m.power == 0.0
+    assert m.scale == REFINED.scale(3)
+    m.process_block(_f32(x[:48]), 0x1F)
+    assert m.scale == REFINED.scale(15)
+
+
+def test_refined_variant_keeps_the_worst_case_bound() -> None:
+    v = nlms.NLMS_REFINED
+    assert v.worst_step() <= nlms.WORST_STEP
+    assert v.cap == 4
+    assert v.smoothing_s == 0.5
+    assert len(v.references) == nlms.MAX_LEVEL
+    assert ev.GATE_CANDIDATE.variant is v
+    assert ev.GATE_PREVIOUS.variant is nlms.NLMS_FTDX10

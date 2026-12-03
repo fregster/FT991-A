@@ -249,30 +249,39 @@ class Cpu:
         elif op == 0x67 and not hi & 8:  # bst #n,rd
             bit = 1 << hi
             self.set_r8(lo, self.r8(lo) | bit if self.c else self.r8(lo) & ~bit)
-        elif op == 0x6E and hi & 8:  # mov.b rs,@(d16,erd)
+        elif op == 0x6E:  # mov.b @(d16,ers),rd / mov.b rs,@(d16,erd)
             disp = self.read(pc + 2, 2)
             disp -= 0x10000 if disp & 0x8000 else 0
-            value = self.r8(lo)
-            self.write((self.er[hi & 7] + disp) & 0xFFFFFF, value, 1)
+            address = (self.er[hi & 7] + disp) & 0xFFFFFF
+            value = self.r8(lo) if hi & 8 else self.read8(address)
+            if hi & 8:
+                self.write(address, value, 1)
+            else:
+                self.set_r8(lo, value)
             self._flags(zero=value == 0, neg=bool(value & 0x80))
             size = 4
-        elif op == 0x6E and not hi & 8:  # mov.b @(d16,ers),rd
-            disp = self.read(pc + 2, 2)
-            disp -= 0x10000 if disp & 0x8000 else 0
-            value = self.read8((self.er[hi & 7] + disp) & 0xFFFFFF)
+        elif op == 0x6C and not hi & 8:  # mov.b @ers+,rd
+            value = self.read8(self.er[hi] & 0xFFFFFF)
+            self.er[hi] = (self.er[hi] + 1) & 0xFFFFFFFF
             self.set_r8(lo, value)
-            self._flags(zero=value == 0)
+            self._flags(zero=value == 0, neg=bool(value & 0x80))
+        elif op == 0x01 and b1 == 0x73 and self.read8(pc + 2) == 0x6C and self.read8(pc + 3) & 0x80:
+            b3 = self.read8(pc + 3)  # mov.b rs,@erd+ (H8SX)
+            value = self.r8(b3 & 0x0F)
+            self.write(self.er[b3 >> 4 & 7] & 0xFFFFFF, value, 1)
+            self.er[b3 >> 4 & 7] = (self.er[b3 >> 4 & 7] + 1) & 0xFFFFFFFF
+            self._flags(zero=value == 0, neg=bool(value & 0x80))
             size = 4
+        elif (op >> 4) == 0xC:  # or.b #imm,rd
+            value = self.r8(op & 0x0F) | b1
+            self.set_r8(op & 0x0F, value)
+            self._flags(zero=value == 0, neg=bool(value & 0x80))
         elif (op >> 4) == 0x8:  # add.b #imm,rd
             self.set_r8(op & 0x0F, self._add(self.r8(op & 0x0F), b1, 8))
         elif (op >> 4) == 0xA:  # cmp.b #imm,rd
             self._sub(self.r8(op & 0x0F), b1, 8)
         elif (op >> 4) == 0xB:  # subx #imm,rd
             self.set_r8(op & 0x0F, self._sub(self.r8(op & 0x0F), b1, 8, int(self.c)))
-        elif (op >> 4) == 0xC:  # or.b #imm,rd
-            value = self.r8(op & 0x0F) | b1
-            self.set_r8(op & 0x0F, value)
-            self._flags(zero=value == 0, neg=bool(value & 0x80))
         elif op == 0x70 and not hi & 8:  # bset #n,rd
             self.set_r8(lo, self.r8(lo) | 1 << hi)
         elif op == 0x73 and not hi & 8:  # btst #n,rd (Z only)

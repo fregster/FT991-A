@@ -11,7 +11,7 @@ It ships in stages, one pull request each:
 | file | what |
 |---|---|
 | `scope-layout.toml` | S1: hit area over the scope, the hit-path filter, and the state byte |
-| `scope-layout-s2.toml` | S2, built up in pieces. (a) repacks the WATER FALL frames 825-832 and derives the 27 state-2 images into the freed space. (b1) adds the engine's blit hook, and (b2a) our own painter for both scope painters, and (b2b) the waterfall scroll hook; state 1 only, which draws exactly as stock. |
+| `scope-layout-s2.toml` | S2, built up in pieces. (a) repacks the WATER FALL frames 825-832 and derives the 27 state-2 images into the freed space. (b1) adds the engine's blit hook, and (b2a) our own painter for both scope painters, and (b2b) the waterfall scroll hook; (c1) a scope-mode gate in the painter and seven 20-row WATER FALL fill sprites; state 1 only, which draws exactly as stock. |
 | `bench-trace.toml` | **bench only, never released**: the same set with the counter moved onto `tft-waterfall`'s trace-mode byte (0x0C001802), so each scope tap visibly steps the trace (averaged, peak-hold, raw, raw). Build it *instead of* `scope-layout.toml`, with `../tft-waterfall/tft-waterfall.toml`. It sets the settings lock (byte 3 of 0x0C001800), so the frame-0x21 settings refresh skips its copy and the taps stay. Not with `bench-window.toml` or `bench-averaged.toml`: all three write the settings block, so `ft991a build` refuses them together. |
 
 The design, the geometry of all four states, the touch path and the evidence are in
@@ -127,15 +127,34 @@ The layout engine's first part, with **state 1 only**: the image still draws exa
   `analysis/tft/layout_state2.md` §9.
 - `analysis/tft/layout_state2.md` §10 is the brief for piece (c).
 
+## What S2 piece (c1) adds
+
+State 2 is still not selectable: every state count stays 1, so the image draws exactly as
+stock. The buffer fit for state 2 and the space for its tables are open
+(`analysis/tft/layout_state2.md` §12).
+
+- **A scope-mode gate in our painter.** The high byte of a parameter block's row count is a
+  mode: 0 paints always (state 1), 1 only in WATER FALL mode, 2 only in SPECTRUM mode
+  (bit 6 of byte 0 of the frame-0x21 record, the bit the stock scope blit tests). The
+  renderer calls every painter on every sweep point in both modes, so state 2 can share
+  the stock buffers between the modes only if the painters stop where they are not shown.
+- **The parameter blocks moved** to the end of the pad (0x0C001F84 and 0x0C001FB4) so the
+  painter can grow to 288 bytes. The blocks' bytes are unchanged.
+- **Seven `[[image]]` WATER FALL fill sprites at 20 x 29**, raw: nearest-neighbour row maps
+  of images 833 and 841-846 (the painter's default and six sprites). Nothing uses them yet.
+- `tests/golden/test_scope_painters.py` re-proves state 1 against stock with the state byte
+  at 0, 1 and 255, checks the gate, and paints a 20-row column from a derived sprite
+  against the host model (`sprite_rows`, `column_map`).
+
 ## Pins (TFT V02-00)
 
 | build | SHA-256 |
 |---|---|
 | `scope-layout.toml` | `a2f825c608d7fb26c0755bddfaa7077e4ec59dd7451c5b092ef9997f64baa7db` |
 | `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `3c1cae694188379b5799e3f37056d3f72cfa7818cb3195897dfa547bdbfec440` |
-| `scope-layout-s2.toml` | `fcff4ee0e0e29f8ab8d435ba6ce70a3dd1a42538e020aaa899e3fa5173aed859` |
-| `scope-layout.toml` + `scope-layout-s2.toml` | `12006cac4f17ab7e6c01ea11ff86de3f956285daa49746f48cac167e7190fb97` |
-| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `ff7a19fcb43a9e52b8215df90c52bb58e4d30bc9efeab337cbfe6bfbfa310b0c` |
+| `scope-layout-s2.toml` | `f0c3e076052d6b53c56f54858486605806cba227b293b271ecd81ff5319f2faa` |
+| `scope-layout.toml` + `scope-layout-s2.toml` | `618c304c525e6a5f8c5160b1fa1be36957e15958ceb1e16b2b446b814beffc2b` |
+| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `9bb698c6764dd817a75f3a182040be89ab8b3b2a0cf5daac5aa22b7850047c3a` |
 | `bench-trace.toml` + `../tft-waterfall/tft-waterfall.toml` (bench only) | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 The golden test `tests/golden/test_scope_layout.py` checks these pins, and checks the
