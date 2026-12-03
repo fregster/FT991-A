@@ -1,0 +1,64 @@
+# Extended-TX label (WS8, issue #53) on stock TFT V02-00.
+#
+# SAFETY.md: the radio shows an indicator while extended TX (menu item 154, WS7) is on, and
+# extended TX is never released without this TFT image.
+#
+# While frame byte 37 bit 5 (common record offset 36; set by WS7's MAIN from the item-154
+# flag) is set, the header draws "EXT TX" in magenta at (264, 1) in the stock 8-pixel font,
+# in place of the clock. The header is drawn by every operating page (main screen, MENU,
+# F menu, memory list, C4FM pages), so the label is on screen wherever the radio can
+# transmit. With the bit clear the header is drawn exactly as stock (the routine tail-calls
+# the stock clock with untouched registers). A stock MAIN never sets the bit.
+#
+# 1. The header's clock-call literal points at our routine.
+# 2. The routine (48 bytes) and its literals and text (18 bytes) in the pad.
+#
+# Evidence: analysis/tft/ext_tx_label.md. Hand-written SH-2A, locked GNU binutils 2.43.1
+# output (assemble.py check). The PC-relative loads name their targets as offsets from the
+# instruction (GAS `@(target - ., pc)`), because the literals live in a second pad range.
+# Bench procedure: docs/bench/ext-tx-label.md.
+
+format = 1
+name = "ext-tx-label"
+description = "Extended-TX indicator: the header shows EXT TX (magenta, in place of the clock) while MAIN sets frame byte 37 bit 5 for menu item 154."
+target = "display"
+base = "7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4"  # TFT_AH067M_V02-00.bin
+
+[[region]]
+name = "header-clock-literal"
+start = 0x0C009C1C
+size = 4
+evidence = "analysis/tft/ext_tx_label.md#4-the-clock-call-and-the-free-corner-verified"
+
+[[region]]
+name = "pad-ext-tx-code"
+start = 0x0C001EB0
+size = 0x40
+evidence = "analysis/tft/ext_tx_label.md#6-the-patch-verified"
+
+[[region]]
+name = "pad-ext-tx-data"
+start = 0x0C001FE4
+size = 0x1C
+evidence = "analysis/tft/ext_tx_label.md#6-the-patch-verified"
+
+[[patch]]
+address = 0x0C009C1C
+expected = "0c014192"
+replacement = { u32_be = 0x0C001EB0 }
+reason = "Header 0x0C009562: its only clock call (0x0C009A8C, r4 = common record) now reaches the label routine."
+evidence = "analysis/tft/ext_tx_label.md#4-the-clock-call-and-the-free-corner-verified"
+
+[[patch]]
+address = 0x0C001EB0
+expected_sha256 = "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1"  # 48 zero bytes
+replacement = { arch = "sh2a", asm = "\tmov.b @(36,r4),r0\n\ttst #0x20,r0\n\tbf 1f\n\tmov.l @(0x12c,pc),r3\n\tjmp @r3\n\tnop\n\t1:\tsts.l pr,@-r15\n\tmov #1,r0\n\tmov.l r0,@-r15\n\tmov.l r0,@-r15\n\tmovi20 #264,r0\n\tmov.l r0,@-r15\n\tmov #3,r4\n\tmova @(0x122,pc),r0\n\tmov r0,r5\n\tmov #6,r6\n\tmov.l @(0x118,pc),r7\n\tmov.l @(0x112,pc),r3\n\tjsr/n @r3\n\tadd #12,r15\n\tlds.l @r15+,pr\n\trts/n\n", bytes = "30414024c8208b02d34a432b00094f22e0012f062f06000001082f06e403c7486503e606d745d344434b7f0c4f26006b", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Label routine: frame byte 37 bit 5 clear -> tail-call the stock clock 0x0C014192 (literal 0x0C001FE4) unchanged; set -> 0x0C018F08(font 3, \"EXT TX\" at 0x0C001FF0, 6, 0xFF00FF from 0x0C001FEC, x 264, y 1, spacing 1) instead (routine from 0x0C001FE8)."
+evidence = "analysis/tft/ext_tx_label.md#6-the-patch-verified"
+
+[[patch]]
+address = 0x0C001FE4
+expected = "000000000000000000000000000000000000"
+replacement = "0c014192 0c018f08 00ff00ff 455854205458"
+reason = "Literals: the stock clock 0x0C014192, the stock text routine 0x0C018F08, the colour 0xFF00FF (magenta whichever outer byte is red), and the text EXT TX."
+evidence = "analysis/tft/ext_tx_label.md#5-the-stock-text-routine-verified-unless-tagged"

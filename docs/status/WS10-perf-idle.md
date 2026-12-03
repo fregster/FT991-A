@@ -1,0 +1,2 @@
+- Done: D10.2 `perf-idle` (IDLE while the DSP waits, identical output), rebased from #119 by WS2 onto integration with the coordinator's hardening: IDLE also requires IER.NMIE = 1 (with NMIE = 0 IDLE would never end). Verified in `tests/c674x_emu.py` (an SPRUFE8B model, not hardware) over count × GIE × NMIE × INT5 × block flag, plus the dead-pad scan and the pinned image I, run locally with binutils and firmware. Images IL and ID are pinned too; the ID test runs once `perf-lms-dnroff` is merged.
+- Next: D10.5 bench (`perf-dsp`, images I, IL, ID).

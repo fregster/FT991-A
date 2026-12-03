@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "wnr_div.h"
 #include "wnr_fft.h"
 #include "wnr_tables.h"
 
@@ -104,6 +105,14 @@ static float power(const wnr_state *st, size_t k)
     return re * re + im * im;
 }
 
+/* 1 / (n + 1) for the first frames n where n + 1 is a power of two, else 0. On the DSP a
+ * division is an RCPSP estimate refined by Newton steps (src/wnr_div.h), whose result for
+ * a power of two TI does not specify; a power of two is exact by multiplication, and
+ * x * 2^-k equals x / 2^k bit for bit (WS10 D10.9 (a2)). */
+static const float pow2_inverse[WNR_INIT_FRAMES] = {
+    1.0f, 0.5f, 0.0f, 0.25f, 0.0f, 0.0f, 0.0f, 0.125f,
+};
+
 /* The speech-presence-probability noise tracker (Gerkmann and Hendriks, 2012); the
  * first WNR_INIT_FRAMES frames are averaged instead. */
 static void update_noise(wnr_state *st)
@@ -115,10 +124,16 @@ static void update_noise(wnr_state *st)
         float noise = st->noise[k];
         if (st->frames_seen < WNR_INIT_FRAMES) {
             float seen = (float)st->frames_seen;
-            st->noise[k] = (noise * seen + p) / (seen + 1.0f);
+            float inverse = pow2_inverse[st->frames_seen];
+            float sum = noise * seen + p;
+            st->noise[k] = inverse != 0.0f ? sum * inverse : WNR_DIV(sum, seen + 1.0f);
         } else {
-            float snr = p / (noise > TINY ? noise : TINY);
-            float presence = 1.0f / (1.0f + (1.0f + WNR_XI_H1) * expf(-snr * ratio));
+            float snr = WNR_DIV(p, noise > TINY ? noise : TINY);
+            float denominator = 1.0f + (1.0f + WNR_XI_H1) * WNR_EXPF(-snr * ratio);
+            /* At a click expf underflows and the denominator is exactly 1; the presence
+             * must then be exactly 1 too, or (1 - presence) * p leaks a huge power into
+             * the noise estimate (analysis/perf/NOTES.md §9.4). */
+            float presence = denominator == 1.0f ? 1.0f : WNR_DIV(1.0f, denominator);
             float expected;
             st->spp[k] = WNR_SPP_SMOOTH * st->spp[k] + (1.0f - WNR_SPP_SMOOTH) * presence;
             if (st->spp[k] > WNR_SPP_CAP && presence > WNR_SPP_CAP) {
@@ -146,7 +161,7 @@ static void apply_gain(wnr_state *st, int level)
         if (noise < TINY) {
             noise = TINY;
         }
-        gamma = power(st, k) / noise;
+        gamma = WNR_DIV(power(st, k), noise);
         ml = gamma - 1.0f;
         if (ml < 0.0f) {
             ml = 0.0f;
@@ -155,7 +170,7 @@ static void apply_gain(wnr_state *st, int level)
         if (xi < WNR_XI_MIN) {
             xi = WNR_XI_MIN;
         }
-        g = xi / (1.0f + xi);
+        g = WNR_DIV(xi, 1.0f + xi);
         if (g < gain_floor) {
             g = gain_floor;
         }
@@ -231,7 +246,7 @@ static float fade_in(const wnr_state *st, unsigned since)
     if (since - st->latency >= WNR_RAMP) {
         return 1.0f;
     }
-    return (float)(since - st->latency + 1U) / (float)(WNR_RAMP + 1);
+    return WNR_DIV_CONST((float)(since - st->latency + 1U), (float)(WNR_RAMP + 1));
 }
 
 int wnr_process(wnr_state *st, const float *in, float *out, int level)
@@ -275,7 +290,7 @@ int wnr_process(wnr_state *st, const float *in, float *out, int level)
     if (st->pending_mode >= 0) {
         /* Fade this block out, then start the new mode from the next block. */
         for (n = 0U; n < WNR_BLOCK; n++) {
-            out[n] *= (float)(WNR_BLOCK - n) / (float)(WNR_BLOCK + 1);
+            out[n] *= WNR_DIV_CONST((float)(WNR_BLOCK - n), (float)(WNR_BLOCK + 1));
         }
         restart(st, st->buf, st->pending_mode, 1);
     }

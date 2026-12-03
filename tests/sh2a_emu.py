@@ -145,6 +145,8 @@ class Cpu:
                 self.pc = pc + 4
                 return None
             sub = op & 0xFF
+            if sub == 0x23:  # braf Rm
+                return (pc + 4 + r[n]) & MASK, True
             if op == 0x0008:  # clrt
                 self.t = 0
                 return None
@@ -213,6 +215,9 @@ class Cpu:
             if low == 0xF:  # muls.w Rm,Rn
                 self.macl = (_s16(r[n] & 0xFFFF) * _s16(r[m] & 0xFFFF)) & MASK
                 return None
+        if top == 3 and low == 1:  # mov.x with a 12-bit displacement (4 bytes)
+            self._disp12(pc, n, m)
+            return None
         if top == 3:
             a, b = _s32(r[n]), _s32(r[m])
             if low == 0:  # cmp/eq
@@ -434,6 +439,9 @@ class Cpu:
                 self.pr = pc + 4
             return pc + 4 + 2 * displacement, True
         if top == 0xC:
+            if n == 7:  # mova @(disp,PC),r0
+                r[0] = (pc & ~3) + 4 + 4 * (op & 0xFF)
+                return None
             if n == 8:  # tst #imm,r0
                 self.t = int(r[0] & (op & 0xFF) == 0)
                 return None
@@ -454,6 +462,22 @@ class Cpu:
             return None
         msg = f"0x{op:04X} at 0x{pc:08X} is outside the model"
         raise ModelError(msg)
+
+    def _disp12(self, pc: int, n: int, m: int) -> None:
+        """``mov.{b,w,l}`` to or from ``@(disp12,Rn)``: the 32-bit SH-2A forms."""
+        second = self.read(pc + 2, 2)
+        kind, disp = second >> 12, second & 0xFFF
+        self.pc = pc + 4
+        sizes = {0: 1, 1: 2, 2: 4, 4: 1, 5: 2, 6: 4}
+        if kind not in sizes:
+            msg = f"0x3{n:X}{m:X}1 0x{second:04X} at 0x{pc:08X} is outside the model"
+            raise ModelError(msg)
+        size = sizes[kind]
+        if kind < 4:  # mov.x Rm,@(disp12,Rn)
+            self.write((self.r[n] + size * disp) & MASK, self.r[m], size)
+        else:  # mov.x @(disp12,Rm),Rn
+            address = (self.r[m] + size * disp) & MASK
+            self.r[n] = self._extend(self.read(address, size), size)
 
     @staticmethod
     def _extend(value: int, size: int) -> int:

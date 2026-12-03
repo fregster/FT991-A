@@ -1,0 +1,64 @@
+# WS10 D10.2: IDLE in the DSP main loop's wait. Identical output; less power while waiting.
+#
+# The DSP main loop (0x11815040) calls the command handler 0x1180EB20 and the receive task
+# 0x11804A84 back to back, forever. When the block flag (u16 0x11825C9C) is 0, the receive
+# task returns at once through its restore tail at 0x11804CC0, so the CPU spins.
+#
+# This set retargets that early-exit branch (0x11804A98) to our code in two dead
+# compiler-alignment pads in .text, PAD1 0x11804CC4 and PAD2 0x1180FC24. Each pad is 28 zero
+# bytes after a tail call that never returns there. The code then:
+#
+#   if (uart_rx_count == 0 && CSR.GIE && IER.NMIE && IER.INT5) IDLE;   // until an interrupt is serviced
+#   then the stock restore tail (callp 0x11817240), back to the main loop.
+#
+# A pending byte, interrupts off (GIE or NMIE clear), or INT5 not enabled gives the stock
+# path with no sleep. The
+# block flag was read a few cycles earlier by stock code. A flag or byte that arrives in
+# the ~10 cycles before IDLE costs at most one interrupt period (README.md). No .dat record
+# is added or grown, so it composes with dnr-v2a, dsp-noop-hook, perf-lms and
+# perf-lms-dnroff. Proofs: tests/golden/test_perf_idle.py. Our own code (CLAUDE.md rule 5).
+
+format = 1
+name = "perf-idle"
+description = "DSP power saving (WS10 D10.2): the DSP sleeps (IDLE) while it waits for the next audio block and no command byte is waiting, instead of spinning. Audio output is unchanged."
+target = "dsp"
+base = "56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5"  # AH067_V0112.dat V01.12
+
+[[region]]
+name = "rx-task-early-exit"
+start = 0x11804A98  # [!a0] bnop .S1 0x11804cc0,5 in receive task 0x11804A84
+size = 4
+evidence = "analysis/perf/NOTES.md#41-structure-verified"
+
+[[region]]
+name = "pad1"
+start = 0x11804CC0  # the stock tail callp (kept) and the 28-byte pad after it
+size = 0x20
+evidence = "patches/perf-idle/README.md#dead-pads-verified-testsgoldentest_perf_idlepy"
+
+[[region]]
+name = "pad2"
+start = 0x1180FC20  # the stock tail callp (kept) and the 28-byte pad after it
+size = 0x20
+evidence = "patches/perf-idle/README.md#dead-pads-verified-testsgoldentest_perf_idlepy"
+
+[[patch]]
+address = 0x11804A98
+expected = "20a120d1"
+replacement = "20a122d1"
+reason = "Receive task, block flag 0: [!a0] bnop .S1 0x11804cc0,5 -> [!a0] bnop .S1 0x11804cc4,5 (PAD1); same delay slots, displacement only"
+evidence = "patches/perf-idle/README.md#machine-code-verified-toolstoolchainassemblepy-gnu-binutils-2431-objdump"
+
+[[patch]]
+address = 0x11804CC0
+expected = "10b0241000000000000000000000000000000000000000000000000000000000"
+replacement = { arch = "tic6x", asm = "\tcallp .s1 restore,a3\n\tmvkl .s1 0x1183336E,a5\n\t|| b .s2 pad2\n\tmvkh .s1 0x1183336E,a5\n\t|| mvc .s2 csr,b0\n\tldhu .d1t1 *a5,a1\n\t|| mvc .s2 ier,b2\n\tnop 3\n", symbols = { pad2 = 0x1180FC24, restore = 0x11817240 }, bytes = "10b0241029b7990292ec1500e9c18802e203040005029400e203100100400000", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "PAD1: word 0 is the stock tail callp (re-emitted, identical); then read the UART receive count, CSR and IER, and branch to PAD2"
+evidence = "patches/perf-idle/README.md#machine-code-verified-toolstoolchainassemblepy-gnu-binutils-2431-objdump"
+
+[[patch]]
+address = 0x1180FC20
+expected = "10c40e1000000000000000000000000000000000000000000000000000000000"
+replacement = { arch = "tic6x", asm = "\tcallp .s1 restore,a3\n\tand .l2 1,b0,b1\n\t[b1] extu .s2 b2,26,31,b1\n\t[b1] extu .s2 b2,30,31,b1\n\t[!b1] mvk .l1 1,a1\n\t[a1] bnop .s1 wake,5\n\tidle\n\twake: callp .s1 restore,a3\n", symbols = { restore = 0x11817240 }, bytes = "10c40e105a2f80000a5f8b400adf8b4058a3845020a1078000e0010010c40e10", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "PAD2: word 0 is the stock tail callp (re-emitted, identical); IDLE if count == 0, GIE, IER.NMIE and IER.INT5; then the stock restore tail callp 0x11817240"
+evidence = "patches/perf-idle/README.md#machine-code-verified-toolstoolchainassemblepy-gnu-binutils-2431-objdump"
