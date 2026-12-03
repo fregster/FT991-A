@@ -68,7 +68,7 @@ def test_schema_matches_the_parser() -> None:
     assert set(reserve["required"]) == set(reserve["properties"]) == patchset._RESERVE_KEYS  # noqa: SLF001
     section = SCHEMA["properties"]["section"]["items"]
     assert set(section["required"]) == patchset._SECTION_KEYS  # noqa: SLF001
-    assert set(section["properties"]) == patchset._SECTION_KEYS | {"extends"}  # noqa: SLF001
+    assert set(section["properties"]) == patchset._SECTION_KEYS | {"extends", "kind"}  # noqa: SLF001
     assert set(region["required"]) == set(region["properties"]) == patchset._REGION_KEYS  # noqa: SLF001
     assert set(entry["required"]) == patchset._ENTRY_KEYS  # noqa: SLF001
     assert set(entry["properties"]) == patchset._ENTRY_KEYS | patchset._EXPECTED_KEYS  # noqa: SLF001

@@ -134,6 +134,12 @@
           "extends": {
             "$ref": "#/$defs/address"
           },
+          "kind": {
+            "description": "Display only: \"bytes\" marks byte tables (row and column maps) that hold no addresses. Preflight T7 does not read their words as pointers, and fails if any word equals a derived image's cell, header or pixel-data address or a section's start. Omit for code and pointer tables.",
+            "enum": [
+              "bytes"
+            ]
+          },
           "data": {
             "$ref": "#/$defs/value"
           },

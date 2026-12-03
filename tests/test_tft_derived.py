@@ -621,7 +621,7 @@ def test_t7_passes_a_clean_build() -> None:
         Status.PASS,
         (
             "3 repacked image(s) keep their pixels; 1 derived image(s) decode as derived; "
-            "references into freed space land only on derived cells and headers"
+            "references into freed space land only on derived cells, headers and pixel data"
         ),
     )
 
@@ -685,7 +685,7 @@ def test_t7_with_one_record_kind_and_two_images() -> None:
         Status.PASS,
         (
             "3 repacked image(s) keep their pixels; 0 derived image(s) decode as derived; "
-            "references into freed space land only on derived cells and headers"
+            "references into freed space land only on derived cells, headers and pixel data"
         ),
     )
     two = a_set(repack_toml() + image_toml() + image_toml(name="two", transforms="[]"))
@@ -1014,11 +1014,12 @@ def asm_value(data: str) -> str:
     )
 
 
-def section_toml(address: int, data: str, *, raw: bool = False) -> str:
+def section_toml(address: int, data: str, *, raw: bool = False, kind: str | None = None) -> str:
     value = f'"{data}"' if raw else asm_value(data)
     return (
         f"[[section]]\naddress = {address}\ndata = {value}\n"
-        'reason = "our table"\nevidence = "notes/N.md#verified-section"\n'
+        + ("" if kind is None else f'kind = "{kind}"\n')
+        + 'reason = "our table"\nevidence = "notes/N.md#verified-section"\n'
     )
 
 
@@ -1042,7 +1043,9 @@ def test_a_display_section_lands_in_freed_space_after_the_repack() -> None:
     poked = poke(image, 0x0C000100, (table + 4).to_bytes(4, "big"))
     status, detail = t7_of(poked, patch_set)
     assert status is Status.PASS
-    assert detail.endswith("land only on derived cells and headers or 1 declared section(s)")
+    assert detail.endswith(
+        "land only on derived cells, headers and pixel data or 1 declared section(s)"
+    )
     clobbered = poke(image, table + 4, bytes(4))
     assert t7_of(clobbered, patch_set) == (
         Status.FAIL,
@@ -1091,3 +1094,63 @@ def test_display_sections_are_refused_outside_freed_space() -> None:
     alone = a_set(section_toml(BLOCK, "0009"), regions=[(BLOCK, 4)])
     with pytest.raises(PatchError, match="is not inside space freed by a"):
         build.apply_patch_sets(BASE, [alone])
+
+
+# ------------------------------------------------- T7: pixel-data pointers and byte tables
+
+
+def test_t7_allows_a_pointer_at_a_derived_images_pixel_data_only() -> None:
+    """Rule 1: a word equal to a derived image's pixel-data address (its header's +16
+    word) is a reference to that image, as stock painters' sprite literals are."""
+    patch_set = good_set()
+    image, _ = built(patch_set)
+    data = t.Header.read(image, int.from_bytes(image[FREE - t.LOAD_ADDRESS :][:4], "big")).data
+    assert t7_of(poke(image, 0x0C000100, data.to_bytes(4, "big")), patch_set)[0] is Status.PASS
+    assert t7_of(poke(image, 0x0C000100, (data + 4).to_bytes(4, "big")), patch_set) == (
+        Status.FAIL,
+        "0x0C000100 points into freed space, not at a derived image or a section",
+    )
+
+
+def _bytes_set(table: int, data: str, kind: str | None) -> PatchSet:
+    sha = pinned_sha(image_toml())
+    return a_set(repack_toml() + image_toml(sha256=sha) + section_toml(table, data, kind=kind))
+
+
+def test_t7_skips_the_words_of_a_bytes_section() -> None:
+    """Rule 2: a ``kind = "bytes"`` section's words are byte tables, not pointers. Bytes
+    that happen to read as an address in freed space pass there and fail in any other
+    section."""
+    table = FREE + t.block_size(build.derive(BASE, a_set(image_toml()).images[0]))
+    looks_like = (table + 12).to_bytes(4, "big").hex()  # inside freed space, past the section
+    as_bytes = _bytes_set(table, looks_like, "bytes")
+    assert as_bytes.sections[0].kind == "bytes"
+    image, _ = built(as_bytes)
+    assert t7_of(image, as_bytes)[0] is Status.PASS
+    as_table = _bytes_set(table, looks_like, None)
+    image, _ = built(as_table)
+    assert t7_of(image, as_table) == (
+        Status.FAIL,
+        f"0x{table:08X} points into freed space, not at a derived image or a section",
+    )
+
+
+def test_t7_refuses_a_bytes_section_that_holds_a_known_address() -> None:
+    """Rule 2 cannot hide a pointer: a bytes section's word equal to a derived cell, header,
+    pixel-data address or section start fails."""
+    table = FREE + t.block_size(build.derive(BASE, a_set(image_toml()).images[0]))
+    patch_set = _bytes_set(table, "00010203" + FREE.to_bytes(4, "big").hex(), "bytes")
+    image, _ = built(patch_set)
+    assert t7_of(image, patch_set) == (
+        Status.FAIL,
+        f"bytes section 0x{table:08X} holds the address 0x{FREE:08X} at 0x{table + 4:08X}",
+    )
+
+
+def test_section_kind_is_bytes_and_display_only() -> None:
+    table = FREE + t.block_size(build.derive(BASE, a_set(image_toml()).images[0]))
+    with pytest.raises(PatchSetError, match=r"section\[0\]: kind 'code' is not \"bytes\"$"):
+        _bytes_set(table, "00", "code")
+    main = section_toml(0x1004, "00", raw=True, kind="bytes")
+    with pytest.raises(PatchSetError, match=r"section\[0\]: kind is display-only$"):
+        a_set(main, target="main", regions=[(0x1000, 0x100)])
