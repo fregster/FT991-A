@@ -1,6 +1,6 @@
 # ADR 0010: The release bundle carries the pinned fonts its generated images draw with
 
-- Status: proposed (WS9)
+- Status: accepted (2026-12-03, maintainer)
 - Date: 2026-12-02
 - Amends: [ADR 0008](0008-release-bundle.md) (what a bundle may hold)
 
