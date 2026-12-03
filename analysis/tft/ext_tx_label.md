@@ -25,7 +25,8 @@ gives the evidence for the label.
   the scope-frame bit 0x52 bit 0 from #74 is no longer needed by the TFT.
 - **Where:** top right, where the clock is. While the bit is set, `EXT TX` is drawn in
   magenta at (264, 1) in the stock 8-pixel font **instead of** the clock; with the bit clear
-  the header is drawn exactly as stock.
+  the header is drawn exactly as stock. Approved as designed (EXT TX in magenta in place
+  of the clock while ext-TX is on): maintainer, 2026-12-03.
 - **Transmit:** the header is not part of the meter or the scope, so the TX meter swap and the
   frame-0x21 pause in TX do not touch it. Every frame that redraws the screen carries the
   current bit.

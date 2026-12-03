@@ -33,7 +33,9 @@ Evidence: [`analysis/tft/ext_tx_label.md`](../../analysis/tft/ext_tx_label.md).
   six 9-pixel cells end at x 318, right of the longest memory tag (x 257) and above the GPS
   icon (y 10) and the digits (y 18).
 - **Why instead of the clock:** the header has no free 50 × 9 area, and the label belongs at
-  the top of every page. The clock comes back as soon as the bit clears.
+  the top of every page. The clock comes back as soon as the bit clears. Approved as
+  designed (magenta `EXT TX` in place of the clock while ext-TX is on): maintainer,
+  2026-12-03.
 - **Why magenta:** red is reserved for TX and HI-SWR (`scope_layouts.md` §7.12). The text
   routine's channel order is not verified, and 0xFF00FF is the same colour either way.
 
