@@ -135,3 +135,28 @@ def test_needle_reaches_each_label_with_the_stock_bar(stock: bytes) -> None:
             assert values, (scale, label)  # the stock bar can end on this label
             step = nl.needle_step(table[values[0]])
             assert step / (nl.NEEDLE_STEPS - 1) == nl.fraction(column), (scale, label)
+
+
+def test_the_meter_literals_are_only_called_through(stock: bytes) -> None:
+    """Each word the hook replaces holds the stock meter routine and is loaded once only.
+
+    Its one ``mov.l @(disp,PC),Rn`` load is followed by ``jsr/n @Rn``, so routing the word
+    to the hook changes that call and nothing else; no other word holds the routine.
+    """
+    assert {_u32(stock, w) for w in nl.METER_LITERALS} == {nl.STOCK_METER}
+    target = nl.STOCK_METER.to_bytes(4, "big")
+    holders = [BASE + i for i in range(0, len(stock) - 3, 2) if stock[i : i + 4] == target]
+    assert holders == list(nl.METER_LITERALS)
+    loads: dict[int, list[int]] = {w: [] for w in nl.METER_LITERALS}
+    for offset in range(0, len(stock) - 1, 2):
+        op = int.from_bytes(stock[offset : offset + 2], "big")
+        if op >> 12 == 0xD:
+            address = BASE + offset
+            word = (address & ~3) + 4 + 4 * (op & 0xFF)
+            if word in loads:
+                loads[word].append(address)
+    for word, sites in loads.items():
+        assert len(sites) == 1, (hex(word), [hex(s) for s in sites])
+        site = sites[0] - BASE
+        register = (int.from_bytes(stock[site : site + 2], "big") >> 8) & 0xF
+        assert int.from_bytes(stock[site + 2 : site + 4], "big") == 0x404B | register << 8

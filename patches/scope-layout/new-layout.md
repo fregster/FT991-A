@@ -15,13 +15,21 @@ layout engine (PR #141) has merged.
 - **13 `[[generated]]` images**, drawn at build time from our own parameters and the vendored
   Saira fonts (SIL OFL 1.1, ADR 0009). They are packed down from the top of the freed block,
   0x0C0DBADC–0x0C0E3F80 (33 956 bytes), so its bottom stays free for the S2/S3 art and code.
-- **4 `[[section]]`s, the needle (§7.8):** our SH-2A routine at 0x0C0D9400 (132 bytes,
-  0x100 reserved), then the outer band's span block (S and TX scales, 5384 bytes) at
-  0x0C0D9500 and the inner (PO) band's (3728 bytes) at 0x0C0DAA08, ending at 0x0C0DB898,
-  below the art. The outer block is two sections (0x0C0D9500, 0x0C0DA500), as the firmware
-  guard exempts assembly records up to 4096 bytes. Nothing calls the routine yet (the meter hook comes with PR 2).
-  `tests/test_new_layout_needle.py` checks that the sections are the model's.
   No table slot is used: code draws each image through its cell (`images.md` §1, verified).
+- **5 `[[section]]`s and 2 `[[patch]]`es, the meter (§7.8),** inside the New layout's share
+  of the freed tail, 0x0C0CC000–0x0C0E3F7F (`layout_state2.md` §20; Classic owns everything
+  below it), and below the art:
+  - the meter hook at 0x0C0D9200 (388 bytes, 0x200 reserved);
+  - the needle routine at 0x0C0D9400 (132 bytes, 0x100 reserved);
+  - the outer band's span block (S and TX scales, 5384 bytes) at 0x0C0D9500, as two
+    sections (0x0C0D9500, 0x0C0DA500) because the firmware guard exempts assembly records
+    only up to 4096 bytes, and the inner (PO) band's (3728 bytes) at 0x0C0DAA08, ending at
+    0x0C0DB898;
+  - the literal-pool words 0x0C00A704 and 0x0C00AF2C, each read by one `jsr/n` call to the
+    stock meter routine 0x0C014EBE, now hold the hook. With 159 = NEW it draws the arcs and
+    split needles; otherwise it jumps to the stock routine unchanged.
+  - `tests/test_new_layout_needle.py` checks that the sections are the model's and runs them
+    in the emulator.
 
 | image | what | size |
 |---|---|---|
@@ -94,8 +102,8 @@ seven accent colours. The soft keys show as placeholders: the stock routine draw
 
 | build | SHA-256 |
 |---|---|
-| `new-layout.toml` | `c94a906584d41fbce917ade07dfc14b7d3cb3e25803d20a7c051089197413226` |
-| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `f6cc83546e656edba2dc796c03d201b4032d92c3ece0f172a8721bb73a66e24c` |
+| `new-layout.toml` | `c3c259b4968ad22bea5da586dba3602a2b1c7eaee116ae77e6fdb8b6559d3b3f` |
+| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `8d2e26883a429610486a2d9ebcd9b582498b1ea013cce3c32342535ebe3037e9` |
 
 Preflight T6 warns on about 20 `mov.l`-shaped halfwords inside the generated pixel data
 (T6 skips the pixel data of images in the table, and these images have no table slot).

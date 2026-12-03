@@ -29,8 +29,8 @@ TABLE_825 = tft_images.TABLE + 4 * 825
 
 #: patch-set files built together -> output SHA-256
 PINS = {
-    (NEW_LAYOUT,): "c94a906584d41fbce917ade07dfc14b7d3cb3e25803d20a7c051089197413226",
-    (NEW_LAYOUT, WATERFALL): "f6cc83546e656edba2dc796c03d201b4032d92c3ece0f172a8721bb73a66e24c",
+    (NEW_LAYOUT,): "c3c259b4968ad22bea5da586dba3602a2b1c7eaee116ae77e6fdb8b6559d3b3f",
+    (NEW_LAYOUT, WATERFALL): "8d2e26883a429610486a2d9ebcd9b582498b1ea013cce3c32342535ebe3037e9",
 }
 
 
@@ -71,10 +71,28 @@ def test_builds_pass_preflight_and_match_their_pins(
         assert next(c for c in report.checks if c.ident == "T6").status is Status.PASS
 
 
-def test_only_the_frame_block_and_its_table_entries_change(
+#: The two literal-pool words the meter hook takes over (scope_layouts.md §7.8): each holds
+#: the stock meter routine 0x0C014EBE and becomes the hook's address 0x0C0D9200.
+METER_LITERALS = (0x0C00A704, 0x0C00AF2C)
+STOCK_METER, METER_HOOK = 0x0C014EBE, 0x0C0D9200
+
+
+def _unhooked(image: bytes, reference: bytes) -> bytes:
+    """``image`` with the meter literals put back as in ``reference``, after checking them."""
+    out = bytearray(image)
+    for word in METER_LITERALS:
+        at = word - BASE
+        assert reference[at : at + 4] == STOCK_METER.to_bytes(4, "big")
+        assert image[at : at + 4] == METER_HOOK.to_bytes(4, "big")
+        out[at : at + 4] = reference[at : at + 4]
+    return bytes(out)
+
+
+def test_only_the_frame_block_its_table_entries_and_the_meter_literals_change(
     stock: bytes, loaded: dict[str, object]
 ) -> None:
     image = apply_patch_sets(stock, _sets((NEW_LAYOUT,)), loaded).image  # type: ignore[arg-type]
+    image = _unhooked(image, stock)
     start, end = (a - BASE for a in tft_images.FRAME_BLOCK)
     table = TABLE_825 - BASE
     assert image[:start] == stock[:start]
@@ -85,6 +103,7 @@ def test_only_the_frame_block_and_its_table_entries_change(
 def test_tft_waterfall_bytes_are_untouched(stock: bytes, loaded: dict[str, object]) -> None:
     alone = apply_patch_sets(stock, _sets((WATERFALL,))).image
     both = apply_patch_sets(stock, _sets((NEW_LAYOUT, WATERFALL)), loaded).image  # type: ignore[arg-type]
+    both = _unhooked(both, alone)
     start, end = (a - BASE for a in tft_images.FRAME_BLOCK)
     table = TABLE_825 - BASE
     assert both[:start] == alone[:start]

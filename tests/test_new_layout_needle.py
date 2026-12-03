@@ -135,7 +135,7 @@ def test_patch_set_places_the_model_needle() -> None:
     """new-layout.toml's needle sections are the model's routine and band blocks, below the art."""
     with (REPO_ROOT / "patches" / "scope-layout" / "new-layout.toml").open("rb") as handle:
         raw = tomllib.load(handle)
-    placed = {s["address"]: s["data"] for s in raw["section"]}
+    placed = {s["address"]: s["data"] for s in raw["section"] if s["address"] != nl.METER_AT}
     layout = nl.needle_layout(ART)
     assert len(placed) == len(layout)
     for name, address, source in layout:
@@ -160,6 +160,7 @@ def test_patch_set_places_the_model_needle() -> None:
         assert cursor % 4 == 0
         cursor += (len(block) + 3) & ~3
     assert not parts
+    assert nl.NEW_TAIL_FLOOR <= nl.NEEDLE_AT
     assert cursor <= nl.ART_FLOOR
 
 
@@ -167,3 +168,180 @@ def test_needle_layout_refuses_to_reach_the_art(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(nl, "ART_FLOOR", nl.NEEDLE_AT + nl.NEEDLE_CODE_MAX)
     with pytest.raises(ValueError, match="above the art"):
         nl.needle_layout(ART)
+
+
+# --------------------------------------------------------------------------- meter hook
+
+COMMON, RECORD_AT = 0x0C3F3000, 0x0C3F3400
+CELLS = {d.name: d.address for d in nl.PatchSet.from_bytes(nl.PATCH_SET.read_bytes()).images}
+Call = tuple[object, ...]
+
+
+def _meter_image() -> bytes:
+    """Our meter hook, needle routine and band blocks at their addresses (nothing stock)."""
+    meter = asm.assemble("sh2a", nl.meter_asm(ART, CELLS), nl.METER_AT)
+    assert len(meter) <= nl.METER_CODE_MAX
+    sections = [(nl.METER_AT, meter)] + [
+        (address, asm.assemble("sh2a", source, address))
+        for _, address, source in nl.needle_layout(ART)
+    ]
+    image = bytearray(nl.ART_FLOOR - LOAD)
+    for address, data in sections:
+        image[address - LOAD : address - LOAD + len(data)] = data
+    return bytes(image)
+
+
+class _Stubs:
+    """The stock calls the hook makes, recording their arguments; each clobbers r0-r7."""
+
+    def __init__(self, meter: int, record: int | None) -> None:
+        self.meter, self.record = meter, record
+        self.calls: list[Call] = []
+
+    @staticmethod
+    def _done(c: Cpu) -> None:
+        for n in range(8):
+            c.r[n] = JUNK
+        c.fpscr |= 0x00180000
+
+    def lookup(self, c: Cpu) -> None:
+        self.calls.append(("record", c.r[4]))
+        self._done(c)
+        c.r[0] = 0 if self.record is None else RECORD_AT
+
+    def adc(self, c: Cpu) -> None:
+        self.calls.append(("adc", c.r[4]))
+        self._done(c)
+        c.r[0] = 0xFFFFFF00 | self.meter  # a sign-extended byte
+
+    def blit(self, c: Cpu) -> None:
+        w, h, flag = (c.read(c.r[15] + 4 * i, 4) for i in range(3))
+        self.calls.append(("blit", c.r[4], c.r[5], c.r[6], c.r[7], w, h, flag))
+        self._done(c)
+
+    def stock(self, c: Cpu) -> None:
+        self.calls.append(("stock", c.r[4]))
+        self._done(c)
+
+    def colour(self, c: Cpu) -> None:
+        self.calls.append(("colour", c.r[5]))
+        self._done(c)
+
+    def rect(self, kind: str, c: Cpu) -> None:
+        rect = bytes(c.read8(c.r[5] + i) for i in range(nl.RECT_BYTES)) if c.r[5] else None
+        self.calls.append((kind, rect))
+        self._done(c)
+
+
+def _run_meter(frame: bytes, meter: int, record: int | None) -> tuple[Cpu, list[Call]]:
+    """Run the hook on frame 0x20 ``frame`` with ADC value ``meter`` (T = the host stand-in)."""
+    cpu = Cpu(_meter_image())
+    cpu.write(nl.CTX_CELL, CTX, 4)
+    for v, segments in enumerate(nl.STAND_IN_TABLE):
+        cpu.write(nl.METER_T + 4 * v, segments, 4)
+    for i, byte in enumerate(frame[1:]):
+        cpu.write(COMMON + i, byte, 1)
+    if record is not None:
+        cpu.write(RECORD_AT, record, 1)
+    stubs = _Stubs(meter, record)
+    cpu.stubs = {
+        nl.RECORD: stubs.lookup,
+        nl.ADC_READ: stubs.adc,
+        nl.BLIT: stubs.blit,
+        nl.STOCK_METER: stubs.stock,
+        nl.SET_CLIP: lambda c: stubs.rect("clip", c),
+        nl.SET_COLOUR: stubs.colour,
+        nl.FILL_RECT: lambda c: stubs.rect("fill", c),
+    }
+    for n in SAVED:
+        cpu.r[n] = 0x1000 + n
+    cpu.r[4] = COMMON
+    cpu.call(nl.METER_AT)
+    return cpu, stubs.calls
+
+
+def _expected_needle(block: bytes, step: int) -> list[Call]:
+    return [("clip", block[:8]), ("colour", nl.NEEDLE),
+            *(("fill", r) for r in _spans(block, step)), ("clip", None)]  # fmt: skip
+
+
+def _frame(mode: str, selector: int, po7: int | None) -> bytes:
+    fields: dict[int, int | bytes] = {2: 0x02 if mode == "tx" else 0, 3: selector << 4}
+    fields |= {10: 0x21, 14: 0x45}
+    if po7 is not None:
+        fields[10] = ((po7 >> 4) & 7) << 5 | nl.PO_MARKER | 0x01
+        fields[14] = 0x40 | (po7 & 0xF)
+    frame: bytes = nl.make_frame(fields)
+    return frame
+
+
+CASES = [
+    ("rx", 0, None, 0), ("rx", 2, None, 150), ("rx", 0, None, 255),  # receive: S, no PO
+    ("tx", 0, None, 150),  # TX, METER = PO, stage N2: both needles at T[v] - 1
+    ("tx", 2, None, 150),  # TX, METER = SWR, no PO value: the PO needle parked
+    ("tx", 5, 0, 99), ("tx", 3, 127, 99), ("tx", 1, 0x5A, 0),  # #172's PO7
+    ("tx", 9, None, 200),  # unknown selection: shows PO (and N2 does not apply)
+]  # fmt: skip
+
+
+@needs_sh2a
+@pytest.mark.parametrize(("mode", "selector", "po7", "v"), CASES)
+def test_meter_hook_draws_the_model_meter(
+    mode: str, selector: int, po7: int | None, v: int
+) -> None:
+    frame = _frame(mode, selector, po7)
+    screen = nl.Screen(frame, meter=v)
+    assert screen.table == nl.STAND_IN_TABLE
+    cpu, calls = _run_meter(frame, v, record=nl.STYLE_NEW_BIT | 0x40)
+    outer = nl.band_block(ART.specs["nl-arc-s"], nl.ARC_OUTER_AT, nl.NEEDLE)
+    inner = nl.band_block(ART.specs["nl-arc-po-inner"], nl.ARC_INNER_AT, nl.NEEDLE)
+    shown = (nl.METERS[selector] if selector < len(nl.METERS) else "PO") if mode == "tx" else "S"
+    name = nl.ARC_IMAGES[shown]
+    spec_o, spec_i = ART.specs[name], ART.specs["nl-arc-po-inner"]
+    inner_step = nl.po_step(screen)
+    assert calls == [
+        ("record", nl.FRAME_21),
+        ("adc", 0),
+        ("blit", CTX, CELLS[name], *nl.ARC_OUTER_AT, spec_o.width, spec_o.height, 0),
+        *_expected_needle(outer, nl.needle_step(screen.table[v])),
+        ("blit", CTX, CELLS["nl-arc-po-inner"], *nl.ARC_INNER_AT, spec_i.width, spec_i.height, 0),
+        *([] if inner_step is None else _expected_needle(inner, inner_step)),
+    ]
+    assert cpu.read8(nl.METER_V) == v
+    assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
+    assert cpu.r[15] == Cpu(b"").r[15]
+
+
+@needs_sh2a
+@pytest.mark.parametrize("record", [None, 0x00, 0x40, 0xF7])
+def test_meter_hook_leaves_classic_to_stock(record: int | None) -> None:
+    """No record, or bit 3 clear: one lookup, then the stock routine with r4 unchanged."""
+    cpu, calls = _run_meter(_frame("tx", 0, 5), 7, record)
+    assert calls == [("record", nl.FRAME_21), ("stock", COMMON)]
+    assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
+    assert cpu.r[15] == Cpu(b"").r[15]
+
+
+def test_meter_source_names_the_stock_calls_and_cells() -> None:
+    source = nl.meter_asm(ART, CELLS)
+    words = (nl.STOCK_METER, nl.RECORD, nl.ADC_READ, nl.BLIT, nl.CTX_CELL, nl.METER_V)
+    for word in words:
+        assert f"0x{word:08X}" in source
+    assert f"movi20 #{nl.METER_T - nl.METER_V},r1" in source
+    for name in (*(nl.ARC_IMAGES[n] for n in nl.OUTER_ARCS), "nl-arc-po-inner"):
+        assert f"0x{CELLS[name] - nl.NEEDLE_AT:04X}" in source
+
+
+def test_patch_set_places_the_model_meter_hook() -> None:
+    with (REPO_ROOT / "patches" / "scope-layout" / "new-layout.toml").open("rb") as handle:
+        raw = tomllib.load(handle)
+    (section,) = [s for s in raw["section"] if s["address"] == nl.METER_AT]
+    assert section["data"]["asm"] == nl.meter_asm(ART, CELLS)
+    assert len(bytes.fromhex(section["data"]["bytes"])) <= nl.METER_CODE_MAX
+    assert nl.NEW_TAIL_FLOOR <= nl.METER_AT
+    assert nl.METER_AT + nl.METER_CODE_MAX <= nl.NEEDLE_AT
+    patches = {p["address"]: p for p in raw["patch"]}
+    assert sorted(patches) == list(nl.METER_LITERALS)
+    for patch in patches.values():
+        assert patch["expected"] == f"{nl.STOCK_METER:08x}"
+        assert patch["replacement"] == {"u32_be": nl.METER_AT}

@@ -1015,7 +1015,32 @@ step on the user's image (found by hash, skipped when absent).
   calls stubbed: every step of both bands makes exactly the model's calls, in order
   (clip, colour, one fill per span, clip reset), and keeps r8–r15. It is placed by
   `new-layout.toml` at 0x0C0D9400, with the band blocks at 0x0C0D9500 and 0x0C0DAA08, below
-  the art (not yet called).
+  the art.
+- **The meter hook** (`meter_asm`, our code, 0x0C0D9200). The stock meter routine 0x0C014EBE
+  has two callers, each loading it from one literal-pool word (0x0C00A704, 0x0C00AF2C) for
+  one `jsr/n`, with r4 = the common block [verified on the image:
+  `test_the_meter_literals_are_only_called_through`]. Both words now hold the hook.
+  - **Gate:** it asks 0x0C019D02 for the frame-0x21 record, as the painters do. With no
+    record, or with record byte 0 bit 3 clear (159 = CLASSIC), it jumps to the stock routine
+    with r4 and the return address untouched, so Classic draws exactly as stock.
+  - **New:** it reads v through 0x0C0024F0(0) and stores it at 0x0C31CEA4, as stock does.
+    It blits the outer arc (S in receive; in transmit the meter in frame byte 3's high
+    nibble, an unknown value showing PO) and draws its needle at T[v] − 1. It then blits
+    the PO arc and, in transmit, draws the PO needle at T[PO7 << 1] − 1 when MAIN's marker
+    is set (#172), else at T[v] − 1 when METER = PO (stage N2); otherwise that needle stays
+    hidden. The needle routine clamps every step to 0..72.
+  - **Proof:** `tests/test_new_layout_needle.py` runs the hook, the needle routine and the
+    band blocks in `tests/sh2a_emu.py` with the stock calls stubbed. In receive, TX, N2,
+    #172 and unknown-selection cases the calls (record, ADC, blits with cell, x, y, w, h and
+    flag, then each needle's clip, colour, fills and clip reset) are exactly the model's
+    `_meter`. r8–r15 are kept, v is stored, and with the Classic gate the only other call is
+    the stock routine.
+  - **Preflight T6 has nothing to review:** the cells are stored as offsets from 0x0C0D9400
+    and T's address is computed with `movi20`, so no literal-pool halfword reads as a
+    `mov.l` (0xDnxx) with a low-window slot.
+  - **Not done here:** the scale-name and red "PO TX" labels (the text routine) and the rest
+    of the New screen. In New mode stock's bar width and peak-hold state are not updated;
+    Classic redraws them when it is selected again [inferred].
 - **PO in transmit.** The inner needle takes its position from one accessor, `po_step`:
   1. MAIN's po-in-tx value (#172, `analysis/tft/po_in_tx.md`) when frame byte 2 bit 1 (TX)
      and byte 10 bit 4 (marker) are both set: PO7 = (byte 10 bits 7–5) << 4 | byte 14

@@ -42,7 +42,7 @@ from ft991a import fonts, glyphs, tft_generated, tft_images
 from ft991a.patchset import PatchSet
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
     from types import ModuleType
 
 ROOT: Final = Path(__file__).resolve().parents[2]
@@ -1019,6 +1019,9 @@ def needle_asm() -> str:
 #: Placement in the freed frame block, just below the art (lowest 0x0C0DBADC): the routine,
 #: then the outer (S/TX) band block, then the inner (PO) band block, each word-aligned.
 NEEDLE_AT: Final = 0x0C0D9400
+#: The New layout's share of the freed tail starts here (layout_state2.md §20, S3b); Classic
+#: owns everything below it.
+NEW_TAIL_FLOOR: Final = 0x0C0CC000
 NEEDLE_CODE_MAX: Final = 0x100
 ART_FLOOR: Final = 0x0C0DBADC
 #: The firmware guard exempts assembly records up to 4096 bytes, so a band block is placed
@@ -1053,6 +1056,189 @@ def needle_layout(art: Art) -> tuple[tuple[str, int, str], ...]:
         msg = f"needle data ends at 0x{cursor:X}, above the art at 0x{ART_FLOOR:X}"
         raise ValueError(msg)
     return tuple(out)
+
+
+# ------------------------------------------------------------------------- meter hook (§7.8)
+
+#: The stock meter routine and the two literal-pool words its callers load it from (each read
+#: by one ``mov.l`` followed by ``jsr/n``, r4 = the common block). The hook replaces both.
+STOCK_METER: Final = 0x0C014EBE
+METER_LITERALS: Final = (0x0C00A704, 0x0C00AF2C)
+#: The stock calls the hook makes: the frame-record lookup, the ADC read, the blit.
+RECORD, ADC_READ, BLIT = 0x0C019D02, 0x0C0024F0, 0x0C025A00
+#: Where stock keeps the ADC byte v, and the bar table T (256 x u32, §7.8).
+METER_V: Final = 0x0C31CEA4
+METER_T: Final = 0x0C37D3C0
+#: The frame-0x21 record (the lookup's argument); its byte 0 bit 3 is menu 159 = NEW.
+FRAME_21: Final = 0x21
+STYLE_NEW_BIT: Final = 0x08
+#: The hook's place, below the needle routine in the New layout's share of the freed tail.
+METER_AT: Final = 0x0C0D9200
+METER_CODE_MAX: Final = 0x200
+#: The outer arc images in the hook's cell table: S (receive), then frame byte 3's meters.
+OUTER_ARCS: Final = ("S", *METERS)
+
+
+def band_addresses(art: Art) -> dict[str, int]:
+    """The address of each band block ("outer", "inner") in :func:`needle_layout`."""
+    cursor, out = NEEDLE_AT + NEEDLE_CODE_MAX, {}
+    at = {"outer": ARC_OUTER_AT, "inner": ARC_INNER_AT}
+    for name, where in NEEDLE_BANDS:
+        out[where] = cursor
+        cursor += (len(band_block(art.specs[name], at[where], NEEDLE)) + 3) & ~3
+    return out
+
+
+def meter_asm(art: Art, cells: Mapping[str, int]) -> str:
+    """SH-2A source of the New-layout meter hook (our code), linked at :data:`METER_AT`.
+
+    Called in place of the stock meter routine with r4 = the common block (frame byte i at
+    r4 + i - 1). Without a frame-0x21 record, or with record byte 0 bit 3 clear (Classic),
+    it jumps to the stock routine with r4 unchanged. Otherwise, as ``_meter`` in the model:
+    it reads v through the ADC routine and stores it where stock does, blits the outer arc
+    (S in receive, the selected meter in transmit; an unknown selection shows PO) and draws
+    its needle at T[v] - 1, blits the PO arc and, in transmit, draws the PO needle at
+    T[PO7 << 1] - 1 when MAIN's marker is set, else at T[v] - 1 when METER = PO. The needle
+    routine clamps the step to 0..72. ``cells`` maps image names to their pointer cells.
+    """
+    fix = ("\tsts fpscr,r2", "\tmov.l 95f,r1", "\tand r1,r2", "\tlds r2,fpscr")
+    bands = band_addresses(art)
+    outer, inner = art.specs[ARC_IMAGES["S"]], art.specs["nl-arc-po-inner"]
+
+    def blit(spec: tft_generated.ArcScale, at: tuple[int, int]) -> tuple[str, ...]:
+        return (
+            "\tmov #0,r1",
+            "\tmov.l r1,@-r15",
+            f"\tmov #{spec.height},r1",
+            "\tmov.l r1,@-r15",
+            f"\tmovi20 #{spec.width},r1",
+            "\tmov.l r1,@-r15",
+            "\tmov.l 94f,r4",
+            "\tmov.l @r4,r4",
+            f"\tmov #{at[0]},r6",
+            f"\tmov #{at[1]},r7",
+            "\tmov.l 93f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            "\tadd #12,r15",
+        )
+
+    def needle_call(block: int) -> tuple[str, ...]:
+        return (f"\tmovi20 #{block - NEEDLE_AT},r4", "\tmov.l 97f,r1", "\tadd r1,r4",
+                "\tmov r1,r3", "\tjsr/n @r3", *fix)  # fmt: skip
+
+    # r5 = T[index] - 1. T = METER_V + a 20-bit immediate: a pool literal that small would be a
+    # new low-window literal for preflight T6, and T's own address has a 0xDnxx halfword.
+    def step(index: str) -> tuple[str, ...]:
+        return (f"\tmov {index},r0", "\tshll2 r0", f"\tmovi20 #{METER_T - METER_V},r1",
+                "\tmov.l 92f,r2",
+                "\tadd r2,r1", "\tmov.l @(r0,r1),r5", "\tadd #-1,r5")  # fmt: skip
+
+    # Cells as offsets from NEEDLE_AT: no literal-pool halfword then looks like a mov.l
+    # (0xDnxx) whose slot preflight T6 would have to review (the cells are 0x0C0Dxxxx).
+    arcs = ", ".join(f"0x{cells[ARC_IMAGES[name]] - NEEDLE_AT:04X}" for name in OUTER_ARCS)
+    return "\n".join(
+        (
+            "\tmovmu.l r12,@-r15",
+            "\tmov r4,r14",
+            f"\tmov #{FRAME_21},r4",
+            "\tmov.l 90f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            "\ttst r0,r0",
+            "\tbt 8f",
+            "\tmov.b @r0,r0",
+            f"\ttst #{STYLE_NEW_BIT},r0",
+            "\tbt 8f",
+            "\tmov #0,r4",
+            "\tmov.l 91f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            "\textu.b r0,r13",
+            "\tmov.l 92f,r1",
+            "\tmov.b r13,@r1",
+            "\tmov #0,r12",
+            "\tmov.b @(1,r14),r0",
+            "\ttst #2,r0",
+            "\tbt 1f",
+            "\tmov.b @(2,r14),r0",
+            "\textu.b r0,r0",
+            "\tshlr2 r0",
+            "\tshlr2 r0",
+            f"\tmov #{len(METERS)},r1",
+            "\tcmp/hs r1,r0",
+            "\tbf 2f",
+            "\tmov #0,r0",
+            "2:\tadd #1,r0",
+            "\tmov r0,r12",
+            "1:\tmov r12,r0",
+            "\tadd r0,r0",
+            "\tmov r0,r1",
+            "\tmov.l 89f,r0",
+            "\tmov.w @(r0,r1),r5",
+            "\textu.w r5,r5",
+            "\tmov.l 97f,r1",
+            "\tadd r1,r5",
+            *blit(outer, ARC_OUTER_AT),
+            *step("r13"),
+            *needle_call(bands["outer"]),
+            "\tmov.l 89f,r0",
+            f"\tmov.w @({2 * len(OUTER_ARCS)},r0),r0",
+            "\textu.w r0,r5",
+            "\tmov.l 97f,r1",
+            "\tadd r1,r5",
+            *blit(inner, ARC_INNER_AT),
+            "\tmov.b @(1,r14),r0",
+            "\ttst #2,r0",
+            "\tbt 7f",
+            "\tmov.b @(9,r14),r0",
+            f"\ttst #{PO_MARKER},r0",
+            "\tbt 3f",
+            "\textu.b r0,r0",
+            "\tshlr2 r0",
+            "\tshlr2 r0",
+            "\tshlr r0",
+            "\tshll2 r0",
+            "\tshll2 r0",
+            "\tmov r0,r1",
+            "\tmov.b @(13,r14),r0",
+            "\tand #15,r0",
+            "\tor r1,r0",
+            "\tadd r0,r0",
+            "\tmov r0,r1",
+            *step("r1"),
+            "\tbra 4f",
+            "\tnop",
+            "3:\tmov.b @(2,r14),r0",
+            "\textu.b r0,r0",
+            "\tshlr2 r0",
+            "\tshlr2 r0",
+            "\ttst r0,r0",
+            "\tbf 7f",
+            *step("r13"),
+            f"4:{needle_call(bands['inner'])[0]}",
+            *needle_call(bands["inner"])[1:],
+            "7:\tmovmu.l @r15+,r12",
+            "\trts/n",
+            "8:\tmov r14,r4",
+            "\tmovmu.l @r15+,r12",
+            "\tmov.l 9f,r3",
+            "\tjmp @r3",
+            "\tnop",
+            "\t.align 2",
+            "89:\t.long 98f",
+            f"9:\t.long 0x{STOCK_METER:08X}",
+            f"90:\t.long 0x{RECORD:08X}",
+            f"91:\t.long 0x{ADC_READ:08X}",
+            f"92:\t.long 0x{METER_V:08X}",
+            f"93:\t.long 0x{BLIT:08X}",
+            f"94:\t.long 0x{CTX_CELL:08X}",
+            f"95:\t.long 0x{FPSCR_MASK:08X}",
+            f"97:\t.long 0x{NEEDLE_AT:08X}",
+            f"98:\t.word {arcs}, 0x{cells['nl-arc-po-inner'] - NEEDLE_AT:04X}",
+            "",
+        )
+    )
 
 
 #: Frame byte 10 bit 4: MAIN's po-in-tx marker (#172, ``analysis/tft/po_in_tx.md``).
