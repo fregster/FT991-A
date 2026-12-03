@@ -12,9 +12,10 @@ buffer is D11.3's (with WS6, #126).
   with the reciprocal as the one opaque operation, and checked concretely against the
   model (`ps` bit for bit; `y`, `e`, `w` within 2e-5 of each block's peak). It has never
   run on a radio.
-- **Speed (cycle model):** 13,809 cycles per 48-sample block, against a gate of 40k. Stock
-  `lms()` takes about 180k and WS10 D10.1's rewrite about 26.8k.
-- **Size:** 1,312 bytes of code (41 fetch packets) and 1,480 bytes of scratch.
+- **Speed (cycle model):** 11,764 cycles per 48-sample block, against a gate of 40k and
+  WS10's estimate of about 11.6k for the best case. Stock `lms()` takes about 180k and WS10
+  D10.1's rewrite about 26.8k.
+- **Size:** 1,600 bytes of code (50 fetch packets) and 2,728 bytes of scratch.
 
 ## Interface
 
@@ -30,18 +31,22 @@ buffer is D11.3's (with WS6, #126).
   B3 are not written; the stack (B15) is never used. Like stock `lms()` and D10.1, the
   kernel reads B14; WS6's C-image rule against naming B14 applies to C code, not here.
 - `nlms_scratch` is a link-time symbol (the only absolute address in the code; everything
-  else is PC-relative). It must be 8-byte aligned and hold **1,480 bytes**:
+  else is PC-relative). It must be 8-byte aligned and hold **2,728 bytes**:
 
   | Offset | Contents |
   |---|---|
   | +0 | `K` = `K[level]` (input): `128·P_ref[level]`, set by the dispatcher before each call |
   | +4 | `ps` (input and output): the smoothed regressor power; it persists across calls and the dispatcher zeroes it on the full (OFF→ON) reset, with the weights |
-  | +8 | `m[176]` = `mu·xl` |
-  | +712 | the energy lanes of 48 windows (4 floats each), then `(t2, q)` pairs, then `r[48]` |
+  | +8 | 176 pairs `(m[i], q[i+4])`: `m = mu·xl`, `q = xl·xl` |
+  | +1416 | the energy lanes of windows 0–3 (4 floats each), then their `(t2, q)` pairs |
+  | +1480 | 52 records of 24 bytes, one per window: `pe`, `r`, `r1`, `P`, `ps` and a pad word |
 
   Only `K` and `ps` carry meaning between calls.
 - Preconditions: taps a multiple of 4 from 4 to 128, samples at most 48. The real call is
-  128 × 48 (verified, NOTES §2.1). The tests also run 4×1, 8×3, 12×5, 4×4, 16×9, 128×1,
+  128 × 48 (verified, NOTES §2.1). The kernel reads up to 7 floats past the end of the
+  line (`xl[taps + samples + 6]`); those values reach only windows numbered `samples` and
+  above, which nothing uses, so the caller needs 28 readable bytes after `xl` (stock's
+  line at 0x1182FDD8 is followed by its other DNR buffers). The tests also run 4×1, 8×3, 12×5, 4×4, 16×9, 128×1,
   and 0 samples.
 - Constants in the source (`MVKL`/`MVKH`): `a` = float32(exp(−1/(0.5·12000))) =
   0x3F7FF514, `b` = float32(1 − a) = 0x392EC000, `cinv` = 1/C = 0.25 (C = 4) and `FLOOR` =
@@ -50,55 +55,78 @@ buffer is D11.3's (with WS6, #126).
 
 ## Design
 
-Per block, the kernel does what `NlmsDnr._lms` (with `NlmsDnr.reciprocals`) does, in six
-phases. Each phase's cycles run from its first SPLOOP to the next phase's, so they include
-the set-up code in between.
+Per block, the kernel does what `NlmsDnr._lms` (with `NlmsDnr.reciprocals`) does. Each
+phase's cycles run from its first SPLOOP to the next phase's, so they include the set-up
+code in between. "Before" is this branch's first version on the `nlms-refined`
+specification (commit 1); "after" is the optimisation pass (commit 2).
 
-| Phase | Work | Loop | Cycles (128×48) |
-|---|---|---|---|
-| S | set-up; load `K` | — | 7 |
-| M | `m[k] = mu·xl[k]`, k = 0..175 | SPLOOP ii=3, 4 values per iteration | 148 |
-| E | `b = beta·K`; energy lanes of each window: squares `x·x` on the fly, 4 windows × 4 lanes per pass | SPLOOP ii=4 per 4 windows (12 passes), all four ADDSP units busy every cycle | 1,758 |
-| R0 | `p = (l0 + l1) + (l2 + l3)`, `t2 = b·p`, `q = p·cinv` per window | SPLOOP ii=3 | 172 |
-| R1 | `t1 = a·ps`, `ps = t1 + t2`, `pe = max(ps, q)`, `r = 1/(pe + FLOOR)`: `RCPSP`, `r1 = r0·(2 − P·r0)`, `r = r1 + r1·(1 − P·r1)`; store `ps` | SPLOOP ii=8, one window per iteration | 437 |
-| T | per sample: `g1 = e·s[n]` with `s[n] = (beta·K)·r[n]`; the tap loop; `y`; clips; `e` | SPLOOP ii=6, 4 taps per iteration | 11,287 (235 per sample) |
-| | **total** | | **13,809** |
+| Phase | Work (after) | Loop (after) | Before | After |
+|---|---|---|---|---|
+| S | set-up; load `K` | — | 7 | 7 |
+| M | `(m[i], q[i+4])` pairs: `m = mu·x`, `q = x·x` | SPLOOP ii=4, 4 pairs per iteration | 148 | 193 |
+| E | `b = beta·K`; energy lanes of windows 0–3 only | SPLOOP ii=4, one pass | 1,758 (48 windows) | 152 |
+| R0 | windows 0–3: `p`, `t2 = b·p`, `q = p·cinv` | SPLOOP ii=3 | 172 (48 windows) | 40 |
+| R1 | windows 0–3: `ps`, `pe`, `r`; each window's record | SPLOOP ii=8 | 437 (48 windows) | 84 |
+| T | per sample: the tap loop, which also sums window n+4's energy; the tail, which also advances three windows' `s[n]` by one stage each | SPLOOP ii=6, 4 taps per iteration | 11,287 | 11,288 |
+| | **total** | | **13,809** | **11,764** |
 
-The `s[n]` phases (R0 and R1) take 609 cycles. Before D11.1b they were one loop of 341
-cycles (`r = 1/(p + FLOOR)`, ii=6): the refinement costs 268 cycles, 2 % of the block.
+All figures are for 128 × 48. The gate is 40k; WS10's target for the best case was about
+11.6k, which the pass misses by 164 cycles (1.4 %): the M pass now also writes `q`
+(+45), and the four windows before the first sample still go through E, R0 and R1
+(276 cycles).
 
-**The `ps` chain (R1).** `ps = a·ps + b·p` is serial across the 48 windows: `t1 = a·ps`
-(MPYSP, 4 cycles) then `ps = t1 + t2` (ADDSP, 4 cycles), so R1 runs at one window per 8
-cycles. Everything else is off that chain: `t2` and `q` come from R0, which runs at one
-window per 3 cycles, and `max`, `+ FLOOR` and the reciprocal pipeline behind it. R1 and R0
-are separate loops because one loop from the lanes to `r` would be 57 cycles long, above
-the SPLOOP limit of 48 (unverified, see below); R1 is 47. `max(ps, q)` is
-`pe = ps; if q > ps: pe = q` (`CMPGTSP` and a predicated move), which is Python's `max`
-order, NaN included.
+**Why the pass works.** In the first version the energy (E) and the serial `ps` chain
+(R0, R1) cost 2,367 cycles before the first sample, though the tap loop had free `.S`
+slots and the per-sample tail had idle units in most of its 23 cycles. The pass moves
+both there, without lengthening either:
+
+- *Energy into the tap loop.* The M pass stores `q = x·x` next to each `m`, one
+  doubleword per tap, so the tap loop's two `LDDW`s per side bring `m` and `q` together.
+  The four free `.S` slots of each 6-cycle iteration sum window n+4's lanes (taps 4k and
+  4k+1 on A, 4k+2 and 4k+3 on B), in the order of `lane_sum`. The loop's other slots and
+  its 25-cycle length are unchanged.
+- *`s[n]` through the tails.* Each window's `s` needs 13 dependent float operations
+  (about 50 cycles of latency); one tail has 23 cycles. So the chain is cut in three
+  stages, and the tail after sample n runs stage A of window n+4 (`p`, `t1`, `t2`, `ps`,
+  `q`, `pe`), stage B of window n+3 (`P = pe + FLOOR`, `RCPSP`, `r1 = r0·(2 − P·r0)`) and
+  stage C of window n+2 (`r = r1 + r1·(1 − P·r1)`), and loads `r[n+1]` for the next
+  sample's `g1`. The stages pass values through the 24-byte records in scratch, since no
+  register survives the tap loop. E, R0 and R1 run for windows 0–3 only, before the first
+  sample, and leave the same records. The tails recompute windows 2 and 3 in their first
+  two samples; the values are the same, and the proof shows it.
+- The cost is setup work the tail did not do before: every tail now builds its
+  constants (±10, `a`, `b`, `cinv`, 1, 2, `FLOOR`) with `MVKL`/`MVKH` and rewinds its
+  tap-loop pointers with `SUBAW` by `taps`, because the registers that held the
+  constants and the pointer bases are now in the loop. These use slots that were free.
+
+**The `ps` chain.** `ps = a·ps + b·p` is serial across windows: `t1 = a·ps` (MPYSP, 4
+cycles) then `ps = t1 + t2` (ADDSP, 4 cycles). In the tails it advances one window per
+sample, so it is never the bound. `max(ps, q)` is `pe = ps; if q > ps: pe = q`
+(`CMPGTSP` and a predicated move), which is Python's `max` order, NaN included. The final
+`ps` is window `samples − 1`'s record, copied to scratch +4 in the return's delay slots.
 
 **Tap loop (T).** Each tap needs three multiplies (`g1·m`, `leak·t`, `w'·x`), so two
 `.M` units bound it at 1.5 cycles per tap. The loop does 4 taps per 6 cycles: taps 4k
-and 4k+1 on the A side (`.D1`, `.M1`, `.L1`), 4k+2 and 4k+3 on the B side, with
-`LDNDW`/`STNDW` pairs (the line is read at odd sample offsets, so loads are non-aligned).
-Every `.M` slot is used. Each tap's product goes to its own lane (`i mod 4`), so no
-accumulator chain binds: one lane add per lane per 6 cycles. The loop's dynamic length
-is 25 cycles; 32 iterations take 192 + 19 cycles.
+and 4k+1 on the A side (`.D1`, `.M1`, `.L1`, `.S1`), 4k+2 and 4k+3 on the B side, with
+`LDDW` for the `(m, q)` pairs and `LDNDW`/`STNDW` for `x` and `w` (the line is read at odd
+sample offsets). Every `.M` slot is used. Each tap's product goes to its own lane (`i mod
+4`), so no accumulator chain binds. The loop's dynamic length is 25 cycles; 32 iterations
+take 192 + 19 cycles.
 
-**Per-sample tail (43 cycles beyond the 192 of `.M` work).** After the loop: combine the
-lanes (two ADDSP levels), clip `y`, `e = d − y`, clip `e`, then `g1 = e·s[n+1]` on both
-sides, then the next SPLOOP. The clips keep stock's sequence exactly (`CMPGTSP` and a
-predicated move, then `CMPLTSP` on the result and a predicated move). To shorten the
-chain, `d − y`, `d − 10` and `d + 10` are computed while `y` is still being clipped, and
-the clip predicates select among them. The proof checks that this is the same value
-(see below). Everything else in the tail (`s[n+1] = b·r[n+1]`, `d` loads, pointer
-resets, lane resets, `ILC`) runs in parallel with that chain.
+**Per-sample tail (23 cycles).** After the loop: combine the lanes, clip `y`,
+`e = d − y`, clip `e`, then `g1 = e·s[n+1]` on both sides, then the next SPLOOP. The clips
+keep stock's sequence exactly (`CMPGTSP` and a predicated move, then `CMPLTSP` on the
+result and a predicated move). To shorten the chain, `d − y`, `d − 10` and `d + 10` are
+computed while `y` is still being clipped, and the clip predicates select among them. The
+proof checks that this is the same value (see below). The three `s[n]` stages, the
+constants, the pointer rewinds, the lane resets and `ILC` run in parallel with that chain.
 
 **Reciprocal.** `RCPSP` (one cycle; the stock fast divide 0x11816EC0 uses its result in
 the next cycle, verified), then one Newton step `r1 = r0·(2 − P·r0)` (the form stock's
 fast divide uses) and one step `r = r1 + r1·(1 − P·r1)`. The second form costs one more
-operation and 4 cycles of latency, which in R1 lengthens only the loop's prologue; it
-brings the result within 1 ulp of IEEE `1/x` (two steps of the first form: 2 ulp). It is
-in phase R1, off the per-sample path.
+operation than a second step of the first form and no more latency where it now runs
+(stage C); it brings the result within 1 ulp of IEEE `1/x` (two steps of the first form:
+2 ulp).
 
 **Hardware facts relied on.** As in D10.1 (`patches/perf-lms/README.md`): MPYSP, ADDSP
 and SUBSP have 3 delay slots; loads 4; `RCPSP`, `CMPxxSP`, moves and `SET` 0; ILC is
@@ -108,10 +136,12 @@ in parallel with or in the 3 execute packets before SPLOOP is an assembler rule,
 hardware one; the emulator checks the cycle rule. FADCR = FMCR = 0 (round to nearest).
 New here: ADDSP/SUBSP on `.S` units (C67x+; binutils accepts them for `-march=c674x`),
 `LDNDW`/`STNDW` on either `.D` unit, one register per side per cycle over the cross path,
-at most four reads of one register per cycle. **Unverified:** the SPLOOP limit on dynamic
-length (the longest loop here, R1, has 47 cycles; the source keeps every loop at 48 or
-below in case the limit is 48), and cycle costs from memory bank conflicts, which the
-model does not include.
+at most four reads of one register per cycle, no cross-path read of a register in the
+cycle its value lands (outside the loop buffer it would stall). **Unverified:** the
+SPLOOP limit on dynamic length (the longest loop here, R1, has 47 cycles; the source keeps
+every loop at 48 or below in case the limit is 48), and cycle costs from memory bank
+conflicts, which the model does not include (the tail's loads and stores now hit
+scratch, the line and `d` in the same cycles).
 
 ## Verification (`tests/golden/test_feat_nlms.py`)
 
@@ -127,8 +157,8 @@ addresses.
 | 2b. Reference = model | `reference()` with IEEE `1/x` equals `NlmsDnr(NLMS_REFINED)._lms` bit for bit on random data, `ps` included. | passes |
 | 2c. Kernel vs model | Ten blocks (quiet, typical, loud, zeros, impulse, ±10 full scale, clip hits, a 55 dB jump with `ps` low, a decay with `ps` high, denormal input): `ps` bit for bit; `y`, `e`, `w` within 2e-5 of the block's peak value. | passes |
 | 2d. Across blocks | Six consecutive blocks (quiet, loud, quiet), the kernel and the model each carrying its own `w`, `e_prev` and `ps`: `ps` equal bit for bit after every block; outputs within the same tolerance. | passes |
-| 3. Cycles | 13,809 per block (table above); the test bounds it at 14,000. | passes |
-| 4. Size | 1,312 bytes of code, pinned in `feat_nlms.pin`; scratch 1,480 bytes. | passes |
+| 3. Cycles | 11,764 per block (table above); the test bounds it at 11,800. | passes |
+| 4. Size | 1,600 bytes of code, pinned in `feat_nlms.pin`; scratch 2,728 bytes. | passes |
 
 How the proof treats the reciprocal and the clip selection (`NlmsPool`):
 
@@ -140,7 +170,10 @@ How the proof treats the reciprocal and the clip selection (`NlmsPool`):
 - `ite(c, f(.., a, ..), f(.., b, ..))` is folded to `f(.., ite(c, a, b), ..)`, which is
   sound for any deterministic `f`. The kernel's `e` is therefore
   `subsp(d, ite(c2, −10, ite(c1, 10, y)))`, exactly the reference's `d − clip(y)`. The
-  `max` in R1 needs no folding: it is `ite(cmpgtsp(q, ps), q, ps)` on both sides.
+  `max` needs no folding: it is `ite(cmpgtsp(q, ps), q, ps)` on both sides.
+- Values that pass through scratch (the `(m, q)` pairs, the records) are graphs like any
+  other, so the proof covers the pipelining across tails: a stage that read a stale or
+  wrong record would leave a different graph in `w`, `y`, `e` or `ps`.
 
 ### Reciprocal tolerance
 
@@ -196,7 +229,7 @@ dsp/target/feat_nlms/build.sh 0x11818000 0x1182A000  # any other placement (not 
 ```
 
 Output goes to `build/dsp-target/feat_nlms/` (git-ignored). The pin, in `feat_nlms.pin`,
-is SHA-256 `bf3ce50af221dac64ecdafd17fb29f0458a5389fd52f3fc96900d2e2018a0307`, 1,312
+is SHA-256 `4ce170fb69c3e4bc89f979c66ef9d8396676cb34e1bcff9a760c7f3cb2d08105`, 1,600
 bytes, code at 0x11840000 and `nlms_scratch` at 0x11841000 (test addresses only). It is not
 named `feat_nlms.sha256` because `tools/toolchain/check_sections.py` reads
 `<image>/<image>.sha256` files as `dsp/target/build.sh` images, which this kernel becomes

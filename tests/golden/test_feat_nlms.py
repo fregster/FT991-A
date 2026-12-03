@@ -99,7 +99,7 @@ TWO: Final = 0x40000000
 # except for the scratch base, a link-time symbol).
 CODE: Final = 0x11840000
 SCRATCH: Final = 0x11841000
-SCRATCH_BYTES: Final = 1480  # K, ps, m[176], 48 windows x 4 lanes (reused for t2/q, r)
+SCRATCH_BYTES: Final = 2728  # K, ps, MQ[176], lanes of windows 0-3, 52 records
 K_ADDR: Final = SCRATCH  # K[level], an input the dispatcher sets
 PS_ADDR: Final = SCRATCH + 4  # ps, the smoothed regressor power: input and output
 
@@ -691,7 +691,7 @@ def test_cycles_per_block() -> None:
     pool = NlmsPool()
     outcome = run(kernel_listing(), pool, TAPS, SAMPLES, symbolic(pool, TAPS, SAMPLES))
     assert outcome.cycles == sum(outcome.phases.values())
-    assert outcome.cycles <= 14_000  # gate 40k; stock 180k; D10.1 26.8k (README table)
+    assert outcome.cycles <= 11_800  # gate 40k; stock 180k; D10.1 26.8k (README table)
     assert outcome.phases["samples"] <= 48 * 236
 
 

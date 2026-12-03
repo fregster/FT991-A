@@ -4,7 +4,7 @@
 #   dsp/target/feat_nlms/build.sh [--update] [CODE SCRATCH]
 #
 # CODE is the link address (a 32-byte fetch-packet boundary) and SCRATCH the address of
-# nlms_scratch (8-byte aligned, 1480 bytes). Placement is WS11 D11.3's (with WS6); the
+# nlms_scratch (8-byte aligned, 2728 bytes). Placement is WS11 D11.3's (with WS6); the
 # defaults are the test addresses of tests/golden/test_feat_nlms.py, and only that pair
 # is pinned in feat_nlms.pin. The code is position independent except for the
 # scratch base (MVKL/MVKH of the symbol). The pin is feat_nlms.pin, not
