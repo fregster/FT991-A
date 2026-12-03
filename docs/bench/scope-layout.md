@@ -69,7 +69,7 @@ TFT only. Build locally and check the SHA-256 before flashing. Never commit imag
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
 | **L** | S1 scope layout alone | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml -o build-L` | `a012af96e07f4400515c4147717165eac3e6a9f1b1b89643be78d8aef8c58451` |
 | **LW** | S1 with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/tft-waterfall/tft-waterfall.toml -o build-LW` | `7a200702466cc8f2c6961cdb69821f2f453ac6ee2a2badef5cef0bbd483b3f10` |
-| **L2W** | S1, S2 (engine: states 1, 2 and 5 by tap) and `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/tft-waterfall/tft-waterfall.toml -o build-L2W` | `9fa904d495691c778862f9b7be5cda43cab00881cb38be92448b11081e5033e4` |
+| **L2W** | S1, S2 (engine: states 1, 2 and 5 by tap) and `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/tft-waterfall/tft-waterfall.toml -o build-L2W` | `6bc1561d81eb3f15299b651a1e195edf9d01d35f2e43c014d697669b98e524c3` |
 | **LT** | bench only, never released: S1 counter on the trace mode, with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/bench-trace.toml patches/tft-waterfall/tft-waterfall.toml -o build-LT` | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256

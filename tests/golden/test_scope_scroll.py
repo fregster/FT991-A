@@ -130,7 +130,7 @@ def in_state_2(image: bytes) -> bytes:
     offset = lm.STATE_BYTE - lm.BASE
     rows = lm.SCROLL_ROWS - lm.BASE
     assert image[offset] == 0
-    assert image[rows : rows + 8] == lm.scroll_rows(lm.STATES[:2])
+    assert image[rows : rows + 16] == lm.scroll_rows(lm.STATES[:2])
     return image[:offset] + b"\x01" + image[offset + 1 :]
 
 
@@ -224,3 +224,76 @@ def test_only_the_line_painter_loads_the_copy_literal(images: dict[str, bytes], 
         if int.from_bytes(image[o : o + 4], "big") == lm.SCROLL
     ]
     assert pointing == [lm.COPY_LITERAL]
+
+
+TAIL_ROWS = 0x0C3E8000  # a test-only tail part
+
+
+def test_a_split_waterfall_scrolls_across_the_join(images: dict[str, bytes]) -> None:
+    """S3a: a 74-row waterfall split at 58 (A + B rows 0-57, then 16 tail rows): every
+    logical row j takes row j - 1 once, bottom-up, the tail first, A + B row 57 into tail
+    row 0, and nothing is lost at the join (§15.2)."""
+    image = in_state_2(images["s2"])
+    at = lm.SCROLL_ROWS + 8 - lm.BASE  # state 2's record
+    image = image[:at] + lm.scroll_record(74, 58, TAIL_ROWS) + image[at + 8 :]
+    base: int = lm.WATERFALL_BUFFER
+    row: int = lm.ROW_BYTES
+
+    def address(j: int) -> int:
+        return base + j * row if j < 58 else TAIL_ROWS + (j - 58) * row
+
+    calls: list[tuple[int, int, int]] = []
+
+    def counted(cpu: Cpu) -> None:
+        calls.append((cpu.r[4], cpu.r[5], cpu.r[6]))
+        memmove(cpu)
+
+    cpu = Cpu(image)
+    cpu.r[4], cpu.r[5], cpu.r[15] = LEVELS, 0, STACK
+    for j in range(74):
+        cpu.write(address(j) + 10, 0x1000 + j, 2)
+    cpu.stubs[FRAME_LOOKUP] = lambda c: c.r.__setitem__(0, 0)
+    cpu.stubs[lm.COPY] = counted
+    cpu.call(lm.LINE_PAINTER)
+    assert calls == [(address(j + 1), address(j), row) for j in range(72, -1, -1)]
+    for j in range(1, 74):
+        assert cpu.read(address(j) + 10, 2) == 0x1000 + j - 1, j
+    assert cpu.r[15] == STACK
+
+
+@pytest.mark.parametrize("rows", [0, 1])
+def test_a_waterfall_of_at_most_one_row_moves_nothing(images: dict[str, bytes], rows: int) -> None:
+    """W = 0 and W = 1 have no row to move: the hook tests the count before its loop, so it
+    copies nothing (W = 1 must not copy the 598 bytes below A onto row 0), writes nothing
+    outside the buffer and returns with r15 as on entry; the host model agrees."""
+    image = in_state_2(images["s2"])
+    at = lm.SCROLL_ROWS + 8 - lm.BASE  # state 2's record
+    image = image[:at] + lm.scroll_record(rows) + image[at + 8 :]
+    calls: list[tuple[int, int, int]] = []
+
+    def counted(cpu: Cpu) -> None:
+        calls.append((cpu.r[4], cpu.r[5], cpu.r[6]))
+        memmove(cpu)
+
+    cpu = Cpu(image)
+    cpu.r[4], cpu.r[5], cpu.r[15] = LEVELS, 0, STACK
+    cpu.stubs[FRAME_LOOKUP] = lambda c: c.r.__setitem__(0, 0)
+    cpu.stubs[lm.COPY] = counted
+    cpu.call(lm.LINE_PAINTER)
+    assert calls == []
+    assert lm.scroll_moves(rows) == []
+    assert cpu.r[15] == STACK
+    below = lm.WATERFALL_BUFFER - lm.ROW_BYTES
+    assert not any(below <= a < lm.WATERFALL_BUFFER for a in cpu.ram)
+
+
+def test_the_scroll_model_matches_the_emulated_moves() -> None:
+    row = lm.ROW_BYTES
+    assert lm.scroll_moves(3) == [
+        (lm.WATERFALL_BUFFER + 2 * row, lm.WATERFALL_BUFFER + row),
+        (lm.WATERFALL_BUFFER + row, lm.WATERFALL_BUFFER),
+    ]
+    assert lm.scroll_moves(60, 58, 0x100)[:2] == [
+        (0x100 + row, 0x100),
+        (0x100, lm.WATERFALL_BUFFER + 57 * row),
+    ]

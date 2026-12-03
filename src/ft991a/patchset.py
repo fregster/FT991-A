@@ -19,7 +19,7 @@ from ft991a import known_files, tft_generated, tft_images, values
 from ft991a.errors import PatchSetError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Sequence
 
 #: The only patch-set format version this tool understands.
 FORMAT_VERSION: Final = 1
@@ -353,6 +353,26 @@ def find_overlap(spans: Iterable[tuple[int, int, str]]) -> tuple[str, str] | Non
         if start < prev_end:
             return prev, label
     return None
+
+
+def distinct_repacks(patch_sets: Sequence[PatchSet]) -> list[tuple[Repack, str]]:
+    """Every ``[[repack]]`` of a build with its set's name, identical records counted once.
+
+    Records with the same images, start and size (in several sets, so that each set builds
+    alone, or repeated in one set) are one repack, applied and checked once under the first
+    set that names it: the result depends only on the base and those three fields, so the
+    bytes are identical too. Records that differ are all kept, and the build's overlap check
+    refuses any two whose blocks overlap.
+    """
+    seen: set[tuple[tuple[int, ...], int, int]] = set()
+    out = []
+    for p in patch_sets:
+        for repack in p.repacks:
+            key = (repack.images, repack.start, repack.size)
+            if key not in seen:
+                seen.add(key)
+                out.append((repack, p.name))
+    return out
 
 
 def _refuse_overlaps(spans: Iterable[tuple[int, int, str]], where: str) -> None:

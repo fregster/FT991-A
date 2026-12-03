@@ -179,6 +179,13 @@ evidence = "analysis/tft/images.md#1-image-table-verified"
   build refuses if the images do not tile the block, do not shrink enough to fit, or if any
   aligned word outside image pixel data, other than their table entries and data pointers,
   points into the block. The rest of the block is zeroed and becomes free space.
+  - **Shared repacks.** Several sets may carry the same `[[repack]]` (same `images`,
+    `start` and `size`), so that each set builds alone. In one build these count as one
+    repack, applied once and listed once in the manifest under the first set that names
+    it; the result depends only on the base and those three fields, so the bytes are the
+    same. The same holds for a `[[repack]]` repeated within one set: it is silently
+    applied once. Preflight T7 checks and counts a shared repack once too. Repacks that
+    differ in any of these fields and overlap are still refused.
 - **`[[image]]`** decodes stock image `source`, applies `transforms` in order and encodes
   the result. Transforms:
   - `row-map`: output row *i* is source row `rows[i]` (drop, repeat or reorder rows).

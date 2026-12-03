@@ -65,7 +65,7 @@ bit, as a badge on the status line next to HI-SWR, from the `nl-text-9` strip
 | `ext-tx-label.toml` + `../tft-waterfall/tft-waterfall.toml` | `9515ad5d937db43c5ef270ae3aef960dac849b7a791b9de5993a31bbaf85ecad` |
 | `ext-tx-label.toml` + `../scope-layout/scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `1a8e691f291b7eaebfb68d44bba79aced1512be7632baab4560ca09aebc2fe40` |
 | `ext-tx-label.toml` + `../scope-layout/new-layout.toml` | `13dde97f8563712ccc389cc217cc3dd0157333b3f8dd41210d9d79997bfec12c` |
-| `ext-tx-label.toml` + `../scope-layout/scope-layout.toml` + `../scope-layout/scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `2a6af9b7e7726df52bdb3509447ece40007344df181d90386974852838b4246c` |
+| `ext-tx-label.toml` + `../scope-layout/scope-layout.toml` + `../scope-layout/scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `f9ce62de0d88c473bae6e19013d9702e132acdf9cf911f693533d08461105d86` |
 
 `tests/golden/test_ext_tx_label.py` checks the pins in both orders, that only the declared
 bytes change, that the label corner is black in all seven header colours, and, by

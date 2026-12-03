@@ -18,7 +18,7 @@ session C-M, last of the round. It merges the checks of every feature procedure 
 this page is all you work from for this image. The feature procedures stay as the
 reference for why each check exists; their own steps are not run separately.
 
-Covers: `menu-dsp`, `dnr-v2b` (5.7), `scope-frame` (with 5.5, menu items 155–157), `ext-tx`, `ext-tx-label` (5.2–5.5), `tx-status-bit`, `po-in-tx` (5.3–5.5), `new-layout` (5.2 in transmit, 5.3, 5.4), `tile-keys` (5.4–5.7, when TF sends tile codes 5–9), `cat-build-id`, `scope-spans`, `cat-conformance` (5.2–5.3), `tx-sanity`, `scope-layout` (5.9, when it lands), the display-menu and layout procedures (when they land).
+Covers: `menu-dsp`, `dnr-v2b` (5.7), `scope-frame` (with 5.5, menu items 155–157), `ext-tx`, `ext-tx-label` (5.2–5.5), `tx-status-bit`, `po-in-tx` (5.3–5.5), `new-layout` (5.2 in transmit, 5.3, 5.4), `tile-keys` (5.4–5.7, when TF sends tile codes 5–9), `rx-state-bits` (5.3), `cat-build-id`, `scope-spans`, `cat-conformance` (5.2–5.3), `tx-sanity`, `scope-layout` (5.9, when it lands), the display-menu and layout procedures (when they land).
 
 ## Safety
 
@@ -153,8 +153,7 @@ Signal generator on the antenna socket. Recordings `MF-<what>.wav`.
    peak-hold falling slowly. Each item stops at its ends (155 `0`/`9`, 156 `FULL`/`1/10`,
    157 `RAW`/`PEAK HOLD`), with no wrap. `EX1573;` gives `?;`. Back to the defaults:
    round B's look.
-4. AGC, NB and DNR state (WS7's `rx-state-bits`; its draft procedure is
-   `patches/rx-state-bits/bench.md`). Step AGC through FAST, MID, SLOW and AUTO, toggle NB
+4. AGC, NB and DNR state (`rx-state-bits` 5.3). Step AGC through FAST, MID, SLOW and AUTO, toggle NB
    and DNR, including from the SWAP soft keys. **Expect:** in the Classic layout the
    display changes exactly as on round A's stock video, clock included. *(When the
    New-layout drawing lands:* the AGC, NB and DNR tiles follow each change.*)*

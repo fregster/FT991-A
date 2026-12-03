@@ -8,9 +8,10 @@ flashes (the hash appears in the procedure's section 2).
 from collections.abc import Callable
 from pathlib import Path
 
+import combined_pins
 import pytest
 
-from ft991a import build, known_files, release
+from ft991a import build, fonts, known_files, release, tft_generated
 from ft991a.patchset import PatchSet
 
 pytestmark = pytest.mark.firmware
@@ -46,21 +47,14 @@ def test_product_builds_to_its_pin_from_a_bundle(
 
 
 #: New-layout's pins (``patches/scope-layout/new-layout.md``), which draw with pinned fonts.
-NEW_LAYOUT = {
-    ("new-layout",): "79d03579b7a5eed2056be39393b465b5a30c4af08fd3ddab635c75a926b3bc3e",
-    ("new-layout", "tft-waterfall"): (
-        "6b22fefda6e13103db3fe09cdafb2c62af32afaaff7e8764a9baeac175bb0345"
-    ),
-}
-_SET_PATHS = {
-    "new-layout": "patches/scope-layout/new-layout.toml",
-    "tft-waterfall": "patches/tft-waterfall/tft-waterfall.toml",
-}
+NEW_LAYOUT = combined_pins.section("new-layout")
 
 
-@pytest.mark.parametrize("names", list(NEW_LAYOUT), ids="+".join)
+@pytest.mark.parametrize(
+    "paths", list(NEW_LAYOUT), ids=lambda paths: "+".join(p.stem for p in paths)
+)
 def test_generated_images_build_from_the_bundle_alone(
-    firmware_file: Loader, names: tuple[str, ...]
+    firmware_file: Loader, paths: tuple[Path, ...]
 ) -> None:
     """ADR 0010: the bundle carries the pinned fonts, so it needs no repository checkout."""
     product = release.Product(
@@ -68,15 +62,15 @@ def test_generated_images_build_from_the_bundle_alone(
         "0.0.0",
         "d",
         known_files.Kind.DISPLAY,
-        tuple(_SET_PATHS[n] for n in names),
-        NEW_LAYOUT[names],
+        tuple(p.relative_to(ROOT).as_posix() for p in paths),
+        NEW_LAYOUT[paths],
         (),
         (),
     )
     bundle = _bundle(product)
     stock = firmware_file("TFT_AH067M_V02-00.bin", "V02.00")
     result = release.build_product(bundle, "probe", stock)
-    assert known_files.sha256(result.image) == NEW_LAYOUT[names]
+    assert known_files.sha256(result.image) == NEW_LAYOUT[paths]
 
 
 BUNDLES = PRODUCTS
@@ -92,5 +86,12 @@ def test_bundle_builds_to_its_pin_in_any_order(
     known = next(k for k in known_files.KNOWN_FILES if k.sha256 == base)
     stock = firmware_file(known.name, known.version)
     sets = [PatchSet.from_bytes(_read(p), source=p) for p in reversed(product.patch_sets)]
-    image = build.apply_patch_sets(stock, sets).image
+    used = {
+        name
+        for patch_set in sets
+        for image in patch_set.images
+        if image.generator is not None
+        for name in tft_generated.fonts_used(image.generator)
+    }
+    image = build.apply_patch_sets(stock, sets, fonts.load(ROOT, sorted(used))).image
     assert known_files.sha256(image) == product.output_sha256

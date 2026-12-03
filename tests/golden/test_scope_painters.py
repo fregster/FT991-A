@@ -51,8 +51,11 @@ class PainterLike(Protocol):
 
     name: str
     entry: int
+    rows: int
+    buffer: int
     column: int
     level: int
+    sprites: tuple[int, ...]
 
 
 S2 = REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml"
@@ -296,3 +299,115 @@ def test_painter_sprites_are_image_table_images(images: tuple[bytes, bytes]) -> 
         headers = [t.stock_image(stock, index).header for index in painter.images]
         assert [h.data for h in headers] == [painter.default, *painter.sprites]
         assert {(h.type, h.width, h.height) for h in headers} == {(kind, size, size)}
+
+
+# --------------------------------------------------------------------- S3a: split and fill
+
+SECOND = 0x0C3E4000  # a test-only second part
+ROW_MAP = 0x0C3E5000  # a test-only row map
+TABLE = 0x0C3E6000  # a test-only row table
+COLMAP = 0x0C3E7000  # a test-only column map
+
+
+def split_block(painter: PainterLike, image: bytes, **fields: int) -> bytes:
+    """``image`` with ``painter``'s state-1 block rewritten (its stock words kept)."""
+    at = block_address(painter) - lm.BASE
+    stock = image[at : at + lm.PARAMS_SIZE]
+    words = [int.from_bytes(stock[k : k + 4], "big") for k in range(4, 44, 4)]
+    rows, stride = fields.pop("rows", stock[1]), int.from_bytes(stock[2:4], "big")
+    colmap = fields.pop("column_map", 0)
+    block = lm.params_block(lm.ALWAYS, rows, stride, words, colmap, **fields)
+    return patched(image, block_address(painter), block)
+
+
+def run_column(
+    image: bytes, painter: PainterLike, value: int, style: int, setup_extra: dict[int, bytes]
+) -> Cpu:
+    cpu = setup(image, painter, value, 2, 40, style)
+    for address, data in setup_extra.items():
+        for k, byte in enumerate(data):
+            cpu.write(address + k, byte, 1)
+    cpu.call(painter.entry)
+    assert cpu.pc == RETURN
+    return cpu
+
+
+def read_part(cpu: Cpu, base: int, row: int) -> int:
+    address = base + row * lm.ROW_BYTES + 2 * 40
+    return cpu.read8(address) << 8 | cpu.read8(address + 1)
+
+
+@pytest.mark.parametrize("painter", lm.PAINTERS, ids=lambda p: p.name)
+def test_split_and_row_map_paint_the_host_model(
+    images: tuple[bytes, bytes], painter: PainterLike
+) -> None:
+    """A test-only block of N rows split at k over the stock sprite through a row map:
+    row r goes to the buffer below k and to the second part from k, with sprite row
+    ``row_map[r]`` at the level's column (the key as 0), as ``paint_column`` says."""
+    stock, ours = images
+    source = painter.rows
+
+    def pixel(row: int, column: int) -> int:  # the stock sprite of style 1, raw RGB565
+        at = painter.sprites[0] - lm.BASE + 2 * (row * source + column)
+        return int.from_bytes(stock[at : at + 2], "big")
+
+    for rows, split in ((source + 30, 12), (source - 5, 7), (source, 0)):
+        row_map = lm.sprite_rows(source, rows)
+        columns = lm.column_map(rows, source)
+        fields = {"rows": rows, "split": split, "second": SECOND if split else 0}
+        if rows != source:
+            fields |= {"source_rows": source, "row_map": ROW_MAP, "column_map": COLMAP}
+        image = split_block(painter, ours, **fields)
+        for value in (0, 100, 255):
+            extra = {ROW_MAP: bytes(row_map), COLMAP: columns}
+            cpu = run_column(image, painter, value, 1, extra)
+            level = min(max(rows * value // 255 - 1, 0), rows - 1)
+            assert cpu.read(painter.level, 4) == level
+            column = columns[level] if rows != source else level
+            want = lm.paint_column(
+                rows,
+                level,
+                lambda s, c=column: pixel(s, c),
+                split=split,
+                row_map=row_map if rows != source else None,
+            )
+            got = [(p, r, read_part(cpu, SECOND if p else painter.buffer, r)) for p, r, _ in want]
+            assert got == want, (rows, split, value)
+            assert cpu.read(painter.column, 4) == 41
+
+
+def test_fill_mode_paints_the_row_table(images: tuple[bytes, bytes]) -> None:
+    """Fill 1: height h = N - 1 - r takes table[h] up to the level, 0 above, split or not."""
+    _, ours = images
+    spectrum, _ = lm.PAINTERS
+    table = [0x1000 + 3 * h for h in range(70)]
+    raw = b"".join(v.to_bytes(2, "big") for v in table)
+    for rows, split in ((70, 0), (70, 25)):
+        image = split_block(
+            spectrum,
+            ours,
+            rows=rows,
+            split=split,
+            second=SECOND if split else 0,
+            fill=lm.FILL_TABLE,
+        )
+        at = block_address(spectrum) + 16  # the default-sprite word holds the table
+        image = patched(image, at, TABLE.to_bytes(4, "big"))
+        for value in (0, 60, 255):
+            cpu = run_column(image, spectrum, value, 4, {TABLE: raw})
+            level = min(max(rows * value // 255 - 1, 0), rows - 1)
+            want = lm.paint_column(rows, level, lambda _: 0, split=split, fill=1, table=table)
+            got = [(p, r, read_part(cpu, SECOND if p else spectrum.buffer, r)) for p, r, _ in want]
+            assert got == want, (rows, split, value)
+
+
+def test_the_stock_comparisons_run_the_moved_painter(images: tuple[bytes, bytes]) -> None:
+    """S3a: both stock painter entries in the built image jump to the painter in the freed
+    tail, and the old pad copy is gone, so every stock comparison above runs the moved code."""
+    _, ours = images
+    for painter in lm.PAINTERS:
+        start = painter.entry + painter.entry % 4
+        stub = ours[start - lm.BASE : start - lm.BASE + 16]
+        assert stub[:8] == bytes.fromhex("d101d002402b0009")
+        assert int.from_bytes(stub[12:16], "big") == lm.PAINT == 0x0C0B3000
+    assert ours[0x0C001D90 - lm.BASE : 0x0C001EB0 - lm.BASE] == bytes(0x120)

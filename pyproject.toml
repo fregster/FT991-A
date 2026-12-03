@@ -86,6 +86,9 @@ ignore = [
 "src/ft991a/cli.py" = ["T201"] # the CLI prints by design
 "src/ft991a/guard.py" = ["T201"]
 "tools/**" = ["T201", "INP001"] # standalone scripts that report to the console
+# The bench-round checklists' text, kept verbatim: typographic dashes, arrows and minus
+# signs, and Markdown lines as the documents wrap them.
+"tools/bench/gen_rounds.py" = ["T201", "INP001", "RUF001", "E501"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
