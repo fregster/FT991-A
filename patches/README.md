@@ -183,7 +183,9 @@ evidence = "analysis/tft/images.md#1-image-table-verified"
     `start` and `size`), so that each set builds alone. In one build these count as one
     repack, applied once and listed once in the manifest under the first set that names
     it; the result depends only on the base and those three fields, so the bytes are the
-    same. Repacks that differ in any of them and overlap are still refused.
+    same. The same holds for a `[[repack]]` repeated within one set: it is silently
+    applied once. Preflight T7 checks and counts a shared repack once too. Repacks that
+    differ in any of these fields and overlap are still refused.
 - **`[[image]]`** decodes stock image `source`, applies `transforms` in order and encodes
   the result. Transforms:
   - `row-map`: output row *i* is source row `rows[i]` (drop, repeat or reorder rows).

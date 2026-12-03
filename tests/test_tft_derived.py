@@ -626,6 +626,20 @@ def test_t7_passes_a_clean_build() -> None:
     )
 
 
+def test_t7_checks_a_shared_repack_once() -> None:
+    """Two sets sharing a [[repack]], or one set repeating it, report what one set does."""
+    first = good_set(more="slot = 900\n")
+    image, _ = built(first)
+    alone = preflight._Inputs(image, BASE, [first], b"", Kind.DISPLAY, ())  # noqa: SLF001
+    shared = [first, a_set(repack_toml(), name="other-set")]
+    both = preflight._Inputs(image, BASE, shared, b"", Kind.DISPLAY, ())  # noqa: SLF001
+    assert preflight._tft_images(both) == preflight._tft_images(alone)  # noqa: SLF001
+    assert preflight._tft_images(alone)[1].startswith("3 repacked image(s)")  # noqa: SLF001
+    twice = a_set(repack_toml() + repack_toml())
+    assert build.apply_patch_sets(BASE, [twice]).image == built(a_set(repack_toml()))[0]
+    assert t7_of(built(twice)[0], twice)[1].startswith("3 repacked image(s)")
+
+
 def test_t7_allows_code_that_points_at_a_cell_or_header() -> None:
     patch_set = good_set()
     image, _ = built(patch_set)
