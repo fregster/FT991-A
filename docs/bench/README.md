@@ -33,6 +33,7 @@ scheduled there too (`tests/test_bench_plan.py`).
 | [`po-in-tx`](po-in-tx.md) | WS8 §7.8 N3 | Whether MAIN can carry PO in TX in the unread frequency nibbles with no visible change on the stock TFT. Runs after `tx-status-bit` |
 | [`ext-tx`](ext-tx.md) | WS7 D7.5 | Whether the MAIN side of opt-in extended TX (menu item 154) behaves as `SAFETY.md` requires |
 | [`tile-keys`](tile-keys.md) | WS8 D8.3 | Whether touch codes 5–9 toggle ATT, IPO, TUNER, SPLIT and VOX on a tap, and a hold on the TUNER tile never tunes (waits for a TFT that sends the codes) |
+| [`ext-tx-label`](ext-tx-label.md) | WS8, issue #53 | Whether the TFT's `EXT TX` label shows on every page while item 154 is ON (extended TX is released only with it) |
 | [`menu-dsp`](menu-dsp.md) | WS9, for WS7 #84 | Whether WS7's MAIN image M (menu items 160–162) is safe with the stock DSP: the MAIN half of DNR v2b phase 2 |
 | [`bundle-main`](bundle-main.md) | WS9 D9.4 | Whether the release-1 MAIN bundle (scope spans, vendor `YI`, empty menu extension) can be released |
 | [`bundle-main-dnr`](bundle-main-dnr.md) | WS9 D9.4 | Whether the release-2 MAIN bundle (release 1 plus menu items 160–162) can be released |

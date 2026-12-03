@@ -49,6 +49,8 @@ sitting then starts with the drill again.
 | F1 | MAIN | `flash-main`, `smoke-test`, `scope-frame` | M1, T1 | Stage a of `scope-frame`: image F with the stock TFT | 1.5 h |
 | F2 | TFT | `flash-tft`, `smoke-test`, `scope-frame` | F1 | Stage b of `scope-frame`: the patched TFT W under F | 1 h |
 | F3 | MAIN | `flash-main`, `smoke-test`, `scope-frame` | F2 | Stage c of `scope-frame`: scope settings from MAIN reach the TFT; `scope-frame` can be released | 2 h |
+| E1 | TFT | `flash-tft`, `smoke-test`, `ext-tx-label` | T1, M2 | Stage E1 of `ext-tx-label`: the label image L draws as stock with stock MAIN | 1.5 h |
+| E2 | MAIN | `flash-main`, `smoke-test`, `ext-tx-label` | E1 | Stage E2 of `ext-tx-label`: the label shows on every page while item 154 is ON; extended TX and its label can be released together | 2.5 h |
 | D3 | DSP | `flash-dsp`, `smoke-test`, `dnr-v2b` | D1, D2 | DNR v2 stage B phase 1 (MAIN stock) is safe and correct | 5 h |
 | M3 | MAIN | `flash-main`, `smoke-test`, `menu-dsp`, then the MAIN-only check of dnr-v2b step 5.7 | D3, M1 | Phase 2 session 1: WS7's MAIN image with the stock DSP changes nothing | 2.5 h |
 | D4 | DSP | `flash-dsp`, `smoke-test`, `dnr-v2b` | M3 | Phase 2 session 2: Wiener NR, the menu override and the new menus work under WS7's MAIN | 3.5 h |
@@ -73,6 +75,7 @@ T1 ──► T2         │
  └────────────────┘
 D1 ──► D2 ──► D3 ──► M3 ──► D4
 M2 ──► K1 (also needs a TFT that sends codes 5–9)
+T1, M2 ──► E1 ──► E2   (extended-TX label)
 
 Release 1:  M1 ──► BM ──► BD (also after D2) ──► BT (also after T1)
 Release 2:  BT, D4 ──► BM2 ──► BD2
@@ -314,6 +317,31 @@ then step 5.1. F2: step 5.2. F3: steps 5.3 and 5.4.
 **Rollback.** `scope-frame` section 7: **MAIN first** (MAIN program mode needs no
 working display), then the TFT to stock S with `flash-tft` section 7.
 
+## E1, E2: the extended-TX label
+
+`ext-tx-label` changes the TFT, then MAIN, as two one-chip stages:
+
+| stage | starts from | changes | proven by |
+|---|---|---|---|
+| E1 | MAIN S, TFT S | TFT to L | `ext-tx-label` step 5.1 |
+| E2 | MAIN S, TFT L | MAIN to X (WS7's extended-TX image, the version that sets frame byte 37 bit 5) | `ext-tx-label` steps 5.2–5.5 |
+
+**Prerequisites.** T1 (the TFT path is safe for our images) and M2 (the MAIN side of
+extended TX) passed; WS7's X sets frame byte 37 bit 5 (issue #53). DSP stock.
+
+**Build.**
+
+```sh
+uv run ft991a build <stock-tft> patches/ext-tx-label/ext-tx-label.toml -o build/ext-tx-label-L
+```
+
+X is built as in `ext-tx` section 2.
+
+**Decides.** Whether the label can be released; extended TX is released only with it
+(`SAFETY.md`).
+
+**Rollback.** `ext-tx-label` section 7: MAIN first, then the TFT.
+
 ## D3: DSP, DNR v2 stage B, phase 1
 
 **Prerequisites.** D1 passed and logged (`dnr-v2b` refuses to start otherwise); D2 run
@@ -480,7 +508,5 @@ None: `tx-status-bit` (#85), `scope-frame` (#69) and `dnr-v2b` (#93) have merged
 
 ## Not scheduled yet
 
-- **WS8's TFT indicator for extended TX** (issue #53). Extended TX is not released
-  without it (`SAFETY.md`).
 - **Items 158 and 159** (`menu-display`, PR #86): no bench procedure yet.
 - **Scope-layout stages S2 and later**: their procedures come with their images.
