@@ -60,6 +60,8 @@ sitting then starts with the drill again.
 | BT | TFT | `flash-tft`, `smoke-test`, `bundle-tft` | BD, T1 | Release 1: the TFT bundle can be released; all three bundles work together | 2 h |
 | BM2 | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `bundle-main-dnr` | BT, D4 | Release 2: the MAIN bundle with the DNR menus can be released | 3 h |
 | BD2 | DSP | `flash-dsp`, `smoke-test`, `tx-sanity`, `bundle-dsp-wiener` | BM2 | Release 2: the Wiener DSP bundle can be released under it | 2.5 h |
+| P1 | DSP | `flash-dsp`, `smoke-test`, `perf-dsp` | D1 | WS10: the DSP performance sets (L `perf-lms`, I `perf-idle`, IL, D `perf-lms-dnroff`, ID) sound like stock, lose no link bytes, and I/IL lower supply current; then `tx-sanity` once per passing image, in a later sitting | 6 h |
+| P2 | MAIN | `flash-main`, `smoke-test`, `perf-main-pass-time` | none | WS10: the MAIN super-loop pass time on stock, measured passively on the DSP and TFT links; whether MAIN or TFT pass-time work is worth doing | 2.5 h |
 
 M1, D1 and T1 can run in any order; the table order is the recommended one (MAIN first,
 because MAIN is the recovery path for the other two and M1 also gates M2 and F1–F3).
@@ -77,6 +79,7 @@ T1, M2 ──► E1 ──► E2   (extended-TX label)
 
 Release 1:  M1 ──► BM ──► BD (also after D2) ──► BT (also after T1)
 Release 2:  BT, D4 ──► BM2 ──► BD2
+D1 ──► P1      P2 (any time; stock only)
 ```
 
 ## Before the first session
@@ -455,6 +458,30 @@ uv run ft991a build <stock-dsp> patches/dnr-v2b/dnr-v2b-noborrow.toml patches/dn
 `flash-main` section 7). If a DSP or TFT rollback fails through a MAIN bundle, roll MAIN
 back first.
 
+## P1 and P2: WS10 performance
+
+**P1 (DSP).** Prerequisites: D1 passed and logged (the DSP update path is known good).
+MAIN and TFT stock. None of these images adds or grows a `.dat` record: each is the stock
+size.
+
+```sh
+uv run ft991a build <stock-dsp> patches/perf-lms/perf-lms.toml -o build-L
+uv run ft991a build <stock-dsp> patches/perf-idle/perf-idle.toml -o build-I
+uv run ft991a build <stock-dsp> patches/perf-idle/perf-idle.toml patches/perf-lms/perf-lms.toml -o build-IL
+uv run ft991a build <stock-dsp> patches/perf-lms/perf-lms-dnroff.toml -o build-D
+uv run ft991a build <stock-dsp> patches/perf-idle/perf-idle.toml patches/perf-lms/perf-lms-dnroff.toml -o build-ID
+```
+
+Order: drill with stock S, `smoke-test`, then `perf-dsp` images L, I, IL, D, ID. D and ID
+are near-identical, so the DNR OFF→ON toggles of `perf-dsp` step 5.3 matter most there.
+Decides whether each set can be released. Rollback: `perf-dsp` section 7. `tx-sanity`
+with each passing image runs in a later DSP sitting.
+
+**P2 (MAIN).** Nothing is flashed but the drill: `perf-main-pass-time` is passive (logic
+analyser on the links, no CAT) on the stock radio. It can run in any MAIN sitting, for
+example straight after M1's drill. Decides whether further MAIN or TFT pass-time work is
+worth doing (its section 8).
+
 ## Build exclusions
 
 `ft991a build` refuses overlapping patch sets, so a forbidden combination cannot reach a
@@ -466,6 +493,7 @@ radio by accident. These are the combinations the procedures depend on:
 | `scope-layout/bench-trace.toml` with `scope-layout.toml` | bench-trace is built *instead of* `scope-layout.toml` |
 | `scope-layout/bench-trace.toml` with `tft-waterfall/bench-window.toml` or `bench-averaged.toml` | all three write the `tft-waterfall` settings block (bench-trace sets its lock, byte 3, so the frame-0x21 refresh of #62 never overwrites the tap counter) |
 | `tft-waterfall/bench-window.toml` with `bench-averaged.toml` | one bench overlay at a time, each with `tft-waterfall.toml` |
+| `perf-lms/perf-lms.toml` with `perf-lms-dnroff.toml` | both replace `lms()`; D is built *instead of* L |
 
 Not for release, ever: the third-party reference T and the parameters-only P
 (`dnr-v2a`), the no-op hook N, B of `dnr-v2b` until its gate, the bench overlays

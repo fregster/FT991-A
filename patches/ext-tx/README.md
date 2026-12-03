@@ -6,7 +6,7 @@ yet.** Two patch sets, built together with the shared `patches/menu-ext/`:
 - `ext-tx-core.toml`: the flag 0xFFB468, the selector helpers and the `YX` read-back. It
   cannot turn the flag on.
 - `ext-tx-menu.toml`: menu item 154 with its confirmation step (the only way to turn the
-  flag on) and the indicator bit for the TFT.
+  flag on) and the indicator bits for the TFT (frame byte 37 bit 5 for the header label).
 
 Build: see [Build](#build-local-only-never-commit-the-output).
 
@@ -167,7 +167,38 @@ value alone (it changes only CCR):
 `tests/golden/test_ext_tx_menu.py` runs each hook for every flag value and every value
 of 0xFF201D against stock: same state byte, same Z flag, same registers, and 0x01 → 0x00.
 
+## Header indicator bit: frame byte 37 bit 5 [verified]
+
+While the flag is 0xA5, MAIN sets **bit 5 of byte 37 of the common status block**, and
+clears it otherwise. Every frame ID carries that block, and the TFT draws the header from
+the latest frame of any ID, so WS8's `EXT TX` header label is current on every operating
+page, including the MENU page where item 154 is changed (WS8's findings on issue #53;
+`analysis/tft/ext_tx_label.md`).
+
+- The shared builder 0x2CBAA keeps the frame pointer in er2. Frame byte 37 is finished at
+  0x2D1CA (`inc.l #1,er2`, where the byte-37 branches meet), followed by `bclr #1,@0xFF203A`
+  at 0x2D1CC. Byte 38 is then built with `bset`/`btst` on `@er2` and absolute addresses
+  only, up to the `inc.l` at 0x2D268; byte 39 is stored from r0l, loaded at 0x2D26A.
+  (`analysis/main/rx_state.md` §3 in `patches/rx-state-bits/` has the same builder.)
+  [verified]
+- Branches target 0x2D1CA but nothing targets 0x2D1CB–0x2D1D3, and no 32-bit literal in the
+  image equals any of those addresses. [verified, branch-target and literal scan]
+- The builder never writes byte 37 bit 5 (WS8's census, `analysis/tft/status_block.md` §4),
+  and some callers reuse a buffer without clearing it, so the helper writes the bit **both
+  ways** (`bset` or `bclr`). [verified]
+- The patch replaces the 10 bytes at 0x2D1CA (`inc.l`, `bclr`) with `jsr` to a helper at
+  0x3F9A0, then three `nop`s. The helper writes the bit, then does the stock `inc.l` and
+  `bclr`. It changes r0l and the flags. r0l is dead: it is not read until the load at
+  0x2D26A. The flags are dead: the next instruction, `btst` at 0x2D1D4, sets Z, every
+  branch up to 0x2D284 reads only Z, and `jsr 0x9858` at 0x2D284 returns with C set or
+  cleared for the `bcc` at 0x2D288. [verified; the golden test runs it against stock]
+- The hook is clear of `tx-status-bit` (0x2CC74), `scope-frame` (0x2F936) and
+  `rx-state-bits` (0x2D270).
+
 ## Indicator bit [verified]
+
+*Superseded for the label by frame byte 37 bit 5 above: the TFT no longer reads this bit
+(WS8, #53). The bit is still sent and is harmless.*
 
 While the flag is 0xA5, MAIN sets **bit 0 of byte 0x52 of the TFT settings frame 0x21**
 (and the full refresh `p`, which runs the same code). WS8 proposed this bit and draws the
@@ -189,8 +220,8 @@ While the flag is 0xA5, MAIN sets **bit 0 of byte 0x52 of the TFT settings frame
 
 ## What is missing
 
-1. **The TFT label** (WS8, issue #53), and WS8's check that the TFT does not depend on
-   the menu item count.
+1. **The TFT label** (WS8, issue #53; it reads frame byte 37 bit 5). WS8 has checked that
+   the TFT does not depend on the menu item count.
 2. **The bench run** `docs/bench/ext-tx.md` (dummy load only).
 
 ## Build (local only, never commit the output)

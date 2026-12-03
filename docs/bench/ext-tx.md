@@ -81,7 +81,12 @@ official `AH067_V0207.SFL`.
 | label | what | how to get it | expected SHA-256 |
 |---|---|---|---|
 | **S** | stock MAIN V02-07 | official download | `17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd` |
-| **X** | menu-ext + ext-tx core + item 154 | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml -o build-X` | `927d4e65f0f20587361734873f46410c0f93b7cb3a91c68c3a6db91068c01356` |
+| **X** | menu-ext + ext-tx core + item 154 | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml -o build-X` | `ff45a255568b202c86d9c138d1bd324780e32fb455be56b929fb1b4d20f72836` |
+
+While item 154 is ON, **X sets frame byte 37 bit 5** of the common status block (every
+frame ID) and clears it otherwise; WS8's TFT draws the `EXT TX` header label from that bit
+(`ext-tx-label`, issue #53). X also still sets frame 0x21 byte 0x52 bit 0, which the TFT no
+longer reads. With the stock TFT used here, neither bit shows anything.
 
 Updater: the official `YFSW024.exe`, SHA-256
 `039f6b51e2ea71465a0e6be5346b867fa057450fed440a85110bc4b1075bbb24`, on your own Windows PC.
