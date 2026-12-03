@@ -944,6 +944,98 @@ def scroll_asm(states: int, rows_table: int) -> str:
     )
 
 
+# ------------------------------------------------------------------ 5-lite: the path byte
+
+#: Per-state scope path (``layout_state2.md`` §15.2): follow record byte 0 bit 6 as stock,
+#: force the WATER FALL path, or force the SPECTRUM path.
+PATH_AUTO, PATH_WATERFALL, PATH_SPECTRUM = 0, 1, 2
+#: The stock mode test this replaces in place: ``mov.b @r4,r6`` ... ``bra 0x0C01597A; nop``.
+FORCE: Final = 0x0C015850
+FORCE_STOCK: Final = bytes.fromhex("6640626c622c872e8901a08e0009")
+#: The literal-pool word the stub loads: the blit's address, which b1 points at :data:`HOOK`.
+FORCE_POOL: Final = 0x0C015AB0
+#: The stock WATER FALL and SPECTRUM paths of the scope blit routine 0x0C01584C.
+WATERFALL_PATH: Final = 0x0C01585E
+SPECTRUM_PATH: Final = 0x0C01597A
+#: The path routine sits 128 bytes below :data:`HOOK`, so the stub reaches it with one ``add``.
+PATH_CODE: Final = HOOK - 128
+#: Next-state table (S1 reads entry s + 1 after the state byte) and path table (entry s + 8).
+WRAP_TABLE: Final = STATE_BYTE + 1
+PATH_TABLE: Final = STATE_BYTE + 8
+#: State bytes a tap can reach (state byte 4 = state 5).
+STATE_BYTES: Final = 5
+
+
+def wrap_table(cycle: Sequence[int]) -> bytes:
+    """S1's next-state table for a tap cycle of state bytes, e.g. ``(0, 4)`` for 1 <-> 5.
+
+    A state byte outside the cycle goes back to state 1.
+
+    Raises:
+        ValueError: the cycle does not start at state 1 (byte 0) or names an unknown state.
+    """
+    if not cycle or cycle[0] != 0 or not all(0 <= s < STATE_BYTES for s in cycle):
+        msg = f"cycle {tuple(cycle)} must start at 0 and use state bytes 0-{STATE_BYTES - 1}"
+        raise ValueError(msg)
+    table = [0] * STATE_BYTES
+    for here, after in zip(cycle, (*cycle[1:], cycle[0]), strict=True):
+        table[here] = after
+    return bytes(table)
+
+
+def path_table(paths: Sequence[int]) -> bytes:
+    """One path byte per state byte 0-4 (:data:`PATH_AUTO` and so on)."""
+    if len(paths) != STATE_BYTES or not all(PATH_AUTO <= p <= PATH_SPECTRUM for p in paths):
+        msg = f"need {STATE_BYTES} paths, each {PATH_AUTO}-{PATH_SPECTRUM}"
+        raise ValueError(msg)
+    return bytes(paths)
+
+
+def force_asm() -> str:
+    """The 14 bytes at :data:`FORCE` (our code): ask the path routine, then take a stock path.
+
+    The pool word :data:`FORCE_POOL` holds :data:`HOOK` once b1 is applied, and 128 below it is
+    :data:`PATH_CODE`. ``bt`` lands on the WATER FALL path, the fall-through ``bra`` on the
+    SPECTRUM path; its delay slot and the last halfword are ``nop``.
+    """
+    return "\n".join(
+        (
+            f"\tmov.l .+{FORCE_POOL - FORCE:#x},r3",
+            "\tadd #-128,r3",
+            "\tjsr/n @r3",
+            "\tbt 1f",
+            f"\tbra .+{SPECTRUM_PATH - (FORCE + 8):#x}",
+            "\tnop",
+            "\tnop",
+            "1:",
+        )
+    )
+
+
+def path_asm() -> str:
+    """The path routine at :data:`PATH_CODE` (our code): T = 1 for the WATER FALL path.
+
+    Entered with r3 = :data:`PATH_CODE` and r4 = the frame-0x21 record, as the stock test had
+    it. It reads the path byte of the current state: auto takes record byte 0 bit 6, as stock
+    does; 1 forces WATER FALL; anything else forces SPECTRUM. It changes only r0, r3 and T.
+    """
+    return "\n".join(
+        (
+            f"\tadd #{STATE_BYTE - PATH_CODE},r3",
+            "\tmov.b @r3,r0",
+            f"\tadd #{PATH_TABLE - STATE_BYTE},r0",
+            "\tmov.b @(r0,r3),r0",
+            "\ttst r0,r0",
+            "\tbt 1f",
+            f"\tcmp/eq #{PATH_WATERFALL},r0",
+            "\trts/n",
+            "1:\tmov.b @r4,r0",
+            "\tbld #6,r0",
+            "\trts/n",
+        )
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Command-line entry point: print the four records."""
     del argv

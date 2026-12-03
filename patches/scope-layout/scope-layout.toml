@@ -1,7 +1,9 @@
 # Scope layouts, stage S1 (WS8), on stock TFT V02-00. No visible change.
 #
-# A tap on the scope is caught inside the TFT and advances a layout state byte (0 -> 1 -> 2
-# -> 3 -> 0) at 0x0C001B80. Nothing reads the byte yet; S2 and S3 add the layouts. The tap is
+# A tap on the scope is caught inside the TFT and advances a layout state byte at 0x0C001B80
+# to the next state in a table (0x0C001B81, one byte per state byte 0-4). The table is the
+# tap cycle: today 0 <-> 4 (state 1 <-> state 5, SPECTRUM ONLY); c2 and S3 widen it as data.
+# S1 alone never reads the byte; S2 draws from it. The tap is
 # reported to the stock code as a miss, so the TFT does exactly what it does today for a
 # scope tap and nothing new reaches MAIN.
 #
@@ -66,6 +68,13 @@ evidence = "analysis/tft/scope_layouts.md#5-s1-catch-scope-taps-inside-the-tft-v
 [[patch]]
 address = 0x0C001C00
 expected_sha256 = "f5a5fd42d16a20302798ef6ed309979b43003d2320d9f0e8ea9831a92759fb4b"  # the 64 stock bytes this replaces
-replacement = { arch = "sh2a", asm = "\tmov.l 9f,r1\n\tmov.l @r1,r2\n\tmov r2,r0\n\tmov #10,r3\n\tmulr r0,r3\n\tadd r6,r3\n\tmov.b @(8,r3),r0\n\tcmp/eq #-16,r0\n\tbt 1f\n\tmov.b r0,@r11\n\tmov.l r2,@r10\n\trts\n\tmov #0,r2\n\t1:\tmov #0,r0\n\tmov.b r0,@r11\n\tmov.l 9f+4,r1\n\tmov.l @(16,r1),r0\n\ttst r0,r0\n\tbf 2f\n\tmov.l 9f+8,r1\n\tmov.b @r1,r0\n\tadd #1,r0\n\tand #3,r0\n\tmov.b r0,@r1\n\t2:\trts\n\tmov #-1,r2\n\t.align 2\n\t9:\t.long 0x0C31FC0C, 0x0C31F1D4, 0x0C001B80\n", bytes = "d10c62126023e30a4380336c843888f089032b002a22000be200e0002b00d106501420088b04d10560107001c9032100000be2ff0c31fc0c0c31f1d40c001b80", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
-reason = "Filter: any code but 0xF0 -> stock hit result (*r11 = code, *r10 = index, r2 = 0). 0xF0 -> stock miss result (*r11 = 0, r2 = -1); on touch-down (touch record +16, the previous event, not pressed) also advance the state byte 0x0C001B80 modulo 4."
+replacement = { arch = "sh2a", asm = "\tmov.l 9f,r1\n\tmov.l @r1,r2\n\tmov r2,r0\n\tmov #10,r3\n\tmulr r0,r3\n\tadd r6,r3\n\tmov.b @(8,r3),r0\n\tcmp/eq #-16,r0\n\tbt 1f\n\tmov.b r0,@r11\n\tmov.l r2,@r10\n\trts\n\tmov #0,r2\n\t1:\tmov #0,r0\n\tmov.b r0,@r11\n\tmov.l 9f+4,r1\n\tmov.l @(16,r1),r0\n\ttst r0,r0\n\tbf 2f\n\tmov.l 9f+8,r1\n\tmov.b @r1,r0\n\tadd #1,r0\n\tmov.b @(r0,r1),r0\n\tmov.b r0,@r1\n\t2:\trts\n\tmov #-1,r2\n\t.align 2\n\t9:\t.long 0x0C31FC0C, 0x0C31F1D4, 0x0C001B80\n", bytes = "d10c62126023e30a4380336c843888f089032b002a22000be200e0002b00d106501420088b04d10560107001001c2100000be2ff0c31fc0c0c31f1d40c001b80", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Filter: any code but 0xF0 -> stock hit result (*r11 = code, *r10 = index, r2 = 0). 0xF0 -> stock miss result (*r11 = 0, r2 = -1); on touch-down (touch record +16, the previous event, not pressed) also advance the state byte 0x0C001B80 to the next state in the table at 0x0C001B81 (entry = state byte + 1)."
 evidence = "analysis/tft/scope_layouts.md#5-s1-catch-scope-taps-inside-the-tft-verified"
+
+[[patch]]
+address = 0x0C001B81
+expected = "0000000000"
+replacement = "0400000000"
+reason = "Tap cycle (next state per state byte 0-4): 0 -> 4 -> 0, i.e. state 1 <-> state 5 (SPECTRUM ONLY, 5-lite). States 2-4 are not reachable yet; a state byte outside the cycle goes back to 0. tools/display/layouts.py wrap_table((0, 4))."
+evidence = "analysis/tft/layout_state2.md#16-5-lite-what-it-adds-verified"

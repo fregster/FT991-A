@@ -489,8 +489,10 @@ def test_only_the_seven_words_reach_the_hook_and_return_addresses_are_exact(
     """Built with S1 and tft-waterfall: nothing else points at the hook or branches into it.
 
     Every way in is a ``jsr/n`` after a load from one of the seven words, so PR is that
-    call's address + 2. The table matches PR exactly (``cmp/eq``) against 21 of those 31
-    addresses; the other 10 are distinct from all 21, so they pass through.
+    call's address + 2. The one other load of such a word, 5-lite's stub at 0x0C015850,
+    subtracts 128 before its ``jsr/n``, so it calls the path routine, never the hook. The
+    table matches PR exactly (``cmp/eq``) against 21 of those 31 addresses; the other 10 are
+    distinct from all 21, so they pass through.
     """
     from ft991a.build import apply_patch_sets  # noqa: PLC0415
     from ft991a.patchset import PatchSet  # noqa: PLC0415
@@ -517,6 +519,9 @@ def test_only_the_seven_words_reach_the_hook_and_return_addresses_are_exact(
     for a in range(BASE, 0x0C070000, 2):
         op = half(a)
         if op >> 12 == 0xD and (a & ~3) + 4 + 4 * (op & 0xFF) in lm.HOOK_LITERALS:
+            if a == lm.FORCE:  # 5-lite: the same word, 128 below it, is the path routine
+                assert (half(a + 2), half(a + 4)) == (0x7380, 0x434B), hex(a)  # add #-128
+                continue
             assert half(a + 2) == 0x404B | (op & 0x0F00), hex(a)
             returns.add(a + 4)
         if op >> 12 in (0xA, 0xB) and not lm.HOOK <= a < hook_end:  # bra / bsr
@@ -649,3 +654,43 @@ def test_scroll_hook_model_and_patches() -> None:
         lm.COPY.to_bytes(4, "big"),
         lm.SCROLL.to_bytes(4, "big"),
     )
+
+
+def test_wrap_and_path_tables() -> None:
+    assert lm.wrap_table((0, 4)) == bytes((4, 0, 0, 0, 0))
+    assert lm.wrap_table((0, 1, 4)) == bytes((1, 4, 0, 0, 0))
+    assert lm.wrap_table((0, 1, 2, 3, 4)) == bytes((1, 2, 3, 4, 0))
+    for bad in ((), (1, 0), (0, 5), (0, -1)):
+        with pytest.raises(ValueError, match="must start at 0"):
+            lm.wrap_table(bad)
+    assert lm.path_table((0, 0, 0, 0, 2)) == bytes((0, 0, 0, 0, 2))
+    for bad_paths in ((0, 0, 0, 0), (0, 0, 0, 0, 3), (0, 0, 0, 0, -1)):
+        with pytest.raises(ValueError, match="need 5 paths"):
+            lm.path_table(bad_paths)
+    assert lm.WRAP_TABLE + lm.STATE_BYTES <= lm.PATH_TABLE
+    assert lm.PATH_TABLE + lm.STATE_BYTES <= lm.PATH_CODE
+    assert lm.STATE_BYTE - lm.PATH_CODE == -64
+
+
+def test_path_patches_match_the_model() -> None:
+    from ft991a.patchset import PatchSet  # noqa: PLC0415 - the model itself needs no package
+
+    def tabbed(text: str) -> str:
+        lines = text.splitlines()
+        return "".join(f"{x if x.startswith(chr(9)) else chr(9) + x}\n" for x in lines)
+
+    s2 = REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml"
+    s1 = REPO_ROOT / "patches" / "scope-layout" / "scope-layout.toml"
+    with s2.open("rb") as handle:
+        raw = tomllib.load(handle)
+    asm = {p["address"]: p["replacement"]["asm"] for p in raw["patch"] if "asm" in str(p)}
+    assert asm[lm.FORCE] == tabbed(lm.force_asm())
+    assert asm[lm.PATH_CODE] == tabbed(lm.path_asm())
+    entries = {e.address: e for e in PatchSet.from_bytes(s2.read_bytes()).entries}
+    assert len(entries[lm.FORCE].replacement) == len(lm.FORCE_STOCK)
+    assert entries[lm.PATH_TABLE].replacement == lm.path_table((0, 0, 0, 0, 2))
+    s1_entries = {e.address: e for e in PatchSet.from_bytes(s1.read_bytes()).entries}
+    assert s1_entries[lm.WRAP_TABLE].replacement == lm.wrap_table((0, 4))
+    with s1.open("rb") as handle:
+        (filt,) = [p for p in tomllib.load(handle)["patch"] if p["address"] == lm.HOOK - 0x40]
+    assert "\tadd #1,r0\n\tmov.b @(r0,r1),r0\n\tmov.b r0,@r1\n" in filt["replacement"]["asm"]

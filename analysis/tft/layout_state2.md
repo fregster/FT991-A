@@ -880,7 +880,7 @@ all are zero in stock and in the S1 + S2 build) [verified]:
 - **Meter hook (rule P0).** The state counts as 1 unless the frame ID at 0x0C37D30C is
   0x20 or 0x21.
 
-## 14. State 5, SPECTRUM ONLY: analysis (design, not built) [mixed; tagged per line]
+## 14. State 5, SPECTRUM ONLY: analysis (5-lite built, §16; 5-full with S3) [mixed; tagged per line]
 
 A maintainer requirement, received through the WS8 director. Classic's tap cycle becomes
 five states:
@@ -1052,7 +1052,7 @@ Both Classic and the New layout extend it.
 | Classic 3, WATER FALL | 0-51 waterfall | 0-50 spectrum | B → C cell | S3, fits (§14.3) |
 | Classic 4, WATER FALL | 0-57 waterfall (top of a split) | 0-28 spectrum; 29-44 waterfall tail | spectrum, top, tail (cell 0x0C37D2A4) | S3, split (§15.2) |
 | Classic 3/4/5-full, SPECTRUM | 1-45 spectrum top (45 rows), scroll off | 0-58 spectrum bottom (59 rows) | top, bottom | S3, split (§15.2) |
-| Classic 5-lite | not shown | 0-58 spectrum (stock path, forced) | stock SPECTRUM path | after c2 |
+| Classic 5-lite | not shown (stock painters, state 1 blocks) | 0-58 spectrum (stock path, forced) | stock SPECTRUM path | built (§16) |
 | New, SPECTRUM ONLY | the New-layout agent's rows | the New-layout agent's rows | force SPECTRUM | the New-layout agent corrects these rows in its PR 2 |
 | New, SPLIT | the New-layout agent's rows | the New-layout agent's rows | force WATER FALL | the New-layout agent corrects these rows in its PR 2 |
 
@@ -1194,3 +1194,50 @@ address.
 - the waterfall's top part starts at A.
 
 The host model checks these, as it does the layout invariants.
+
+## 16. 5-lite: what it adds [verified]
+
+5-lite is the interim Classic state 5, SPECTRUM ONLY, decided by the coordinator (§14.2).
+It is stock SPECTRUM mode in state 1 geometry, with the meter kept: 59 rows filling the
+61-row frame. That holds whatever the stock SPECTRUM / WATER FALL menu says.
+
+All facts below come from static reading of stock TFT V02-00. The proofs are in
+`tests/golden/test_scope_path.py`.
+
+- **The tap cycle is a table** (S1).
+  - The filter's `and #3,r0` becomes `mov.b @(r0,r1),r0`. r1 holds the state byte's
+    address and r0 the state byte + 1, so the filter reads the next state from 0x0C001B81
+    + state byte.
+  - The table is `wrap_table((0, 4))` = 04 00 00 00 00, so taps go 1 ↔ 5. States 2-4 are
+    not reachable until c2 and S3 widen the table, which is a data change.
+  - The filter stays 64 bytes.
+  - `bench-trace.toml` keeps `and #3`, because its counter is the tft-waterfall trace
+    mode, 0-3.
+- **Every state has a scope path** (S2, the `path` byte of §15.2).
+  - The 14 bytes at 0x0C015850-0x0C01585D held the stock mode test: from `mov.b @r4,r6` to
+    `bra 0x0C01597A; nop`. They become a call to the path routine, then `bt 0x0C01585E`
+    (the stock WATER FALL path) or `bra 0x0C01597A` (the stock SPECTRUM path).
+  - The call's address comes from the pool word 0x0C015AB0. b1 points that word at the
+    blit hook 0x0C001C40, and `add #-128` gives 0x0C001BC0. So no new literal is needed.
+  - Registers:
+    - The routine 0x0C01584C saves PR with `movmu.l` and restores it on exit, so the
+      `jsr/n` is safe.
+    - r0, r2, r3 and r6 are set again on both paths before any use.
+    - r4, the record, is kept.
+  - **The path routine** (22 bytes at 0x0C001BC0) reads the path byte of the current state
+    from 0x0C001B88 + state byte:
+    - 0 (auto) returns record byte 0 bit 6 in T, exactly the stock test (`bld #6`);
+    - 1 forces WATER FALL;
+    - 2 forces SPECTRUM.
+  - The table is `path_table((0, 0, 0, 0, 2))`: states 1-4 auto, state 5 SPECTRUM.
+- **Nothing else changes.**
+  - The engine's other hooks treat a state byte at or above their state count (1) as
+    state 1. So state 5 gets state 1's geometry, painter blocks (mode 0: both spectrum
+    painters paint, as stock), scroll and meter.
+  - The SPECTRUM path is stock code drawing stock buffer C, which stock writes.
+- **Pad.** 0x0C001B81-0x0C001B85 (the wrap table, S1), 0x0C001B88-0x0C001B8C (the path
+  table) and 0x0C001BC0-0x0C001BD5 (the routine). That is 32 bytes in the pad, plus the 14
+  bytes replaced in place. 187 pad bytes are left.
+- **In transmit,** state 5 keeps the meter (state 1 geometry), so it needs no special case.
+- **Menu 158 value 5** comes from WS7 (#159). Until it lands, state 5 is reachable only by
+  tap.
