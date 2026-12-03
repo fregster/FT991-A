@@ -18,7 +18,7 @@ sessions A-M, A-D and A-T, one chip each. It merges the checks of every feature 
 this page is all you work from for this image. The feature procedures stay as the
 reference for why each check exists; their own steps are not run separately.
 
-Covers: `cat-conformance` (5.1), `tx-sanity` (stock numbers), `ext-tx` (5.1, 5.2), `tx-status-bit` (5.1), `po-in-tx` (5.1), `scope-spans` (stock reference), `tft-waterfall` and `scope-layout` (stock photos), `dnr-v2a` and `dnr-v2b` (S recordings), `dsp-noop-hook` (S reference).
+Covers: `cat-conformance` (5.1), `tx-sanity` (stock numbers), `ext-tx` (5.1, 5.2), `tx-status-bit` (5.1), `po-in-tx` (5.1), `rx-state-bits` (5.1), `scope-spans` (stock reference), `tft-waterfall` and `scope-layout` (stock photos), `dnr-v2a` and `dnr-v2b` (S recordings), `dsp-noop-hook` (S reference).
 
 ## Safety
 
