@@ -45,18 +45,23 @@ sitting then starts with the drill again.
 | D2 | DSP | `flash-dsp`, `smoke-test`, `dnr-v2a` | D1 | DNR v2 stage A can be released | 6–7 h |
 | T1 | TFT | `flash-tft`, `smoke-test`, `tft-waterfall` | none | The TFT update path is safe for our images; the waterfall and trace can be released | 5 h |
 | T2 | TFT | `flash-tft`, `smoke-test`, `scope-layout` | T1 | Catching scope taps inside the TFT is harmless | 3 h |
-| M2 | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `ext-tx`, `tx-status-bit` | M1 | Extended TX (MAIN side) behaves as `SAFETY.md` requires; the TX flag in the status frames is harmless | 6.5 h |
+| M2 | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `ext-tx`, `tx-status-bit`, `po-in-tx` | M1 | Extended TX (MAIN side) behaves as `SAFETY.md` requires; the TX flag and PO in the status frames are harmless | 7.5 h |
 | F1 | MAIN | `flash-main`, `smoke-test`, `scope-frame` | M1, T1 | Stage a of `scope-frame`: image F with the stock TFT | 1.5 h |
 | F2 | TFT | `flash-tft`, `smoke-test`, `scope-frame` | F1 | Stage b of `scope-frame`: the patched TFT W under F | 1 h |
 | F3 | MAIN | `flash-main`, `smoke-test`, `scope-frame` | F2 | Stage c of `scope-frame`: scope settings from MAIN reach the TFT; `scope-frame` can be released | 2 h |
+| E1 | TFT | `flash-tft`, `smoke-test`, `ext-tx-label` | T1, M2 | Stage E1 of `ext-tx-label`: the label image L draws as stock with stock MAIN | 1.5 h |
+| E2 | MAIN | `flash-main`, `smoke-test`, `ext-tx-label` | E1 | Stage E2 of `ext-tx-label`: the label shows on every page while item 154 is ON; extended TX and its label can be released together | 2.5 h |
 | D3 | DSP | `flash-dsp`, `smoke-test`, `dnr-v2b` | D1, D2 | DNR v2 stage B phase 1 (MAIN stock) is safe and correct | 5 h |
 | M3 | MAIN | `flash-main`, `smoke-test`, `menu-dsp`, then the MAIN-only check of dnr-v2b step 5.7 | D3, M1 | Phase 2 session 1: WS7's MAIN image with the stock DSP changes nothing | 2.5 h |
 | D4 | DSP | `flash-dsp`, `smoke-test`, `dnr-v2b` | M3 | Phase 2 session 2: Wiener NR, the menu override and the new menus work under WS7's MAIN | 3.5 h |
+| K1 | MAIN | `flash-main`, `smoke-test`, `tile-keys` | M1, M2 | The New-layout tiles can toggle ATT, IPO, TUNER, SPLIT and VOX, and a TUNER hold never tunes. **Blocked** until a TFT image that sends touch codes 5–9 exists and has passed its own TFT session | 3 h |
 | BM | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `bundle-main` | M1 | Release 1: the MAIN bundle can be released | 3 h |
 | BD | DSP | `flash-dsp`, `smoke-test`, `tx-sanity`, `bundle-dsp` | BM, D2 | Release 1: the DSP bundle (DNR v2a) can be released under the MAIN bundle | 2.5 h |
 | BT | TFT | `flash-tft`, `smoke-test`, `bundle-tft` | BD, T1 | Release 1: the TFT bundle can be released; all three bundles work together | 2 h |
 | BM2 | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `bundle-main-dnr` | BT, D4 | Release 2: the MAIN bundle with the DNR menus can be released | 3 h |
 | BD2 | DSP | `flash-dsp`, `smoke-test`, `tx-sanity`, `bundle-dsp-wiener` | BM2 | Release 2: the Wiener DSP bundle can be released under it | 2.5 h |
+| P1 | DSP | `flash-dsp`, `smoke-test`, `perf-dsp` | D1 | WS10: the DSP performance sets (L `perf-lms`, I `perf-idle`, IL, D `perf-lms-dnroff`, ID) sound like stock, lose no link bytes, and I/IL lower supply current; then `tx-sanity` once per passing image, in a later sitting | 6 h |
+| P2 | MAIN | `flash-main`, `smoke-test`, `perf-main-pass-time` | none | WS10: the MAIN super-loop pass time on stock, measured passively on the DSP and TFT links; whether MAIN or TFT pass-time work is worth doing | 2.5 h |
 
 M1, D1 and T1 can run in any order; the table order is the recommended one (MAIN first,
 because MAIN is the recovery path for the other two and M1 also gates M2 and F1–F3).
@@ -69,9 +74,12 @@ M1 ──► M2
 T1 ──► T2         │
  └────────────────┘
 D1 ──► D2 ──► D3 ──► M3 ──► D4
+M2 ──► K1 (also needs a TFT that sends codes 5–9)
+T1, M2 ──► E1 ──► E2   (extended-TX label)
 
 Release 1:  M1 ──► BM ──► BD (also after D2) ──► BT (also after T1)
 Release 2:  BT, D4 ──► BM2 ──► BD2
+D1 ──► P1      P2 (any time; stock only)
 ```
 
 ## Before the first session
@@ -309,6 +317,31 @@ then step 5.1. F2: step 5.2. F3: steps 5.3 and 5.4.
 **Rollback.** `scope-frame` section 7: **MAIN first** (MAIN program mode needs no
 working display), then the TFT to stock S with `flash-tft` section 7.
 
+## E1, E2: the extended-TX label
+
+`ext-tx-label` changes the TFT, then MAIN, as two one-chip stages:
+
+| stage | starts from | changes | proven by |
+|---|---|---|---|
+| E1 | MAIN S, TFT S | TFT to L | `ext-tx-label` step 5.1 |
+| E2 | MAIN S, TFT L | MAIN to X (WS7's extended-TX image, the version that sets frame byte 37 bit 5) | `ext-tx-label` steps 5.2–5.5 |
+
+**Prerequisites.** T1 (the TFT path is safe for our images) and M2 (the MAIN side of
+extended TX) passed; WS7's X sets frame byte 37 bit 5 (issue #53). DSP stock.
+
+**Build.**
+
+```sh
+uv run ft991a build <stock-tft> patches/ext-tx-label/ext-tx-label.toml -o build/ext-tx-label-L
+```
+
+X is built as in `ext-tx` section 2.
+
+**Decides.** Whether the label can be released; extended TX is released only with it
+(`SAFETY.md`).
+
+**Rollback.** `ext-tx-label` section 7: MAIN first, then the TFT.
+
 ## D3: DSP, DNR v2 stage B, phase 1
 
 **Prerequisites.** D1 passed and logged (`dnr-v2b` refuses to start otherwise); D2 run
@@ -359,6 +392,28 @@ targets the DSP, and its MAIN-only check in step 5.7 session 1 runs straight aft
 **Rollback.** DSP to stock S first (`flash-dsp` section 7), then MAIN to stock S
 (`flash-main` section 7).
 
+## K1: MAIN, tap-to-toggle tiles
+
+**Prerequisites.** M1 passed (`cat-build-id`: new MAIN records are programmed) and M2 run
+(`tx-sanity` baseline). **Blocked:** the procedure needs a TFT image T that sends touch
+codes 5–9 (the New layout, or a bench overlay WS8 will supply). Neither exists yet; T
+gets its own TFT session with stock MAIN first, and stays in the radio for K1. DSP stock.
+Dummy load and wattmeter as in `tx-sanity`.
+
+**Build.**
+
+```sh
+uv run ft991a build <stock-main> patches/tile-keys/tile-keys.toml -o build/tile-keys-K
+```
+
+**Order.** Drill (`flash-main` with S, `smoke-test`), then `tile-keys` from its step 5.1
+(S under T, and the panel tune control), K, and its rollback.
+
+**Decides.** Whether `tile-keys` can be released: the taps toggle the right functions and
+no hold or slide on the TUNER tile ever tunes.
+
+**Rollback.** `tile-keys` section 7 (MAIN to S; the TFT stays at T).
+
 ## BM to BD2: the release bundles
 
 A user installs one image per chip, so a release ships combined products
@@ -403,6 +458,30 @@ uv run ft991a build <stock-dsp> patches/dnr-v2b/dnr-v2b-noborrow.toml patches/dn
 `flash-main` section 7). If a DSP or TFT rollback fails through a MAIN bundle, roll MAIN
 back first.
 
+## P1 and P2: WS10 performance
+
+**P1 (DSP).** Prerequisites: D1 passed and logged (the DSP update path is known good).
+MAIN and TFT stock. None of these images adds or grows a `.dat` record: each is the stock
+size.
+
+```sh
+uv run ft991a build <stock-dsp> patches/perf-lms/perf-lms.toml -o build-L
+uv run ft991a build <stock-dsp> patches/perf-idle/perf-idle.toml -o build-I
+uv run ft991a build <stock-dsp> patches/perf-idle/perf-idle.toml patches/perf-lms/perf-lms.toml -o build-IL
+uv run ft991a build <stock-dsp> patches/perf-lms/perf-lms-dnroff.toml -o build-D
+uv run ft991a build <stock-dsp> patches/perf-idle/perf-idle.toml patches/perf-lms/perf-lms-dnroff.toml -o build-ID
+```
+
+Order: drill with stock S, `smoke-test`, then `perf-dsp` images L, I, IL, D, ID. D and ID
+are near-identical, so the DNR OFF→ON toggles of `perf-dsp` step 5.3 matter most there.
+Decides whether each set can be released. Rollback: `perf-dsp` section 7. `tx-sanity`
+with each passing image runs in a later DSP sitting.
+
+**P2 (MAIN).** Nothing is flashed but the drill: `perf-main-pass-time` is passive (logic
+analyser on the links, no CAT) on the stock radio. It can run in any MAIN sitting, for
+example straight after M1's drill. Decides whether further MAIN or TFT pass-time work is
+worth doing (its section 8).
+
 ## Build exclusions
 
 `ft991a build` refuses overlapping patch sets, so a forbidden combination cannot reach a
@@ -414,6 +493,7 @@ radio by accident. These are the combinations the procedures depend on:
 | `scope-layout/bench-trace.toml` with `scope-layout.toml` | bench-trace is built *instead of* `scope-layout.toml` |
 | `scope-layout/bench-trace.toml` with `tft-waterfall/bench-window.toml` or `bench-averaged.toml` | all three write the `tft-waterfall` settings block (bench-trace sets its lock, byte 3, so the frame-0x21 refresh of #62 never overwrites the tap counter) |
 | `tft-waterfall/bench-window.toml` with `bench-averaged.toml` | one bench overlay at a time, each with `tft-waterfall.toml` |
+| `perf-lms/perf-lms.toml` with `perf-lms-dnroff.toml` | both replace `lms()`; D is built *instead of* L |
 
 Not for release, ever: the third-party reference T and the parameters-only P
 (`dnr-v2a`), the no-op hook N, B of `dnr-v2b` until its gate, the bench overlays
@@ -428,7 +508,5 @@ None: `tx-status-bit` (#85), `scope-frame` (#69) and `dnr-v2b` (#93) have merged
 
 ## Not scheduled yet
 
-- **WS8's TFT indicator for extended TX** (issue #53). Extended TX is not released
-  without it (`SAFETY.md`).
 - **Items 158 and 159** (`menu-display`, PR #86): no bench procedure yet.
 - **Scope-layout stages S2 and later**: their procedures come with their images.

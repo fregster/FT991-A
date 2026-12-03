@@ -3,11 +3,11 @@
 | field | value |
 |---|---|
 | ID | scope-frame |
-| Version | 2 |
+| Version | 3 |
 | Owner | WS8 D8.3 |
 | Targets | MAIN, TFT |
 | Radio activity | flash, receive only |
-| Needs first | `flash-main` (rollback drill with S), `smoke-test`, `cat-build-id` (new MAIN records are programmed), `flash-tft`, `tft-waterfall` (image W works with stock MAIN) |
+| Needs first | `flash-main` (rollback drill with S), `smoke-test`, `cat-build-id` (new MAIN records are programmed), `flash-tft`, `tft-waterfall` (image W works with stock MAIN); for the menu check, WS7's menu items 155–157 (issue #167) built into the MAIN image under test |
 | Status | draft |
 
 Format: `docs/bench/TEMPLATE.md` (WS9 D9.1). Written by an agent; **only the human

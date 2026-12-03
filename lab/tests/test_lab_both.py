@@ -143,3 +143,37 @@ def test_cost_and_state() -> None:
     assert b.added_bytes(par) == 4 * (w.LATENCY - b.LMS_DELAY)
     assert b.added_bytes(tonal) == 4 * (512 + 256 + 257)
     assert b.BLOCK_BUDGET == 1_474_560
+
+
+def test_detector_label_and_design_name() -> None:
+    assert b.DEFAULT_DETECTOR.label == "10dB,0.25s,±8"
+    custom = b.Detector(6.0, 0.1, 4)
+    design = b.Design(b.Topology.TONAL, nlms.NLMS_FTDX10, detector=custom)
+    assert design.name == "tonal[6dB,0.1s,±4]/512"
+    assert b.Design(b.Topology.PARALLEL, d.STAGE_A, detector=custom).name == "parallel(0.5)/512"
+
+
+def test_protect_mask_follows_the_detector() -> None:
+    power = np.ones(64, dtype=np.float32)
+    power[30] = 9.0
+    band = np.ones(64, dtype=bool)
+    assert not b.protect_mask(power, band).any()
+    assert b.protect_mask(power, band, b.Detector(peak_db=8.0))[30]
+    wide = power.copy()
+    wide[40] = 100.0
+    narrow = b.protect_mask(wide, band, b.Detector(peak_db=8.0, neighbours=4))
+    assert narrow[30]
+    broad = b.protect_mask(wide, band, b.Detector(peak_db=8.0, neighbours=16))
+    assert not broad[30]
+
+
+def test_tonal_history_and_whole_signal_helper() -> None:
+    x = _x(0.6)
+    lms = b.make_lms(nlms.NLMS_FTDX10).process(x, 12)
+    tw = b.TonalWiener(w.DEFAULT, b.Detector(8.0, 0.1, 4), record=True)
+    out = tw.process_signals(x, lms, 12)
+    assert tw.history is not None
+    assert len(tw.history) == len(x) // w.HOP
+    design = b.Design(b.Topology.TONAL, nlms.NLMS_FTDX10, detector=b.Detector(8.0, 0.1, 4))
+    assert np.array_equal(out, b.BothNr(design).process(x, 12, lms))
+    assert b.TonalWiener().history is None

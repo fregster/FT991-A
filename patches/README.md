@@ -284,8 +284,9 @@ evidence = "analysis/tft/scope_layouts.md#7-layout-engine-plan-s2-s3"
   - a needle end outside the art at either end of the sweep;
   - two labels whose boxes overlap.
 - **Fonts** are vendored under `assets/fonts/` with their OFL licence and pinned by SHA-256
-  in `src/ft991a/fonts.py`: `saira-italic` and `saira-medium`. `build`, `layout` and
-  `preflight` read them under `--root` (default `.`, the repository root).
+  in `src/ft991a/fonts.py`: `saira-italic`, `saira-medium`, `saira-semicondensed-italic` and
+  `saira-condensed-italic`. `build`, `layout` and `preflight` read them under `--root`
+  (default `.`, the repository root).
 - Drawing is our own code (`src/ft991a/glyphs.py`): TrueType outlines filled with 4 x 4
   anti-aliasing and no hinting. It uses only IEEE-754 arithmetic in a fixed order, so the
   `sha256` is the same on every platform.

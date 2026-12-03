@@ -1,0 +1,3 @@
+- Done: D10.5 bench procedures `perf-dsp` (images L, I, IL, D, ID, with their SHA-256) and `perf-main-pass-time` (passive, no flash, no CAT), rebased from #116 by WS2 and scheduled as sessions P1 (DSP, after D1) and P2 (MAIN, stock) in `docs/bench/PLAN.md`. Verified: `tests/test_bench_plan.py` and `tests/test_bench_procedures.py` pass.
+- Next: the maintainer runs P1 and P2; WS9's single-round PLAN rewrite should carry P1 and P2 over.
+- Bench: README rows for `perf-dsp` and `perf-main-pass-time`; PLAN sessions P1 and P2 and a build exclusion (perf-lms with perf-lms-dnroff), all in this PR because the bench tests require them.
