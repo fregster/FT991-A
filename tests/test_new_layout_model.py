@@ -427,13 +427,30 @@ def test_every_tile_text_fits_its_tile() -> None:
 
 
 def test_digits_fit_their_boxes_at_the_widest() -> None:
-    a, b = ART.strips["nl-digits-a"], ART.strips["nl-digits-b"]
-    for strip, box in ((a, nl.BOXES["vfo-a"]), (b, nl.BOXES["vfo-b"])):
-        canvas = nl.Canvas()
-        canvas.text_right(strip, "888.888.88", (box[2], box[1] + strip.baseline_row), 1, "t")
-        assert inside(canvas.ink["t"], box)
-    assert a.pixmap.height <= 25  # y 4-28
+    b, box_b = ART.strips["nl-digits-b"], nl.BOXES["vfo-b"]
+    canvas = nl.Canvas()
+    canvas.text_right(b, "888.888.88", (box_b[2], box_b[1] + b.baseline_row), 1, "t")
+    assert inside(canvas.ink["t"], box_b)
     assert b.pixmap.height == 17  # y 33-49
+    box_a, baseline = nl.BOXES["vfo-a"], nl.vfo_a_baseline(ART)
+    for digit in "0123456789":
+        canvas = nl.Canvas()
+        for char, pen in zip(
+            f"{digit * 3}.{digit * 3}.{digit * 2}", nl.vfo_a_pens(ART), strict=True
+        ):
+            canvas.text(ART.strips[nl.vfo_a_glyph(char)], char, (pen, baseline), 1, "t")
+        assert inside(canvas.ink["t"], box_a), digit
+    assert max(ART.strips[nl.vfo_a_glyph(c)].pixmap.height for c in nl.VFO_A_CHARS) <= 25
+
+
+def test_vfo_a_glyphs_are_semi_condensed_at_30_px() -> None:
+    """#169: Saira Semi Condensed Italic at 30 px/em, one image per character."""
+    for char in nl.VFO_A_CHARS:
+        image = next(i for i in PATCH_SET.images if i.name == nl.vfo_a_glyph(char))
+        assert isinstance(image.generator, tft_generated.GlyphStrip)
+        assert (image.generator.font, image.generator.size) == ("saira-semicondensed-italic", 30)
+        assert image.generator.chars == char
+    assert nl.vfo_a_pens(ART)[0] >= nl.BOXES["vfo-a"][0]
 
 
 def test_tags_fit_the_tag_box() -> None:
@@ -452,7 +469,6 @@ def test_text_strips_cover_printable_ascii() -> None:
         assert ART.strips[name].chars == printable
         for char in printable[1:]:  # every glyph but the space draws ink
             assert _ink(ART.strips[name], char) is not None, (name, char)
-    assert ART.strips["nl-digits-a"].chars == "0123456789.-"
     assert ART.strips["nl-digits-b"].chars == "0123456789.-+"
 
 
@@ -697,10 +713,11 @@ def test_below_the_window_is_the_stock_floor_colour() -> None:
 
 
 def test_every_generated_image_matches_its_pin() -> None:
-    loaded = fonts.load(REPO_ROOT, ["saira-italic", "saira-medium"])
+    loaded = fonts.load(REPO_ROOT, ["saira-italic", "saira-medium", "saira-semicondensed-italic"])
     images = [i for i in PATCH_SET.images if i.generator is not None]
     assert [i.name for i in images] == [
-        "nl-digits-a", "nl-digits-b", "nl-text-9", "nl-text-11", "nl-tag", "nl-arc-s",
+        *(nl.vfo_a_glyph(c) for c in nl.VFO_A_CHARS), "nl-digits-b", "nl-text-9", "nl-text-11",
+        "nl-tag", "nl-arc-s",
         "nl-arc-po", "nl-arc-alc", "nl-arc-swr", "nl-arc-comp", "nl-arc-id", "nl-arc-vdd",
         "nl-arc-po-inner",
     ]  # fmt: skip
@@ -709,9 +726,15 @@ def test_every_generated_image_matches_its_pin() -> None:
 
 
 def test_art_is_packed_down_from_the_top_of_the_block() -> None:
-    loaded = fonts.load(REPO_ROOT, ["saira-italic", "saira-medium"])
+    loaded = fonts.load(REPO_ROOT, ["saira-italic", "saira-medium", "saira-semicondensed-italic"])
+    glyphs = {nl.vfo_a_glyph(c) for c in nl.VFO_A_CHARS}
+    cursor = nl.GLYPHS_AT  # the VFO-A glyphs: packed up from the New layout's floor
+    for image in (i for i in PATCH_SET.images if i.name in glyphs):
+        assert image.address == cursor, image.name
+        cursor += tft_images.block_size(build.derive(b"", image, loaded))
+    assert cursor <= nl.DIGITS_AT
     cursor = BLOCK_END
-    for image in PATCH_SET.images:
+    for image in (i for i in PATCH_SET.images if i.name not in glyphs):
         size = tft_images.block_size(build.derive(b"", image, loaded))
         cursor = (cursor - size) & ~3
         assert image.address == cursor, image.name

@@ -1,9 +1,10 @@
-# New layout art (WS8, scope_layouts.md §7.4-§7.12) on stock TFT V02-00. PR 1 of 2: art only.
+# New layout (WS8, scope_layouts.md §7.4-§7.13) on stock TFT V02-00: the art, and the
+# run-time drawing so far (the meter hook, §7.8, and the VFO-A digits hook, §7.5).
 #
 # Every image here is drawn at build time from our own parameters and the vendored Saira fonts
-# (SIL OFL 1.1, ADR 0009). Nothing is derived from a Yaesu image, and nothing draws these
-# images yet: the run-time drawing (PR 2) waits for the layout engine (PR #141). The visible
-# screen is stock, because the repacked frames 825-832 decode to their stock pixels.
+# (SIL OFL 1.1, ADR 0009). Nothing is derived from a Yaesu image. With menu 159 = CLASSIC the
+# hooks jump to the stock routines, and the repacked frames 825-832 decode to their stock
+# pixels, so the screen is stock.
 #
 # - [[repack]]: frames 825-832 re-encoded as opaque row-RLE (same pixels), which frees the
 #   frame block. It is the same record as scope-layout-s2.toml's; the two sets are not built
@@ -13,8 +14,9 @@
 #   - Text strips (glyph-strip, bg = "key"): one colour (white) with a transparent key, so the
 #     drawing code uses each as a 1-bit mask and paints it in any colour (accent, white, grey,
 #     light blue). Glyph i is at x = i * cell width; tools/display/new_layout.py holds the
-#     advance table (digits tabular) and the cell constants. The VFO-A digits are 24 px per
-#     em: the largest Saira italic size whose eight digits and two points fit 147 px.
+#     advance table (digits tabular) and the cell constants.
+#   - VFO-A glyphs (glyph-strip, one character each, Saira Semi Condensed Italic 30 px/em,
+#     #169): packed up from 0x0C0CC000, so the digits hook blits each from its own cell.
 #   - Arc scales (arc-scale): the outer band (S in receive, the selected TX meter in transmit)
 #     as 126 x 31 at (2,2), and the inner PO band as 126 x 19 at (2,33). Two images, one per
 #     band, so each band has its own needle (§7.8). Label values and positions are our
@@ -25,7 +27,7 @@
 
 format = 1
 name = "new-layout"
-description = "New layout art: Saira digit and text strips (key-transparent) and the split-band arc-meter scales, the needle routine with its span tables, and the meter hook (with 159 = NEW: the arcs and split needles; otherwise stock), placed in the freed frame block."
+description = "New layout: Saira digit glyphs and text strips (key-transparent) and the split-band arc-meter scales, the needle routine with its span tables, the meter hook (with 159 = NEW: the arcs and split needles; otherwise stock) and the VFO-A digits hook (with 159 = NEW: Saira Semi Condensed digits; otherwise stock), placed in the freed frame block."
 target = "display"
 base = "7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4"  # TFT_AH067M_V02-00.bin
 
@@ -53,6 +55,12 @@ start = 0x0C00AF2C
 size = 4
 evidence = "analysis/tft/scope_layouts.md#78-new-layout-in-transmit-trigger-meter-source-and-split-needles-design"
 
+[[region]]
+name = "digits-literal-0C009C24"
+start = 0x0C009C24
+size = 4
+evidence = "analysis/tft/scope_layouts.md#75-new-layout-v2-geometry-tiles-touch-areas-and-the-displaced-stock-items-design"
+
 [[repack]]
 images = [825, 826, 827, 828, 829, 830, 831, 832]
 start = 0x0C098A20
@@ -63,13 +71,113 @@ evidence = "analysis/tft/images.md#5-frame-image-block-0x0c098a20-to-0x0c0e3f80-
 # ------------------------------------------------------------------ text strips (1-bit masks)
 
 [[generated]]
-name = "nl-digits-a"
+name = "nl-a-0"
 generator = "glyph-strip"
-params = { font = "saira-italic", size = 24, chars = "0123456789.-", fg = 0xFFFFFF, bg = "key" }
+params = { font = "saira-semicondensed-italic", size = 30, chars = "0", fg = 0xFFFFFF, bg = "key" }
 encoding = "keyed-rle"
-address = 0x0C0E390C
-sha256 = "41f37e32b04aabce4cdcb11a26f26732bdfea0b46f565be28e7a5421ae61a836"
-reason = "New layout: VFO-A digits, Saira italic fitted to x 172-318: eight tabular digits and two points in 146 px (scope_layouts.md §7.5)."
+address = 0x0C0CC000
+sha256 = "ec0c6018878770e17d3a927e39658f68de3bf81f789430f9fe583855fa55d5c6"
+reason = "New layout: VFO-A character '0', Saira Semi Condensed Italic 30 px/em (#169), one image per character so the digits hook blits it from its own cell (scope_layouts.md §7.5)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[generated]]
+name = "nl-a-1"
+generator = "glyph-strip"
+params = { font = "saira-semicondensed-italic", size = 30, chars = "1", fg = 0xFFFFFF, bg = "key" }
+encoding = "keyed-rle"
+address = 0x0C0CC188
+sha256 = "e7b7d1b9c228e43d1ad3d7628926149f36ae41573354b7128c917913140f4f93"
+reason = "New layout: VFO-A character '1', Saira Semi Condensed Italic 30 px/em (#169), one image per character so the digits hook blits it from its own cell (scope_layouts.md §7.5)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[generated]]
+name = "nl-a-2"
+generator = "glyph-strip"
+params = { font = "saira-semicondensed-italic", size = 30, chars = "2", fg = 0xFFFFFF, bg = "key" }
+encoding = "keyed-rle"
+address = 0x0C0CC2B8
+sha256 = "d0c50a2ea0c74f1cc440d636dfd5c4d31337bb7bd88255bd3eb687627183191e"
+reason = "New layout: VFO-A character '2', Saira Semi Condensed Italic 30 px/em (#169), one image per character so the digits hook blits it from its own cell (scope_layouts.md §7.5)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[generated]]
+name = "nl-a-3"
+generator = "glyph-strip"
+params = { font = "saira-semicondensed-italic", size = 30, chars = "3", fg = 0xFFFFFF, bg = "key" }
+encoding = "keyed-rle"
+address = 0x0C0CC3D4
+sha256 = "933d1c0f6b8cba0f6fa87b7115eff73dea682067e94a5b8eacce25b33c5d168f"
+reason = "New layout: VFO-A character '3', Saira Semi Condensed Italic 30 px/em (#169), one image per character so the digits hook blits it from its own cell (scope_layouts.md §7.5)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[generated]]
+name = "nl-a-4"
+generator = "glyph-strip"
+params = { font = "saira-semicondensed-italic", size = 30, chars = "4", fg = 0xFFFFFF, bg = "key" }
+encoding = "keyed-rle"
+address = 0x0C0CC504
+sha256 = "68bbb63f7973cee8691c1d298763700b23e7d4c3c24302c1e4332b0a6f42e882"
+reason = "New layout: VFO-A character '4', Saira Semi Condensed Italic 30 px/em (#169), one image per character so the digits hook blits it from its own cell (scope_layouts.md §7.5)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[generated]]
+name = "nl-a-5"
+generator = "glyph-strip"
+params = { font = "saira-semicondensed-italic", size = 30, chars = "5", fg = 0xFFFFFF, bg = "key" }
+encoding = "keyed-rle"
+address = 0x0C0CC65C
+sha256 = "5a6468e3a5319b241b419d2a553037c8aa17eb15e85efa047025658f9c378aaf"
+reason = "New layout: VFO-A character '5', Saira Semi Condensed Italic 30 px/em (#169), one image per character so the digits hook blits it from its own cell (scope_layouts.md §7.5)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[generated]]
+name = "nl-a-6"
+generator = "glyph-strip"
+params = { font = "saira-semicondensed-italic", size = 30, chars = "6", fg = 0xFFFFFF, bg = "key" }
+encoding = "keyed-rle"
+address = 0x0C0CC780
+sha256 = "af3ccbfb2eaee82324497a8b0ad6406e70b38c94b234c4b9ff20a66b94033cfc"
+reason = "New layout: VFO-A character '6', Saira Semi Condensed Italic 30 px/em (#169), one image per character so the digits hook blits it from its own cell (scope_layouts.md §7.5)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[generated]]
+name = "nl-a-7"
+generator = "glyph-strip"
+params = { font = "saira-semicondensed-italic", size = 30, chars = "7", fg = 0xFFFFFF, bg = "key" }
+encoding = "keyed-rle"
+address = 0x0C0CC8E0
+sha256 = "def45888623a9869f9bcd3955c5d0d5bbbb3a80776d90e3b348d9577f871083c"
+reason = "New layout: VFO-A character '7', Saira Semi Condensed Italic 30 px/em (#169), one image per character so the digits hook blits it from its own cell (scope_layouts.md §7.5)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[generated]]
+name = "nl-a-8"
+generator = "glyph-strip"
+params = { font = "saira-semicondensed-italic", size = 30, chars = "8", fg = 0xFFFFFF, bg = "key" }
+encoding = "keyed-rle"
+address = 0x0C0CCA00
+sha256 = "5d41ea5da647097dd4867a35b9b6effd357f9f37bb2d79f90a371e7235a32c20"
+reason = "New layout: VFO-A character '8', Saira Semi Condensed Italic 30 px/em (#169), one image per character so the digits hook blits it from its own cell (scope_layouts.md §7.5)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[generated]]
+name = "nl-a-9"
+generator = "glyph-strip"
+params = { font = "saira-semicondensed-italic", size = 30, chars = "9", fg = 0xFFFFFF, bg = "key" }
+encoding = "keyed-rle"
+address = 0x0C0CCB80
+sha256 = "cbd62d322b3a11927e7fcc2495b54eadec22ea905004b5b882757d0ee0f95137"
+reason = "New layout: VFO-A character '9', Saira Semi Condensed Italic 30 px/em (#169), one image per character so the digits hook blits it from its own cell (scope_layouts.md §7.5)."
+evidence = "analysis/tft/images.md#1-image-table-verified"
+
+[[generated]]
+name = "nl-a-dot"
+generator = "glyph-strip"
+params = { font = "saira-semicondensed-italic", size = 30, chars = ".", fg = 0xFFFFFF, bg = "key" }
+encoding = "keyed-rle"
+address = 0x0C0CCCDC
+sha256 = "4bb5004db515cdb40f2f5184142bd971fd5e8746d6dd6d8e0aab0e75be16d4ef"
+reason = "New layout: VFO-A character '.', Saira Semi Condensed Italic 30 px/em (#169), one image per character so the digits hook blits it from its own cell (scope_layouts.md §7.5)."
 evidence = "analysis/tft/images.md#1-image-table-verified"
 
 [[generated]]
@@ -77,7 +185,7 @@ name = "nl-digits-b"
 generator = "glyph-strip"
 params = { font = "saira-italic", size = 22, chars = "0123456789.-+", fg = 0xFFFFFF, bg = "key" }
 encoding = "keyed-rle"
-address = 0x0C0E32A4
+address = 0x0C0E3918
 sha256 = "3bd4b9e97cdecb953805290036b6489a76de210cfec003cb0933fa7ed111a01f"
 reason = "New layout: VFO-B digits and the clarifier offset, grey, y 33-49 (scope_layouts.md §7.5)."
 evidence = "analysis/tft/images.md#1-image-table-verified"
@@ -87,7 +195,7 @@ name = "nl-text-9"
 generator = "glyph-strip"
 params = { font = "saira-medium", size = 9, chars = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~", fg = 0xFFFFFF, bg = "key" }
 encoding = "keyed-rle"
-address = 0x0C0E219C
+address = 0x0C0E2810
 sha256 = "124fcd22b50f3d4fd6c13d865bfead1cc53e7d79b1db89e7c144ba8b34cc9b13"
 reason = "New layout: badge, status-line and meter-name text, printable ASCII (scope_layouts.md §7.5, §7.10)."
 evidence = "analysis/tft/images.md#1-image-table-verified"
@@ -97,7 +205,7 @@ name = "nl-text-11"
 generator = "glyph-strip"
 params = { font = "saira-medium", size = 11, chars = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~", fg = 0xFFFFFF, bg = "key" }
 encoding = "keyed-rle"
-address = 0x0C0E0AC8
+address = 0x0C0E113C
 sha256 = "3db60e8b8a0f30945c5129491f0dba57a47da5fa08808be1916ac176f3f4a8f1"
 reason = "New layout: tile labels and values (same size, §7.5 v3) and the long-tag fallback, printable ASCII."
 evidence = "analysis/tft/images.md#1-image-table-verified"
@@ -107,7 +215,7 @@ name = "nl-tag"
 generator = "glyph-strip"
 params = { font = "saira-medium", size = 18, chars = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~", fg = 0xFFFFFF, bg = "key" }
 encoding = "keyed-rle"
-address = 0x0C0DE098
+address = 0x0C0DE70C
 sha256 = "eff05b6ed73f553ff1bfaa0c0dcd47504b4c2ea85c2b56bc1507f5b51078311d"
 reason = "New layout: large memory tag and DG-ID text, printable ASCII, light blue in the VFO-B row (scope_layouts.md §7.10)."
 evidence = "analysis/tft/images.md#1-image-table-verified"
@@ -120,7 +228,7 @@ evidence = "analysis/tft/images.md#1-image-table-verified"
 name = "nl-arc-s"
 generator = "arc-scale"
 params = { width = 126, height = 31, cx = 63, cy = 116, radius = 104, start = -26, end = 26, arc = { thickness = 1.5, colour = 0xA0A0A0 }, ticks = [{ at = 0.0, length = 3 }, { at = 0.0556, length = 3 }, { at = 0.1667, length = 3 }, { at = 0.2778, length = 3 }, { at = 0.3889, length = 3 }, { at = 0.5, length = 3 }, { at = 0.6667, length = 3 }, { at = 0.8333, length = 3 }, { at = 1.0, length = 3 }], labels = [{ text = "1", at = 0.0556 }, { text = "3", at = 0.1667 }, { text = "5", at = 0.2778 }, { text = "7", at = 0.3889 }, { text = "9", at = 0.5 }, { text = "+20", at = 0.6667 }, { text = "+60", at = 1.0 }], label_font = "saira-medium", label_size = 9, label_radius = 111, needle = { inner = 96, outer = 104 }, fg = 0xFFFFFF, bg = 0x000000 }
-address = 0x0C0DDA64
+address = 0x0C0DE0D8
 sha256 = "a41d042793bcf6d802a061a497a76cac29f1e56f30836f1937442750369affbc"
 reason = "New layout: S-meter scale, outer band in receive (scope_layouts.md §7.5, §7.8); +40 dropped so no labels overlap."
 evidence = "analysis/tft/images.md#1-image-table-verified"
@@ -129,7 +237,7 @@ evidence = "analysis/tft/images.md#1-image-table-verified"
 name = "nl-arc-po"
 generator = "arc-scale"
 params = { width = 126, height = 31, cx = 63, cy = 116, radius = 104, start = -26, end = 26, arc = { thickness = 1.5, colour = 0xA0A0A0 }, ticks = [{ at = 0.0, length = 3 }, { at = 0.25, length = 3 }, { at = 0.5833, length = 3 }, { at = 0.7917, length = 3 }, { at = 1.0, length = 3 }], labels = [{ text = "0", at = 0.0 }, { text = "10", at = 0.25 }, { text = "50", at = 0.5833 }, { text = "100", at = 0.7917 }, { text = "150", at = 1.0 }], label_font = "saira-medium", label_size = 9, label_radius = 111, needle = { inner = 96, outer = 104 }, fg = 0xFFFFFF, bg = 0x000000 }
-address = 0x0C0DD430
+address = 0x0C0DDAA4
 sha256 = "f32ae20029f6fb9294e1918ee038232b8daa0c27e43b93df34a9584236ec2b86"
 reason = "New layout: PO scale, outer band in transmit when METER = PO (scope_layouts.md §7.8)."
 evidence = "analysis/tft/images.md#1-image-table-verified"
@@ -138,7 +246,7 @@ evidence = "analysis/tft/images.md#1-image-table-verified"
 name = "nl-arc-alc"
 generator = "arc-scale"
 params = { width = 126, height = 31, cx = 63, cy = 116, radius = 104, start = -26, end = 26, arc = { thickness = 1.5, colour = 0xA0A0A0 }, ticks = [{ at = 0.0, length = 3 }, { at = 0.5463, length = 3 }, { at = 1.0, length = 3 }], labels = [{ text = "0", at = 0.0 }], label_font = "saira-medium", label_size = 9, label_radius = 111, needle = { inner = 96, outer = 104 }, fg = 0xFFFFFF, bg = 0x000000 }
-address = 0x0C0DD10C
+address = 0x0C0DD780
 sha256 = "92df47fca9f693b5ada0a62a602e6fd8609b51ee399884787a8571672098fe99"
 reason = "New layout: ALC scale, outer band in transmit when METER = ALC (scope_layouts.md §7.8)."
 evidence = "analysis/tft/images.md#1-image-table-verified"
@@ -147,7 +255,7 @@ evidence = "analysis/tft/images.md#1-image-table-verified"
 name = "nl-arc-swr"
 generator = "arc-scale"
 params = { width = 126, height = 31, cx = 63, cy = 116, radius = 104, start = -26, end = 26, arc = { thickness = 1.5, colour = 0xA0A0A0 }, ticks = [{ at = 0.0, length = 3 }, { at = 0.2083, length = 3 }, { at = 0.3194, length = 3 }, { at = 0.5, length = 3 }, { at = 0.6667, length = 3 }], labels = [{ text = "1", at = 0.0 }, { text = "1.5", at = 0.2083 }, { text = "2", at = 0.3194 }, { text = "3", at = 0.5 }, { text = "5", at = 0.6667 }], label_font = "saira-medium", label_size = 9, label_radius = 111, needle = { inner = 96, outer = 104 }, fg = 0xFFFFFF, bg = 0x000000 }
-address = 0x0C0DCC88
+address = 0x0C0DD2FC
 sha256 = "1e7a8a58ed90b8a8012d77f3afa8d164f6670d1a9fec101dc0f602b4c4750b3d"
 reason = "New layout: SWR scale, outer band in transmit when METER = SWR or while tuning (scope_layouts.md §7.8)."
 evidence = "analysis/tft/images.md#1-image-table-verified"
@@ -156,7 +264,7 @@ evidence = "analysis/tft/images.md#1-image-table-verified"
 name = "nl-arc-comp"
 generator = "arc-scale"
 params = { width = 126, height = 31, cx = 63, cy = 116, radius = 104, start = -26, end = 26, arc = { thickness = 1.5, colour = 0xA0A0A0 }, ticks = [{ at = 0.0, length = 3 }, { at = 0.2083, length = 3 }, { at = 0.4028, length = 3 }, { at = 0.5972, length = 3 }, { at = 0.7917, length = 3 }], labels = [{ text = "0", at = 0.0 }, { text = "5", at = 0.2083 }, { text = "10", at = 0.4028 }, { text = "15", at = 0.5972 }, { text = "20", at = 0.7917 }], label_font = "saira-medium", label_size = 9, label_radius = 111, needle = { inner = 96, outer = 104 }, fg = 0xFFFFFF, bg = 0x000000 }
-address = 0x0C0DC75C
+address = 0x0C0DCDD0
 sha256 = "5c1667ae935e08e6b617b312a444ee8ae91feb7a46737ca9f85db1757fa6c475"
 reason = "New layout: COMP scale (dB), outer band in transmit when METER = COMP (scope_layouts.md §7.8)."
 evidence = "analysis/tft/images.md#1-image-table-verified"
@@ -165,7 +273,7 @@ evidence = "analysis/tft/images.md#1-image-table-verified"
 name = "nl-arc-id"
 generator = "arc-scale"
 params = { width = 126, height = 31, cx = 63, cy = 116, radius = 104, start = -26, end = 26, arc = { thickness = 1.5, colour = 0xA0A0A0 }, ticks = [{ at = 0.0, length = 3 }, { at = 0.2315, length = 3 }, { at = 0.463, length = 3 }, { at = 0.6944, length = 3 }, { at = 0.9259, length = 3 }], labels = [{ text = "0", at = 0.0 }, { text = "5", at = 0.2315 }, { text = "10", at = 0.463 }, { text = "15", at = 0.6944 }, { text = "20", at = 0.9259 }], label_font = "saira-medium", label_size = 9, label_radius = 111, needle = { inner = 96, outer = 104 }, fg = 0xFFFFFF, bg = 0x000000 }
-address = 0x0C0DC23C
+address = 0x0C0DC8B0
 sha256 = "f4a748100fb70c90a27e3c75990f2c95b53723ac885b0ff9054e4825f46ccff9"
 reason = "New layout: ID scale (A), outer band in transmit when METER = ID (scope_layouts.md §7.8)."
 evidence = "analysis/tft/images.md#1-image-table-verified"
@@ -174,7 +282,7 @@ evidence = "analysis/tft/images.md#1-image-table-verified"
 name = "nl-arc-vdd"
 generator = "arc-scale"
 params = { width = 126, height = 31, cx = 63, cy = 116, radius = 104, start = -26, end = 26, arc = { thickness = 1.5, colour = 0xA0A0A0 }, ticks = [{ at = 0.0, length = 3 }, { at = 0.5833, length = 3 }, { at = 0.8495, length = 3 }], labels = [{ text = "0", at = 0.0 }, { text = "10", at = 0.5833 }, { text = "13.8", at = 0.8495 }], label_font = "saira-medium", label_size = 9, label_radius = 111, needle = { inner = 96, outer = 104 }, fg = 0xFFFFFF, bg = 0x000000 }
-address = 0x0C0DBDA4
+address = 0x0C0DC418
 sha256 = "5dadd8c616c3df69fac6e74575fa56f4b03bf19edd29a7a6a2993e0d658abb75"
 reason = "New layout: VDD scale (V), outer band in transmit when METER = VDD (scope_layouts.md §7.8)."
 evidence = "analysis/tft/images.md#1-image-table-verified"
@@ -186,7 +294,7 @@ evidence = "analysis/tft/images.md#1-image-table-verified"
 name = "nl-arc-po-inner"
 generator = "arc-scale"
 params = { width = 126, height = 19, cx = 63, cy = 74, radius = 70, start = -24, end = 24, arc = { thickness = 1.5, colour = 0xA0A0A0 }, ticks = [{ at = 0.0, length = 2 }, { at = 0.25, length = 2 }, { at = 0.5833, length = 2 }, { at = 0.7917, length = 2 }, { at = 1.0, length = 2 }], labels = [{ text = "0", at = 0.0 }, { text = "100", at = 0.7917 }], label_font = "saira-medium", label_size = 9, label_radius = 65, needle = { inner = 68, outer = 73 }, fg = 0xFFFFFF, bg = 0x000000 }
-address = 0x0C0DBADC
+address = 0x0C0DC150
 sha256 = "e00f80b98a92b59d521dfb255c3f6f662c8f57c31d2b652399d9eeb52728eac9"
 reason = "New layout: PO scale (W), inner band, shown with its own needle only while transmitting (scope_layouts.md §7.8)."
 evidence = "analysis/tft/images.md#1-image-table-verified"
@@ -221,7 +329,7 @@ evidence = "analysis/tft/scope_layouts.md#78-new-layout-in-transmit-trigger-mete
 
 [[section]]
 address = 0x0C0D9200
-data = { arch = "sh2a", asm = "\tmovmu.l r12,@-r15\n\tmov r4,r14\n\tmov #33,r4\n\tmov.l 90f,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 95f,r1\n\tand r1,r2\n\tlds r2,fpscr\n\ttst r0,r0\n\tbt 8f\n\tmov.b @r0,r0\n\ttst #8,r0\n\tbt 8f\n\tmov #0,r4\n\tmov.l 91f,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 95f,r1\n\tand r1,r2\n\tlds r2,fpscr\n\textu.b r0,r13\n\tmov.l 92f,r1\n\tmov.b r13,@r1\n\tmov #0,r12\n\tmov.b @(1,r14),r0\n\ttst #2,r0\n\tbt 1f\n\tmov.b @(2,r14),r0\n\textu.b r0,r0\n\tshlr2 r0\n\tshlr2 r0\n\tmov #6,r1\n\tcmp/hs r1,r0\n\tbf 2f\n\tmov #0,r0\n2:\tadd #1,r0\n\tmov r0,r12\n1:\tmov r12,r0\n\tadd r0,r0\n\tmov r0,r1\n\tmov.l 89f,r0\n\tmov.w @(r0,r1),r5\n\textu.w r5,r5\n\tmov.l 97f,r1\n\tadd r1,r5\n\tmov #0,r1\n\tmov.l r1,@-r15\n\tmov #31,r1\n\tmov.l r1,@-r15\n\tmovi20 #126,r1\n\tmov.l r1,@-r15\n\tmov.l 94f,r4\n\tmov.l @r4,r4\n\tmov #2,r6\n\tmov #2,r7\n\tmov.l 93f,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 95f,r1\n\tand r1,r2\n\tlds r2,fpscr\n\tadd #12,r15\n\tmov r13,r0\n\tshll2 r0\n\tmovi20 #394524,r1\n\tmov.l 92f,r2\n\tadd r2,r1\n\tmov.l @(r0,r1),r5\n\tadd #-1,r5\n\tmovi20 #256,r4\n\tmov.l 97f,r1\n\tadd r1,r4\n\tmov r1,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 95f,r1\n\tand r1,r2\n\tlds r2,fpscr\n\tmov.l 89f,r0\n\tmov.w @(14,r0),r0\n\textu.w r0,r5\n\tmov.l 97f,r1\n\tadd r1,r5\n\tmov #0,r1\n\tmov.l r1,@-r15\n\tmov #19,r1\n\tmov.l r1,@-r15\n\tmovi20 #126,r1\n\tmov.l r1,@-r15\n\tmov.l 94f,r4\n\tmov.l @r4,r4\n\tmov #2,r6\n\tmov #33,r7\n\tmov.l 93f,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 95f,r1\n\tand r1,r2\n\tlds r2,fpscr\n\tadd #12,r15\n\tmov.b @(1,r14),r0\n\ttst #2,r0\n\tbt 7f\n\tmov.b @(9,r14),r0\n\ttst #16,r0\n\tbt 3f\n\textu.b r0,r0\n\tshlr2 r0\n\tshlr2 r0\n\tshlr r0\n\tshll2 r0\n\tshll2 r0\n\tmov r0,r1\n\tmov.b @(13,r14),r0\n\tand #15,r0\n\tor r1,r0\n\tadd r0,r0\n\tmov r0,r1\n\tmov r1,r0\n\tshll2 r0\n\tmovi20 #394524,r1\n\tmov.l 92f,r2\n\tadd r2,r1\n\tmov.l @(r0,r1),r5\n\tadd #-1,r5\n\tbra 4f\n\tnop\n3:\tmov.b @(2,r14),r0\n\textu.b r0,r0\n\tshlr2 r0\n\tshlr2 r0\n\ttst r0,r0\n\tbf 7f\n\tmov r13,r0\n\tshll2 r0\n\tmovi20 #394524,r1\n\tmov.l 92f,r2\n\tadd r2,r1\n\tmov.l @(r0,r1),r5\n\tadd #-1,r5\n4:\tmovi20 #5640,r4\n\tmov.l 97f,r1\n\tadd r1,r4\n\tmov r1,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 95f,r1\n\tand r1,r2\n\tlds r2,fpscr\n7:\tmovmu.l @r15+,r12\n\trts/n\n8:\tmov r14,r4\n\tmovmu.l @r15+,r12\n\tmov.l 9f,r3\n\tjmp @r3\n\tnop\n\t.align 2\n89:\t.long 98f\n9:\t.long 0x0C014EBE\n90:\t.long 0x0C019D02\n91:\t.long 0x0C0024F0\n92:\t.long 0x0C31CEA4\n93:\t.long 0x0C025A00\n94:\t.long 0x0C31CEA0\n95:\t.long 0xFFE7FFFF\n97:\t.long 0x0C0D9400\n98:\t.word 0x4664, 0x4030, 0x3D0C, 0x3888, 0x335C, 0x2E3C, 0x29A4, 0x26DC\n", bytes = "4cf06e43e421d354434b026ad1572219426a20088b01a09600096000c8088b01a0910009e400d34d434b026ad14f2219426a6d0cd14a21d0ec0084e1c802890984e2600c40094009e10630128b00e00070016c0360c3300c6103d03d051d655dd143351ce1002f16e11f2f160100007e2f16d43d6442e602e702d33a434b026ad13a2219426a7f0c60d340080160051cd233312c051e75ff04000100d134341c6313434b026ad1312219426ad0288507650dd12f351ce1002f16e1132f160100007e2f16d4286442e602e721d325434b026ad1262219426a7f0c84e1c802893084e9c8108915600c40094009400140084008610384edc90f201b300c6103601340080160051cd216312c051e75ffa00e000984e2600c4009400920088b1160d340080160051cd20e312c051e75ff04001608d10f341c6313434b026ad10b2219426a4cf4006b64e34cf4d302432b00090c0d93740c014ebe0c019d020c0024f00c31cea40c025a000c31cea0ffe7ffff0c0d9400466440303d0c3888335c2e3c29a426dc", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+data = { arch = "sh2a", asm = "\tmovmu.l r12,@-r15\n\tmov r4,r14\n\tmov #33,r4\n\tmov.l 90f,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 95f,r1\n\tand r1,r2\n\tlds r2,fpscr\n\ttst r0,r0\n\tbt 8f\n\tmov.b @r0,r0\n\ttst #8,r0\n\tbt 8f\n\tmov #0,r4\n\tmov.l 91f,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 95f,r1\n\tand r1,r2\n\tlds r2,fpscr\n\textu.b r0,r13\n\tmov.l 92f,r1\n\tmov.b r13,@r1\n\tmov #0,r12\n\tmov.b @(1,r14),r0\n\ttst #2,r0\n\tbt 1f\n\tmov.b @(2,r14),r0\n\textu.b r0,r0\n\tshlr2 r0\n\tshlr2 r0\n\tmov #6,r1\n\tcmp/hs r1,r0\n\tbf 2f\n\tmov #0,r0\n2:\tadd #1,r0\n\tmov r0,r12\n1:\tmov r12,r0\n\tadd r0,r0\n\tmov r0,r1\n\tmov.l 89f,r0\n\tmov.w @(r0,r1),r5\n\textu.w r5,r5\n\tmov.l 97f,r1\n\tadd r1,r5\n\tmov #0,r1\n\tmov.l r1,@-r15\n\tmov #31,r1\n\tmov.l r1,@-r15\n\tmovi20 #126,r1\n\tmov.l r1,@-r15\n\tmov.l 94f,r4\n\tmov.l @r4,r4\n\tmov #2,r6\n\tmov #2,r7\n\tmov.l 93f,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 95f,r1\n\tand r1,r2\n\tlds r2,fpscr\n\tadd #12,r15\n\tmov r13,r0\n\tshll2 r0\n\tmovi20 #394524,r1\n\tmov.l 92f,r2\n\tadd r2,r1\n\tmov.l @(r0,r1),r5\n\tadd #-1,r5\n\tmovi20 #256,r4\n\tmov.l 97f,r1\n\tadd r1,r4\n\tmov r1,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 95f,r1\n\tand r1,r2\n\tlds r2,fpscr\n\tmov.l 89f,r0\n\tmov.w @(14,r0),r0\n\textu.w r0,r5\n\tmov.l 97f,r1\n\tadd r1,r5\n\tmov #0,r1\n\tmov.l r1,@-r15\n\tmov #19,r1\n\tmov.l r1,@-r15\n\tmovi20 #126,r1\n\tmov.l r1,@-r15\n\tmov.l 94f,r4\n\tmov.l @r4,r4\n\tmov #2,r6\n\tmov #33,r7\n\tmov.l 93f,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 95f,r1\n\tand r1,r2\n\tlds r2,fpscr\n\tadd #12,r15\n\tmov.b @(1,r14),r0\n\ttst #2,r0\n\tbt 7f\n\tmov.b @(9,r14),r0\n\ttst #16,r0\n\tbt 3f\n\textu.b r0,r0\n\tshlr2 r0\n\tshlr2 r0\n\tshlr r0\n\tshll2 r0\n\tshll2 r0\n\tmov r0,r1\n\tmov.b @(13,r14),r0\n\tand #15,r0\n\tor r1,r0\n\tadd r0,r0\n\tmov r0,r1\n\tmov r1,r0\n\tshll2 r0\n\tmovi20 #394524,r1\n\tmov.l 92f,r2\n\tadd r2,r1\n\tmov.l @(r0,r1),r5\n\tadd #-1,r5\n\tbra 4f\n\tnop\n3:\tmov.b @(2,r14),r0\n\textu.b r0,r0\n\tshlr2 r0\n\tshlr2 r0\n\ttst r0,r0\n\tbf 7f\n\tmov r13,r0\n\tshll2 r0\n\tmovi20 #394524,r1\n\tmov.l 92f,r2\n\tadd r2,r1\n\tmov.l @(r0,r1),r5\n\tadd #-1,r5\n4:\tmovi20 #5640,r4\n\tmov.l 97f,r1\n\tadd r1,r4\n\tmov r1,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 95f,r1\n\tand r1,r2\n\tlds r2,fpscr\n7:\tmovmu.l @r15+,r12\n\trts/n\n8:\tmov r14,r4\n\tmovmu.l @r15+,r12\n\tmov.l 9f,r3\n\tjmp @r3\n\tnop\n\t.align 2\n89:\t.long 98f\n9:\t.long 0x0C014EBE\n90:\t.long 0x0C019D02\n91:\t.long 0x0C0024F0\n92:\t.long 0x0C31CEA4\n93:\t.long 0x0C025A00\n94:\t.long 0x0C31CEA0\n95:\t.long 0xFFE7FFFF\n97:\t.long 0x0C0D9400\n98:\t.word 0x4CD8, 0x46A4, 0x4380, 0x3EFC, 0x39D0, 0x34B0, 0x3018, 0x2D50\n", bytes = "4cf06e43e421d354434b026ad1572219426a20088b01a09600096000c8088b01a0910009e400d34d434b026ad14f2219426a6d0cd14a21d0ec0084e1c802890984e2600c40094009e10630128b00e00070016c0360c3300c6103d03d051d655dd143351ce1002f16e11f2f160100007e2f16d43d6442e602e702d33a434b026ad13a2219426a7f0c60d340080160051cd233312c051e75ff04000100d134341c6313434b026ad1312219426ad0288507650dd12f351ce1002f16e1132f160100007e2f16d4286442e602e721d325434b026ad1262219426a7f0c84e1c802893084e9c8108915600c40094009400140084008610384edc90f201b300c6103601340080160051cd216312c051e75ffa00e000984e2600c4009400920088b1160d340080160051cd20e312c051e75ff04001608d10f341c6313434b026ad10b2219426a4cf4006b64e34cf4d302432b00090c0d93740c014ebe0c019d020c0024f00c31cea40c025a000c31cea0ffe7ffff0c0d94004cd846a443803efc39d034b030182d50", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
 reason = "New-layout meter hook (our code): with 159 = NEW, the arcs and split needles; otherwise the stock meter routine"
 evidence = "analysis/tft/scope_layouts.md#78-new-layout-in-transmit-trigger-meter-source-and-split-needles-design"
 
@@ -238,3 +346,18 @@ expected = "0c014ebe"
 replacement = { u32_be = 0x0C0D9200 }
 reason = "Literal-pool word read only by one jsr/n call to the stock meter routine: route it through the New-layout meter hook."
 evidence = "analysis/tft/scope_layouts.md#78-new-layout-in-transmit-trigger-meter-source-and-split-needles-design"
+
+# ------------------------------------------------------------------ VFO-A digits hook (§7.5)
+
+[[section]]
+address = 0x0C0D8E00
+data = { arch = "sh2a", asm = "\tmovmu.l r8,@-r15\n\tmov r4,r14\n\tmov #33,r4\n\tmov.l 90f,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 95f,r1\n\tand r1,r2\n\tlds r2,fpscr\n\ttst r0,r0\n\tbt 8f\n\tmov.b @r0,r0\n\ttst #8,r0\n\tbt 8f\n\tmov.l 89f,r4\n\tmov #0,r5\n\tmov.l 97f,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 95f,r1\n\tand r1,r2\n\tlds r2,fpscr\n\tmov.l 88f,r13\n\tmov.l 87f,r10\n\tmov.l 86f,r9\n\tmov #1,r12\n\tmov #10,r11\n1:\tmov.b @(1,r13),r0\n\textu.b r0,r8\n\ttst #2,r0\n\tbf 5f\n\tmov.b @r13,r0\n\textu.b r0,r0\n\tmov.b @(r0,r14),r0\n\textu.b r0,r1\n\tmov r8,r0\n\ttst #1,r0\n\tbf 2f\n\tshlr2 r1\n\tshlr2 r1\n2:\tmov r1,r0\n\tand #15,r0\n\tmov r0,r1\n\tmov r8,r0\n\ttst #4,r0\n\tbt 3f\n\ttst r12,r12\n\tbt 3f\n\ttst r1,r1\n\tbt 6f\n\tmov #9,r2\n\tcmp/hi r2,r1\n\tbt 6f\n\tmov #0,r12\n3:\tmov #9,r2\n\tcmp/hi r2,r1\n\tbt 6f\n\tbra 4f\n\tmov r1,r0\n5:\tmov #10,r0\n4:\tshll2 r0\n\tshll2 r0\n\tadd r10,r0\n\tmov r0,r8\n\tmov #0,r1\n\tmov.l r1,@-r15\n\tmov.w @(8,r8),r0\n\textu.w r0,r1\n\tmov.l r1,@-r15\n\tmov.w @(6,r8),r0\n\textu.w r0,r1\n\tmov.l r1,@-r15\n\tmov.w @(2,r13),r0\n\textu.w r0,r6\n\tmov.w @(2,r8),r0\n\tadd r0,r6\n\tmov.w @(4,r8),r0\n\textu.w r0,r7\n\tmov.w @r8,r5\n\textu.w r5,r5\n\tadd r9,r5\n\tmov.l 94f,r4\n\tmov.l @r4,r4\n\tmov.l 93f,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 95f,r1\n\tand r1,r2\n\tlds r2,fpscr\n\tadd #12,r15\n6:\tadd #4,r13\n\tdt r11\n\tbf 1b\n\tmovmu.l @r15+,r8\n\trts/n\n8:\tmov r14,r4\n\tmovmu.l @r15+,r8\n\tmov.l 9f,r3\n\tjmp @r3\n\tnop\n\t.align 2\n86:\t.long 0x0C0CC000\n87:\t.long 98f\n88:\t.long 96f\n89:\t.long 99f\n9:\t.long 0x0C0136AC\n90:\t.long 0x0C019D02\n93:\t.long 0x0C025A00\n94:\t.long 0x0C31CEA0\n95:\t.long 0xFFE7FFFF\n97:\t.long 0x0C0D9400\n96:\n\t.byte 0x09, 5\n\t.word 178\n\t.byte 0x0A, 4\n\t.word 194\n\t.byte 0x0A, 1\n\t.word 210\n\t.byte 0x00, 2\n\t.word 226\n\t.byte 0x0B, 0\n\t.word 232\n\t.byte 0x0B, 1\n\t.word 248\n\t.byte 0x0C, 0\n\t.word 264\n\t.byte 0x00, 2\n\t.word 280\n\t.byte 0x0C, 1\n\t.word 286\n\t.byte 0x0D, 0\n\t.word 302\n98:\n\t.word 0x0000, 1, 4, 16, 22, 0, 0, 0\n\t.word 0x0188, 2, 4, 8, 21, 0, 0, 0\n\t.word 0x02B8, 65535, 4, 16, 21, 0, 0, 0\n\t.word 0x03D4, 65535, 4, 16, 22, 0, 0, 0\n\t.word 0x0504, 0, 4, 15, 21, 0, 0, 0\n\t.word 0x065C, 0, 4, 15, 22, 0, 0, 0\n\t.word 0x0780, 1, 4, 16, 22, 0, 0, 0\n\t.word 0x08E0, 1, 4, 15, 21, 0, 0, 0\n\t.word 0x0A00, 0, 4, 17, 22, 0, 0, 0\n\t.word 0x0B80, 0, 4, 16, 22, 0, 0, 0\n\t.word 0x0CDC, 0, 22, 4, 3, 0, 0, 0\n99:\n\t.word 0x00AC, 0x0004, 0x013E, 0x001C, 0x0000, 0x0000, 0x000E, 0x0001\n\t.word 0x00AC, 0x0004, 0x013E, 0x001C\n", bytes = "48f06e43e421d335434b026ad1362219426a200889536000c8088950d42de500d332434b026ad1302219426add28da27d925ec01eb0a84d1680cc8028b1b60d0600c00ec610c6083c8018b01410941096013c90f61036083c80489072cc8890521188927e20931268924ec00e20931268920a0016013e00a4008400830ac6803e1002f168584610d2f168583610d2f1685d1660d8581360c8582670d6581655d359cd4106442d30e434b026ad10e2219426a7f0c7d044b108bbd48f4006b64e348f4d305432b00090c0cc0000c0d8f180c0d8ef00c0d8fc80c0136ac0c019d020c025a000c31cea0ffe7ffff0c0d9400090500b20a0400c20a0100d2000200e20b0000e80b0100f80c000108000201180c01011e0d00012e000000010004001000160000000000000188000200040008001500000000000002b8ffff00040010001500000000000003d4ffff000400100016000000000000050400000004000f0015000000000000065c00000004000f00160000000000000780000100040010001600000000000008e000010004000f00150000000000000a0000000004001100160000000000000b8000000004001000160000000000000cdc000000160004000300000000000000ac0004013e001c00000000000e000100ac0004013e001c", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "New-layout VFO-A digits hook (our code): with 159 = NEW, the Saira digits right-aligned in x 172-318; otherwise the stock digit routine"
+evidence = "analysis/tft/scope_layouts.md#75-new-layout-v2-geometry-tiles-touch-areas-and-the-displaced-stock-items-design"
+
+[[patch]]
+address = 0x0C009C24
+expected = "0c0136ac"
+replacement = { u32_be = 0x0C0D8E00 }
+reason = "Literal-pool word read only by one jsr/n call to the stock VFO-A digit routine: route it through the New-layout digits hook."
+evidence = "analysis/tft/scope_layouts.md#75-new-layout-v2-geometry-tiles-touch-areas-and-the-displaced-stock-items-design"

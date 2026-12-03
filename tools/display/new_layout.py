@@ -458,6 +458,11 @@ def vfo_a_text(raw: bytes) -> str:
     0xA, 0xFF2016 b6) draws as a space. The stock leading-zero rule (fb8 b6) is to be copied
     in PR 2 once the bench has settled it (§7.11).
     """
+    return vfo_a_slots(raw).lstrip()
+
+
+def vfo_a_slots(raw: bytes) -> str:
+    """The ten VFO-A slots ``MMM.kkk.hh`` before :func:`vfo_a_text` strips leading blanks."""
     nibbles = [n for byte in raw for n in (byte >> 4, byte & 0xF)][1:9]
     chars = [" " if n >= 10 else str(n) for n in nibbles]  # noqa: PLR2004
     for i in range(2):
@@ -466,7 +471,7 @@ def vfo_a_text(raw: bytes) -> str:
         else:
             break
     text = "".join(chars)
-    return f"{text[:3]}.{text[3:6]}.{text[6:]}".lstrip()
+    return f"{text[:3]}.{text[3:6]}.{text[6:]}"
 
 
 def state_badge(frame: bytes) -> str:
@@ -1016,14 +1021,14 @@ def needle_asm() -> str:
     )
 
 
-#: Placement in the freed frame block, just below the art (lowest 0x0C0DBADC): the routine,
+#: Placement in the freed frame block, just below the art (lowest 0x0C0DC150): the routine,
 #: then the outer (S/TX) band block, then the inner (PO) band block, each word-aligned.
 NEEDLE_AT: Final = 0x0C0D9400
 #: The New layout's share of the freed tail starts here (layout_state2.md §20, S3b); Classic
 #: owns everything below it.
 NEW_TAIL_FLOOR: Final = 0x0C0CC000
 NEEDLE_CODE_MAX: Final = 0x100
-ART_FLOOR: Final = 0x0C0DBADC
+ART_FLOOR: Final = 0x0C0DC150
 #: The firmware guard exempts assembly records up to 4096 bytes, so a band block is placed
 #: as contiguous sections of at most this many bytes.
 SECTION_MAX: Final = 4096
@@ -1236,6 +1241,211 @@ def meter_asm(art: Art, cells: Mapping[str, int]) -> str:
             f"95:\t.long 0x{FPSCR_MASK:08X}",
             f"97:\t.long 0x{NEEDLE_AT:08X}",
             f"98:\t.word {arcs}, 0x{cells['nl-arc-po-inner'] - NEEDLE_AT:04X}",
+            "",
+        )
+    )
+
+
+# ------------------------------------------------------------------------- VFO-A digits
+
+#: The stock VFO-A digit routine (0x0C0136AC: eight 32 x 31 digits and two points at y 18)
+#: and the one literal-pool word its caller 0x0C009B3C loads it from (``mov.l`` + ``jsr/n``,
+#: r4 = the common block). With frame byte 2 bit 4 (DG-ID text) the caller draws 0x0C013B86
+#: instead and the hook is not called.
+STOCK_DIGITS: Final = 0x0C0136AC
+DIGITS_LITERAL: Final = 0x0C009C24
+#: The hook's place, below the meter hook, and the VFO-A glyphs' place at the floor of the
+#: New layout's share of the freed tail (layout_state2.md §20).
+DIGITS_AT: Final = 0x0C0D8E00
+DIGITS_CODE_MAX: Final = 0x400
+GLYPHS_AT: Final = NEW_TAIL_FLOOR
+#: The VFO-A characters, one keyed image each (Saira Semi Condensed Italic, 30 px/em, #169),
+#: so the hook blits a character from its own cell with the stock blit.
+VFO_A_CHARS: Final = "0123456789."
+#: Slot modes in the hook's table: the low nibble (else the high one), a point, a leading
+#: MHz digit (blank while zero, as :func:`vfo_a_slots`).
+SLOT_LOW, SLOT_POINT, SLOT_LEADING = 1, 2, 4
+#: The glyph table's entry size: cell offset, left, top row, width, height (u16 each).
+GLYPH_ENTRY: Final = 16
+
+
+def vfo_a_glyph(char: str) -> str:
+    """The image name of VFO-A character ``char``."""
+    return "nl-a-dot" if char == "." else f"nl-a-{char}"
+
+
+def vfo_a_pens(art: Art) -> tuple[int, ...]:
+    """The pen x of each of the ten slots, right-aligned to the VFO-A box (tabular digits)."""
+    pitch = max(art.strips[vfo_a_glyph(c)].advances[c] for c in "0123456789")
+    point = art.strips[vfo_a_glyph(".")].advances["."]
+    pens, x = [], BOXES["vfo-a"][2]
+    for char in reversed("MMM.kkk.hh"):
+        x -= point if char == "." else pitch
+        pens.append(x)
+    return tuple(reversed(pens))
+
+
+def vfo_a_baseline(art: Art) -> int:
+    """The VFO-A baseline: the tallest glyph's top on the box's top row."""
+    return BOXES["vfo-a"][1] + max(art.strips[vfo_a_glyph(c)].baseline_row for c in VFO_A_CHARS)
+
+
+def vfo_a_slot_table() -> tuple[tuple[int, int], ...]:
+    """Per slot: the common-block offset of its frame byte (frame byte 10 is r4 + 9) and mode."""
+    out, digit = [], 0
+    for char in "MMM.kkk.hh":
+        if char == ".":
+            out.append((0, SLOT_POINT))
+            continue
+        nibble = digit + 1  # of frame bytes 10-14, high nibble first
+        mode = (SLOT_LOW if nibble % 2 else 0) | (SLOT_LEADING if digit < 2 else 0)  # noqa: PLR2004
+        out.append((9 + nibble // 2, mode))
+        digit += 1
+    return tuple(out)
+
+
+def clear_block() -> bytes:
+    """A one-step band block for the needle routine: the VFO-A box filled black."""
+    box = rect(*BOXES["vfo-a"])
+    head = box + BLACK.to_bytes(4, "big")
+    return head + (BLOCK_HEADER + 2).to_bytes(2, "big") + (1).to_bytes(2, "big") + box
+
+
+def digits_asm(art: Art, cells: Mapping[str, int]) -> str:
+    """SH-2A source of the VFO-A digits hook (our code), linked at :data:`DIGITS_AT`.
+
+    Called in place of the stock digit routine with r4 = the common block. Without a
+    frame-0x21 record, or with record byte 0 bit 3 clear (Classic), it jumps to the stock
+    routine with r4 unchanged. Otherwise, as ``_digits`` in the model: it fills the VFO-A box
+    black through the needle routine and blits each non-blank slot's glyph (a nibble of 10 or
+    more, or a leading MHz zero, is blank; the points always draw). ``cells`` maps image
+    names to their pointer cells.
+    """
+    fix = ("\tsts fpscr,r2", "\tmov.l 95f,r1", "\tand r1,r2", "\tlds r2,fpscr")
+    baseline = vfo_a_baseline(art)
+    slots = [
+        line
+        for (offset, mode), pen in zip(vfo_a_slot_table(), vfo_a_pens(art), strict=True)
+        for line in (f"\t.byte 0x{offset:02X}, {mode}", f"\t.word {pen}")
+    ]
+    glyphs = []
+    for char in VFO_A_CHARS:
+        strip = art.strips[vfo_a_glyph(char)]
+        top = baseline - strip.baseline_row
+        glyphs.append(
+            f"\t.word 0x{cells[vfo_a_glyph(char)] - GLYPHS_AT:04X}, {strip.left & 0xFFFF}, {top}, "
+            f"{strip.pixmap.width}, {strip.pixmap.height}, 0, 0, 0"
+        )
+    return "\n".join(
+        (
+            "\tmovmu.l r8,@-r15",
+            "\tmov r4,r14",
+            f"\tmov #{FRAME_21},r4",
+            "\tmov.l 90f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            "\ttst r0,r0",
+            "\tbt 8f",
+            "\tmov.b @r0,r0",
+            f"\ttst #{STYLE_NEW_BIT},r0",
+            "\tbt 8f",
+            "\tmov.l 89f,r4",
+            "\tmov #0,r5",
+            "\tmov.l 97f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            "\tmov.l 88f,r13",
+            "\tmov.l 87f,r10",
+            "\tmov.l 86f,r9",
+            "\tmov #1,r12",
+            "\tmov #10,r11",
+            "1:\tmov.b @(1,r13),r0",
+            "\textu.b r0,r8",
+            f"\ttst #{SLOT_POINT},r0",
+            "\tbf 5f",
+            "\tmov.b @r13,r0",
+            "\textu.b r0,r0",
+            "\tmov.b @(r0,r14),r0",
+            "\textu.b r0,r1",
+            "\tmov r8,r0",
+            f"\ttst #{SLOT_LOW},r0",
+            "\tbf 2f",
+            "\tshlr2 r1",
+            "\tshlr2 r1",
+            "2:\tmov r1,r0",
+            "\tand #15,r0",
+            "\tmov r0,r1",
+            "\tmov r8,r0",
+            f"\ttst #{SLOT_LEADING},r0",
+            "\tbt 3f",
+            "\ttst r12,r12",
+            "\tbt 3f",
+            "\ttst r1,r1",
+            "\tbt 6f",
+            "\tmov #9,r2",
+            "\tcmp/hi r2,r1",
+            "\tbt 6f",
+            "\tmov #0,r12",
+            "3:\tmov #9,r2",
+            "\tcmp/hi r2,r1",
+            "\tbt 6f",
+            "\tbra 4f",
+            "\tmov r1,r0",
+            f"5:\tmov #{VFO_A_CHARS.index('.')},r0",
+            "4:\tshll2 r0",
+            "\tshll2 r0",
+            "\tadd r10,r0",
+            "\tmov r0,r8",
+            "\tmov #0,r1",
+            "\tmov.l r1,@-r15",
+            "\tmov.w @(8,r8),r0",
+            "\textu.w r0,r1",
+            "\tmov.l r1,@-r15",
+            "\tmov.w @(6,r8),r0",
+            "\textu.w r0,r1",
+            "\tmov.l r1,@-r15",
+            "\tmov.w @(2,r13),r0",
+            "\textu.w r0,r6",
+            "\tmov.w @(2,r8),r0",
+            "\tadd r0,r6",
+            "\tmov.w @(4,r8),r0",
+            "\textu.w r0,r7",
+            "\tmov.w @r8,r5",
+            "\textu.w r5,r5",
+            "\tadd r9,r5",
+            "\tmov.l 94f,r4",
+            "\tmov.l @r4,r4",
+            "\tmov.l 93f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            "\tadd #12,r15",
+            "6:\tadd #4,r13",
+            "\tdt r11",
+            "\tbf 1b",
+            "\tmovmu.l @r15+,r8",
+            "\trts/n",
+            "8:\tmov r14,r4",
+            "\tmovmu.l @r15+,r8",
+            "\tmov.l 9f,r3",
+            "\tjmp @r3",
+            "\tnop",
+            "\t.align 2",
+            "86:\t.long " + f"0x{GLYPHS_AT:08X}",
+            "87:\t.long 98f",
+            "88:\t.long 96f",
+            "89:\t.long 99f",
+            f"9:\t.long 0x{STOCK_DIGITS:08X}",
+            f"90:\t.long 0x{RECORD:08X}",
+            f"93:\t.long 0x{BLIT:08X}",
+            f"94:\t.long 0x{CTX_CELL:08X}",
+            f"95:\t.long 0x{FPSCR_MASK:08X}",
+            f"97:\t.long 0x{NEEDLE_AT:08X}",
+            "96:",
+            *slots,
+            "98:",
+            *glyphs,
+            "99:",
+            needle_words(clear_block()).rstrip("\n"),
             "",
         )
     )
@@ -1463,9 +1673,11 @@ def _digits(canvas: Canvas, art: Art, frame: bytes) -> None:
         text = frame[72:82].decode("latin-1").rstrip()
         canvas.text_right(_fitted_tag(art, text), text, (box[2], box[3] - 4), TAG_BLUE, "tag:vfo-a")
     else:
-        strip = art.strips["nl-digits-a"]
-        pen = (box[2], box[1] + strip.baseline_row)
-        canvas.text_right(strip, vfo_a_text(vfo_a_bytes(frame)), pen, WHITE, "digits:vfo-a")
+        baseline = vfo_a_baseline(art)
+        for char, x in zip(vfo_a_slots(vfo_a_bytes(frame)), vfo_a_pens(art), strict=True):
+            if char != " ":
+                glyph = art.strips[vfo_a_glyph(char)]
+                canvas.text(glyph, char, (x, baseline), WHITE, "digits:vfo-a")
     sub, row = frame[8] & 0xF, BOXES["vfo-b"]
     digits_b = art.strips["nl-digits-b"]
     pen = (row[2], row[1] + digits_b.baseline_row)

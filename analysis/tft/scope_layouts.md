@@ -540,13 +540,38 @@ inclusive pixel ranges on the 320×240 screen.
 |---|---|---|
 | arc meter box | (1,1)–(129,53) | art 126×50 at (2,2); radius about 104 px, sweep narrowed until every label fits (rule below) |
 | right column | x 132–170, badges 39×10 at y 3, 15, 27, 38; C4FM sub-mode (136,48) 27×5 | state, mode, VFO-B / CLAR |
-| VFO-A digits | x 172–318, y 4–28 | Saira italic, fitted to the width |
+| VFO-A digits | x 172–318, y 4–28 | Saira Semi Condensed Italic 30 px/em (#169): 8 tabular digits and 2 points in 140 px, 22 ink rows |
 | VFO-B digits | right-aligned to x 318, y 33–49, grey | |
 | tiles (drawn) | 78×20 at x = 2 + 79·i, y 55–74 | label and value on one line, same size, e.g. `ATT OFF` |
 | status line | y 76–87, text at y 77 | |
 | scope frame | (2,89)–(317,203) | spectrum 40 rows (y 90–129), divider y 130, waterfall 71 rows (y 131–201) |
 | R/T markers | y 92 | |
 | soft keys | stock, y 206 / 209 | unchanged |
+
+- **VFO-A digits at run time (PR 2).**
+  - The stock routine 0x0C0136AC draws eight 32×31 digit images and two points at y 18
+    [verified, `status_block.md` §2]. Its only caller, 0x0C009B3C, loads it from the
+    literal-pool word 0x0C009C24 with one `mov.l` and a `jsr/n`, r4 = the common block. No
+    other word in the image holds 0x0C0136AC [verified, golden test on the stock file].
+  - When frame byte 2 bit 4 (DG-ID text) is set, the caller calls 0x0C013B86 instead
+    [verified, code at 0x0C009B2E]. The hook is then not called, so the New layout's DG-ID
+    tag needs its own hook (it comes with the memory tag, §7.10).
+  - `new-layout.toml` points that word at our hook at 0x0C0D8E00, which uses the meter
+    hook's style test: a frame-0x21 record with byte 0 bit 3 set means 159 = NEW.
+    - **Classic:** the hook jumps to the stock routine with r4 unchanged.
+    - **New:** it fills x 172–318, y 4–28 black, through the needle routine with a one-step
+      block. It then blits each non-blank slot of `MMM.kkk.hh`. A nibble of 10 or more, or a
+      leading MHz zero, is blank, as `vfo_a_slots`.
+  - The stock blit 0x0C025A00 draws a whole image from its cell. It passes the header's
+    data pointer to the draw call 0x0C052C30 and takes no source offset [verified, code at
+    0x0C025A9E]. Each character is therefore its own image (`nl-a-0` … `nl-a-dot`, at
+    0x0C0CC000–0x0C0CCD20).
+  - `tests/test_new_layout_needle.py` runs the hook in the emulator over 16 frames, including
+    keypad blanks and the po-in-tx nibbles. It checks the blits pixel for pixel against the
+    model's `digits:vfo-a` ink. The stock calls are stubbed, so what the blit draws on the
+    real screen is unverified until the bench.
+  - The stock leading-zero rule (fb8 b6) is not copied yet: the hook blanks leading MHz
+    zeros as the model does [inferred to match the stock look; bench].
 
 - **The stock clear of y 201–205 must go.** The routine 0x0C00AC28 clears those rows
   (`status_block.md` §3). In v2 they hold waterfall rows 201 and the frame, so ending the

@@ -1,4 +1,4 @@
-# Bench procedure: New layout meter (WS8, split needles and the Classic fallback)
+# Bench procedure: New layout meter and VFO-A digits (WS8, split needles, Saira digits and the Classic fallback)
 
 | field | value |
 |---|---|
@@ -55,7 +55,7 @@ TFT only. Build locally and check the SHA-256 before flashing. Never commit imag
 | label | what | how to get it | expected SHA-256 |
 |---|---|---|---|
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
-| **N** | New-layout art, needle routine and meter hook | `uv run ft991a build <stock> patches/scope-layout/new-layout.toml -o build-N` | `c3c259b4968ad22bea5da586dba3602a2b1c7eaee116ae77e6fdb8b6559d3b3f` |
+| **N** | New-layout art, needle routine and meter hook | `uv run ft991a build <stock> patches/scope-layout/new-layout.toml -o build-N` | `79d03579b7a5eed2056be39393b465b5a30c4af08fd3ddab635c75a926b3bc3e` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a`.
@@ -127,6 +127,20 @@ redraws them from fresh values once CLASSIC is selected again is inferred, not p
    complete. **Record:** a video of the switch and the next 5 s.
 4. Repeat 1-3 after a 5 s transmission with METER = SWR in NEW.
 
+### 5.5 VFO-A digits (N)
+
+1. With menu 159 = CLASSIC, tune VFO-A across 7.074.00, 14.074.00 and 430.000.00 MHz.
+   **Expect:** the stock digits, exactly as on **S**.
+2. Set menu 159 = NEW and repeat. **Expect:** white Saira digits right-aligned at the top
+   right (x 172-318, y 4-28) on black, as `MMM.kkk.hh`, with leading MHz zeros blank
+   (` 7.074.00`, `14.074.00`, `430.000.00`), and no trace of the stock digits. Tuning the
+   10 Hz digit never shifts the others sideways. **Record:** a photo of each.
+3. In NEW, type a frequency on the keypad and stop half-way. **Expect:** the typed digits
+   show and the rest stay blank, with no garbage. **Record:** a photo.
+4. In NEW, transmit 5 s into the dummy load. **Expect:** the digits do not change or
+   flicker. **Record:** a video.
+5. Set menu 159 = CLASSIC. **Expect:** the stock digits return within one second.
+
 ## 6. Stop conditions
 
 Stop and go to section 7 (rollback) if any of these happens:
@@ -162,6 +176,7 @@ Copy into `docs/bench/logs/new-layout-<YYYY-MM-DD>.md`.
 | 5.2 CLASSIC bar, peak hold, labels in RX and TX: same as stock? | |
 | 5.3 NEW: S needle in RX; TX scale swap; needle vs stock bar end; PO needle (N2, #172) | |
 | 5.4 back to CLASSIC: bar and peak hold correct within 1 s? (inferred redraw) | |
+| 5.5 VFO-A digits: CLASSIC stock; NEW Saira digits, leading blanks, keypad, TX, back to stock | |
 | stop conditions hit | |
 | rollback done and checked | |
 | notes | |

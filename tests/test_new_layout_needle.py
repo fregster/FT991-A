@@ -135,7 +135,8 @@ def test_patch_set_places_the_model_needle() -> None:
     """new-layout.toml's needle sections are the model's routine and band blocks, below the art."""
     with (REPO_ROOT / "patches" / "scope-layout" / "new-layout.toml").open("rb") as handle:
         raw = tomllib.load(handle)
-    placed = {s["address"]: s["data"] for s in raw["section"] if s["address"] != nl.METER_AT}
+    hooks = (nl.METER_AT, nl.DIGITS_AT)
+    placed = {s["address"]: s["data"] for s in raw["section"] if s["address"] not in hooks}
     layout = nl.needle_layout(ART)
     assert len(placed) == len(layout)
     for name, address, source in layout:
@@ -340,8 +341,138 @@ def test_patch_set_places_the_model_meter_hook() -> None:
     assert len(bytes.fromhex(section["data"]["bytes"])) <= nl.METER_CODE_MAX
     assert nl.NEW_TAIL_FLOOR <= nl.METER_AT
     assert nl.METER_AT + nl.METER_CODE_MAX <= nl.NEEDLE_AT
-    patches = {p["address"]: p for p in raw["patch"]}
+    patches = {p["address"]: p for p in raw["patch"] if p["address"] != nl.DIGITS_LITERAL}
     assert sorted(patches) == list(nl.METER_LITERALS)
     for patch in patches.values():
         assert patch["expected"] == f"{nl.STOCK_METER:08x}"
         assert patch["replacement"] == {"u32_be": nl.METER_AT}
+
+
+# ------------------------------------------------------------------ VFO-A digits hook (§7.5)
+
+
+def _digits_image() -> bytes:
+    """Our digits hook and needle routine at their addresses (nothing stock)."""
+    image = bytearray(nl.ART_FLOOR - LOAD)
+    for address, source in (
+        (nl.DIGITS_AT, nl.digits_asm(ART, CELLS)),
+        (nl.NEEDLE_AT, nl.needle_asm()),
+    ):
+        data = asm.assemble("sh2a", source, address)
+        image[address - LOAD : address - LOAD + len(data)] = data
+    return bytes(image)
+
+
+def _run_digits(frame: bytes, record: int | None) -> tuple[Cpu, list[Call]]:
+    cpu = Cpu(_digits_image())
+    cpu.write(nl.CTX_CELL, CTX, 4)
+    for i, byte in enumerate(frame[1:]):
+        cpu.write(COMMON + i, byte, 1)
+    if record is not None:
+        cpu.write(RECORD_AT, record, 1)
+    stubs = _Stubs(0, record)
+    cpu.stubs = {
+        nl.RECORD: stubs.lookup,
+        nl.BLIT: stubs.blit,
+        nl.STOCK_DIGITS: stubs.stock,
+        nl.SET_CLIP: lambda c: stubs.rect("clip", c),
+        nl.SET_COLOUR: stubs.colour,
+        nl.FILL_RECT: lambda c: stubs.rect("fill", c),
+    }
+    for n in SAVED:
+        cpu.r[n] = 0x1000 + n
+    cpu.r[4] = COMMON
+    cpu.call(nl.DIGITS_AT)
+    return cpu, stubs.calls
+
+
+def _blitted(calls: list[Call]) -> set[tuple[int, int]]:
+    """The pixels the recorded glyph blits draw: every non-key pixel of each glyph."""
+    by_cell = {CELLS[nl.vfo_a_glyph(c)]: ART.strips[nl.vfo_a_glyph(c)] for c in nl.VFO_A_CHARS}
+    out = set()
+    for call in calls:
+        if call[0] != "blit":
+            continue
+        _, _, cell, x, y, w, h, _ = call
+        strip = by_cell[cell]
+        assert (w, h) == (strip.pixmap.width, strip.pixmap.height)
+        for row, pixels in enumerate(strip.pixmap.rows):
+            out |= {(x + col, y + row) for col, word in enumerate(pixels) if word != strip.key}  # type: ignore[operator]
+    return out
+
+
+DIGIT_FRAMES = [
+    b"\x00\x14\x07\x40\x05",  # 14.074.00: one leading MHz zero blank
+    b"\x00\x07\x07\x40\x00",  # 7.074.00: two leading zeros blank
+    b"\x04\x30\x00\x00\x00",  # 430.000.00: no blank
+    b"\x00\x00\x13\x57\x00",  # 0.135.70: the units-of-MHz zero stays
+    b"\x09\x99\x99\x99\x99",  # every digit 9 (the 1 GHz and 1 Hz nibbles are not shown)
+    b"\x00\x1a\xaa\xaa\xa0",  # keypad entry: blanks after a digit
+    b"\x0a\xa4\x5a\xaa\xaa",  # keypad blanks in the leading slots
+    b"\x00\x0a\x12\x34\x56",  # a keypad blank in the second leading slot
+]
+
+
+@needs_sh2a
+@pytest.mark.parametrize("raw", DIGIT_FRAMES)
+@pytest.mark.parametrize("tx", [False, True])
+def test_digits_hook_draws_the_model_digits(raw: bytes, *, tx: bool) -> None:
+    fields: dict[int, int | bytes] = {2: 0x02 if tx else 0, 10: raw}
+    if tx:  # po-in-tx nibbles (#172) in the 1 GHz and 1 Hz places: never shown
+        fields[10] = bytes([raw[0] | 0xB0, *raw[1:4], raw[4] | 0x0D])
+    frame = nl.make_frame(fields)
+    cpu, calls = _run_digits(frame, record=nl.STYLE_NEW_BIT)
+    box = nl.rect(*nl.BOXES["vfo-a"])
+    assert calls[:5] == [("record", nl.FRAME_21), ("clip", box), ("colour", nl.BLACK),
+                         ("fill", box), ("clip", None)]  # fmt: skip
+    baseline, expected = nl.vfo_a_baseline(ART), []
+    for char, pen in zip(nl.vfo_a_slots(nl.vfo_a_bytes(frame)), nl.vfo_a_pens(ART), strict=True):
+        if char != " ":
+            glyph = ART.strips[nl.vfo_a_glyph(char)]
+            expected.append(("blit", CTX, CELLS[nl.vfo_a_glyph(char)], pen + glyph.left,
+                             baseline - glyph.baseline_row, glyph.pixmap.width,
+                             glyph.pixmap.height, 0))  # fmt: skip
+    assert calls[5:] == expected
+    canvas = nl.render(nl.Screen(frame), ART)
+    drawn = {
+        (x, y)
+        for y, row in enumerate(canvas.roles)
+        for x, r in enumerate(row)
+        if r == "digits:vfo-a"
+    }
+    assert _blitted(calls) == drawn
+    assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
+    assert cpu.r[15] == Cpu(b"").r[15]
+
+
+@needs_sh2a
+@pytest.mark.parametrize("record", [None, 0x00, 0x40, 0xF7])
+def test_digits_hook_leaves_classic_to_stock(record: int | None) -> None:
+    cpu, calls = _run_digits(nl.make_frame({10: DIGIT_FRAMES[0]}), record)
+    assert calls == [("record", nl.FRAME_21), ("stock", COMMON)]
+    assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
+    assert cpu.r[15] == Cpu(b"").r[15]
+
+
+def test_digits_source_names_the_stock_calls_and_glyphs() -> None:
+    source = nl.digits_asm(ART, CELLS)
+    for word in (nl.STOCK_DIGITS, nl.RECORD, nl.BLIT, nl.CTX_CELL, nl.NEEDLE_AT, nl.GLYPHS_AT):
+        assert f"0x{word:08X}" in source
+    for char in nl.VFO_A_CHARS:
+        assert f".word 0x{CELLS[nl.vfo_a_glyph(char)] - nl.GLYPHS_AT:04X}," in source
+    assert nl.vfo_a_slot_table()[3] == (0, nl.SLOT_POINT)
+    assert nl.vfo_a_slot_table()[:2] == ((9, nl.SLOT_LOW | nl.SLOT_LEADING), (10, nl.SLOT_LEADING))
+
+
+def test_patch_set_places_the_model_digits_hook() -> None:
+    with (REPO_ROOT / "patches" / "scope-layout" / "new-layout.toml").open("rb") as handle:
+        raw = tomllib.load(handle)
+    (section,) = [s for s in raw["section"] if s["address"] == nl.DIGITS_AT]
+    assert section["data"]["asm"] == nl.digits_asm(ART, CELLS)
+    assert len(bytes.fromhex(section["data"]["bytes"])) <= nl.DIGITS_CODE_MAX
+    glyph_end = max(CELLS[nl.vfo_a_glyph(c)] for c in nl.VFO_A_CHARS)
+    assert nl.NEW_TAIL_FLOOR == nl.GLYPHS_AT <= glyph_end < nl.DIGITS_AT
+    assert nl.DIGITS_AT + nl.DIGITS_CODE_MAX <= nl.METER_AT
+    (patch,) = [p for p in raw["patch"] if p["address"] == nl.DIGITS_LITERAL]
+    assert patch["expected"] == f"{nl.STOCK_DIGITS:08x}"
+    assert patch["replacement"] == {"u32_be": nl.DIGITS_AT}

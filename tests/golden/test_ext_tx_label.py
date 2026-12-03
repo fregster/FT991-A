@@ -39,7 +39,7 @@ PINS = {
     (LABEL,): "1ce7b965bd796b6b51027ce510a9bebbb8804ea6ca8ae7c210c2c15cb2ed4310",
     (LABEL, WATERFALL): "9515ad5d937db43c5ef270ae3aef960dac849b7a791b9de5993a31bbaf85ecad",
     (LABEL, S1, WATERFALL): "1a8e691f291b7eaebfb68d44bba79aced1512be7632baab4560ca09aebc2fe40",
-    (LABEL, NEW_LAYOUT): "ff37d32942c48d4014fff8def3e6c183334ff569a26b8d4942910959439b9576",
+    (LABEL, NEW_LAYOUT): "13dde97f8563712ccc389cc217cc3dd0157333b3f8dd41210d9d79997bfec12c",
     (LABEL, S1, S2, WATERFALL): "2a6af9b7e7726df52bdb3509447ece40007344df181d90386974852838b4246c",
 }
 #: bytes the set may change: (address, length)
@@ -71,7 +71,9 @@ Call = tuple[object, ...]
 
 def _build(stock: bytes, paths: tuple[Path, ...]) -> bytes:
     sets = [PatchSet.from_bytes(p.read_bytes(), source=p.name) for p in paths]
-    loaded = dict(fonts.load(REPO_ROOT, ["saira-italic", "saira-medium"]))
+    loaded = dict(
+        fonts.load(REPO_ROOT, ["saira-italic", "saira-medium", "saira-semicondensed-italic"])
+    )
     return apply_patch_sets(stock, sets, loaded).image
 
 
