@@ -32,6 +32,9 @@ uv run ft991a verify   path/to/AH067_V0207.SFL path/to/AH067_V0112.dat
 uv run ft991a extract  path/to/AH067_V0112.dat /tmp/dsp_l2.bin   # local analysis only
 ```
 
+`python -m ft991a …` runs the same commands, for when the `ft991a` script is not on `PATH`
+(common on Windows).
+
 Run the golden tests against your own copies of the stock files:
 
 ```sh

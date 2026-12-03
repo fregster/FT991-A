@@ -1,5 +1,7 @@
 import hashlib
 import json
+import runpy
+import sys
 from pathlib import Path
 
 import pytest
@@ -273,3 +275,17 @@ def test_preflight_help(capsys: pytest.CaptureFixture[str]) -> None:
     assert sub.endswith(
         " --root ROOT repository root that evidence links and fonts resolve against (default: .)"
     )
+
+
+def test_python_dash_m_runs_the_cli(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["python -m ft991a", "--version"])
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_module("ft991a", run_name="__main__", alter_sys=True)
+    assert stopped.value.code == 0
+    assert capsys.readouterr().out == f"ft991a {__version__}\n"
+    monkeypatch.setattr(sys, "argv", ["python -m ft991a", "verify", "/nonexistent/x.bin"])
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_module("ft991a", run_name="__main__", alter_sys=True)
+    assert stopped.value.code == 2  # the CLI's own error status reaches the process
