@@ -1,0 +1,2 @@
+- Done: D11.2 NLMS `lms()` kernel (`dsp/target/feat_nlms/`, kernel only, no patch set), rebased from #149 by WS2 onto integration with the shared `tests/c674x_emu.py`. The test's own `Insn.side` workaround is dropped because the emulator fix (D10.9 c) is in the shared copy. Verified: translation validation against the D11.1 spec (`lab/ft991a_lab/nlms.py`) in the SPRUFE8B model, 13,542 cycles per block, unchanged after the emulator fix; run locally with binutils.
+- Next: D11.1b (refined normalisation), then D11.3 integration into a stage-B image (layout #126).
