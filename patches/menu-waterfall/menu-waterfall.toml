@@ -29,7 +29,7 @@ evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-veri
 
 [[section]]
 address = 0x3F804
-data = { u32_be = [0x40200, 0x40246, 0x4028C] }
+data = { arch = "h8300-sx", asm = "\t.long d155, d156, d157\n", symbols = { d155 = 0x40200, d156 = 0x40246, d157 = 0x4028C }, bytes = "00040200000402460004028c", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
 reason = "menu-ext slots 1-3 (items 155-157) -> the descriptors below"
 evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
 
