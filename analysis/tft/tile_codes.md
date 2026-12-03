@@ -209,3 +209,145 @@ helper 0x2C38E with 192 four-byte entries (count word 0x00BF):
 - **Key 26 (SPLIT).** Press 0xB8DC, short release 0xB954, long 0xB990 (quick split).
 - **Touch keys 48–51 (codes 0–3).** Press 0xC404, 0xC50C, 0xC60C, 0xC70C.
 - **0xFF2021 bit 7** (tuning) is set only at 0x33638 and 0x34820.
+
+## 9. The tile-keys patch: what it relies on
+
+Checked by WS8 for `patches/tile-keys/` on the decoded MAIN V02.07 image, statically. This
+section resolves the two open questions of `scope_layouts.md` §7.5 ("Tap to toggle").
+
+### 9.1 Key tables and dispatch [verified]
+
+- **Entry format.** Each dispatcher is `mov.b @0xFF2432:32,r0l; jsr @0x2C38E:24`, followed
+  by a count word 0x00BF and 192 big-endian 32-bit handler addresses. So key k's entry is
+  at base + 4·k, and each table ends at base + 0x300 (0x1572A + 0x300 = 0x15A2A, the next
+  dispatcher).
+- **Switch helper 0x2C38E.** `mov.b #0,r0h; mov.l @er7+,er1` (pops the table address the
+  `jsr` pushed), `mov.w @er1,r2; sub.w r0,r2; bmi` (index above the count: `rts`), then
+  er0 = 4·index (e0 cleared), `mov.l @(er0+table),er1; jmp @er1`. A handler is entered by
+  `jmp`, with the stack as it was when the dispatcher was entered, and its `rts` returns
+  to the dispatcher's caller.
+- **Entry registers.** At a handler: er0 = 4·index, er1 = the handler address,
+  r2 = 0xBF − index (e2 unchanged), the other registers and the stack as the caller left
+  them, CCR N = 0, Z = 0, V = 0, C = 0 (from the last `mov.l` and the `add.l`).
+- **Events.** The key state machine 0x152BA (called once per main loop pass, from 0x27920)
+  stores the new key 0xFF2433 in 0xFF2432 and clears 0xFF2009 bit 0 before jumping to the
+  press dispatcher 0x1571E. Short release (0x15A2A, by `jsr` from 0x153DA) runs only when
+  the counter 0xFF2434 is still non-zero **and** the press did not set 0xFF2009 bit 0
+  ("consumed"); long (0x15D36) runs when the counter reaches 0, held (0x16042) after that,
+  multi (0x1634E) when a second key joins, release (0x1665A) on every release unless
+  consumed.
+- **Consequence for a hold.** A hold reaches long, so the short-release handler never
+  runs. On keys whose action is in short release (TUNER 0xA938, SPLIT 0xB954), a hold with
+  `rts` in the long, held, multi and release slots does nothing at all.
+- **Stock entries used.** Key 9: press 0xA856, short 0xA938, long 0xAA64. Key 26: press
+  0xB8DC, short 0xB954, long 0xB990. Keys 53–57: 0x15442 (`rts`) in all six tables.
+- **Nobody else reads the key index.** 0xFF2432 is read only by the six dispatchers and
+  written only at 0x15352; 0xFF2433 is written at 0x155DE and read at 0x1534C (byte
+  census of the absolute operands `00 FF 24 32` / `00 FF 24 33`). So a handler cannot tell
+  key 55 from key 9 through RAM.
+
+### 9.2 Calling the ATT, IPO and VOX handlers directly [verified]
+
+Question 1 of §7.5: can 0xEC64, 0xECF4 and 0xFBC8 be key-press handlers?
+
+- **0xE588 is the same switch.** The function dispatcher is `jsr @0x2C38E:24` with a count
+  0x004F and 80 entries (0xE58E; ATT at 0xE5A6, IPO at 0xE5AA, VOX at 0xE5E2). The
+  F-menu keys 80–87 reach it from their press handlers 0xE506 + 8·i → 0xE544 → `bra
+  0xE588`, and the soft keys 48–51 the same way. So a function handler is already entered
+  by `jmp` from the helper, at the same stack depth as a key-press handler, and returns
+  with `rts` to the key state machine's caller. The stack contract is identical.
+- **Registers.** Between the two entries only er0 (4·function vs 4·key), r2 and the CCR
+  differ; e0 is 0 in both, r0h is 0 in both (4·57 < 0x100). A path search over the
+  disassembly (every branch, into every callee, push/pop pairs treated as saves) finds no
+  read of r0l, r2l, N, Z, V or C before it is overwritten:
+  - ATT 0xEC64 and IPO 0xECF4 start with `btst` on RAM, call 0x35BDE (RAM tests only) and
+    then 0x9746, which loads er1, er2, r0h and r0l before using them;
+  - VOX 0xFBC8 calls 0x304EC, which calls 0x9718 (same loads, through 0x975C/0x976C)
+    first.
+
+  The only paths that keep the entry values are the early exits (`bset #0,@0xFF2009; rts`),
+  which return them to the main loop exactly as a stock `rts` slot (0x15442) does for the
+  same key.
+- **What 0xE544 adds.** Before 0xE588 the F-menu path (a) refuses when 0xFF2048 bit 7 is
+  set (`bset #0,@0xFF2009; rts`, at 0xE56A), (b) hands the function to the SWAP-assign
+  routine 0x1143C when 0xFF201E bit 0 is set, and (c) stores the function in 0xFF249C. The
+  store is read only at 0xE576 and 0xE580 (the short-release and long handlers of keys
+  80–87), so skipping it changes nothing for keys 53–57. The SWAP-assign mode is entered
+  from the F screen, whose touch table (12) has no tiles [inferred]; it is not
+  reproduced.
+- **Answer.** Direct use is safe for registers and stack, but would skip gate (a). The
+  patch therefore uses three stubs that apply gate (a) exactly as 0xE544 does and then
+  `jmp` to the handler, which keeps the entry stack untouched.
+
+### 9.3 Lock and gates on the touch path [verified]
+
+Question 2 of §7.5: do the panel lock (0xFFB312 bit 5), 0xFF2048 bit 7 and 0xFF2014 bit 6
+block touch keys? None of the three is read in the key state machine, key scan, touch
+image and the six tables (0x152BA–0x16966): a byte census of their absolute operands
+(`00 FF 20 48`, `00 FF 20 14`, `00 FF B3 12`, and the low words alone) finds none there.
+The readers of each are listed below. The tile keys therefore
+get exactly the gates of the handlers they call.
+
+- **0xFFB312 bit 5 (lock).** Toggled at 0xBA7C and by CAT LK (0x221F2/0x221FC). Read at
+  0x51AE (indicator), 0x13CB6 (a path that also checks the scope and sub-screen flags;
+  the dial [inferred]), 0x1EF10/0x1F342/0x1F354 (`bld`, frame building) and 0x22214
+  (CAT). The other absolute uses of 0xFFB312 test other bits, apart from 0x8530, which
+  points er3 at 0xFFB312 for a two-byte copy through 0x9594 (a settings save
+  [inferred]). None is in a key handler used here, so **the lock does not block the panel TUNER and SPLIT keys, and does not block
+  the tiles either.**
+- **0xFF2048 bit 7.** Set only at 0x14D8 (start-up, when 0xFF2005 & 7 is 0, 2, 3 or 6;
+  RAM is zeroed at 0x98A before that), never cleared by a bit operation or byte store. Its meaning is
+  [unverified]. It is tested at the start of most panel press handlers, including **TUNER
+  0xA856 and SPLIT 0xB8DC**, and by the F-menu (0xE544) and soft-key (0xC404..0xC70C)
+  paths, each refusing and setting "consumed". The ATT, IPO and VOX handlers do not test
+  it, so the tile-keys stubs do (§9.2). With the bit set, every tile does nothing.
+- **0xFF2014 bit 6.** Set at 0x30886 together with a 1000-count timer 0xFF2408, cleared by
+  0x3089A (when the timer runs out, and when a handler calls it) and at 0x308C8. Its
+  meaning (a timed pop-up) is [inferred]. Only the soft keys refuse while it is set
+  (0xC46E). The F-menu path does not test it, and ATT 0xECBE, IPO 0xED54, TUNER 0xA872 and
+  SPLIT 0xB940 call 0x3089A, which clears it. The VOX handler 0xFBC8 does not test it
+  itself (its callees were not followed for this bit). The tiles
+  behave like the F-menu keys and the panel keys here.
+- **Gates every key shares.** The press path of the state machine (0x152DA–0x15300) needs
+  0xFF2008 bit 3 set, 0xFF2016 bit 7 clear, 0xFF2009 bit 3 set and bit 2 clear. These hold
+  for panel keys and tiles alike.
+
+### 9.4 Tune and quick split stay out of reach [verified]
+
+- 0xAA64 (tune) has one 32-bit image, its key-9 long slot 0x15D66, and one `jsr`, CAT AC2
+  at 0x209C8. 0xB990 (quick split) has its key-26 long slot 0x15DAA and CAT at 0x237D4.
+- 0xA938 (the TUNER tap) writes 0 to 0xFF2021 and 0xFF2022 and sets only bit 7 of 0xFF2022
+  (0xA962). The tune request, 0xFF2022 bit 4, is set only at 0xAAA8 and 0xAAC8 inside
+  0xAA64. 0xFF2021 bit 7 is set only at 0x33638 (in 0x33630, called only from 0x335CE) and
+  0x34820 (in 0x347DE, called only from 0xAAB2 inside 0xAA64). The bit-operation census
+  covers every `bset`/`bclr`/`mov.b` to the two bytes.
+- So a tile with press 0xA856, short release 0xA938 and `rts` in every other slot cannot
+  start a tune cycle, whether it is tapped, held, slid onto or stuck. The golden test
+  checks that the patched image still references 0xAA64 and 0xB990 only where stock does.
+
+### 9.5 The patch [verified]
+
+`patches/tile-keys/tile-keys.toml`, MAIN key = 48 + touch code:
+
+| code | key | press (0x1572A + 4·key) | short release (0x15A36 + 4·key) | long, held, multi, release |
+|---|---|---|---|---|
+| 5 ATT | 53 | 0x157FE → 0x3E240 (stub → 0xEC64) | `rts` | `rts` |
+| 6 IPO | 54 | 0x15802 → 0x3E24E (stub → 0xECF4) | `rts` | `rts` |
+| 7 TUNER | 55 | 0x15806 → 0xA856 | 0x15B12 → 0xA938 | `rts` |
+| 8 SPLIT | 56 | 0x1580A → 0xB8DC | 0x15B16 → 0xB954 | `rts` |
+| 9 VOX | 57 | 0x1580E → 0x3E25C (stub → 0xFBC8) | `rts` | `rts` |
+
+The stubs (52 bytes, 0x3E240–0x3E273, WS8's block):
+
+```
+3E240  btst #7,@0xFF2048:32 ; bne 0x3E26A ; jmp @0xEC64:24   (ATT)
+3E24E  btst #7,@0xFF2048:32 ; bne 0x3E26A ; jmp @0xECF4:24   (IPO)
+3E25C  btst #7,@0xFF2048:32 ; bne 0x3E26A ; jmp @0xFBC8:24   (VOX)
+3E26A  bset #0,@0xFF2009:32 ; rts                             (refused: consumed)
+```
+
+`btst` changes only Z, which every handler overwrites before reading (§9.2). Only codes
+5–9 change. On a stock TFT, which never sends them, nothing changes.
+
+What is not verified here: the TFT that sends codes 5–9 does not exist yet, and the run
+behaviour is checked by `docs/bench/tile-keys.md`.

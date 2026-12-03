@@ -1,0 +1,2 @@
+- Done: mutation threshold raised from 96.0 to 96.5 (`pyproject.toml`), per the WS1 approach notes. Measured: integration at 48e2b6e scored 97.04% (9677/9972, local `mutmut run`, 19 min); main's last batch run scored 97.22% (9587/9861). 97.0 would leave about four mutants of headroom, so 96.5 (about 50) is the ratchet step.
+- Next: kill some of the 295 survivors (mostly message wording and equivalent mutants) before the next step up.

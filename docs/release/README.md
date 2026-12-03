@@ -29,7 +29,7 @@ the bundles:
 | `main-bundle` | MAIN | 1 | scope spans 5/10/20 kHz, vendor CAT `YI`, the menu extension (no new item yet) |
 | `dsp-bundle` | DSP | 1 | DNR v2 stage A: the FTDX10 DNR parameters and −10/+10 dB scaling |
 | `tft-bundle` | TFT | 1 | 64-step waterfall, full-range window, averaged trace |
-| `main-final` | MAIN | final | release 1 plus DNR/DNF menus, display menus, scope settings, opt-in extended TX |
+| `main-final` | MAIN | final | release 1 plus DNR/DNF menus, display menus, scope settings, opt-in extended TX, New-layout tile keys, PO in TX |
 | `dsp-final` | DSP | final | DNR v2 stage B (Wiener NR for voice) and the new DNF |
 | `tft-final` | TFT | final | release 1 plus the scope layouts and the extended-TX indicator |
 

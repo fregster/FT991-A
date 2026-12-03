@@ -67,8 +67,10 @@ patch_sets = [
   "patches/ext-tx/ext-tx-core.toml",
   "patches/ext-tx/ext-tx-menu.toml",
   "patches/tx-status-bit/tx-status-bit.toml",
+  "patches/tile-keys/tile-keys.toml",
+  "patches/po-in-tx/po-in-tx.toml",
 ]
-output_sha256 = "ea6250d19fbd2f381810c283afc0cdba2ca268c222c2060b7ae4bb36e7ae5842"
+output_sha256 = "105829dfdc49071b272c6b07940f78f7386529e28641cb59b3d3494522f2f3a8"
 bench = ["round-a-stock", "round-c-main"]
 requires = ["dsp-final", "tft-final"]
 

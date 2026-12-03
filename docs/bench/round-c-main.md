@@ -18,7 +18,7 @@ session C-M, last of the round. It merges the checks of every feature procedure 
 this page is all you work from for this image. The feature procedures stay as the
 reference for why each check exists; their own steps are not run separately.
 
-Covers: `menu-dsp`, `dnr-v2b` (5.7), `scope-frame`, `ext-tx`, `tx-status-bit`, `cat-build-id`, `scope-spans`, `cat-conformance` (5.2–5.3), `tx-sanity`, `scope-layout` (5.9, when it lands), the display-menu, tile and layout procedures (when they land).
+Covers: `menu-dsp`, `dnr-v2b` (5.7), `scope-frame`, `ext-tx`, `tx-status-bit`, `po-in-tx` (5.3–5.5), `tile-keys` (5.4–5.7, when TF sends tile codes 5–9), `cat-build-id`, `scope-spans`, `cat-conformance` (5.2–5.3), `tx-sanity`, `scope-layout` (5.9, when it lands), the display-menu and layout procedures (when they land).
 
 ## Safety
 
@@ -69,7 +69,7 @@ official file of the chip.
 | label | CPU | what | how to get it | expected SHA-256 |
 |---|---|---|---|---|
 | **S-MAIN** | MAIN | stock `AH067_V0207.SFL` | official download | `17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd` |
-| **MF** | MAIN | final: release 1 plus DNR menus 160–162, scope settings to the TFT, display menus 158–159, extended TX (item 154), TX flag | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/scope-spans/scope-spans.toml patches/cat-build-id/cat-build-id.toml patches/menu-dsp/menu-dsp.toml patches/scope-frame/scope-frame.toml patches/menu-display/menu-display.toml patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml patches/tx-status-bit/tx-status-bit.toml -o build-MF` | `ea6250d19fbd2f381810c283afc0cdba2ca268c222c2060b7ae4bb36e7ae5842` |
+| **MF** | MAIN | final: release 1 plus DNR menus 160–162, scope settings to the TFT, display menus 158–159, extended TX (item 154), TX flag, New-layout tile keys, PO in TX | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/scope-spans/scope-spans.toml patches/cat-build-id/cat-build-id.toml patches/menu-dsp/menu-dsp.toml patches/scope-frame/scope-frame.toml patches/menu-display/menu-display.toml patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml patches/tx-status-bit/tx-status-bit.toml patches/tile-keys/tile-keys.toml patches/po-in-tx/po-in-tx.toml -o build-MF` | `105829dfdc49071b272c6b07940f78f7386529e28641cb59b3d3494522f2f3a8` |
 
 Updater, MAIN: the official `YFSW024.exe`, SHA-256
 `039f6b51e2ea71465a0e6be5346b867fa057450fed440a85110bc4b1075bbb24`, on your own Windows PC.
@@ -141,8 +141,10 @@ Signal generator on the antenna socket. Recordings `MF-<what>.wav`.
    #164 lands)*. **Expect:** the TFT changes layout at once and keeps it over a power
    cycle; scope taps still cycle it at run time.
 2. Menu 159 NEW *(when the New-layout drawing lands)*. **Expect:** the New layout with its
-   tiles; *(tile-keys, #131)* a tap on a tile toggles its function as the tile shows.
-   Back to CLASSIC: exactly round B's look.
+   tiles; a tap on a tile toggles its function as the tile shows (`tile-keys` 5.4: ATT,
+   IPO → AMP1 → AMP2 → IPO, TUNER on/off, SPLIT, VOX, each as its panel key). Holds do
+   nothing beyond the tap action (`tile-keys` 5.6). Back to CLASSIC: exactly round B's
+   look. The TUNER-tile safety check is in 5.5.
 3. *(when items 155–157 land)* waterfall reference, range and trace mode from the menu.
    **Expect:** the waterfall window and trace follow at once, as `scope-frame` 5.3:
    darker floor with a narrow window, distinct colours at −110/−90/−73/−53 dBm, peak-hold
@@ -157,6 +159,15 @@ Dummy load connected, generator disconnected.
    with PTT and no audio. **Expect:** the main screen keeps updating through transmit as
    on stock (frame 0x20 keeps flowing); in a full-screen layout the meter comes back in
    transmit *(when S3 lands)*.
+2. PO in transmit (`po-in-tx` 5.4–5.5): 10 s SSB while the output power keeps changing,
+   then a 10 s carrier at about 20 W. **Expect:** the VFO-A digits do not change or
+   flicker in transmit, and the screen does not flicker as the power changes; compare
+   with round A's transmit video. *(When the New-layout drawing lands:* both TX needles
+   agree with METER = PO.*)*
+3. TUNER-tile safety (`tile-keys` 5.5 and 5.7), New layout only, *(when TF sends tile
+   codes 5–9)*, wattmeter on. Hold the TUNER tile for 5 s, then slide onto it and hold.
+   **Expect:** no tune cycle, **0 W** throughout. Then hold the panel TUNER key.
+   **Expect:** a tune cycle as on stock.
 
 ### 5.6 Extended TX (`ext-tx` 5.3–5.7), only with the TFT indicator
 
@@ -187,7 +198,7 @@ with the stock numbers from round A (`round-a-stock` 5.1 step 4).
    is a stop condition.
    **Record:** the four tables of `tx-sanity` section 8, for this image.
 
-### 5.7 Scope layout in transmit (`scope-layout` 5.9) *(when S2 states 3–5 land in TF)*
+### 5.7 Scope layout in transmit (`scope-layout` 5.9) *(when S2 states 2–5 land in TF)*
 
 The last transmit check of the round. It is a TFT check, but it needs MAIN to send the
 transmit flag (`tx-status-bit`, in MF), so it runs here and not in session C-T. Run it
@@ -195,10 +206,10 @@ only after 5.5 has shown frame 0x20 still flowing in transmit and the transmit s
 above has passed, with item 154 **OFF**. Dummy load connected, generator disconnected,
 5 W.
 
-1. Follow `scope-layout` step 5.9: Classic layout states 3, 4 and 5 in turn, each with a
+1. Follow `scope-layout` step 5.9: Classic layout states 1 to 5 in turn, each with a
    10 s CW carrier and 10 s SSB with PTT and no audio. **Expect:** as `scope-layout` 5.9,
    and the main screen keeps updating through transmit in every state.
-2. If TF does not hold states 3–5 yet, write "not in TF" in the log row and skip this
+2. If TF does not hold states 1–5 yet, write "not in TF" in the log row and skip this
    step. It then runs in the session that flashes the TFT image that holds them, again
    after an MF session.
 
@@ -214,6 +225,7 @@ Stop, do not continue, and roll back (section 7) if any of these happens:
 - with item 154 OFF, the radio transmits anywhere stock does not;
 - item 154 turns on without the two-step confirmation, or by CAT;
 - extended TX is ON and the TFT shows no indicator;
+- a hold or slide on the TUNER tile starts a tune, or the VFO-A digits change in transmit;
 - Wiener or any menu change gives silence, howl or a reset;
 - a stock CAT answer or menu item changes.
 
@@ -236,10 +248,10 @@ Copy into `docs/bench/logs/round-c-main-<YYYY-MM-DD>.md`, under the common heade
 | 5.2 menu list; CAT answers; `cat-conformance` summary and diff; keeps and reset | |
 | 5.3 Wiener recordings; menus 160–162; 30 min | |
 | 5.4 layouts, style, tiles, waterfall settings (or not in image) | |
-| 5.5 TX video | |
+| 5.5 TX video; PO in TX video at changing power and 20 W; TUNER-tile holds and slide (or not in TF) | |
 | 5.6 extended TX: confirmation, indicator, points ON/OFF, reset (or skipped: no indicator) | |
 | `tx-sanity` tables (item 154 OFF) | |
-| 5.7 Classic states 3–5 in transmit (or not in TF yet) | |
+| 5.7 Classic states 1–5 in transmit (or not in TF yet) | |
 | stop conditions hit | |
 | rollback done and checked (or the image left in the radio for the next session) | |
 | Result | PASS / FAIL / STOPPED |

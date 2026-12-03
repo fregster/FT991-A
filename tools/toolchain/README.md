@@ -9,6 +9,7 @@ Nothing here is vendored. Toolchains are built from pinned upstream sources into
 | `assemble.py` | Assembles C674x (`tic6x`), H8SX (`h8300-sx`) or SH-2A (`sh2a`, the TFT CPU) source into the locked `asm` values that patch sets carry (`patches/README.md#values`), and re-checks them. |
 | `build-binutils.sh` | Downloads, checks and builds the pinned GNU binutils for every target the project reads (below). |
 | `build-gcc-tic6x.sh` | Builds the GCC C cross-compiler for the DSP (ADR 0007); see [below](#gcc-1620-for-tic6x-c-compiler-for-the-dsp). |
+| `ghidra.sh` | Installs the pinned Ghidra and imports a raw image with its headless analyser, optionally exporting the function list (`ghidra/ExportFunctions.java`); see [below](#ghidra-headless-import-optional). |
 | `check_sections.py` | Requires every `[[section]]` in the patch sets that is not an `asm` value to be the rebuilt bytes of a `dsp/target` image (at its pinned address and SHA-256) or zero fill. |
 | `rebuild-check.sh` | Rebuilds every `dsp/target` image, re-assembles every `asm` value and runs `check_sections.py`: see [below](#rebuilding-the-committed-code-in-ci). |
 
@@ -81,8 +82,8 @@ with no skips. `xtensa-elf-objdump -m xtensa` decodes HiFi4 code (`36 41 00` →
 
 ### Not included
 
-The optional Ghidra headless wrapper (D1.6) is not written yet. GCC for tic6x is built
-separately, by `build-gcc-tic6x.sh` (below).
+GCC for tic6x is built separately, by `build-gcc-tic6x.sh` (below). Ghidra is optional and
+has its own script, `ghidra.sh` (below).
 
 ### Notes
 
@@ -91,6 +92,45 @@ separately, by `build-gcc-tic6x.sh` (below).
 - `MAKEINFO=true` skips the manuals, so `makeinfo` is not needed.
 - After a build, `uv run pytest tests/test_assembler.py` runs the assembler and
   disassembler checks instead of skipping them.
+
+## Ghidra headless import (optional)
+
+`ghidra.sh` wraps Ghidra's headless analyser for the CPUs Ghidra knows. Ghidra has no H8SX
+or TI C6000 processor, so the FT-991A MAIN and DSP stay with binutils; Ghidra is useful
+for the TFT (SH-2A) and the FTX-1 ARM and Xtensa cores.
+
+```sh
+tools/toolchain/ghidra.sh install                  # download, check and unpack Ghidra 12.2
+tools/toolchain/ghidra.sh languages 'SH-2A\|xtensa'  # Ghidra language IDs
+tools/toolchain/ghidra.sh import --preset tft \
+    --functions analysis/tft/out/ghidra-functions.csv firmware/…/TFT_AH067M_V02-00.bin
+tools/toolchain/ghidra.sh import --processor ARM:LE:32:Cortex --base 0x08000000 <raw image>
+```
+
+| Pinned | SHA-256 |
+|---|---|
+| `ghidra_12.2_PUBLIC_20261016.zip` from the NationalSecurityAgency/ghidra GitHub release `Ghidra_12.2_build` | `2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67` (the value in the release notes and the asset digest) |
+
+- **Where things go.** Ghidra unpacks to `~/.cache/ft991a-toolchains/ghidra-12.2/` (878 MB;
+  the 570 MB zip stays in `src/`). Projects default to
+  `~/.cache/ft991a-toolchains/ghidra-projects/`. A project or `--functions` path that git
+  would track is refused before anything is written, because both are derived from
+  firmware (hard rule 1). The git-ignored `analysis/*/out/` directories are accepted.
+- **Raw images only.** The image is loaded with Ghidra's `BinaryLoader` at `--base`.
+  `--preset tft` is SH-2A big-endian at 0x0C000000, the TFT image's load address
+  (`src/ft991a/tft_images.py`). Decode a `.SFL` or split a DSP `.dat` first.
+- **Java.** Ghidra 12.2 needs JDK 25 or later (`application.java.min`). The script checks
+  `JAVA_HOME` (or `java` on `PATH`, or macOS `java_home`) before Ghidra starts, so an
+  unattended run fails with a message instead of waiting at Ghidra's prompt for a JDK.
+- **`--functions CSV`** runs `ghidra/ExportFunctions.java` after analysis and writes
+  `address,name,size` for every function, for comparison with the symbol database.
+- **Verified so far (2026-12-02, macOS arm64):** download and hash check, unpack, the
+  idempotent second `install`, `languages`, every argument and path refusal, the Java check
+  (JDK 21 refused, JDK 26 accepted), and `ExportFunctions.java` compiling against Ghidra
+  12.2's jars with `javac --release 25`. **Not yet run:** an actual `import`. Ghidra is a
+  prebuilt third-party program, and hard rule 2 forbids agents to execute third-party
+  binaries, so the first import is a maintainer step (it analyses the image statically;
+  nothing in the image runs).
 
 ## GCC 16.2.0 for tic6x (C compiler for the DSP)
 

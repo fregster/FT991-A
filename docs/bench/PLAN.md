@@ -43,7 +43,7 @@ checklist; and every `ft991a build` command below matches a checklist's section 
   or DSP image. Transmit only into the dummy load, never with the signal generator
   connected.
 - **TFT checks that need the transmit flag run with the final MAIN.** `scope-layout` 5.9
-  (Classic states 3–5 in transmit) needs `tx-status-bit`, which only MF has, and a passing
+  (Classic states 1–5 in transmit) needs `tx-status-bit`, which only MF has, and a passing
   `tx-sanity`. It is therefore the last transmit step of C-M (`round-c-main` 5.7), not part
   of C-T.
 - **A stop ends the session.** Roll back that chip (TFT, then DSP, then MAIN, as each
@@ -104,7 +104,7 @@ Final (configuration C), with the parts merged so far:
 ```sh
 uv run ft991a build <stock-tft> patches/tft-waterfall/tft-waterfall.toml patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml -o build/C-TF
 uv run ft991a build <stock-dsp> patches/dnr-v2b/dnr-v2b-noborrow.toml patches/dnr-v2a/dnr-v2a-params.toml -o build/C-DF
-uv run ft991a build <stock-main> patches/menu-ext/menu-ext.toml patches/scope-spans/scope-spans.toml patches/cat-build-id/cat-build-id.toml patches/menu-dsp/menu-dsp.toml patches/scope-frame/scope-frame.toml patches/menu-display/menu-display.toml patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml patches/tx-status-bit/tx-status-bit.toml -o build/C-MF
+uv run ft991a build <stock-main> patches/menu-ext/menu-ext.toml patches/scope-spans/scope-spans.toml patches/cat-build-id/cat-build-id.toml patches/menu-dsp/menu-dsp.toml patches/scope-frame/scope-frame.toml patches/menu-display/menu-display.toml patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml patches/tx-status-bit/tx-status-bit.toml patches/tile-keys/tile-keys.toml patches/po-in-tx/po-in-tx.toml -o build/C-MF
 ```
 
 ## Final products
@@ -122,7 +122,6 @@ with what has landed (the checklists mark the steps of a missing part "not in im
 |---|---|---|
 | scope-layout S2 states beyond state 1 and S3 (the Classic layout cycle); its TX step 5.9 runs in C-M | TFT | none yet |
 | spectrum-only layout (menu 158 value 5) | MAIN, TFT | #164 |
-| `tile-keys` (New-layout tiles) | MAIN | #131 |
 | `new-layout` art and its drawing (PR 2); release bundles must first carry the fonts its `[[generated]]` images are drawn with (WS9 tooling) | TFT | none yet |
 | waterfall settings, menu items 155–157 | MAIN | none yet |
 | extended-TX indicator | TFT | #53 |
