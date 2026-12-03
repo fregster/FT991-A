@@ -8,5 +8,6 @@
   0 and 1. YP stays reserved (deferred).
 - Blocked: YN value 3 waits for WS2's ID 0x7B value for NLMS (menu 162 value 3).
 - Bench: none of its own; covered by the YN/YL bench run.
-- Code space: MAIN 0x40700–0x407FF (code 0x40700–0x40797, table 0x407C0–0x407FF). The
-  registry row in `analysis/main/menu.md` §7 is added when `menu-waterfall` (#171) has merged.
+- Code space: MAIN 0x40700–0x407FF (code 0x40700–0x40797, table 0x407C0–0x407FF), with
+  rows in the `analysis/main/menu.md` §7 free-flash table for it and for `rx-state-bits`
+  (0x40600–0x406FF).
