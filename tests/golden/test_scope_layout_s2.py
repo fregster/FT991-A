@@ -14,6 +14,7 @@ the stock image. The engine itself is checked by ``tests/golden/test_scope_state
 from collections.abc import Callable
 from pathlib import Path
 
+import combined_pins
 import pytest
 
 from ft991a import evidence, known_files
@@ -30,12 +31,8 @@ S1 = REPO_ROOT / "patches" / "scope-layout" / "scope-layout.toml"
 S2 = REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml"
 WATERFALL = REPO_ROOT / "patches" / "tft-waterfall" / "tft-waterfall.toml"
 
-#: patch-set files built together -> output SHA-256
-PINS = {
-    (S2,): "9abd7aa11a80e606e753109f9238992c2b9b8ec8285b4372ff466ab54b96df55",
-    (S1, S2): "b343c5211a4da0c5e12a88cd7754fee79622b998df8d6e500c1fc4d77c2cf586",
-    (S1, S2, WATERFALL): "6bc1561d81eb3f15299b651a1e195edf9d01d35f2e43c014d697669b98e524c3",
-}
+#: patch-set files built together -> output SHA-256 (tests/golden/combined_pins.toml)
+PINS = combined_pins.section("scope-layout-s2")
 
 
 def _sets(paths: tuple[Path, ...]) -> list[PatchSet]:

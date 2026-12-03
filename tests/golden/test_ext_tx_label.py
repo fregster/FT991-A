@@ -16,6 +16,7 @@ import random
 from collections.abc import Callable
 from pathlib import Path
 
+import combined_pins
 import pytest
 
 from ft991a import fonts, tft_images
@@ -34,14 +35,8 @@ S1 = REPO_ROOT / "patches" / "scope-layout" / "scope-layout.toml"
 NEW_LAYOUT = REPO_ROOT / "patches" / "scope-layout" / "new-layout.toml"
 S2 = REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml"
 
-#: patch-set files built together -> output SHA-256 (also in the README)
-PINS = {
-    (LABEL,): "1ce7b965bd796b6b51027ce510a9bebbb8804ea6ca8ae7c210c2c15cb2ed4310",
-    (LABEL, WATERFALL): "9515ad5d937db43c5ef270ae3aef960dac849b7a791b9de5993a31bbaf85ecad",
-    (LABEL, S1, WATERFALL): "1a8e691f291b7eaebfb68d44bba79aced1512be7632baab4560ca09aebc2fe40",
-    (LABEL, NEW_LAYOUT): "9fd7e8a5fa45c3203752a243c737c1ae301e9a5c3cb423baa0185fb396e5182e",
-    (LABEL, S1, S2, WATERFALL): "f9ce62de0d88c473bae6e19013d9702e132acdf9cf911f693533d08461105d86",
-}
+#: patch-set files built together -> output SHA-256 (tests/golden/combined_pins.toml)
+PINS = combined_pins.section("ext-tx-label")
 #: bytes the set may change: (address, length)
 DECLARED = ((0x0C009C1C, 4), (0x0C001EB0, 48), (0x0C001FE4, 18))
 

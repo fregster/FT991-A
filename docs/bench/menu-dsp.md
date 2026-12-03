@@ -14,9 +14,8 @@ Format: `docs/bench/TEMPLATE.md` (WS9 D9.1). Written by an agent; **only the hum
 maintainer runs it**.
 
 This is the procedure that proves WS7's MAIN image **M** on its own, which `dnr-v2b` step
-5.7 asks for before its phase 2 ("WS7's procedure"). It is bench session M3 in
-`PLAN.md`; `dnr-v2b` step 5.7 session 1 (the audio checks with M and the stock DSP) runs
-in the same session, straight after section 5 here.
+5.7 asks for before its phase 2 ("WS7's procedure"). Its checks now run inside
+`round-c-main` (the bench round, `PLAN.md`); this page stays as their reference.
 
 ## Safety
 
@@ -50,7 +49,7 @@ which send the DNR and DNF settings to the DSP) is safe with the stock DSP and T
 - the settings survive a power cycle and return to their defaults on a menu reset;
 - rollback to stock MAIN works.
 
-It is the MAIN half of the `dnr-v2b` and `menu-dsp` release products. With the stock DSP
+It covers the DNR menus of `main-final`. With the stock DSP
 the new items have no audible effect (the stock DSP drops IDs 0x7A–0x7D); `dnr-v2b`
 step 5.7 checks that by ear.
 

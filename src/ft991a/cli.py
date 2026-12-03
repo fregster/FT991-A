@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from ft991a import (
     __version__,
     build,
+    display_fw,
     dsp_fw,
     evidence,
     fonts,
@@ -42,6 +43,11 @@ def _is_sfl(raw: bytes) -> bool:
     return raw.startswith(b";")
 
 
+def _is_tft(raw: bytes) -> bool:
+    """A raw TFT image starts with its big-endian reset PC, inside 0x0C000000-0x0CFFFFFF."""
+    return raw[:1] == b"\x0c"
+
+
 def _identify(path: Path) -> int:
     known = known_files.identify(path.read_bytes())
     if known is None:
@@ -56,6 +62,8 @@ def _identify(path: Path) -> int:
 
 def _verify(path: Path) -> int:
     raw = path.read_bytes()
+    if _is_tft(raw):
+        return _verify_tft(path, raw)
     if raw.startswith(b"*"):
         salt = sfl2.salt_for(raw)
         newer = sfl2.decode(raw, salt)
@@ -79,6 +87,25 @@ def _verify(path: Path) -> int:
         for section in dsp.sections:
             print(f"  0x{section.load_address:08X}..0x{section.end:08X}  {len(section.data):#x}")
     return 0 if roundtrip else 1
+
+
+def _verify_tft(path: Path, raw: bytes) -> int:
+    """The TFT image has no checksum (``analysis/tft/NOTES.md`` §1): check what there is."""
+    tft = display_fw.DisplayFirmware.from_bytes(raw)
+    vectors = (int.from_bytes(raw[:4], "big"), int.from_bytes(raw[4:8], "big"))
+    stock_vectors = vectors == preflight.TFT_VECTORS
+    known = known_files.identify(raw)
+    identity = (
+        f"pinned {known.name} {known.version}"
+        if known is not None
+        else "not a pinned file (a built image: check it with `ft991a preflight` and its manifest)"
+    )
+    print(
+        f"{path}: TFT ok, {len(tft.to_bytes())} bytes, PC 0x{vectors[0]:08X} SP "
+        f"0x{vectors[1]:08X} ({'stock' if stock_vectors else 'NOT the stock'} vectors), "
+        f"no checksum to verify (the image has none), {identity}"
+    )
+    return 0 if stock_vectors else 1
 
 
 def _extract(path: Path, out: Path) -> int:
