@@ -9,8 +9,8 @@
   - D11.11, APF re-centring, is conditional on bench #143;
   - a D11.1b row is added;
   - the D11.1, D11.6 and D11.7 rows record the decisions above.
-- Next: update the D11.2 kernel (#149, draft) to `nlms-refined` and prove it again (translation validation and differential emulation). Then WS10's optimisation pass: fold the energy into the tap loop and use the Newton form r + r(1 − P·r). Rebase onto the upstream emulator: the ILC rule is the hardware one (SPRUFE8B §7.9.7, 3 cycles); the 3-execute-packet rule is only a TI-assembler diagnostic and is dropped. Measured cycles go on #149.
+- Done: D11.2 kernel for the D11.1 spec, rebuilt by WS2 as #184 (merged; #149 closed).
+- Next: update the D11.2 kernel to `nlms-refined` on `ws11-nlms-kernel-refined` (one unstacked PR) and prove it again (translation validation and differential emulation). Then WS10's optimisation pass: fold the energy into the tap loop and use the Newton form r + r(1 − P·r). Rebase onto the upstream emulator: the ILC rule is the hardware one (SPRUFE8B §7.9.7, 3 cycles); the 3-execute-packet rule is only a TI-assembler diagnostic and is dropped. Measured cycles go on that PR.
 - Blocked:
-  - #149 stays draft until WS10's #115 (with the cross-path fix) is in integration and merged into `ws11-nlms-kernel`.
   - D11.11 waits on WS9's bench check #143.
 - Bench: none.
