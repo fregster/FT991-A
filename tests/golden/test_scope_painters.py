@@ -5,9 +5,10 @@ Both stock painters (SPECTRUM 0x0C015A12, WATER FALL 0x0C015C54) and the image b
 inputs: every level byte, the column index cases (not positive, even, odd), the column
 variable at the start, middle and wrap, and every sprite selection (no frame, styles 0-15).
 They must write exactly the same bytes and return with the same callee-saved registers,
-MACH, MACL, FPSCR and stack pointer, whatever the state byte holds (state 2 is not
-selectable yet). Piece c1's scope-mode gate and a 20-row block over a derived sprite are
-checked on test-only copies of the built image. This is the differential-emulation gate of
+MACH, MACL, FPSCR and stack pointer in state 1, in any state byte the engine counts as
+state 1, and transmitting in states 3 and 5. Piece c1's scope-mode gate, state 2's 20-row
+block over a derived sprite, S3a's split, row map and fill mode, and S3b's blocks of states
+3-5 are checked against the host model ``paint_column``. This is the differential-emulation gate of
 ``docs/PROGRAM.md`` phase 3d, as ``tests/h8sx_emu.py`` and ``tests/c674x_emu.py``. The stock
 bytes come only from the local image, found by hash.
 """
@@ -55,6 +56,7 @@ class PainterLike(Protocol):
     buffer: int
     column: int
     level: int
+    default: int
     sprites: tuple[int, ...]
 
 
@@ -84,9 +86,11 @@ def setup(  # noqa: PLR0913, PLR0917 - one test case
     *,
     state: int = 0,
     mode_byte: int = 0x0A,
+    tx: bool = False,
 ) -> Cpu:
     cpu = Cpu(image)
     cpu.write(lm.STATE_BYTE, state, 1)
+    cpu.write(lm.TX_BYTE, 0x02 if tx else 0, 1)
     cpu.write(FRAME, mode_byte, 1)
     cpu.r[4], cpu.r[5], cpu.r[15] = LEVELS, index & 0xFFFFFFFF, STACK
     for k in range(8, 15):
@@ -111,7 +115,7 @@ def written(cpu: Cpu) -> dict[int, int]:
     return {
         a: v
         for a, v in cpu.ram.items()
-        if not STACK - 0x100 <= a < STACK and a not in {lm.STATE_BYTE, FRAME}
+        if not STACK - 0x100 <= a < STACK and a not in {lm.STATE_BYTE, FRAME, lm.TX_BYTE}
     }
 
 
@@ -125,8 +129,11 @@ def run(  # noqa: PLR0913, PLR0917 - one test case
     *,
     state: int = 0,
     mode_byte: int = 0x0A,
+    tx: bool = False,
 ) -> tuple[dict[int, int], tuple[int, ...]]:
-    cpu = setup(image, painter, level, index, column, style, state=state, mode_byte=mode_byte)
+    cpu = setup(
+        image, painter, level, index, column, style, state=state, mode_byte=mode_byte, tx=tx
+    )
     cpu.call(painter.entry)
     assert cpu.pc == RETURN
     return written(cpu), (*cpu.r[8:16], cpu.mach, cpu.macl, cpu.fpscr)
@@ -177,15 +184,17 @@ def test_painter_constants_are_the_stock_literals(images: tuple[bytes, bytes]) -
     assert (word(0x0C015D70), word(0x0C015D74)) == (waterfall.column, waterfall.level)
 
 
-@pytest.mark.parametrize("state", [2, 3, 4, 255])
+@pytest.mark.parametrize(("state", "tx"), [(5, False), (255, False), (2, True), (4, True)])
 @pytest.mark.parametrize("painter", lm.PAINTERS, ids=lambda p: p.name)
-def test_any_state_byte_still_paints_as_stock(
-    images: tuple[bytes, bytes], painter: PainterLike, state: int
+def test_state_1_bytes_and_transmit_still_paint_as_stock(
+    images: tuple[bytes, bytes], painter: PainterLike, state: int, *, tx: bool
 ) -> None:
-    """With two states, every state byte value from 2 up (state 5 included) is state 1."""
+    """A state byte of 5 or more is state 1; so are states 3 and 5 while transmitting."""
     stock, ours = images
     for case in ((0, 0, 0, None), (128, 1, 150, 3), (255, 7, 298, 6)):
-        assert run(ours, painter, *case, state=state) == run(stock, painter, *case), case
+        for mode_byte in (0x0A, 0x4A):
+            got = run(ours, painter, *case, state=state, mode_byte=mode_byte, tx=tx)
+            assert got == run(stock, painter, *case, mode_byte=mode_byte), case
 
 
 def patched(image: bytes, address: int, data: bytes) -> bytes:
@@ -411,3 +420,92 @@ def test_the_stock_comparisons_run_the_moved_painter(images: tuple[bytes, bytes]
         assert stub[:8] == bytes.fromhex("d101d002402b0009")
         assert int.from_bytes(stub[12:16], "big") == lm.PAINT == 0x0C0B3000
     assert ours[0x0C001D90 - lm.BASE : 0x0C001EB0 - lm.BASE] == bytes(0x120)
+
+
+# ------------------------------------------------------------- S3b: states 3-5's blocks
+
+
+def stock_pixel(stock: bytes, painter: PainterLike, style: int) -> Callable[[int, int], int]:
+    """Pixel (row, column) of the stock sprite of menu-117 style ``style`` (raw RGB565)."""
+    sprite = painter.sprites[style - 1] if 1 <= style <= len(painter.sprites) else painter.default
+    source = painter.rows
+
+    def pixel(row: int, column: int) -> int:
+        at = sprite - lm.BASE + 2 * (row * source + column)
+        return int.from_bytes(stock[at : at + 2], "big")
+
+    return pixel
+
+
+@pytest.mark.parametrize(("state", "mode_byte"), [(2, 0x0A), (3, 0x0A), (4, 0x0A), (4, 0x4A)])
+def test_full_screen_spectrum_paints_104_rows_across_the_split(
+    images: tuple[bytes, bytes], state: int, mode_byte: int
+) -> None:
+    """States 3-5, SPECTRUM painter: 104 rows, logical rows 0-44 in A + B rows 1-45 and
+    45-103 in C rows 0-58, sprite row ``sprite_rows(59, 104)[r]`` at column
+    ``column_map(104, 59)[L]`` of the stock sprite (the key as 0): ``paint_column``."""
+    stock, ours = images
+    spectrum = lm.PAINTERS[0]
+    rows, columns = lm.sprite_rows(59, 104), lm.column_map(104, 59)
+    for style in (1, 4, 0):
+        pixel = stock_pixel(stock, spectrum, style)
+        for value in (0, 1, 77, 200, 255):
+            cpu = setup(ours, spectrum, value, 2, 40, style, state=state, mode_byte=mode_byte)
+            cpu.call(spectrum.entry)
+            assert cpu.pc == RETURN
+            level = min(max(104 * value // 255 - 1, 0), 103)
+            assert cpu.read(spectrum.level, 4) == level
+            want = lm.paint_column(
+                104, level, lambda r, c=columns[level], f=pixel: f(r, c), split=45, row_map=rows
+            )
+            top = lm.BUFFER_A + lm.ROW_BYTES
+            got = [(p, r, read_part(cpu, lm.BUFFER_C if p else top, r)) for p, r, _ in want]
+            assert got == want, (state, style, value)
+            assert cpu.read(spectrum.column, 4) == 41
+            assert not any(lm.BUFFER_A <= a < lm.BUFFER_A + lm.ROW_BYTES for a in cpu.ram)
+
+
+@pytest.mark.parametrize(("state", "rows"), [(2, 51), (3, 29)])
+def test_full_screen_waterfall_spectrum_paints_into_c(
+    images: tuple[bytes, bytes], state: int, rows: int
+) -> None:
+    """States 3 and 4, WATER FALL painter in WATER FALL mode: ``spec_h`` rows into C from
+    the stock 29-row sprites (state 3 through its row and column maps); nothing in B."""
+    stock, ours = images
+    waterfall = lm.PAINTERS[1]
+    maps = rows != waterfall.rows
+    row_map = lm.sprite_rows(29, rows) if maps else None
+    columns = lm.column_map(rows, 29) if maps else bytes(range(29))
+    for style in (1, 6, 0):
+        pixel = stock_pixel(stock, waterfall, style)
+        for value in (0, 13, 128, 255):
+            cpu = setup(ours, waterfall, value, 2, 40, style, state=state, mode_byte=0x4A)
+            cpu.call(waterfall.entry)
+            assert cpu.pc == RETURN
+            level = min(max(rows * value // 255 - 1, 0), rows - 1)
+            want = lm.paint_column(
+                rows, level, lambda r, c=columns[level], f=pixel: f(r, c), row_map=row_map
+            )
+            got = [(p, r, read_part(cpu, lm.BUFFER_C, r)) for p, r, _ in want]
+            assert got == want, (state, style, value)
+            assert not any(lm.BUFFER_B <= a < lm.BUFFER_B + 29 * lm.ROW_BYTES for a in cpu.ram)
+
+
+@pytest.mark.parametrize(
+    ("state", "spectrum_byte", "waterfall_byte"),
+    [(2, 0x4A, 0x0A), (3, 0x4A, 0x0A), (4, None, 0x0A), (4, None, 0x4A)],
+)
+def test_full_screen_blocks_paint_nothing_in_the_other_mode(
+    images: tuple[bytes, bytes], state: int, spectrum_byte: int | None, waterfall_byte: int
+) -> None:
+    """States 3 and 4: neither painter writes in the mode it does not show (so the waterfall
+    in A + B and the spectrum's top part never meet); state 5 never runs the WATER FALL
+    painter's block."""
+    _, ours = images
+    for painter, mode_byte in zip(lm.PAINTERS, (spectrum_byte, waterfall_byte), strict=True):
+        if mode_byte is None:
+            continue
+        for case in ((200, 1, 20, 2), (9, 0, 298, 0), (255, 7, 0, 5)):
+            before = written(setup(ours, painter, *case, state=state, mode_byte=mode_byte))
+            got, _ = run(ours, painter, *case, state=state, mode_byte=mode_byte)
+            assert got == before, (painter.name, case)

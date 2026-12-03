@@ -1,13 +1,13 @@
-# Bench procedure: scope layouts, stages S1 and S2 (WS8, tap catching, the layout engine, state 5)
+# Bench procedure: scope layouts, stages S1 to S3b (WS8, tap catching, the layout engine, states 2 to 5)
 
 | field | value |
 |---|---|
 | ID | scope-layout |
-| Version | 5 |
-| Owner | WS8 scope layouts S1, S2 |
+| Version | 6 |
+| Owner | WS8 scope layouts S1, S2, S3 |
 | Targets | TFT |
-| Radio activity | flash, receive only |
-| Needs first | `flash-tft` (stock-to-stock rollback drill), `smoke-test` |
+| Radio activity | flash, transmit into a dummy load |
+| Needs first | `flash-tft` (stock-to-stock rollback drill), `smoke-test`; step 5.9 has its own (it runs in a later session) |
 | Status | draft |
 
 Format: `docs/bench/TEMPLATE.md` (WS9 D9.1). The TFT update and rollback steps follow
@@ -22,9 +22,18 @@ draws unusual current or behaves in a way you do not understand; stopping is alw
 allowed. Keep the official stock files and updaters, with their hashes checked, on the PC
 before you start.
 
-**Receive only.** Do not transmit at any point in this procedure. Turn VOX off, set TX
-power to minimum, and close every PC program that can key the radio (logging, digital
-modes, CAT tools) except the one the procedure names.
+**Receive only, except 5.9.** Do not transmit at any point in this procedure except in
+5.9. Turn VOX off, set TX power to minimum, and close every PC program that can key the
+radio (logging, digital modes, CAT tools) except the one the procedure names.
+
+**Transmit into a dummy load only.** Every transmission in this procedure goes into a
+50 Ω dummy load rated for at least 100 W continuous, through an in-line wattmeter. Never
+transmit into an antenna in this procedure, and never into test equipment without a
+power attenuator rated for the full output in front of it. Keep transmissions to the
+length the step gives, and let the radio cool between long carriers. Check that every
+frequency you transmit on is inside your licence; the procedure only uses amateur bands.
+Only step 5.9 transmits, at 5 W, for 10 seconds or less with at least 30 seconds between
+carriers.
 
 **Flashing.** Flash one CPU at a time, with the official Yaesu updater, on a Windows PC
 with the FT-991A USB driver installed. Check the image and updater hashes first (section
@@ -50,14 +59,15 @@ procedure checks the layout cycling. The golden test
 `tests/golden/test_scope_layout.py` already checks that a scope tap reaches the new code
 and that every soft key still reaches its own.
 
-**S2 (section 5.6 onwards)** adds the layout engine. Since piece (c2) a scope tap cycles
-state 1 (stock), state 2 (Compact) and state 5 (SPECTRUM ONLY). 5.6 checks that state 1
-draws exactly as stock, the tap cycle and state 5; 5.7 checks state 2. 5.6 starts with a
+**S2 (section 5.6 onwards)** adds the layout engine. Since S3b a scope tap cycles state 1
+(stock), state 2 (Compact), states 3 and 4 (full screen, no meter) and state 5 (SPECTRUM
+ONLY, full screen). 5.6 checks that state 1 draws exactly as stock and the tap cycle; 5.7
+checks state 2; 5.8 states 3, 4 and 5; 5.9 the transmit fallback (it needs #85). 5.6 starts with a
 **writability gate**: the state byte 0x0C001B80 lies in the image pad, which is only
 inferred to be writable
 (`analysis/tft/layout_state2.md` §7).
 
-**Keep MAIN and DSP stock for the whole run.**
+**Keep MAIN and DSP stock for the whole run, except MAIN image X in 5.9.**
 
 ## 2. Images under test
 
@@ -67,9 +77,9 @@ TFT only. Build locally and check the SHA-256 before flashing. Never commit imag
 | label | what | how to get it | expected SHA-256 |
 |---|---|---|---|
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
-| **L** | S1 scope layout alone | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml -o build-L` | `a012af96e07f4400515c4147717165eac3e6a9f1b1b89643be78d8aef8c58451` |
-| **LW** | S1 with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/tft-waterfall/tft-waterfall.toml -o build-LW` | `7a200702466cc8f2c6961cdb69821f2f453ac6ee2a2badef5cef0bbd483b3f10` |
-| **L2W** | S1, S2 (engine: states 1, 2 and 5 by tap) and `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/tft-waterfall/tft-waterfall.toml -o build-L2W` | `6bc1561d81eb3f15299b651a1e195edf9d01d35f2e43c014d697669b98e524c3` |
+| **L** | S1 scope layout alone | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml -o build-L` | `ae1b6f8e02af5f55096af061a3a69976f233534e700c52db24752345185cbb03` |
+| **LW** | S1 with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/tft-waterfall/tft-waterfall.toml -o build-LW` | `a7eca10339870c3f2e9d8336aa08085d74da4dac16a3164127e8c6143c9fa738` |
+| **L2W** | S1, S2 (engine: states 1 to 5 by tap) and `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/tft-waterfall/tft-waterfall.toml -o build-L2W` | `d58d70cc48c14c4eada1de3390579683256786bc983744c4ba6eb6e299b357b6` |
 | **LT** | bench only, never released: S1 counter on the trace mode, with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/bench-trace.toml patches/tft-waterfall/tft-waterfall.toml -o build-LT` | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
@@ -171,11 +181,11 @@ LT sets the `tft-waterfall` settings lock, so the trace mode is not taken from M
 3. **Record:** the sequence seen, and any tap that stepped twice or not at all.
 4. Flash **LW** or **S** afterwards. **LT** is never left on the radio.
 
-### 5.6 S2 engine: state 1, the tap cycle and state 5 SPECTRUM ONLY (L2W)
+### 5.6 S2 engine: state 1 and the tap cycle (L2W)
 
-A scope tap cycles state 1 (stock) → state 2 (Compact) → state 5 → state 1. State 5
-(5-lite) is the stock SPECTRUM display, forced whatever menu 115 says, with the meter
-kept (`analysis/tft/layout_state2.md` §16, §17).
+A scope tap cycles state 1 (stock) → 2 (Compact) → 3 → 4 → 5 → 1. States 3 to 5 hide the
+meter and use the full height for the scope; state 5 is SPECTRUM ONLY, forced whatever
+menu 115 says (`analysis/tft/layout_state2.md` §17, §19).
 
 1. Flash **L2W**, then run `smoke-test`. Do not tap the scope yet.
 2. Take the same photos as the reference in 4.6, in both modes and with the same menu 117
@@ -186,32 +196,29 @@ kept (`analysis/tft/layout_state2.md` §16, §17).
    - **Expect:** within about a second, the compact layout (state 2): a shorter meter, a
      taller frame, a 20-row spectrum over a 50-row waterfall.
    - **If nothing changes, stop here.** The state byte in the pad is not writable at run
-     time. Record it, roll back (section 7), and report it to WS8. It is a safe failure:
+     time. (The same inferred fact covers touch table 0 at 0x0C258E80, which S3b rewrites
+     for the tap areas; step 5 checks it.) Record it, roll back (section 7), and report it to WS8. It is a safe failure:
      state 1 is stock.
-4. Tap again.
-   - **Expect:** the stock SPECTRUM display with the stock meter (state 5): one 59-row
-     spectrum in the stock frame, no waterfall.
-   - Tap again. **Expect:** the stock WATER FALL display (state 1).
-   - Then tap nine more times, about once every 5 seconds.
-   - **Expect:** the display cycles compact, SPECTRUM ONLY, stock, three times.
+4. Tap four more times, a few seconds apart.
+   - **Expect:** state 3, state 4, state 5, then state 1 (stock) again. States 3 to 5
+     have no meter; 5.8 checks what they show.
+   - Then tap ten more times, about once every 5 seconds.
+   - **Expect:** the display cycles compact, 3, 4, SPECTRUM ONLY, stock, twice.
    - **Record:** the sequence and the time from a tap to the new display. The redraw
      timer's unit is unverified, so measure it: the expected delay is one redraw period.
-5. Tap until state 5. Change menu 115 to SPECTRUM and back to WATER FALL.
-   - **Expect:** the scope stays SPECTRUM ONLY.
-   - Tap once to return to state 1.
-   - **Expect:** the scope follows menu 115 again, as on stock.
-6. In state 5, set menu 117 to two other colours.
-   - **Expect:** the spectrum fill uses the chosen colour, as stock does.
-7. Open MENU, a pop-up and the memory list from state 5, then close them.
-   - **Expect:** the other screens look as on stock, and the main screen comes back in
-     state 5.
-8. Power off and on.
+5. Tap areas (maintainer decision 2026-12-03). In states 3, 4 and 5, tap the top rows of
+   the scope (just under the info row, about y 100) once each.
+   - **Expect:** each tap advances the state, as a tap lower down does.
+   - In states 1 and 2, tap the same place (the meter area). **Expect:** nothing
+     happens, as on stock: their area stays stock's (y 137-197).
+   - **Record:** each result.
+6. Power off and on.
    - **Expect:** the radio starts in state 1. Menu 158 is not used until WS7's #159.
-9. Leave it sweeping for 30 minutes, 10 minutes in each state.
+7. Leave it sweeping for 30 minutes, 6 minutes in each state.
    - **Expect:** no freeze and no garbage on the screen.
-10. Do not transmit. Receive only.
-11. **Record:** the photos, side by side with the stock ones, the gate result, the tap
-    sequence and any difference.
+8. Do not transmit here.
+9. **Record:** the photos, side by side with the stock ones, the gate result, the tap
+   sequence and any difference.
 
 ### 5.7 State 2 (L2W)
 
@@ -237,7 +244,69 @@ kept (`analysis/tft/layout_state2.md` §16, §17).
 7. Open MENU, a pop-up and the memory list from state 2, then close them.
    - **Expect:** the other screens' meters and boxes look as on stock (WS8 decision:
      only the scope main screen is compact), and the main screen comes back in state 2.
-8. Do not transmit. Transmit behaviour is checked by S3's procedure.
+8. Do not transmit here. Transmit behaviour is checked in 5.9.
+
+### 5.8 States 3, 4 and 5 (L2W)
+
+Geometry: `analysis/tft/layout_state2.md` §19. In all three the meter is gone and the
+scope frame runs from about y 96 to y 202 (106 rows), the trace area y 97-201.
+
+1. In WATER FALL mode, tap until state 3.
+   - **Expect:** no meter; a 51-row spectrum (y 97-147) over a 52-row waterfall
+     (y 149-200), in a 106-row frame. **Record:** photos.
+2. Switch to SPECTRUM mode (menu 115) in state 3.
+   - **Expect:** one 104-row spectrum filling the frame (y 97-201), with no seam or
+     repeated band near y 142 (the join between its two parts). Its fill reaches the frame
+     bottom at the noise floor and the top at full scale.
+   - Switch back to WATER FALL. **Expect:** state 3's split layout again, without a tap.
+     The waterfall may show old rows until they scroll out (known, cosmetic).
+3. Tap once (state 4), in WATER FALL mode.
+   - **Expect:** a 29-row spectrum (y 97-125) over a 74-row waterfall (y 127-200).
+   - Watch the waterfall for two minutes. **Expect:** it scrolls smoothly over all 74
+     rows, with no torn, frozen or repeated band near y 185 (the join into its tail).
+   - Switch to SPECTRUM mode. **Expect:** the 104-row spectrum, as in step 2.
+4. Tap once (state 5).
+   - **Expect:** the 104-row spectrum whatever menu 115 says, and no waterfall.
+   - Change menu 115 to WATER FALL and back. **Expect:** it stays SPECTRUM ONLY.
+5. In each of states 3, 4 and 5, set menu 117 to two other colours.
+   - **Expect:** the fill uses the chosen colour, top part and bottom part alike.
+6. In each of states 3, 4 and 5, watch the soft-key bar (y 206 down) and the area under
+   the scope while the S-meter would move.
+   - **Expect:** no meter, no bar flicker, and the soft-key bar untouched.
+7. Open MENU, a pop-up and the memory list from states 3, 4 and 5, then close them.
+   - **Expect:** the other screens look as on stock, and the main screen comes back in the
+     same state.
+8. Do not transmit here.
+
+### 5.9 Transmit: the meter comes back (L2W with a MAIN that has tx-status-bit)
+
+**Needs first (this step only):** a MAIN image with `tx-status-bit` (#85): **X** from
+`tx-status-bit.md`, or the round's final MAIN (MF in `round-c-main`, which runs this step
+as its 5.7, the last transmit step of session C-M). Before this step, with that MAIN:
+`tx-status-bit` PASS, including its step 5.4 (frame 0x20 keeps flowing during transmit),
+and `tx-sanity` PASS. Without such a MAIN the TFT never sees transmit, so states 3, 4 and 5
+stay without a meter in TX: record that as "not run", not as a failure. If the TFT image
+does not hold states 3-5, record "not in TF" and skip the step.
+
+1. TFT **L2W** (or the round's TFT image holding states 3-5) and the MAIN above. Set up
+   as `tx-sanity` section 3: 50 Ω dummy load with a wattmeter and nothing else on the
+   antenna socket, 14.050 MHz (or another frequency inside your licence), TX power 5 W,
+   meter on PO, extended TX (menu item 154) **OFF** if the MAIN image has it.
+2. In each of states 1, 2, 3, 4 and 5 in turn, key a 10 s CW carrier, then 10 s of SSB
+   with PTT and no audio (at least 30 s between carriers).
+   - **Expect, every state:** the main screen keeps updating through transmit (frequency,
+     meter, scope frame), and within about a second of unkeying the state is as before.
+   - **State 1:** as with the stock TFT. **State 2:** the compact layout, its meter
+     showing PO.
+   - **State 3:** while TX is on, state 1 (the stock meter with PO and the stock scope).
+   - **State 4:** while TX is on, state 2 (compact).
+   - **State 5:** while TX is on, the stock meter and the stock 59-row SPECTRUM display
+     (state 1's geometry, SPECTRUM forced).
+   - **Any state:** a tap on the top rows of the scope area (about y 100) while TX is on
+     does nothing (stock's area in transmit).
+3. **Record:** video of each carrier, the delay from key-down and key-up to the change,
+   and the wattmeter reading.
+4. If you flashed X only for this step, flash MAIN **S** back.
 
 ## 6. Stop conditions
 
@@ -251,8 +320,11 @@ Stop and go to section 7 (rollback) if any of these happens:
 - 5.6: any photo taken before the first tap differs from stock, or state 5 shows anything
   but the stock SPECTRUM display;
 - 5.6 step 3: a tap changes nothing (the writability gate);
-- 5.6 step 4 or 5.7: the screen shows a mix of two layouts that does not clear within a
-  few seconds.
+- 5.6 step 4, 5.7 or 5.8: the screen shows a mix of two layouts that does not clear
+  within a few seconds;
+- 5.8: anything is drawn over the soft-key bar;
+- 5.9: the power, the wattmeter or the radio behaves differently from `tx-sanity`, or the
+  screen keeps the transmit layout after unkeying.
 
 ## 7. Rollback
 
@@ -279,8 +351,10 @@ Copy into `docs/bench/logs/scope-layout-<YYYY-MM-DD>.md`.
 | 5.4 LW: waterfall as expected; taps; 30-minute run | |
 | 5.6 L2W: photos identical to stock before any tap (both modes, three colours) |
 | 5.6 L2W: writability gate (a tap shows the compact layout)? tap sequence; delay from tap to new display |
-| 5.6 L2W: menu 115 ignored in state 5; menu 117 colours; other screens; power-on in state 1; 30-minute run | |
+| 5.6 L2W: upper-scope tap in states 3-5; power-on in state 1; 30-minute run | |
 | 5.7 L2W: state-2 geometry; SPECTRUM mode; colours; bar zone; meter rows readable; waterfall scroll; other screens stock | |
+| 5.8 L2W: states 3, 4, 5 geometry (photos); 104-row spectrum seam at y 142; state-4 waterfall join at y 185; menu 115 ignored in state 5; colours; soft-key bar untouched; other screens | |
+| 5.9 L2W (or the round TFT) + a MAIN with tx-status-bit: states 1-5 in TX, CW and SSB (meter back in 3 and 4, state-1 geometry in 5, screen updating); delays; wattmeter; or "not run" (no #85) or "not in TF" | |
 | stop conditions hit | |
 | rollback done and checked | |
 | notes | |

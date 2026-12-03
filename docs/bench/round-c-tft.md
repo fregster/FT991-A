@@ -60,7 +60,7 @@ official file of the chip.
 | label | CPU | what | how to get it | expected SHA-256 |
 |---|---|---|---|---|
 | **S-TFT** | TFT | stock `TFT_AH067M_V02-00.bin` | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
-| **TF** | TFT | final: release 1 plus the scope-tap layout engine (S1), the layout engine S2 (tap cycle: state 1 → state 2 Compact → state 5 SPECTRUM ONLY) and the EXT TX header label | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/ext-tx-label/ext-tx-label.toml -o build-TF` | `f9ce62de0d88c473bae6e19013d9702e132acdf9cf911f693533d08461105d86` |
+| **TF** | TFT | final: release 1 plus the scope-tap layout engine (S1), the layout engine S2 (tap cycle: state 1 → state 2 Compact → states 3, 4 → state 5 SPECTRUM ONLY) and the EXT TX header label | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/ext-tx-label/ext-tx-label.toml -o build-TF` | `099237aad5f7999b47380a5965ca82401a99618d2bf20e7e1ce8ee0b28793e0d` |
 
 Updater, TFT: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a` (needs .NET Framework 3.5), on your own Windows PC.
@@ -110,13 +110,14 @@ dummy load, analyser and fixed settings, so every result compares with round A.
 2. *(when the S2 states beyond state 1 land)* each tap steps the Classic
    cycle: state 1 (stock) → state 2 (compact) → … → back to state 1. **Expect:** each state
    as its procedure's photos; the waterfall keeps scrolling; no garbage at the edges.
-3. The tap cycle (`scope-layout` 5.6, 5.7), menu 115 set to WATER FALL. The **first** tap
+3. The tap cycle (`scope-layout` 5.6-5.8), menu 115 set to WATER FALL. The **first** tap
    is the pad's run-time writability check. **Expect:** taps cycle state 1 (stock) →
-   state 2 (Compact: shorter meter, as `scope-layout` 5.7) → state 5 (the stock SPECTRUM
-   display whatever menu 115 says, with the meter kept) → state 1, exactly stock again.
-   In state 5, menu 115 changes do not leave SPECTRUM ONLY. After a power cycle the radio
-   starts in state 1. *(When states 3–4 land, they join the cycle.)* SPECTRUM ONLY from
-   menu 158 waits for TF to read frame 0x52 bit 4 (C-M 5.4).
+   state 2 (Compact: shorter meter, as `scope-layout` 5.7) → states 3 and 4 (no meter,
+   full-height scope, as `scope-layout` 5.8) → state 5 (SPECTRUM ONLY, full height,
+   whatever menu 115 says) → state 1, exactly stock again. In state 5, menu 115 changes
+   do not leave SPECTRUM ONLY. After a power cycle the radio starts in state 1. The meter
+   coming back in transmit is `scope-layout` 5.9, run in C-M. SPECTRUM ONLY from menu 158
+   waits for TF to read frame 0x52 bit 4 (C-M 5.4).
 4. Menus, pop-ups and touch keys in every state. **Expect:** as stock.
 
 ### 5.4 Header label off (`ext-tx-label` 5.1)
