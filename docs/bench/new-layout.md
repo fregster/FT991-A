@@ -12,7 +12,9 @@
 
 Format: `docs/bench/TEMPLATE.md` (WS9 D9.1). Written by an agent; **only the human
 maintainer runs it**. This first version covers the meter hook only; PR 2 adds the scope,
-digits, tiles and status line to it before it is reviewed.
+digits, tiles and status line to it before it is reviewed. It is a source procedure: WS9
+folds its checks into the single bench round's final TFT session (`round-c-tft`) with its
+generator, so it is not scheduled on its own.
 
 ## Safety
 
