@@ -353,8 +353,9 @@ FILL_TABLE: Final = 1
 EXTRA_CELL: Final = 0x0C37D2A4
 #: The rows the stock line painter scrolls (A only), and the most a split head may use.
 STOCK_WATERFALL_ROWS, SPLIT_HEAD_MAX = 29, 58
-#: A scroll record of one row moves nothing that is shown: SPECTRUM ONLY has no waterfall.
-NO_SCROLL_ROWS: Final = 1
+#: A scroll record of W = 0 moves nothing (S3a: W 0 and 1 are explicit no-ops, the count
+#: tested before the loop): SPECTRUM ONLY has no waterfall.
+NO_SCROLL_ROWS: Final = 0
 #: Both row tables live in C's last three rows, spare in both sub-states, so a toggle never
 #: rebuilds them: the SPECTRUM ONLY table (113 words), then the SPLIT table (40 words).
 TABLES_AT: Final = BUFFER_C + (BUFFER_C_ROWS - 3) * ROW_BYTES

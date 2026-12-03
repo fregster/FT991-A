@@ -830,7 +830,7 @@ def test_engine_data_keeps_the_engine_rules(scope: str) -> None:
     assert 0 <= data.split < data.rows
     assert (data.split == 0) == (data.second == 0)
     rows, split, tail = data.scroll
-    assert 0 <= split < rows
+    assert 0 <= split < rows or rows == split == 0  # W = 0: no scroll
     assert (split == 0) == (tail == 0)
     assert (split or rows) <= nl.SPLIT_HEAD_MAX
     assert not (split and rows == nl.STOCK_WATERFALL_ROWS)

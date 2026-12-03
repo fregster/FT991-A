@@ -1586,7 +1586,7 @@ S2b piece (c2) / S3. Its interface is `layout_state2.md` §15–§15.2 on branch
 |---|---|---|---|
 | SPLIT, spectrum (1, force WATER FALL) | N 40, k 0, buffer C row 0, table C row 56 + 226 | — | spectrum call (kind 1): C rows 0–39 at y 90 |
 | SPLIT, waterfall | the stock line painter | 71, 58, C + 40·598 | waterfall call (kind 3): A+B 0–57 at y 131, extra C 40–52 at y 189 through 0x0C37D2A4 |
-| SPECTRUM ONLY (2, force SPECTRUM) | N 113, k 57, buffer A + 598, second C, table C row 56 | 1, 0, 0 (no scroll, below) | spectrum call (kind 3): A+B 1–57 at y 90, extra C 0–55 at y 147 through 0x0C37D2A4 |
+| SPECTRUM ONLY (2, force SPECTRUM) | N 113, k 57, buffer A + 598, second C, table C row 56 | 0, 0, 0 (no scroll, below) | spectrum call (kind 3): A+B 1–57 at y 90, extra C 0–55 at y 147 through 0x0C37D2A4 |
 | either | the other painters off (mode 3) | | |
 
 The host model derives this table from the buffer map (`engine_data`), and
@@ -1598,12 +1598,10 @@ needs only one extra blit, so the one idle cell is enough. Both row tables sit i
 rows 56–58, which neither sub-state uses, so a toggle never rebuilds them. They depend on
 the waterfall colour settings (ref, k), so the run-time code rebuilds them when those change.
 
-**SPECTRUM ONLY's scroll record [inferred, to confirm with the engine owner].** The stock
-line painter still writes A row 0 and scrolls in every mode, so SPECTRUM ONLY needs a
-record that moves no shown row. S3a's records need W ≥ 1. With W = 1 the hook's first call
-copies the 598 bytes below A onto row 0, which the line painter overwrites at once; later
-calls return. Rows 1–57 are untouched. That works, but it reads RAM below A. The engine
-should make W = 1 an explicit no-op (test the count before the loop).
+**SPECTRUM ONLY's scroll record is W = 0.** The stock line painter still writes A row 0
+and scrolls in every mode, so SPECTRUM ONLY needs a record that moves nothing. S3a tests
+the count before its loop, so W = 0 and W = 1 are explicit no-ops (its host model
+`scroll_moves` and tests; lands with the S3a PR).
 
 **Two additions to that interface for the New layout** (accepted by the WS8 director; the
 engine owner builds both in c2):
