@@ -45,13 +45,14 @@ sitting then starts with the drill again.
 | D2 | DSP | `flash-dsp`, `smoke-test`, `dnr-v2a` | D1 | DNR v2 stage A can be released | 6–7 h |
 | T1 | TFT | `flash-tft`, `smoke-test`, `tft-waterfall` | none | The TFT update path is safe for our images; the waterfall and trace can be released | 5 h |
 | T2 | TFT | `flash-tft`, `smoke-test`, `scope-layout` | T1 | Catching scope taps inside the TFT is harmless | 3 h |
-| M2 | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `ext-tx`, `tx-status-bit` | M1 | Extended TX (MAIN side) behaves as `SAFETY.md` requires; the TX flag in the status frames is harmless | 6.5 h |
+| M2 | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `ext-tx`, `tx-status-bit`, `po-in-tx` | M1 | Extended TX (MAIN side) behaves as `SAFETY.md` requires; the TX flag and PO in the status frames are harmless | 7.5 h |
 | F1 | MAIN | `flash-main`, `smoke-test`, `scope-frame` | M1, T1 | Stage a of `scope-frame`: image F with the stock TFT | 1.5 h |
 | F2 | TFT | `flash-tft`, `smoke-test`, `scope-frame` | F1 | Stage b of `scope-frame`: the patched TFT W under F | 1 h |
 | F3 | MAIN | `flash-main`, `smoke-test`, `scope-frame` | F2 | Stage c of `scope-frame`: scope settings from MAIN reach the TFT; `scope-frame` can be released | 2 h |
 | D3 | DSP | `flash-dsp`, `smoke-test`, `dnr-v2b` | D1, D2 | DNR v2 stage B phase 1 (MAIN stock) is safe and correct | 5 h |
 | M3 | MAIN | `flash-main`, `smoke-test`, `menu-dsp`, then the MAIN-only check of dnr-v2b step 5.7 | D3, M1 | Phase 2 session 1: WS7's MAIN image with the stock DSP changes nothing | 2.5 h |
 | D4 | DSP | `flash-dsp`, `smoke-test`, `dnr-v2b` | M3 | Phase 2 session 2: Wiener NR, the menu override and the new menus work under WS7's MAIN | 3.5 h |
+| K1 | MAIN | `flash-main`, `smoke-test`, `tile-keys` | M1, M2 | The New-layout tiles can toggle ATT, IPO, TUNER, SPLIT and VOX, and a TUNER hold never tunes. **Blocked** until a TFT image that sends touch codes 5–9 exists and has passed its own TFT session | 3 h |
 | BM | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `bundle-main` | M1 | Release 1: the MAIN bundle can be released | 3 h |
 | BD | DSP | `flash-dsp`, `smoke-test`, `tx-sanity`, `bundle-dsp` | BM, D2 | Release 1: the DSP bundle (DNR v2a) can be released under the MAIN bundle | 2.5 h |
 | BT | TFT | `flash-tft`, `smoke-test`, `bundle-tft` | BD, T1 | Release 1: the TFT bundle can be released; all three bundles work together | 2 h |
@@ -69,6 +70,7 @@ M1 ──► M2
 T1 ──► T2         │
  └────────────────┘
 D1 ──► D2 ──► D3 ──► M3 ──► D4
+M2 ──► K1 (also needs a TFT that sends codes 5–9)
 
 Release 1:  M1 ──► BM ──► BD (also after D2) ──► BT (also after T1)
 Release 2:  BT, D4 ──► BM2 ──► BD2
@@ -358,6 +360,28 @@ targets the DSP, and its MAIN-only check in step 5.7 session 1 runs straight aft
 
 **Rollback.** DSP to stock S first (`flash-dsp` section 7), then MAIN to stock S
 (`flash-main` section 7).
+
+## K1: MAIN, tap-to-toggle tiles
+
+**Prerequisites.** M1 passed (`cat-build-id`: new MAIN records are programmed) and M2 run
+(`tx-sanity` baseline). **Blocked:** the procedure needs a TFT image T that sends touch
+codes 5–9 (the New layout, or a bench overlay WS8 will supply). Neither exists yet; T
+gets its own TFT session with stock MAIN first, and stays in the radio for K1. DSP stock.
+Dummy load and wattmeter as in `tx-sanity`.
+
+**Build.**
+
+```sh
+uv run ft991a build <stock-main> patches/tile-keys/tile-keys.toml -o build/tile-keys-K
+```
+
+**Order.** Drill (`flash-main` with S, `smoke-test`), then `tile-keys` from its step 5.1
+(S under T, and the panel tune control), K, and its rollback.
+
+**Decides.** Whether `tile-keys` can be released: the taps toggle the right functions and
+no hold or slide on the TUNER tile ever tunes.
+
+**Rollback.** `tile-keys` section 7 (MAIN to S; the TFT stays at T).
 
 ## BM to BD2: the release bundles
 

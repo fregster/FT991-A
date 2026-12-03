@@ -1,0 +1,19 @@
+- Done: D11.1b NLMS refinement, PR #174.
+  - Method: the gate and search ranges were frozen and pushed before any run (3234d84). Tuned on a separate signal set; the gate is reported on the held-out D5.2 set.
+  - Result: gate failures fall from 63 to 32. Full-scale stability, headroom (≥ +8.9 dBFS RMS) and level independence are all kept.
+  - The gate is still not met. What remains is mostly low-level steady carriers (−3 to −5 dB) and kurtosis-only cells on loud tones.
+  - Energy-pass cost: an estimated +100 cycles per block.
+- Done: D11.6 second pass (robustness of the BOTH tonal-bin protection), PR #175. The gate was frozen before the run.
+  - No detector setting passes: the Wiener's −15 dB gain floor caps the carrier gain, and release time conflicts with protecting several carriers.
+  - Verdict: not worth building. D11.7 does not start.
+- Done (brief rows lost when #121 was squash-merged, restored here):
+  - D11.5 is closed for selectivity (#137);
+  - D11.11, APF re-centring, is conditional on bench #143;
+  - D11.6 and D11.7 are limited to tonal-bin protection;
+  - a D11.1b row is added.
+- Next, after the maintainer's decision: update the D11.2 kernel (#149) against the D11.1b specification, with WS10's optimisation pass (fold the energy into the tap loop; the Newton form), and rebase it onto the upstream emulator (#152). That rebase drops WS11's ILC rule of 3 execute packets: the hardware rule is 3 cycles, and the packet rule is only a TI-assembler diagnostic.
+- Blocked:
+  - The choice of D11.2 specification (maintainer): adopt `nlms-refined` with its 32 remaining cells, relax the frozen step bound and re-run, or keep `nlms-ftdx10`. See `lab/reports/d11.1b-nlms-refine.md` §6.
+  - #149 must not land before WS10's #115.
+  - D11.11 waits on WS9's bench check #143.
+- Bench: none.

@@ -180,3 +180,24 @@ def test_the_vendored_saira_fonts() -> None:
     assert g.ink(grid) == (5, 2, 22, 25)
     digest = hashlib.sha256(bytes(v for row in grid for v in row)).hexdigest()
     assert digest == "41874f03cbbed5aea76b87414d307f922eb24746573b08859c7c6e808d8d8bd8"
+
+
+@pytest.mark.parametrize(
+    ("name", "size", "width", "rows"),
+    [
+        # issue #156: eight digits and two points must fit the 147 px VFO-A box at 22-24 rows
+        ("SairaSemiCondensed-Italic", 30, 140.8, 22),
+        ("SairaCondensed-Italic", 34, 121.1, 25),
+    ],
+)
+def test_the_condensed_saira_digits_fit_the_vfo_box(
+    name: str, size: int, width: float, rows: int
+) -> None:
+    font = g.Font.from_bytes((FONTS / f"{name}.ttf").read_bytes())
+    assert font.units_per_em == 1000
+    assert all(font.glyph(c) for c in "0123456789.-+")
+    assert g.advance(font, "00000000..", size) == pytest.approx(width, abs=0.05)
+    grid = g.coverage(g.outline(font, "0123456789", size, 4, size), 200, size + 10)
+    ink = g.ink(grid)
+    assert ink is not None
+    assert ink[3] - ink[1] + 1 == rows

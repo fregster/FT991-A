@@ -450,12 +450,19 @@ def test_draw_checks_fonts_and_rules(saira: dict[str, glyphs.Font]) -> None:
 
 
 def test_fonts_are_pinned() -> None:
-    assert [f.name for f in fonts.FONTS] == ["saira-italic", "saira-medium"]
+    assert [f.name for f in fonts.FONTS] == [
+        "saira-italic",
+        "saira-medium",
+        "saira-semicondensed-italic",
+        "saira-condensed-italic",
+    ]
     for pinned in fonts.FONTS:
         raw = (ROOT / pinned.path).read_bytes()
         assert hashlib.sha256(raw).hexdigest() == pinned.sha256
     with pytest.raises(
-        FormatError, match=r"^font 'x' is not pinned \(known: saira-italic, saira-medium\)$"
+        FormatError,
+        match=r"^font 'x' is not pinned \(known: saira-condensed-italic, saira-italic, "
+        r"saira-medium, saira-semicondensed-italic\)$",
     ):
         fonts.parse("x", b"")
     with pytest.raises(

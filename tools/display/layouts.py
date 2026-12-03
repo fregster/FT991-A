@@ -532,11 +532,18 @@ def trace_call(image: bytes, start: int, sites: Sequence[int]) -> tuple[int, dic
 
 #: Our painter and its two parameter tables, in the pad after the hook table.
 PAINT: Final = 0x0C001D90
+#: The parameter blocks, moved in piece c1 to the end of the pad so the painter can grow:
+#: the SPECTRUM painter's blocks, then the WATER FALL painter's (state 1: 48 bytes each).
+BLOCKS: Final = 0x0C001F84
 #: Bytes per parameter block: N, S (u16), buffer, &X, &L, default sprite, six sprites,
 #: column map (u32 each).
 PARAMS_SIZE: Final = 48
 #: The column limit both painters wrap at.
 COLUMNS: Final = 299
+#: Painter modes, the high byte of a block's row count (piece c1): paint always (state 1),
+#: only while the scope shows WATER FALL mode (frame-0x21 record byte 0 bit 6 set), or only
+#: in SPECTRUM mode (bit 6 clear). A gated block paints nothing without a frame record.
+ALWAYS, WATERFALL_ONLY, SPECTRUM_ONLY = 0, 1, 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -551,6 +558,11 @@ class Painter:
     level: int
     default: int
     sprites: tuple[int, ...]
+    #: Image-table indices of the default sprite and the six menu-117 sprites, whose data
+    #: addresses are ``default`` and ``sprites`` (checked on firmware).
+    images: tuple[int, ...]
+    #: The mode a state-2 block of this painter paints in.
+    mode: int
 
 
 PAINTERS: Final = (
@@ -563,6 +575,8 @@ PAINTERS: Final = (
         0x0C31CE68,
         0x0C08B4B4,
         (0x0C08D000, 0x0C08EB4C, 0x0C090698, 0x0C0921E4, 0x0C093D30, 0x0C09587C),
+        (160, 161, 162, 163, 164, 165, 166),
+        SPECTRUM_ONLY,
     ),
     Painter(
         "WATER FALL",
@@ -573,6 +587,8 @@ PAINTERS: Final = (
         0x0C31CE70,
         0x0C0E3F80,
         (0x0C0E4874, 0x0C0E4F1C, 0x0C0E55C4, 0x0C0E5C6C, 0x0C0E6314, 0x0C0E69BC),
+        (833, 841, 842, 843, 844, 845, 846),
+        WATERFALL_ONLY,
     ),
 )
 
@@ -586,20 +602,56 @@ def painter_params(painter: Painter, layout: Layout) -> bytes:
     if layout != STATES[0]:
         msg = "only state 1 has painter parameters so far"
         raise ValueError(msg)
-    rows = painter.rows
-    words = (
-        painter.buffer,
-        painter.column,
-        painter.level,
-        painter.default,
-        *painter.sprites,
+    return params_block(
+        ALWAYS,
+        painter.rows,
+        painter.rows,
+        (painter.buffer, painter.column, painter.level, painter.default, *painter.sprites),
         0,  # no column map: the level is the sprite column
     )
-    return (
-        rows.to_bytes(2, "big")
-        + rows.to_bytes(2, "big")
-        + b"".join(w.to_bytes(4, "big") for w in words)
-    )
+
+
+def params_block(mode: int, rows: int, stride: int, words: Sequence[int], column_map: int) -> bytes:
+    """One 48-byte parameter block.
+
+    ``mode`` (u8) and the row count (u8), the sprite stride (u16), then ``words``: buffer,
+    column and level variables, default sprite and six sprites (u32 each), then the column
+    map's address (0 = none).
+
+    Raises:
+        ValueError: a field does not fit, or ``words`` is not 10 words.
+    """
+    if len(words) != len(("buffer", "X", "L", "default")) + 6:
+        msg = "a block holds buffer, X, L, the default and six sprites"
+        raise ValueError(msg)
+    byte = 0xFF
+    if not (0 <= mode <= SPECTRUM_ONLY and 0 < rows <= byte and 0 < stride <= byte):
+        msg = f"mode {mode}, rows {rows} or stride {stride} out of range"
+        raise ValueError(msg)
+    out = bytes((mode, rows)) + stride.to_bytes(2, "big")
+    return out + b"".join(w.to_bytes(4, "big") for w in (*words, column_map))
+
+
+def nearest(index: int, source: int, target: int) -> int:
+    """The nearest-neighbour source index of ``index`` when ``source`` items become ``target``.
+
+    ``round(index * (source - 1) / (target - 1))`` with halves rounded up, so the first and
+    last items stay first and last.
+    """
+    return (2 * index * (source - 1) + target - 1) // (2 * (target - 1))
+
+
+def sprite_rows(source: int, rows: int) -> list[int]:
+    """Row map of a fill sprite from ``source`` rows to ``rows`` (the scope's rows).
+
+    Row r of a sprite is scope row r, so the floor stays the floor and the top the top.
+    """
+    return [nearest(r, source, rows) for r in range(rows)]
+
+
+def column_map(levels: int, columns: int) -> bytes:
+    """One byte per level 0..levels-1: the sprite column (bar height) it draws."""
+    return bytes(nearest(level, columns, levels) for level in range(levels))
 
 
 def params_table(painter: Painter, layouts: Sequence[Layout]) -> bytes:
@@ -631,10 +683,13 @@ def paint_asm(states: int) -> str:
 
     Called with r1 = the painter's state-1 block, r4 = the level bytes and r5 = the
     column index. It reads the level, asks 0x0C019D02 for frame 0x21 to pick the sprite
-    (menu 117 colour), resets the column variable when the index is not positive or the
-    column has reached 299, sets the level variable to floor(N v / 255) - 1 clamped to
-    0..N-1, paints one column of N rows (the colour key 0xF81F becomes 0), and paints a
-    second column when the index is odd and the column has not reached 299.
+    (menu 117 colour). A block whose mode is not :data:`ALWAYS` returns at once, painting
+    nothing, unless the frame record exists and its byte 0 bit 6 shows the block's scope
+    mode (1 = WATER FALL, bit set; 2 = SPECTRUM, bit clear). It then resets the column
+    variable when the index is not positive or the column has reached 299, sets the level
+    variable to floor(N v / 255) - 1 clamped to 0..N-1, paints one column of N rows (the
+    colour key 0xF81F becomes 0), and paints a second column when the index is odd and the
+    column has not reached 299.
     """
     return "\n".join(
         (
@@ -663,7 +718,22 @@ def paint_asm(states: int) -> str:
             "\tmov.l 93f,r1",
             "\tand r1,r2",
             "\tlds r2,fpscr",
-            "\tmov.l @(16,r14),r12",
+            "\tmov.b @r14,r1",
+            "\ttst r1,r1",
+            "\tbt 12f",
+            "\ttst r0,r0",
+            "\tbt 9f",
+            "\tmov.b @r0,r2",
+            "\tshlr2 r2",
+            "\tshlr2 r2",
+            "\tshlr2 r2",
+            "\tmov #1,r3",
+            "\tand r3,r2",
+            "\tmov #2,r3",
+            "\tsub r1,r3",
+            "\tcmp/eq r3,r2",
+            "\tbf 9f",
+            "12:\tmov.l @(16,r14),r12",
             "\ttst r0,r0",
             "\tbt 2f",
             "\tmov.b @(15,r0),r0",
@@ -686,8 +756,9 @@ def paint_asm(states: int) -> str:
             "\tbf 4f",
             "3:\tmov #0,r1",
             "\tmov.l r1,@r9",
-            "4:\tmov.w @r14,r10",
-            "\tmov r10,r0",
+            "4:\tmov.b @(1,r14),r0",
+            "\textu.b r0,r0",
+            "\tmov r0,r10",
             "\tmov r8,r2",
             "\tmulr r0,r2",
             "\tmov.l 94f,r6",

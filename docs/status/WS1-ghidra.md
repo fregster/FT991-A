@@ -1,0 +1,3 @@
+- Done: D1.6's optional Ghidra headless wrapper, `tools/toolchain/ghidra.sh` (install the pinned Ghidra 12.2, list languages, import a raw image with a TFT preset, export functions to CSV), outside the repository and refusing git-tracked outputs. Verified statically: hash, unpack, refusals, the JDK 25+ check, and the export script compiling against Ghidra's jars.
+- Next: maintainer runs the first real import (agents may not execute third-party binaries); then D1.6 is complete. Approach-note items next: the evidence-link CI check (if not already covered) and the mutation threshold.
+- Blocked: an actual `import` run needs the maintainer (CLAUDE.md rule 2), and a JDK 25+ (this machine's default `java` is 21; `openjdk@26` is installed).
