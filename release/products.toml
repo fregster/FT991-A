@@ -97,5 +97,5 @@ patch_sets = [
   "patches/scope-layout/scope-layout-s2.toml",
   "patches/ext-tx-label/ext-tx-label.toml",
 ]
-output_sha256 = "2a6af9b7e7726df52bdb3509447ece40007344df181d90386974852838b4246c"
+output_sha256 = "f9ce62de0d88c473bae6e19013d9702e132acdf9cf911f693533d08461105d86"
 bench = ["round-a-stock", "round-c-tft"]

@@ -60,7 +60,7 @@ official file of the chip.
 | label | CPU | what | how to get it | expected SHA-256 |
 |---|---|---|---|---|
 | **S-TFT** | TFT | stock `TFT_AH067M_V02-00.bin` | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
-| **TF** | TFT | final: release 1 plus the scope-tap layout engine (S1), the layout engine S2 (tap cycle: state 1 → state 2 Compact → state 5 SPECTRUM ONLY) and the EXT TX header label | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/ext-tx-label/ext-tx-label.toml -o build-TF` | `2a6af9b7e7726df52bdb3509447ece40007344df181d90386974852838b4246c` |
+| **TF** | TFT | final: release 1 plus the scope-tap layout engine (S1), the layout engine S2 (tap cycle: state 1 → state 2 Compact → state 5 SPECTRUM ONLY) and the EXT TX header label | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/ext-tx-label/ext-tx-label.toml -o build-TF` | `f9ce62de0d88c473bae6e19013d9702e132acdf9cf911f693533d08461105d86` |
 
 Updater, TFT: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a` (needs .NET Framework 3.5), on your own Windows PC.

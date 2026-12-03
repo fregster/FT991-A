@@ -3,7 +3,7 @@
 The file is the one place combined-image pins live. One line per build, sorted, keeps
 pull requests that move different pins from touching the same line. A product in
 ``release/products.toml`` pins its own image (WS9's file, read by the release tooling);
-where both files pin the same build, the two pins must agree.
+where both files pin the same set of patch sets (in any order), the two pins must agree.
 """
 
 import re
@@ -62,16 +62,17 @@ def test_every_section_is_read_by_a_test() -> None:
 def test_products_agree_with_the_combined_pins() -> None:
     products_toml = combined_pins.REPO_ROOT / "release" / "products.toml"
     products = release.load_products(products_toml.read_text(encoding="utf-8"))
+    # build refuses overlapping sets, so the set of patch sets fixes the image, not the order
     pinned = {
-        paths: sha
+        frozenset(paths): sha
         for name in combined_pins.raw()
         for paths, sha in combined_pins.section(name).items()
     }
     root = combined_pins.REPO_ROOT
-    shared = [
-        (p.name, p.output_sha256, pinned[key])
+    shared = {
+        p.name: (p.output_sha256, pinned[key])
         for p in products
-        if (key := tuple(root / path for path in p.patch_sets)) in pinned
-    ]
-    assert shared  # the check bites: tft-waterfall and scope-frame are in both files
-    assert [(name, ours) for name, ours, theirs in shared if ours != theirs] == []
+        if (key := frozenset(root / path for path in p.patch_sets)) in pinned
+    }
+    assert "tft-final" in shared  # the check bites
+    assert [name for name, (ours, theirs) in shared.items() if ours != theirs] == []

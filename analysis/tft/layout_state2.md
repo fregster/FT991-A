@@ -158,7 +158,7 @@ record. `tools/display/layouts.py::meter_style_sites` derives them from the two 
 | 0x0C014F50 | `mov` r12 | 36 | 35 | overlay 131 w | 35 | verified stock, role |
 | 0x0C014F5C | `mov` r7 | 110 | 106 | overlay 131 y (x 7) | 106 | verified stock, role |
 | 0x0C015144 | `mov` r6 | 106 | 103 | bar-zone clear, top y (rectangle built by 0x0C03740C) | 103 | verified stock, role |
-| 0x0C01513C | `mov` r12 | 112 | 107 | bar-zone clear, bottom y (exclusive) | 107 | verified stock, role |
+| 0x0C01513C | `mov` r12 | 112 | 107 | bar-zone clear, bottom y (inclusive, §18) | 107 | verified stock, role, edge |
 
 - Overlay 144 is drawn from source rows 4–17 of the meter, and overlay 131 from rows 20–33.
   Each loses one row to the label-column map, so h = 13. The new y is 90 + the row's index after
@@ -166,7 +166,9 @@ record. `tools/display/layouts.py::meter_style_sites` derives them from the two 
 - The overlays are cropped to 35 px. Column 35 is blank in both images [verified with our
   decoder, `ft991a.tft_images`].
 - The bar zone is meter rows 16–21. The scale map drops rows 17 and 20, so 4 rows remain, at
-  indices 13–16: y 103 up to 107.
+  indices 13–16: y 103 up to 107. Both far edges of the clear are inclusive (§18: verified
+  by emulation), so stock clears y 106–112 (meter rows 16–22) and state 2 clears y 103–107:
+  each one row past its bar zone, as stock does and as Patch C's 107 does.
 
 ### 3.2 Sites on other screens (4)
 
@@ -1328,3 +1330,63 @@ against the hash-pinned stock image (`tests/golden/test_scope_state2.py`,
     5.6, 5.7].
   - Box 145 (other screens) stays stock; where the main screen draws it is still
     unverified (§10 item 2).
+
+## 18. S3a: the split-buffer painter [verified]
+
+The painter part of §15.2. No state uses it yet; S3b's states 3, 4 and full-screen 5 will.
+Proofs: `tests/golden/test_scope_painters.py` (differential emulation against stock for
+states 1 and 2, and against the host model `paint_column` for the new fields).
+
+- **The painter moves to the freed tail** (0x0C0B3000, 416 bytes, read only). It no longer
+  fits the pad's 288 bytes, and 0x0C001EB0 onwards is taken by the ext-TX label. The two
+  stock painter entries load the new address. The pad 0x0C001D90-0x0C001EAF is free again.
+- **The fast path is c2's loop.** When the block's split and fill bytes (+48, +49) and its
+  row map (+56) are all 0, the column subroutine runs the c2 loop unchanged, so states 1
+  and 2 paint exactly as before (the c2 tests pass unchanged).
+- **The general column** otherwise, for logical row r = 0..N − 1 (0 = top):
+  - the destination is buffer + 598 r + 2X below k, and second + 598 (r − k) + 2X from k
+    (k = 0: no split);
+  - fill 0: the pixel is the sprite at row `row_map[r]` (r without a map) and the level's
+    column (through the column map, as c1), the key 0xF81F written as 0;
+  - fill 1: with h = N − 1 − r, the pixel is table[h] when h ≤ L, else 0; the table is the
+    block's default-sprite word, and L is the level the painter just stored (the stock
+    floor arithmetic over N).
+  - It uses r0-r7 only, inside the subroutine the painter already calls; the callee-saved
+    registers stay as the c2 tests check.
+- **Block rules** (`params_block`): 0 ≤ k < N, with a second part exactly when k > 0; fill
+  0 or 1, and no row map with fill 1; a row map exactly when the sprite's rows differ from
+  N (fill 0). `source_rows` is informational for the painter.
+- **Scroll across the join** (`scroll_record`, `scroll_asm`). Each state's scroll record
+  is W (u16), k (u16) and Q (u32). On the line painter's first copy call the hook moves
+  logical rows W − 2 down to 0 one row down, bottom-up, row j being A + 598 j below k and
+  Q + 598 (j − k) from k. So the tail moves first, A + B row k − 1 goes to Q row 0, and
+  A + B moves as stock; the line painter then writes row 0. The stock height with no split
+  still passes every copy through; the model refuses a split at the stock height, k > 58,
+  or a tail without a split. Proof: a 74-row waterfall split at 58 in
+  `test_scope_scroll.py` (every row once, in that order, nothing lost). The hook is 192
+  bytes at 0x0C001EF0 (region 0xC0), clear of the ext-TX label's 0x0C001FE4. It tests the
+  count before the loop: W = 0 and W = 1 move nothing and write nothing outside the buffer
+  (emulated, with the host model `scroll_moves`). The first version ran the loop body once
+  first, so W = 1 copied the 598 bytes below A onto row 0 (found by the New-layout agent).
+- **The extra blit** (hook kind 3, `extra_asm`, `extra_record`). The entry's word points
+  at a record: main buffer (u32), extra cell (u32), extra y and h (u16), extra buffer
+  (u32). The hook writes the main descriptor as kind 1 does, then saves PR, r0 and r4-r7,
+  pushes the flag, the extra h and w (the blit reads its arguments at @r15, @(4,r15),
+  @(8,r15), §7), points the extra cell's descriptor at the extra buffer and h, and calls
+  the blit with r5 = the extra cell and r7 = the extra y. It then pops everything and
+  jumps to the main blit as before, so the main call is unchanged. Proof:
+  `test_scope_state2.py`, a test-only kind-3 entry on the waterfall call: one more call
+  through the idle SPECTRUM cell (0x0C37D2A4) with the record's y, h and buffer and the
+  main call's x, w and flag, then the main call exactly as without it, and r15 as on entry.
+  That the panel shows the two parts as one picture is for the bench [inferred].
+- **The fill rectangle's far edges are inclusive [verified by emulation].** The bar-zone
+  clear's stock chain, run in our interpreter once it models the SH-2A 32-bit
+  `@(disp12,Rn)` moves (`tests/test_sh2a_emu.py`): the rectangle routine 0x0C03740C stores
+  (x0, top, x1, bottom) as given; the fill 0x0C025B1C clips it to the context and calls
+  0x0C053AC8, which passes the target's draw callback w = x1 − x0 + 1 and
+  h = bottom − top + 1 (`test_the_stock_fill_includes_the_far_edges`). The fill's other
+  path, 0x0C05380C, computes the width the same way (`sub`, `add #1`) [verified static].
+  So the stock clear (106, 112) covers 7 rows, y 106–112, and a rectangle
+  (top, bottom) = (t, t) clears exactly row t. The earlier notes called the bottom
+  exclusive; that was wrong.
+- **No state uses any of it yet.** S3b's states 3, 4 and full-screen 5 will.
