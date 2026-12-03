@@ -31,6 +31,7 @@ scheduled there too (`tests/test_bench_plan.py`).
 | [`cat-build-id`](cat-build-id.md) | WS7 D7.2 | Whether new MAIN code in unused flash is programmed and runs: vendor CAT `YI` answers, stock answers unchanged |
 | [`tx-status-bit`](tx-status-bit.md) | WS8 D8.3 | Whether the MAIN TX flag in status frame byte 2 can be released (frame 0x20 keeps flowing in TX) |
 | [`po-in-tx`](po-in-tx.md) | WS8 §7.8 N3 | Whether MAIN can carry PO in TX in the unread frequency nibbles with no visible change on the stock TFT. Runs after `tx-status-bit` |
+| [`new-layout`](new-layout.md) | WS8 New layout §7.8 (PR 2, draft) | Whether the New-layout meter hook keeps CLASSIC stock, draws the arcs and split needles with 159 = NEW, and hands back to the stock meter cleanly |
 | [`ext-tx`](ext-tx.md) | WS7 D7.5 | Whether the MAIN side of opt-in extended TX (menu item 154) behaves as `SAFETY.md` requires |
 | [`tile-keys`](tile-keys.md) | WS8 D8.3 | Whether touch codes 5–9 toggle ATT, IPO, TUNER, SPLIT and VOX on a tap, and a hold on the TUNER tile never tunes (waits for a TFT that sends the codes) |
 | [`menu-dsp`](menu-dsp.md) | WS9, for WS7 #84 | Whether WS7's MAIN image M (menu items 160–162) is safe with the stock DSP: the MAIN half of DNR v2b phase 2 |

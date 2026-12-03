@@ -1040,7 +1040,8 @@ step on the user's image (found by hash, skipped when absent).
     `mov.l` (0xDnxx) with a low-window slot.
   - **Not done here:** the scale-name and red "PO TX" labels (the text routine) and the rest
     of the New screen. In New mode stock's bar width and peak-hold state are not updated;
-    Classic redraws them when it is selected again [inferred].
+    Classic redraws them when it is selected again [inferred; bench `new-layout` step 5.4,
+    since emulating the stock redraw needs S3a's emulator extension].
 - **PO in transmit.** The inner needle takes its position from one accessor, `po_step`:
   1. MAIN's po-in-tx value (#172, `analysis/tft/po_in_tx.md`) when frame byte 2 bit 1 (TX)
      and byte 10 bit 4 (marker) are both set: PO7 = (byte 10 bits 7–5) << 4 | byte 14
