@@ -11,8 +11,8 @@
     ext-TX label bit (#186), menu items 155–157 (`menu-waterfall`, #171) and the AGC/NB/DNR
     state bits (`rx-state-bits`, #185).
   - `tft-final` adds the `EXT TX` label (#187), so round C's extended-TX step is a real
-    check now. It also adds Classic state 5 SPECTRUM ONLY by tap (5-lite, #196), with
-    `scope-layout` 5.6's writability gate in C-T.
+    check now. It also adds the tap cycle state 1 → 2 (Compact) → 5 (SPECTRUM ONLY) (#189,
+    #199), with `scope-layout` 5.6's writability gate in C-T.
   - `dsp-final` is the folded Wiener build (#135, #183).
 - `scope-layout` 5.9 (Classic states 1–5 in transmit) is C-M's last transmit step, because
   it needs `tx-status-bit` in MAIN.

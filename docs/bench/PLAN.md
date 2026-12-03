@@ -143,11 +143,11 @@ with what has landed (the checklists mark the steps of a missing part "not in im
 
 | part | chip | PR |
 |---|---|---|
-| scope-layout S2 states beyond state 1 and S3 (the Classic layout cycle); its TX step 5.9 runs in C-M | TFT | none yet |
+| scope-layout S2 states 3 and 4, and S3 (states 1, 2 and 5 are in TF); its TX step 5.9 runs in C-M | TFT | none yet |
 | spectrum-only layout, TFT side (draws menu 158 value 5; the MAIN side is in MF) | TFT | none yet |
 | `new-layout` art and its drawing (PR 2) | TFT | none yet |
 | `perf-lms` / `perf-lms-dnroff` and `perf-idle` in DF (merged as patch sets; added once P1 passes) | DSP | none yet |
-| NLMS as a patch set (the kernel is merged, #184). Maintainer decision: AUTO DNR uses NLMS on CW and data once it lands; WS2 files the round-C step | DSP | none yet |
+| NLMS as a patch set, with the nlms-refined kernel (maintainer, #196; not the ftdx10 kernel). Maintainer decision: AUTO DNR uses NLMS on CW and data once it lands; WS2 files the round-C step | DSP | none yet |
 | APF | DSP | none yet |
 
 ## Build exclusions

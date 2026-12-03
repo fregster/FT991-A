@@ -18,7 +18,7 @@ session C-T, first of round C. It merges the checks of every feature procedure l
 this page is all you work from for this image. The feature procedures stay as the
 reference for why each check exists; their own steps are not run separately.
 
-Covers: `scope-layout` (5.2–5.4, 5.6), `tft-waterfall` (5.5, 5.6), `ext-tx-label` (5.1, under the release-1 MAIN), the scope-layout S2/S3 and New-layout procedures (when they land).
+Covers: `scope-layout` (5.2–5.4, 5.6, 5.7), `tft-waterfall` (5.5, 5.6), `ext-tx-label` (5.1, under the release-1 MAIN), the scope-layout S2/S3 and New-layout procedures (when they land).
 
 ## Safety
 
@@ -60,7 +60,7 @@ official file of the chip.
 | label | CPU | what | how to get it | expected SHA-256 |
 |---|---|---|---|---|
 | **S-TFT** | TFT | stock `TFT_AH067M_V02-00.bin` | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
-| **TF** | TFT | final: release 1 plus the scope-tap layout engine (S1), the layout engine S2 (state 1, and state 5 SPECTRUM ONLY by tap) and the EXT TX header label | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/ext-tx-label/ext-tx-label.toml -o build-TF` | `3e14e39ddea3e1791f4477e6ba4eee0740e010b120ad46163efc35b1a4dd234a` |
+| **TF** | TFT | final: release 1 plus the scope-tap layout engine (S1), the layout engine S2 (tap cycle: state 1 → state 2 Compact → state 5 SPECTRUM ONLY) and the EXT TX header label | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/ext-tx-label/ext-tx-label.toml -o build-TF` | `2a6af9b7e7726df52bdb3509447ece40007344df181d90386974852838b4246c` |
 
 Updater, TFT: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a` (needs .NET Framework 3.5), on your own Windows PC.
@@ -110,12 +110,13 @@ dummy load, analyser and fixed settings, so every result compares with round A.
 2. *(when the S2 states beyond state 1 land)* each tap steps the Classic
    cycle: state 1 (stock) → state 2 (compact) → … → back to state 1. **Expect:** each state
    as its procedure's photos; the waterfall keeps scrolling; no garbage at the edges.
-3. State 5 SPECTRUM ONLY (`scope-layout` 5.6), menu 115 set to WATER FALL. The **first**
-   tap that shows state 5 is the pad's run-time writability check. **Expect:** a tap
-   switches state 1 ↔ state 5; state 5 is the stock SPECTRUM display (whatever menu 115
-   says) with the meter kept, and the next tap gives back exactly stock. *(When the S2
-   states 2–4 land, the cycle is 1 → 2 → … → 5.)* SPECTRUM ONLY from menu 158 waits for TF
-   to read frame 0x52 bit 4 (C-M 5.4).
+3. The tap cycle (`scope-layout` 5.6, 5.7), menu 115 set to WATER FALL. The **first** tap
+   is the pad's run-time writability check. **Expect:** taps cycle state 1 (stock) →
+   state 2 (Compact: shorter meter, as `scope-layout` 5.7) → state 5 (the stock SPECTRUM
+   display whatever menu 115 says, with the meter kept) → state 1, exactly stock again.
+   In state 5, menu 115 changes do not leave SPECTRUM ONLY. After a power cycle the radio
+   starts in state 1. *(When states 3–4 land, they join the cycle.)* SPECTRUM ONLY from
+   menu 158 waits for TF to read frame 0x52 bit 4 (C-M 5.4).
 4. Menus, pop-ups and touch keys in every state. **Expect:** as stock.
 
 ### 5.4 Header label off (`ext-tx-label` 5.1)
