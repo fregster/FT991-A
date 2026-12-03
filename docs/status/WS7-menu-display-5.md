@@ -1,0 +1,2 @@
+- Done: menu item 158 SCOPE LAYOUT value 5 SPECTRUM ONLY (issue #159), PR #164. Setting bit 3 / frame 0x21 byte 0x52 bit 4; values 1–4 unchanged; golden test over all 256 setting values and the byte-0x52 hook against stock.
+- Next: menu items 155–157 (#171), then AGC/NB/DNR to the TFT (#99).
