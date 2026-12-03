@@ -38,7 +38,7 @@ S2 = REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml"
 PINS = {
     (LABEL,): "1ce7b965bd796b6b51027ce510a9bebbb8804ea6ca8ae7c210c2c15cb2ed4310",
     (LABEL, WATERFALL): "9515ad5d937db43c5ef270ae3aef960dac849b7a791b9de5993a31bbaf85ecad",
-    (LABEL, S1, WATERFALL): "6c6005da226b845187d82d99e9104eacd236bead0a0af0438fc0d44a6cbbc10d",
+    (LABEL, S1, WATERFALL): "e5215c871933a3c5ce916b921db496374f247be2ab14749a4b2fcd0bf434869e",
     (LABEL, NEW_LAYOUT): "9fd7e8a5fa45c3203752a243c737c1ae301e9a5c3cb423baa0185fb396e5182e",
     (LABEL, S1, S2, WATERFALL): "0d6c5fe564b1ead3990bda86c1de11b1166cd102ce707f3fc9b4524917a9b75e",
 }

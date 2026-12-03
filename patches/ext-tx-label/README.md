@@ -63,7 +63,7 @@ bit, as a badge on the status line next to HI-SWR, from the `nl-text-9` strip
 |---|---|
 | `ext-tx-label.toml` | `1ce7b965bd796b6b51027ce510a9bebbb8804ea6ca8ae7c210c2c15cb2ed4310` |
 | `ext-tx-label.toml` + `../tft-waterfall/tft-waterfall.toml` | `9515ad5d937db43c5ef270ae3aef960dac849b7a791b9de5993a31bbaf85ecad` |
-| `ext-tx-label.toml` + `../scope-layout/scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `6c6005da226b845187d82d99e9104eacd236bead0a0af0438fc0d44a6cbbc10d` |
+| `ext-tx-label.toml` + `../scope-layout/scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `e5215c871933a3c5ce916b921db496374f247be2ab14749a4b2fcd0bf434869e` |
 | `ext-tx-label.toml` + `../scope-layout/new-layout.toml` | `9fd7e8a5fa45c3203752a243c737c1ae301e9a5c3cb423baa0185fb396e5182e` |
 | `ext-tx-label.toml` + `../scope-layout/scope-layout.toml` + `../scope-layout/scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `0d6c5fe564b1ead3990bda86c1de11b1166cd102ce707f3fc9b4524917a9b75e` |
 
