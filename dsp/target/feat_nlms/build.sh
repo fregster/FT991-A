@@ -4,10 +4,12 @@
 #   dsp/target/feat_nlms/build.sh [--update] [CODE SCRATCH]
 #
 # CODE is the link address (a 32-byte fetch-packet boundary) and SCRATCH the address of
-# nlms_scratch (8-byte aligned, 1472 bytes). Placement is WS11 D11.3's (with WS6); the
+# nlms_scratch (8-byte aligned, 2728 bytes). Placement is WS11 D11.3's (with WS6); the
 # defaults are the test addresses of tests/golden/test_feat_nlms.py, and only that pair
 # is pinned in feat_nlms.pin. The code is position independent except for the
-# scratch base (MVKL/MVKH of the symbol).
+# scratch base (MVKL/MVKH of the symbol). The pin is feat_nlms.pin, not
+# feat_nlms.sha256: tools/toolchain/check_sections.py reads <image>/<image>.sha256 as a
+# dsp/target/build.sh image, which this kernel becomes only when D11.3 links it.
 #
 # Outputs (not committed; build/ is git-ignored): build/dsp-target/feat_nlms/feat_nlms.{o,elf,bin,lst}.
 # Toolchain: GNU binutils 2.43.1 for tic6x-elf (tools/toolchain/build-binutils.sh).
