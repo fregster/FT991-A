@@ -168,4 +168,6 @@ pytest_add_cli_args = ["--no-cov", "-p", "no:randomly", "-x", "-q"]
 [tool.ft991a.mutation]
 # Ratchet only upwards. Survivors at this level are error-message wording and equivalent
 # mutants (e.g. "ascii" vs "ASCII"); see docs/adr/0003-security-and-quality-gates.md.
-min_score = 96.0
+# 96.5 from 2026-12-02: integration scored 97.04% (9677/9972) and main's batch 97.22%;
+# half a point below keeps about 50 mutants of headroom for new code.
+min_score = 96.5

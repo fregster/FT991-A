@@ -22,10 +22,13 @@ model. It refuses, with :class:`~ft991a.errors.PatchError`:
 * for the display image, a ``[[repack]]`` whose images do not tile its block or whose block
   something else points into, or an ``[[image]]`` that does not derive to its pinned
   SHA-256, lies outside its patch set's regions or outside space a repack freed, fills a
-  used table slot (``slot``) or retargets an empty one (:mod:`ft991a.tft_images`).
+  used table slot (``slot``) or retargets an empty one (:mod:`ft991a.tft_images`);
+* for the display image, a ``[[section]]`` that does not lie inside space a ``[[repack]]``
+  of the same build frees, or that overlaps a derived image there.
 
 Entries are applied first, then new sections in address order, then repacks and derived
-images. Derived images are always built from the stock originals in ``base``.
+images. Display sections are written last, into the freed space, after the repack that
+zeroed it. Derived images are always built from the stock originals in ``base``.
 
 Writes outside declared regions are refused earlier, when the patch set is parsed
 (:mod:`ft991a.patchset`). The result is deterministic: the same inputs always give the same
@@ -112,13 +115,13 @@ def apply_patch_sets(
     firmware = _apply_entries(_parse(known.kind, base), entries)
 
     records: list[dict[str, object]] = []
-    for section, name in sections:
+    for section, name in sections if known.kind is not known_files.Kind.DISPLAY else ():
         if not isinstance(firmware, DspFirmware | MainFirmware):  # pragma: no cover
             raise TypeError(known.kind)
         firmware = _load_section(firmware, section, name, records)
 
     extra: dict[str, object] = {}
-    if plan.repacks or plan.derived:
+    if plan.repacks or plan.derived or plan.sections:
         if not isinstance(firmware, DisplayFirmware):  # pragma: no cover
             raise TypeError(known.kind)
         firmware = plan.apply(base, firmware)
@@ -190,6 +193,8 @@ class _TftPlan:
     derived: list[tuple[DerivedImage, PatchSet, tft_images.Placed]]
     #: ``(table word, header address, label)`` for every table entry the records write.
     table_writes: list[tuple[int, int, str]]
+    #: Display ``[[section]]`` records: our own bytes in freed space.
+    sections: list[tuple[NewSection, str]]
 
     def spans(self) -> list[tuple[int, int, str]]:
         """Every range the records write, labelled, for the overlap check.
@@ -223,6 +228,14 @@ class _TftPlan:
             firmware = firmware.patch(result.start, bytes(blocks[result.start]), code=False)
         for word, header, _ in sorted(self.table_writes):
             firmware = firmware.patch(word, header.to_bytes(4, "big"))
+        for section, name in self.sections:
+            if not any(r.free_start <= section.address and section.end <= r.end for r in repacked):
+                msg = (
+                    f"{name}: section 0x{section.address:X}..0x{section.end:X} is not inside "
+                    "space freed by a [[repack]]"
+                )
+                raise PatchError(msg)
+            firmware = firmware.patch(section.address, section.data)
         return firmware
 
     def written(self) -> list[tuple[int, bytes]]:
@@ -235,8 +248,8 @@ class _TftPlan:
         return written
 
     def records(self) -> dict[str, object]:
-        """The ``images`` part of the manifest."""
-        return {
+        """The ``images`` part of the manifest (``sections`` only when there are any)."""
+        records: dict[str, object] = {
             "repacks": [
                 {
                     "patch_set": name,
@@ -261,6 +274,12 @@ class _TftPlan:
                 for image, p, placed in self.derived
             ],
         }
+        if self.sections:
+            records["sections"] = [
+                {"patch_set": name, "address": f"0x{s.address:08X}", "size": len(s.data)}
+                for s, name in self.sections
+            ]
+        return records
 
 
 def _generator_name(generator: tft_generated.Generator | None) -> str | None:
@@ -290,7 +309,13 @@ def _tft_plan(
         for image, p, placed in derived
         if image.table_word is not None
     ]
-    return _TftPlan(repacks, derived, table_writes)
+    sections = [
+        (section, p.name)
+        for p in patch_sets
+        if p.target is known_files.Kind.DISPLAY
+        for section in p.sections
+    ]
+    return _TftPlan(repacks, derived, table_writes, sections)
 
 
 def layout(

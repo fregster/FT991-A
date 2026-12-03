@@ -12,8 +12,11 @@ before anything else.
    Yaesu files, third-party files and anything derived from them. Short excerpts (a few
    lines) in notes are fine. The `ft991a-guard` pre-commit hook enforces this; never
    bypass it (`--no-verify` is forbidden).
-2. **Never execute vendor or third-party binaries** (`.exe`, firmware). All analysis is
-   static.
+2. **Never execute vendor or third-party binaries** (`.exe`, firmware) on a real CPU.
+   Analysis is static, with one exception the maintainer approved (2026-12-02): code from
+   the **official Yaesu firmware images pinned by SHA-256** in `known_files.py` may run in
+   **our own emulators** in tests (for example to prove a rewrite is bit-identical to stock).
+   Third-party firmware is never emulated, and vendor `.exe` tools are never run.
 3. **Never flash a radio, and never send CAT commands to a real radio.** Hardware steps
    are written as procedures for the human maintainer to perform.
 4. **Never push to `main`.** Work on a branch named `ws<N>-<slug>` and open a pull

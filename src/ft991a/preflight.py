@@ -588,15 +588,26 @@ def _tft_images(inputs: _Inputs) -> tuple[Status, str]:
             problems.append(f"image {item.name}: table entry 0x{item.table_word:08X} is not set")
         targets |= {item.address, header}
         allowed |= {item.address, header + 16} | {w for w in (item.table_word,) if w is not None}
+    declared = [
+        s for p in inputs.patch_sets if p.target is known_files.Kind.DISPLAY for s in p.sections
+    ]
+    problems += [
+        f"section 0x{s.address:08X} does not hold its {len(s.data)} declared bytes"
+        for s in declared
+        if image[s.address - tft_images.LOAD_ADDRESS : s.end - tft_images.LOAD_ADDRESS] != s.data
+    ]
+    sections = [(s.address, s.end) for s in declared]
     for r in repacks:
         free = tft_images.repack(stock, r.images, r.start, r.end).free_start
         stray = [
             word
             for word in tft_images.references(image, free, r.end, allowed)
-            if _word(image, word) not in targets
+            if (value := _word(image, word)) not in targets
+            and not any(start <= value < end for start, end in sections)
         ]
         problems += [
-            f"0x{word:08X} points into freed space, not at a derived image" for word in stray
+            f"0x{word:08X} points into freed space, not at a derived image or a section"
+            for word in stray
         ]
     if problems:
         return Status.FAIL, _listed(problems)
@@ -604,6 +615,7 @@ def _tft_images(inputs: _Inputs) -> tuple[Status, str]:
         f"{sum(len(r.images) for r in repacks)} repacked image(s) keep their pixels; "
         f"{len(derived)} derived image(s) decode as derived; references into freed space "
         "land only on derived cells and headers"
+        + (f" or {len(sections)} declared section(s)" if sections else "")
     )
 
 

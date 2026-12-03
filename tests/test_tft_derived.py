@@ -627,7 +627,7 @@ def test_t7_failures() -> None:
     status, detail = t7_of(stray, patch_set)
     assert (status, detail) == (
         Status.FAIL,
-        "0x0C000100 points into freed space, not at a derived image",
+        "0x0C000100 points into freed space, not at a derived image or a section",
     )
     frame = t.Header.read(image, t.table_entry(image, 31)).data
     status, detail = t7_of(poke(image, frame + 2 * 12 + 1, b"\x77\x77"), patch_set)
@@ -956,3 +956,94 @@ def test_cli_with_generated_images(
     check += [str(out_dir / "manifest.json"), str(toml), "--root", str(tmp_path)]
     assert cli.main(check) == 0
     assert capsys.readouterr().out.startswith("## ft991a preflight: PASS\n")
+
+
+# ------------------------------------------------------------------- display sections
+
+
+def asm_value(data: str) -> str:
+    """A locked sh2a ``asm`` value whose source is the bytes as ``.byte`` data."""
+    source = ", ".join(f"0x{b:02x}" for b in bytes.fromhex(data))
+    return (
+        f'{{ arch = "sh2a", asm = "\\t.byte {source}\\n", bytes = "{data}", '
+        'assembler = "GNU assembler (GNU Binutils) 2.43.1" }'
+    )
+
+
+def section_toml(address: int, data: str, *, raw: bool = False) -> str:
+    value = f'"{data}"' if raw else asm_value(data)
+    return (
+        f"[[section]]\naddress = {address}\ndata = {value}\n"
+        'reason = "our table"\nevidence = "notes/N.md#verified-section"\n'
+    )
+
+
+def test_a_display_section_lands_in_freed_space_after_the_repack() -> None:
+    size = t.block_size(build.derive(BASE, a_set(image_toml()).images[0]))
+    table = FREE + size
+    sha = pinned_sha(image_toml())
+    pointer = FREE.to_bytes(4, "big").hex()  # our table points at the derived cell
+    patch_set = a_set(
+        repack_toml() + image_toml(sha256=sha) + section_toml(table, pointer + "c0ffee00")
+    )
+    image, manifest = built(patch_set)
+    offset = table - t.LOAD_ADDRESS
+    assert image[offset : offset + 8] == bytes.fromhex(pointer + "c0ffee00")
+    assert image[offset + 8 : BLOCK_END - t.LOAD_ADDRESS] == bytes(BLOCK_END - table - 8)
+    assert manifest["images"]["sections"] == [  # type: ignore[index]
+        {"patch_set": "test-set", "address": f"0x{table:08X}", "size": 8}
+    ]
+    assert manifest["sections"] == []
+    # code outside the block may point into the section, and T7 says so
+    poked = poke(image, 0x0C000100, (table + 4).to_bytes(4, "big"))
+    status, detail = t7_of(poked, patch_set)
+    assert status is Status.PASS
+    assert detail.endswith("land only on derived cells and headers or 1 declared section(s)")
+    clobbered = poke(image, table + 4, bytes(4))
+    assert t7_of(clobbered, patch_set) == (
+        Status.FAIL,
+        f"section 0x{table:08X} does not hold its 8 declared bytes",
+    )
+    stray = poke(image, 0x0C000100, (table + 8).to_bytes(4, "big"))
+    assert t7_of(stray, patch_set) == (
+        Status.FAIL,
+        "0x0C000100 points into freed space, not at a derived image or a section",
+    )
+
+
+def test_a_section_alone_in_freed_space() -> None:
+    patch_set = a_set(repack_toml() + section_toml(FREE, "0009"))
+    image, manifest = built(patch_set)
+    assert image[FREE - t.LOAD_ADDRESS :][:2] == b"\x00\x09"
+    assert "derived" in manifest["images"]  # type: ignore[operator]
+
+
+def test_display_sections_are_refused_outside_freed_space() -> None:
+    with pytest.raises(
+        PatchError, match=rf"^repack test-set 0x{BLOCK:X} overlaps section test-set 0x{FREE - 4:X}$"
+    ):
+        build.apply_patch_sets(BASE, [a_set(repack_toml() + section_toml(FREE - 4, "00000000"))])
+    sha = pinned_sha(image_toml())
+    with pytest.raises(
+        PatchError, match=r"overlaps section test-set|section test-set .* overlaps image"
+    ):
+        build.apply_patch_sets(
+            BASE, [a_set(repack_toml() + image_toml(sha256=sha) + section_toml(FREE + 8, "00"))]
+        )
+    beyond = a_set(
+        repack_toml() + section_toml(BLOCK_END, "0009"),
+        regions=[(BLOCK, BLOCK_END - BLOCK + 2), TABLE_REGION],
+    )
+    with pytest.raises(
+        PatchError,
+        match=(
+            rf"^test-set: section 0x{BLOCK_END:X}\.\.0x{BLOCK_END + 2:X} is not inside space "
+            r"freed by a \[\[repack\]\]$"
+        ),
+    ):
+        build.apply_patch_sets(BASE, [beyond])
+    with pytest.raises(PatchSetError, match=r"display section data must be an asm value"):
+        a_set(repack_toml() + section_toml(FREE, "0009", raw=True))
+    alone = a_set(section_toml(BLOCK, "0009"), regions=[(BLOCK, 4)])
+    with pytest.raises(PatchError, match="is not inside space freed by a"):
+        build.apply_patch_sets(BASE, [alone])

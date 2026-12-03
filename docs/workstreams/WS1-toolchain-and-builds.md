@@ -76,7 +76,7 @@ Nothing.
     which pins its length. Without it, a new record is added.
   - `DspFirmware.extend_section()` is new.
   - Build refusals and manifest `sections` entries (record, old and new size) are
-    documented in `patches/README.md#new-dsp-sections`.
+    documented in `patches/README.md#new-sections-dsp-main-and-the-display`.
   - Golden test: record 0x1181EAC4 (0x60 bytes) grows into the gap at 0x1181EB24, and
     every other record is unchanged.
   - WS4 golden test (`tests/golden/test_dnr_v2a.py`): every `patches/dnr-v2a/*.toml`
