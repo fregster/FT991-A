@@ -240,9 +240,16 @@ class Cpu:
             size = 8
         elif op == 0x6A and (b1 >> 4 in {0x2, 0xA} or b1 in {0x30, 0x38}):
             size = self._absolute(pc, b1)
-        elif op == 0x7D and not lo and self.read8(pc + 2) == 0x70 and not self.read8(pc + 3) & 0x8F:
-            address = self.er[hi & 7] & 0xFFFFFF  # bset #n,@erd
-            self.write(address, self.read8(address) | 1 << (self.read8(pc + 3) >> 4), 1)
+        elif (
+            op == 0x7D
+            and not lo
+            and self.read8(pc + 2) in {0x70, 0x72}
+            and not self.read8(pc + 3) & 0x8F
+        ):
+            address = self.er[hi & 7] & 0xFFFFFF  # bset / bclr #n,@erd
+            mask = 1 << (self.read8(pc + 3) >> 4)
+            value = self.read8(address)
+            self.write(address, value & ~mask if self.read8(pc + 2) == 0x72 else value | mask, 1)
             size = 4
         elif op == 0x01 and b1 == 0x00:  # mov.l push / pop / @(d16,ers)
             size = self._mov_l(pc)
