@@ -292,9 +292,7 @@ def _tft_plan(
     base: bytes, patch_sets: Sequence[PatchSet], fonts: Mapping[str, glyphs.Font]
 ) -> _TftPlan:
     repacks = [
-        (repack, p.name, _repacked(base, repack, p.name))
-        for p in patch_sets
-        for repack in p.repacks
+        (repack, name, _repacked(base, repack, name)) for repack, name in _repacks(patch_sets)
     ]
     derived = [
         (image, p, _derived(base, image, p.name, fonts)) for p in patch_sets for image in p.images
@@ -331,13 +329,31 @@ def layout(
     """
     free = [
         (result.free_start, result.end)
-        for p in patch_sets
-        for result in (_repacked(base, r, p.name) for r in p.repacks)
+        for result in (_repacked(base, r, name) for r, name in _repacks(patch_sets))
     ]
     images = [image for p in patch_sets for image in p.images]
     encoded = [derive(base, image, fonts or {}) for image in images]
     addresses = tft_images.allocate(free, [tft_images.block_size(e) for e in encoded])
     return [(i.name, a, e.sha256) for i, a, e in zip(images, addresses, encoded, strict=True)]
+
+
+def _repacks(patch_sets: Sequence[PatchSet]) -> list[tuple[Repack, str]]:
+    """Every ``[[repack]]`` of a build with its set's name, identical records counted once.
+
+    Records with the same images, start and size in several sets (so that the sets can be
+    built alone or together) are one repack, applied once: the result depends only on the
+    base and those three fields, so the bytes are identical too. Records that differ are all
+    kept, and the build's overlap check refuses any two whose blocks overlap.
+    """
+    seen: set[tuple[tuple[int, ...], int, int]] = set()
+    out = []
+    for p in patch_sets:
+        for repack in p.repacks:
+            key = (repack.images, repack.start, repack.size)
+            if key not in seen:
+                seen.add(key)
+                out.append((repack, p.name))
+    return out
 
 
 def _repacked(base: bytes, repack: Repack, name: str) -> tft_images.Repacked:

@@ -114,11 +114,13 @@ def a_set(
     regions: list[tuple[int, int]] | None = None,
     target: str = "display",
     entries: list[tuple[int, str, str]] | None = None,
+    name: str = "test-set",
 ) -> PatchSet:
     return PatchSet.from_bytes(
         patch_set_toml(
             base=known_files.sha256(BASE),
             target=target,
+            name=name,
             regions=regions if regions is not None else [(BLOCK, BLOCK_END - BLOCK), TABLE_REGION],
             entries=entries if entries is not None else [],
             extra=extra,
@@ -528,6 +530,34 @@ def test_build_refuses_overlaps() -> None:
         PatchError, match=f"^patch test-set 0x{BLOCK:X} overlaps repack test-set 0x{BLOCK:X}$"
     ):
         build.apply_patch_sets(BASE, [a_set(repack_toml(), entries=entry)])
+
+
+def test_identical_repacks_in_several_sets_are_applied_once() -> None:
+    """The same [[repack]] in two sets (each buildable alone) is one repack in a build."""
+    alone = build.apply_patch_sets(BASE, [good_set(more="slot = 900\n")])
+    first = good_set(more="slot = 900\n")
+    second = a_set(repack_toml(), name="other-set")
+    both = build.apply_patch_sets(BASE, [first, second])
+    assert both.image == alone.image
+    manifest = json.loads(both.manifest)
+    assert [r["patch_set"] for r in manifest["images"]["repacks"]] == ["test-set"]
+    reversed_order = build.apply_patch_sets(BASE, [second, first])
+    assert reversed_order.image == alone.image
+    assert build.layout(BASE, [first, second]) == build.layout(BASE, [first])
+
+
+def test_differing_overlapping_repacks_are_refused() -> None:
+    """A second repack of part of the same block is a different record: still refused."""
+    tail = t.table_entry(BASE, 30) + 20  # images 31 and 32 follow image 30's 20-byte header
+    part = a_set(repack_toml(images="[31, 32]", start=tail, size=BLOCK_END - tail), name="other")
+    with pytest.raises(
+        PatchError,
+        match=(
+            rf"^table entry 0x{t.TABLE + 4 * 31:X} \(repack other image 31\) overlaps "
+            rf"table entry 0x{t.TABLE + 4 * 31:X} \(repack test-set image 31\)$"
+        ),
+    ):
+        build.apply_patch_sets(BASE, [a_set(repack_toml()), part])
 
 
 def test_build_refuses_a_bad_repack() -> None:
