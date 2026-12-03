@@ -11,7 +11,7 @@ It ships in stages, one pull request each:
 | file | what |
 |---|---|
 | `scope-layout.toml` | S1: hit area over the scope, the hit-path filter, and the state byte |
-| `scope-layout-s2.toml` | S2, built up in pieces. (a) repacks the WATER FALL frames 825-832 and derives the 27 state-2 images into the freed space. (b1) adds the engine's blit hook, and (b2a) our own painter for both scope painters, and (b2b) the waterfall scroll hook; (c1) a scope-mode gate in the painter and seven 20-row WATER FALL fill sprites; state 1 only, which draws exactly as stock. |
+| `scope-layout-s2.toml` | S2, built up in pieces. (a) repacks the WATER FALL frames 825-832 and derives the 27 state-2 images into the freed space. (b1) adds the engine's blit hook, and (b2a) our own painter for both scope painters, and (b2b) the waterfall scroll hook; (c1) a scope-mode gate in the painter and seven 20-row WATER FALL fill sprites; state 1 only, which draws exactly as stock. Since c2, 5-lite, S3a and S3b, the engine draws states 2 to 5 (see below). |
 | `bench-trace.toml` | **bench only, never released**: the same set with the counter moved onto `tft-waterfall`'s trace-mode byte (0x0C001802), so each scope tap visibly steps the trace (averaged, peak-hold, raw, raw). Build it *instead of* `scope-layout.toml`, with `../tft-waterfall/tft-waterfall.toml`. It sets the settings lock (byte 3 of 0x0C001800), so the frame-0x21 settings refresh skips its copy and the taps stay. Not with `bench-window.toml` or `bench-averaged.toml`: all three write the settings block, so `ft991a build` refuses them together. |
 
 The design, the geometry of all four states, the touch path and the evidence are in
@@ -255,15 +255,58 @@ hook and hook all keep proving states 1 and 2 against stock and the c2 model. De
   - S1 + S2: `d5bc5531fdbd1ebe88c552bb7e4620503edf89b9890aacf8f03ef0f9bac7934d`;
   - S1 + S2 + `tft-waterfall`: `9fa904d495691c778862f9b7be5cda43cab00881cb38be92448b11081e5033e4`.
 
+## What S3b adds (states 3, 4 and 5-full; the meter states in transmit)
+
+A scope tap now cycles 1 → 2 → 3 → 4 → 5 → 1. States 3, 4 and 5 hide the meter and give
+the scope 104 rows (y 97-201), all in the stock buffers (`analysis/tft/layout_state2.md`
+§15 and §19).
+
+- **State 3** (Classic 3): WATER FALL mode shows a 51-row spectrum over a 52-row
+  waterfall; SPECTRUM mode a 104-row spectrum.
+- **State 4** (Classic 4): WATER FALL mode shows a 29-row spectrum over a 74-row
+  waterfall, split across A + B and a tail in C (S3a's scroll join); SPECTRUM mode as
+  state 3.
+- **State 5** (5-full): state 3's frame with SPECTRUM forced, the 104-row spectrum.
+- **The 104-row spectrum** is split: A + B rows 1-45 drawn through the idle waterfall cell
+  at y 97 (S3a's extra blit), then C rows 0-58 at y 142. The scroll hook is gated by the
+  mode (frame 0x21 byte 0 bit 6), so the waterfall never scrolls the spectrum's rows.
+- **The meter is hidden** by skipping its blits (hook kind 4); its bar-zone clear moves to
+  row 205 alone, which the screen redraw clears anyway.
+- **Transmit**: a 16-byte state map sends states 3 and 4 to 1 and 2 while TX is on (frame
+  byte 2 bit 1), so the meter is back for transmit; state 5 keeps its SPECTRUM display in
+  state 1's geometry. **This needs MAIN's `tx-status-bit` patch (#85)**; with stock MAIN
+  the full-screen states stay meterless in TX.
+- **Art**: 19 more derived images (the 106-row frames for states 3 and 4, frame 159 at 106
+  rows, centre lines 152 and 167 at 104 rows) in the freed block from 0x0C0B3800.
+- **Code moves**: the scroll hook leaves the pad for the freed tail (0x0C0B3200, a
+  `[[section]]`), and the engine tables grow to 2784 bytes from 0x0C0B20A0.
+- **Tap areas** (maintainer decision 2026-12-03): states 1 and 2 keep stock's area
+  (y 137-197); states 3-5 take their whole frame (y 96-201); in transmit every state takes
+  stock's. 20 bytes of the stock hit test (0x0C01DA20) call a routine in the freed tail
+  that rewrites S1's table entry before every scan (§19); `test_scope_touch.py` proves
+  states 1 and 2, transmit and other screens identical to S1 for every y.
+- **Proof**: every state, both modes and TX are emulated against stock or the host models
+  in `test_scope_state2.py`, `test_scope_painters.py`, `test_scope_scroll.py` and
+  `test_scope_path.py`.
+- **Pins change**, S1's too (its wrap table is now `0102030400`). The previous (S3a) pins:
+
+| build | S3a (old) | S3b (new) |
+|---|---|---|
+| `scope-layout.toml` | `a012af96e07f4400515c4147717165eac3e6a9f1b1b89643be78d8aef8c58451` | `ae1b6f8e02af5f55096af061a3a69976f233534e700c52db24752345185cbb03` |
+| S1 + `tft-waterfall` | `7a200702466cc8f2c6961cdb69821f2f453ac6ee2a2badef5cef0bbd483b3f10` | `a7eca10339870c3f2e9d8336aa08085d74da4dac16a3164127e8c6143c9fa738` |
+| `scope-layout-s2.toml` | `9abd7aa11a80e606e753109f9238992c2b9b8ec8285b4372ff466ab54b96df55` | `5a7ab1f0266e95841b99644864f6e6a200541bce52f3232ae58ac37be68c3548` |
+| S1 + S2 | `b343c5211a4da0c5e12a88cd7754fee79622b998df8d6e500c1fc4d77c2cf586` | `076d9327092780bbecb7a56ca97b8a0f97daa521477efcbc6217dd9ad22ac88b` |
+| S1 + S2 + `tft-waterfall` | `6bc1561d81eb3f15299b651a1e195edf9d01d35f2e43c014d697669b98e524c3` | `d58d70cc48c14c4eada1de3390579683256786bc983744c4ba6eb6e299b357b6` |
+
 ## Pins (TFT V02-00)
 
 | build | SHA-256 |
 |---|---|
-| `scope-layout.toml` | `a012af96e07f4400515c4147717165eac3e6a9f1b1b89643be78d8aef8c58451` |
-| `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `7a200702466cc8f2c6961cdb69821f2f453ac6ee2a2badef5cef0bbd483b3f10` |
-| `scope-layout-s2.toml` | `9abd7aa11a80e606e753109f9238992c2b9b8ec8285b4372ff466ab54b96df55` |
-| `scope-layout.toml` + `scope-layout-s2.toml` | `b343c5211a4da0c5e12a88cd7754fee79622b998df8d6e500c1fc4d77c2cf586` |
-| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `6bc1561d81eb3f15299b651a1e195edf9d01d35f2e43c014d697669b98e524c3` |
+| `scope-layout.toml` | `ae1b6f8e02af5f55096af061a3a69976f233534e700c52db24752345185cbb03` |
+| `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `a7eca10339870c3f2e9d8336aa08085d74da4dac16a3164127e8c6143c9fa738` |
+| `scope-layout-s2.toml` | `5a7ab1f0266e95841b99644864f6e6a200541bce52f3232ae58ac37be68c3548` |
+| `scope-layout.toml` + `scope-layout-s2.toml` | `076d9327092780bbecb7a56ca97b8a0f97daa521477efcbc6217dd9ad22ac88b` |
+| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `d58d70cc48c14c4eada1de3390579683256786bc983744c4ba6eb6e299b357b6` |
 | `bench-trace.toml` + `../tft-waterfall/tft-waterfall.toml` (bench only) | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 The golden test `tests/golden/test_scope_layout.py` checks these pins, and checks the
@@ -276,10 +319,12 @@ declared regions, and that every image keeps or derives its pixels.
 ## Bench
 
 [`docs/bench/scope-layout.md`](../../docs/bench/scope-layout.md) (draft). It confirms that
-taps on the scope are caught and that nothing else changes.
+taps on the scope are caught and that nothing else changes, then checks every state
+(5.6-5.8; 5.8 needs #85 for its transmit steps).
 
 ## Not yet known
 
-- **Transmit state on the TFT** (needed for S3) is **not verified**. Frame 0x21 stops
-  during transmit, and the common block carries no transmit bit (design note §4).
+- **Transmit state on the TFT**: S3b reads frame byte 2 bit 1 (0x0C31CF79), which only
+  MAIN's `tx-status-bit` patch (#85) sets; that the bit reaches the TFT in time on the
+  radio is unverified until the bench run.
 - That the pad is writable at run time is inferred, as for `tft-waterfall`'s settings.

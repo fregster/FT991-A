@@ -117,10 +117,10 @@ def test_no_other_table_changes_or_uses_code_f0(images: tuple[bytes, bytes]) -> 
 
 
 def test_state_byte_starts_at_zero_and_pad_tail_stays_free(images: tuple[bytes, bytes]) -> None:
-    """State 1 at power-on; the tap cycle table (c2: 1 -> 2 -> 5) follows the state byte."""
+    """State 1 at power-on; the tap cycle table (S3b: 1 -> 2 -> 3 -> 4 -> 5) follows it."""
     _, patched = images
     assert patched[0x1B80] == 0
-    assert patched[0x1B81:0x1B86] == bytes((1, 4, 0, 0, 0))
+    assert patched[0x1B81:0x1B86] == bytes((1, 2, 3, 4, 0))
     assert patched[0x1B86:0x1C00] == bytes(0x7A)
     assert patched[0x1C40:0x2000] == bytes(0x3C0)
 

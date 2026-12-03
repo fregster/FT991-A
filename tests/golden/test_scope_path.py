@@ -125,13 +125,11 @@ def _tap(image: bytes, state: int, *, code: int = 0xF0, pressed: int = 0) -> tup
     return cpu.read8(lm.STATE_BYTE), cpu.r[2], cpu.read8(OUT_CODE), cpu.read(OUT_INDEX, 4)
 
 
-def test_scope_taps_cycle_states_1_2_and_5(images: tuple[bytes, bytes]) -> None:
+def test_scope_taps_cycle_all_five_states(images: tuple[bytes, bytes]) -> None:
     _, ours = images
     miss = (0xFFFFFFFF, 0)
-    assert _tap(ours, 0) == (1, *miss, 0)
-    assert _tap(ours, 1) == (4, *miss, 0)
-    assert _tap(ours, 4) == (0, *miss, 0)
-    for state in (2, 3):
-        assert _tap(ours, state) == (0, *miss, 0)
+    for state in range(5):
+        assert _tap(ours, state) == ((state + 1) % 5, *miss, 0)
+    assert _tap(ours, 5) == (0, *miss, 0)  # outside the cycle: back to state 1
     assert _tap(ours, 0, pressed=1) == (0, *miss, 0)  # a held finger does not advance
     assert _tap(ours, 4, code=0x12) == (4, 0, 0x12, 2)  # any other code passes through
