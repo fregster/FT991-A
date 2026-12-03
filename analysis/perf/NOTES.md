@@ -135,6 +135,36 @@ Rules for D10.1 that follow from §2.2–§2.3:
 - still write w, y and e and return the clipped e;
 - use no reassociation and no partial sums.
 
+### 2.6 D10.1 result: the SPLOOP rewrite (`patches/perf-lms/`)
+
+- **Stock equals the reference model** [verified, `tests/golden/test_perf_lms.py`]. A
+  C674x interpreter (`tests/c674x_emu.py`) executes the stock listing at
+  0x1180D900–0x1180DA1F on symbolic inputs at the real buffer addresses. The resulting
+  operation graphs for the return value and every written word of `w`, `y` and `e` are
+  identical to the model in §2.2–§2.3. This holds for 128×48 and for eight edge trip
+  counts, including zero and negative ones. Stock writes nothing else apart from its own
+  stack slot for B10, and it restores B10. This turns §2.1–§2.4 from a reading of the
+  listing into an executed check.
+- **The rewrite equals the same model** [verified, same test], so it equals stock. On
+  random float32 data the two runs are also bit-identical.
+- **Cycles in the model** [verified for the model; the model omits L2 bank conflicts and
+  stalls]: per 48-sample block, stock takes 179,870 cycles and the rewrite 26,795. That is
+  6.7 times fewer, about 153k cycles saved. Per sample it is 3,761 cycles against 569. The
+  §2.5 estimate (≈ 548 per sample, 173.7k per block) was close.
+- **Float rounding mode** [verified]. c_int00 writes FADCR = FMCR = 0 at 0x11816DF8 and
+  0x11816DFC, which is round to nearest on every .L and .M unit. These are the only writes
+  to either register in `.text`. The rewrite runs its float operations on .L1 and .M1,
+  where stock used .L2, .M1 and .M2, so this is what makes the change of side safe.
+- **SPLOOP already in use here** [verified]. `.text` holds 194 SPLOOP/SPLOOPD
+  instructions, six of them inside `dnr_process` itself (the first at 0x1180DB84). The
+  interrupt handlers therefore already meet SPRUFE8B §7.13's loop-buffer rules.
+- **Interrupt latency** [inferred from SPRUFE8B §7.13]. An interrupt during the tap loop is
+  taken at the next stage boundary, after the epilog drains. That is up to about 29
+  cycles, against at most the 5 branch delay slots in stock's loop. Interrupts are also
+  held off for the last ⌈29/4⌉ + 3 = 11 iterations (44 cycles) plus the epilog, once per
+  sample. That is about 70 cycles, well under a microsecond. Even at the 1-byte UART FIFO
+  trigger (§5.1), one character time is far longer.
+
 ## 3. DSP `dnr_process` 0x1180DA0C: OFF→ON order and the D10.4 state list
 
 ### 3.1 Order of operations in one call [verified]

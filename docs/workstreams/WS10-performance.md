@@ -54,8 +54,10 @@ binaries; results and evidence are in `analysis/perf/NOTES.md` (§ numbers below
 ## Owns
 
 `docs/workstreams/WS10-performance.md`, `analysis/perf/`, `dsp/target/perf_*/`,
-`patches/perf-*/`, and the bit-identity checker under `src/ft991a/equiv/` with its tests
-(agree the module path with WS1 in the PR).
+`patches/perf-*/`, and the bit-identity checker: the C674x interpreter
+`tests/c674x_emu.py` and the golden tests that use it (D10.1 put it under `tests/` as test
+support, following `tests/h8sx_emu.py`, rather than in `src/ft991a/equiv/`; it runs
+objdump listings, which only tests may produce).
 
 ## Depends on
 
@@ -73,7 +75,7 @@ binaries; results and evidence are in `analysis/perf/NOTES.md` (§ numbers below
 | ID | Deliverable | Class | Gate |
 |---|---|---|---|
 | D10.0 | **Second pass on the binaries.** Re-read `lms()` in full (op order, protected-load packets, clip sequence); 0x11804A84 (does it spin, one pass per block?); search `.text` for `idle`; UART0 driver 0x1180F3F4 and INT6 (is receive buffered?); TFT memmove 0x0C01DEFC, the painters' inner loops and how often full-frame copies run. Findings go into `analysis/perf/NOTES.md`, tagged. | — | Every "gate for" row above is verified or explicitly refuted. Items refuted remove or change the deliverable that depends on them (update this brief). **Done 2026-12-02** (`analysis/perf/NOTES.md`): D10.3 and D10.7 closed, D10.1, D10.2, D10.4 and D10.6 refined. |
-| D10.1 | **`lms()` rewrite**, same float operation order, SPLOOP, ~4 cycles/tap (estimate ~26.5–27k cycles per block, ~147k saved); reached by retargeting the `callp` inside `dnr_process` (0x1180DC90), which keeps the DP+400 store and the e_prev load in that packet. Must reproduce the exact per-sample sequence of `analysis/perf/NOTES.md` §2.3 and write w, y and e. | identical | Bit-identity shown by (a) translation validation and (b) differential emulation (Approach notes). Cycle count of the new loop recorded. Bench: shadow run with zero mismatches over all modes, TX/RX and band changes; GPIO-pin timing shows the saving. |
+| D10.1 | **`lms()` rewrite**, same float operation order, SPLOOP, ~4 cycles/tap (estimate ~26.5–27k cycles per block, ~147k saved). **Built 2026-12-02 in place** at 0x1180D900–0x1180D9FF (`patches/perf-lms/`), so the call site, the DP+400 store and the e_prev load stay stock, no L2 gap space is used, and D10.4 can still retarget the callp at 0x1180DC90 to a wrapper that calls 0x1180D900. Model: 179,870 → 26,795 cycles per block. Must reproduce the exact per-sample sequence of `analysis/perf/NOTES.md` §2.3 and write w, y and e. | identical | Bit-identity shown by (a) translation validation and (b) differential emulation (Approach notes). Cycle count of the new loop recorded. Bench: shadow run with zero mismatches over all modes, TX/RX and band changes; GPIO-pin timing shows the saving. |
 | D10.2 | **`IDLE` in the DSP main loop.** The stock "wait" is the main loop polling `0x1180EB20; 0x11804A84` (NOTES §4). Wrap the `callp 0x11804A84` at 0x11815044 (or the loop's back edge): after the stock call, `IDLE` only if the block flag (u16 0x11825C9C) is 0 **and** the UART receive count (u16 0x1183336E) is 0. A lost wake-up costs at most one INT5 period (333 µs); whether IDLE with GIE = 0 returns on an enabled interrupt must be checked in TI's CPU guide before choosing the race-free form. | identical (output) | Audio identical in the shadow run. Bench: block timing unchanged, no lost UART bytes, supply current before/after logged (same mode, band, DNR on and off). |
 | D10.3 | ~~**Drain the DSP command UART each pass**~~ **Closed by D10.0 (2026-12-02): not needed.** The premise (one main-loop pass per 4 ms block) is refuted: the loop polls the handler thousands of times per block, and receive is interrupt-driven into a 16-byte FIFO and a 32-byte ring. Bytes wait at most for the chain run (~1–2 ms); a drain wrapper would save microseconds. The "do not idle while bytes wait" condition moves into D10.2; the remaining control-latency lever is D10.1, which shortens the chain. | — | — |
 | D10.4 | **Skip `lms()` while DNR is off.** Retarget only the `callp 0x1180D900` at 0x1180DC90 to a wrapper that skips when `*(u16*)0x1182F5C4 == 0` (the value the stock bypass tests) and then **returns A4 = A10** (the caller stores A4 as e_prev). Everything else in `dnr_process` stays stock, which keeps the state listed in `analysis/perf/NOTES.md` §3.3 (pre-filter, delay ring and index, d, x history, latch, `prev`, kick counter, beta, DP+400). | **near-identical** | The difference from stock is confined to the 48 samples of the first block after OFF→ON and bounded by the fade: `|Δout[k]| ≤ (k·1e-4)·|Δy[k]| ≤ (k·1e-4)·20`, k = 0..47 (≤ 0.0047 × LMS output, about −47 dB, for 4 ms; NOTES §3.3); shown on the host model across the stage-A and stock tables. Ship as a separate patch set so it can be left out. Saving is ~174k cycles/block on stock code, ~27k after D10.1. |
@@ -146,3 +148,17 @@ binaries; results and evidence are in `analysis/perf/NOTES.md` (§ numbers below
   - Next, awaiting the maintainer's go-ahead: D10.1 with the translation validator; D10.2
     (check TI's IDLE semantics first); D10.5 procedure; D10.6 after locating the waterfall
     blit.
+- 2026-12-02: **D10.1 built, awaiting the bench** (`patches/perf-lms/`, PR on branch
+  `ws10-d10.1`). It is a hand-scheduled SPLOOP `lms()` in place, at ii = 4, run entirely
+  on the A side.
+  - Translation validation: `tests/c674x_emu.py` executes the objdump listings
+    symbolically, and `tests/golden/test_perf_lms.py` shows that stock and rewrite both
+    equal the reference model of NOTES §2. That covers the return value and all of
+    w, y and e, at 128×48 and eight edge trip counts.
+  - Bit-identical on random data. Cycle model: 179,870 → 26,795 per block (NOTES §2.6).
+  - SPLOOP, PROT and float-latency rules are taken from TI SPRUFE8B and listed in the
+    patch README.
+  - The validator found one scheduling bug in the first draft, a store left outside the
+    branch delay slots.
+  - Not done: the on-target shadow run (approach step 3) and the bench, both D10.5.
+  - Next: D10.5 procedure; D10.2 (IDLE wrapper); D10.4.

@@ -30,6 +30,7 @@ scheduled there too (`tests/test_bench_plan.py`).
 | [`dnr-v2b`](dnr-v2b.md) | WS6 stage B | Phase 1: whether DNR v2b (our C at the DNR and DNF call sites; WS5's DNF) is safe with MAIN stock. Runs only after `dsp-noop-hook` passes |
 | [`cat-build-id`](cat-build-id.md) | WS7 D7.2 | Whether new MAIN code in unused flash is programmed and runs: vendor CAT `YI` answers, stock answers unchanged |
 | [`tx-status-bit`](tx-status-bit.md) | WS8 D8.3 | Whether the MAIN TX flag in status frame byte 2 can be released (frame 0x20 keeps flowing in TX) |
+| [`po-in-tx`](po-in-tx.md) | WS8 §7.8 N3 | Whether MAIN can carry PO in TX in the unread frequency nibbles with no visible change on the stock TFT. Runs after `tx-status-bit` |
 | [`ext-tx`](ext-tx.md) | WS7 D7.5 | Whether the MAIN side of opt-in extended TX (menu item 154) behaves as `SAFETY.md` requires |
 | [`tile-keys`](tile-keys.md) | WS8 D8.3 | Whether touch codes 5–9 toggle ATT, IPO, TUNER, SPLIT and VOX on a tap, and a hold on the TUNER tile never tunes (waits for a TFT that sends the codes) |
 | [`ext-tx-label`](ext-tx-label.md) | WS8, issue #53 | Whether the TFT's `EXT TX` label shows on every page while item 154 is ON (extended TX is released only with it) |

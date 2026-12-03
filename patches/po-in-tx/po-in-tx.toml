@@ -1,0 +1,47 @@
+# PO in transmit for the New layout's split needles (WS8, scope_layouts.md §7.8 stage N3) on
+# stock MAIN V02-07.
+#
+# Stock MAIN sends only one meter value to the TFT: the selected meter, on its D/A. So in TX
+# the TFT has PO only when METER = PO. This set puts the PO value that stock writes to the
+# D/A for METER = PO (RAM 0xFF242A, computed every pass whatever the meter selection) into the
+# two BCD nibbles of the common block that the stock TFT never reads: frame byte 10 bits 7-4
+# (the 1 GHz digit) and frame byte 14 bits 3-0 (the 1 Hz digit). It does so only while
+# 0xFF200B bit 7 (TX) is set; in receive the builder's bytes are exactly stock.
+#
+#   frame byte 14 bits 3-0 = PO7 bits 3-0
+#   frame byte 10 bits 7-5 = PO7 bits 6-4
+#   frame byte 10 bit 4    = 1 (marker: "PO is here")   where PO7 = 0xFF242A >> 1
+#
+# Evidence: analysis/tft/po_in_tx.md. Code is locked GNU binutils 2.43.1 output
+# (assemble.py check). Bench procedure: docs/bench/po-in-tx.md.
+
+format = 1
+name = "po-in-tx"
+description = "In TX, carry PO (RAM 0xFF242A, 7 bits) and a marker in the unread frequency nibbles of frame bytes 10 and 14 for the patched TFT."
+target = "main"
+base = "17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd"  # AH067_V0207.SFL V02.07
+
+[[region]]
+name = "common-frequency-last-store"
+start = 0x2CEB2  # mov.b r0l,@er2+ : the store of frame byte 14 in the builder 0x2CBAA
+size = 4
+evidence = "analysis/tft/po_in_tx.md#3-hook-site-main-v02-07-verified"
+
+[[region]]
+name = "ws8-main-code-po"
+start = 0x3E280  # WS8's PO-in-TX / TX MAX block 0x3E280-0x3E2FF; this set uses 0x3E280-0x3E2C1
+size = 0x50
+evidence = "analysis/main/code_placement.md#1-free-flash-verified-unless-tagged"
+
+[[patch]]
+address = 0x2CEB2
+expected = "01736ca8"  # mov.b r0l,@er2+
+replacement = { arch = "h8300-sx", asm = "\tjsr @0x3E280:24\n", bytes = "5e03e280", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Last store of the VFO-A frequency (frame byte 14) in the common-block builder 0x2CBAA: call the routine that does the store and, in TX only, rewrites the two unread nibbles."
+evidence = "analysis/tft/po_in_tx.md#3-hook-site-main-v02-07-verified"
+
+[[section]]
+address = 0x3E280
+data = { arch = "h8300-sx", asm = "\tmov.b r0l,@er2+\n\tbtst #7,@0xFF200B:32\n\tbeq .Ldone\n\tmov.l er1,@-er7\n\tmov.b @0xFF242A:32,r1l\n\tshlr.b r1l\n\tmov.b @(-1:16,er2),r0l\n\tand.b #0xF0,r0l\n\tmov.b r1l,r0h\n\tand.b #0x0F,r0h\n\tor.b r0h,r0l\n\tmov.b r0l,@(-1:16,er2)\n\tmov.b @(-5:16,er2),r0l\n\tand.b #0x0F,r0l\n\tand.b #0x70,r1l\n\tshll.b r1l\n\tor.b #0x10,r1l\n\tor.b r1l,r0l\n\tmov.b r0l,@(-5:16,er2)\n\tmov.l @er7+,er1\n\t.Ldone:\n\trts\n", bytes = "01736ca86a3000ff200b7370473201006df16a2900ff242a11096e28ffffe8f00c90e00f14086ea8ffff6e28fffbe80fe9701009c91014986ea8fffb01006d715470", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Do the replaced store; in TX (0xFF200B bit 7) put PO7 = 0xFF242A >> 1 and the marker into frame byte 14 bits 3-0 and frame byte 10 bits 7-4, keeping the nibbles the TFT shows. Only r0 (popped by the next stock instruction) and C (overwritten by the cmp.b at 0x2CEBA) change; er1 is saved."
+evidence = "analysis/tft/po_in_tx.md#2-the-po-value-verified"

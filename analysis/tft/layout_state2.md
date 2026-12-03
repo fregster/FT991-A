@@ -112,8 +112,9 @@ published value.
 How each group was confirmed [verified]:
 
 - **WATER FALL mode spectrum painter 0x0C015C54.** 0x0C015D02 is the multiplier in
-  `level = round(29·v/255)` (`mulr` with the 0x80808081 reciprocal). 0x0C015D2E is the clamp
-  `level ≥ 29 → 28`, stored to 0x0C31CE70. 0x0C015D88/DF6/E14/E7E are `cmp/ge` loop bounds over
+  `level = floor(29·v/255) − 1` (`mulr` with the 0x80808081 reciprocal and `shad` −7, a
+  floor; §8 and the emulation tests confirm it). An earlier reading said `round`. 0x0C015D2E
+  is the clamp `level ≥ 29 → 28`, stored to 0x0C31CE70. 0x0C015D88/DF6/E14/E7E are `cmp/ge` loop bounds over
   the rows. 0x0C015D92/E1E multiply the row by 29 to index the 29 × 29 fill sprite, so they are
   the **sprite stride**: in state 2 the sprite must be S × S, which is why the fill-sprite
   pointers change too (§3).
@@ -674,3 +675,522 @@ layouts. Change `STATES[:1]` to `STATES[:2]` in the patch set and add the state-
 - Box 145 at 36 or 42, and the other pages stock or compact (option (a) recommended): for the
   maintainer.
 - A lossless or different scale row map for the background images: bench decision, data only.
+
+## 12. Piece (c): buffer fit for state 2 (the blocker) [mixed; tagged per line]
+
+Static reading of stock TFT V02-00. Rows are 598 bytes (299 RGB565 pixels). The question
+from §10 item 4: where can state 2's scope buffers live, using only RAM that stock code is
+verified to write?
+
+### 12.1 Every mode writes every buffer: the painters are not mode-gated [verified]
+
+- The IRQ1 renderer 0x0C0159E0 calls all three painters for every sweep point, with no
+  mode test: SPECTRUM 0x0C015A12 (writes C), WATER FALL spectrum 0x0C015C54 (writes B) and
+  the line painter 0x0C015E98 (writes A) (`display_options.md` §13). `tft-waterfall`'s
+  hook at 0x0C001180 also calls both spectrum painters with no mode test.
+- So on stock, all three buffers are live in both scope modes. Only the blit chooses: the
+  routine 0x0C01584C tests bit 6 of byte 0 of the frame-0x21 record (`bld #6` at
+  0x0C015856). With bit 6 set it blits frame 825-832, the WATER FALL spectrum (cell
+  0x0C37D2AC) and the waterfall (cell 0x0C37D2A8). With bit 6 clear it blits frame 159 and
+  the SPECTRUM buffer (cell 0x0C37D2A4).
+- That record is the same one the painters fetch. The chain is: 0x0C008A04 takes
+  r5 = 0x0C019D02(0x21), then 0x0C00AC28 (r12 = r5), then 0x0C01518A (r4 = r12), then
+  0x0C01584C (r4 = r14). [verified]
+- The column and level variables 0x0C31CE68-0x0C31CE74 are loaded only inside the two
+  stock painters. [verified, literal census]
+
+**Consequence.** State 2 cannot share buffers between modes unless our painter (b2a) stops
+painting in the mode that does not show it. That gate is cheap: the painter already holds
+the frame-0x21 record after its lookup. Every option below needs it. Piece (c1) adds it
+(§13). The line painter is stock and stays ungated. It writes row 0 of A on every point
+and, through our scroll hook, rows 1 to W − 1 when it scrolls.
+
+### 12.2 Question 1: separate buffers in WATER FALL mode, so WATER FALL mode fits [verified]
+
+- In WATER FALL mode the spectrum and the waterfall are **two descriptors, two cells and
+  two blit calls**: the cells at 0x0C37D2AC and 0x0C37D2A8, the calls returning at
+  0x0C01594C and 0x0C015974. They point to two RAM descriptors, at 0x0C37D28C and
+  0x0C37D274, in .data. [verified: the ROM image of the cells at 0x0C2693E4-0x0C2693EC,
+  the loads at 0x0C015934 and 0x0C01595C]
+- Each descriptor is 24 bytes:
+  - type 12 and width 299 at +0 and +2;
+  - height at +4, which 0x0C052C30 reads (`mov.w @(4,r13)`, 0x0C052D14);
+  - size at +12;
+  - buffer at +16, which the blit reads at 0x0C025A9E.
+  [verified]
+- The waterfall's base cannot move. The stock line painter writes row 0 and computes its
+  scroll rows from the literals 0x0C016000 and 0x0C01622C (both 0x0C3146B8).
+- So the WATER FALL mode map with the gate is:
+
+| buffer | where | rows | bytes | end | tag |
+|---|---|---|---|---|---|
+| waterfall (W = 50) | A, from 0x0C3146B8 | 50 | 29 900 | 0x0C31BB84 (≤ 0x0C31CE34) | verified writable: stock writes A and B |
+| spectrum (S = 20) | C, from 0x0C374888 | 20 | 11 960 | 0x0C377740 | verified writable: stock writes C |
+| (free) | A+B rows 50-57 | 8 | 4 784 | 0x0C31CE34 | |
+
+- **WATER FALL mode fits**, provided the SPECTRUM painter is gated off in WATER FALL mode,
+  because C now holds the 20-row spectrum.
+- The C rows 20-58 left over hold stale SPECTRUM rows. They are never blitted in this
+  mode.
+
+### 12.3 Question 2: no usable 42 458-byte range in 0x0C31CE34-0x0C374888 [refs verified; roles inferred]
+
+- **Method.** I collected every value in BSS and .data (0x0C2A0010-0x0C3B3ED0) that stock
+  code loads with a PC-relative `mov.l` (code 0x0C000000-0x0C08B000). I added every aligned
+  word of the ROM .data image (0x0C260920-0x0C2A0010) that holds such a value. That gives
+  1 019 distinct bases. Computed addresses reach their objects from these bases (gbr
+  bases, `@(disp,Rn)`, indexed arrays).
+  - A gap between two bases is usable only if the object at the lower base is shown to
+    end before the gap.
+  - The same scan over the whole image (image data included) adds only coincidental words
+    inside pixel data.
+- **The gap 0x0C31CE34-0x0C374888 (359 508 bytes)** is, in address order:
+
+| range | bytes | what | tag |
+|---|---|---|---|
+| 0x0C31CE34-0x0C323AFC | 27 848 | scope state, screen variables, arrays; densely referenced; the largest stretch between two bases is 16 000 bytes (0x0C31FC7C-0x0C323AFC) | refs verified |
+| 0x0C323AFC-0x0C323C8C | 400 | drawing-surface records (0x0C323B4C: 320 × 240, stride 640, 16 bpp, buffer 0x3C080000), set up by 0x0C0496DE | verified |
+| 0x0C323C8C-0x0C34948C | 153 600 | = 320 × 240 × 2: the second surface's pixel buffer (stored at record + 168 by 0x0C0497AE) | size and pointer verified; that it is a live screen surface: inferred |
+| 0x0C34948C-0x0C36EC8C | 153 600 | = 320 × 240 × 2: another 320 × 240 buffer (stored at record + 232 by 0x0C04981E) | size and pointer verified; role inferred |
+| 0x0C36EC8C-0x0C3747E0 | 23 380 | structures: 0x0C36EC8C (51 loads), two 10 244-byte objects at 0x0C36F5B4 and 0x0C371DB8, 0x0C3745BC | refs verified |
+| 0x0C3747E0-0x0C374888 | 168 | .data variables (0x0C374874 = the 0x1234 gate word of §6) | verified |
+
+- **No range in the gap qualifies.** Apart from the two 153 600-byte surfaces, no
+  unreferenced stretch reaches 42 458 bytes; the largest is 16 000 (26 rows). The surfaces
+  are full-screen pixel buffers whose contents a screen needs, and I found no proof that
+  either is idle on the scope main screen. Using one would rest on an inference.
+- **The rest of BSS** has one larger unreferenced stretch, 0x0C2A34CC-0x0C30B5F0
+  (426 276 bytes). It is not free. A table at 0x0C06E7A0 (loaded at 0x0C005A9A) lists 17
+  pools: 0x0C2A3530 + 0x8000 × 4, 0x0C2C3530 + 0x10000 × 3, 0x0C2F3530 + 0x8000 × 3,
+  nine of 0x20, and 0x0C30B610 + 0x8000. Together they tile 0x0C2A3530-0x0C313610.
+  [table verified; that they are kernel pools or task stacks: inferred]
+- **C cannot grow.** Below it sit 0x0C374884 and the other .data variables. Above it,
+  0x0C374888 + 59 × 598 = 0x0C37D25A, and the descriptors start at 0x0C37D25C. **A + B
+  cannot grow either:** 0x0C314694 and 0x0C314664 lie just below A, and 0x0C31CE34 (the
+  frame-ID copy) just above B. [verified]
+
+### 12.4 Options for SPECTRUM mode (71 rows, 42 458 bytes, one contiguous buffer)
+
+In SPECTRUM mode, with the gate, the line painter still writes A rows 0-49, the WATER
+FALL spectrum painter is off, and C (59 rows) is free for the SPECTRUM painter.
+
+| option | SPECTRUM mode in state 2 | RAM | new art and tooling | evidence | cost |
+|---|---|---|---|---|---|
+| **(a)** verified-unused range | 71 rows at y 130 | none found (§12.3) | — | — | not available |
+| **(b)** 59 rows in C | frame 73 rows (y 129-201) as designed; buffer **59 rows at y 142, bottom-aligned**; the top 12 interior rows (y 130-141) show the derived frame's interior; level count 59 = stock | C, 35 282 bytes, verified | none: the stock 59-row SPECTRUM sprites (images 160-166) and painter constants are reused unchanged; centre lines either stock (59 at y 142) or the derived 71-row ones at y 130 | all verified | the same vertical resolution as stock (59 px); 12 rows of headroom the trace never reaches |
+| (b′) 59 rows, top-aligned | buffer at y 130; empty band y 189-200 at the bottom | as (b) | as (b) | verified | the floor floats 12 rows above the frame bottom; worse than (b) |
+| (d) split buffer | 71 rows: 59 in C plus 12 in A+B rows 50-57 (only 8 free) or rows 1-57 if our scroll hook is also gated off in SPECTRUM mode | verified | 7 SPECTRUM sprites at 71 × 59, but they are **type 12**, which `ft991a.tft_images` cannot decode or derive yet (WS1 tooling); a second blit from the hook (it must preserve r4-r7 and re-push w, h, flag); a split row in the painter | verified RAM, new code | the most code; the sprites are blocked on tooling |
+| (c) freed block | 71 rows anywhere in ≈ 284 KB | freed block | as (d) for the sprites | **inferred writable only**; not allowed without the coordinator's acceptance | blocked on the bench gate |
+
+**Recommendation: (b)** for piece (c2).
+
+- It needs no inference and no new art.
+- It is the only option without new tooling.
+- It keeps stock SPECTRUM resolution.
+
+The record changes in one place only: SPECTRUM y = 142 and N = 59. The model's invariants
+N = H − 2 and SPECTRUM y = frame y + 1 then become N ≤ H − 2 and SPECTRUM y + N = frame
+y + H − 1.
+
+If the bench later verifies that the freed block is writable, (c) can raise SPECTRUM to 71
+rows as a data change, once WS1 can derive type-12 images.
+
+### 12.5 A second blocker: space for the engine's state-2 tables [verified]
+
+- The pad has 124 bytes left (0x0C001F84-0x0C001FFF). State 2 needs about 500 bytes of
+  tables and code there:
+  - the hook's state-2 values: 21 entries × 8 bytes;
+  - a (stock cell → derived cell) map: about 22 pairs × 8 bytes;
+  - two state-2 painter blocks: 96 bytes, plus a 20-byte column map;
+  - the extra hook code.
+- The brief allowed code and tables in the freed block, but **the build refuses any
+  `[[patch]]` inside a `[[repack]]` block**: `build.apply_patch_sets`, its second
+  `find_overlap` against the whole block. A patch's `expected` bytes would also have to be
+  the stock frame pixels, which may not be committed.
+- So piece (c2) needs one of these:
+  - a WS1 tooling change that lets a patch set place its own bytes in a repack's freed
+    tail (expected = the zeros the repack leaves; applied after the repack);
+  - a smaller encoding of the state-2 values;
+  - another free area.
+- This is independent of the buffer choice.
+
+## 13. Piece (c1): what it adds [verified]
+
+- **The painter's mode gate.**
+  - The high byte of a parameter block's row count N (u16) is now a mode: 0 = always
+    (state 1, and every stock-equivalent block), 1 = only in WATER FALL mode, 2 = only in
+    SPECTRUM mode.
+  - The painter tests it after the frame lookup and the FPSCR fix-up.
+  - In a gated block it paints nothing (no write, column and level variables untouched)
+    when there is no frame record or when bit 6 of record byte 0 does not match.
+  - N is read as one byte (`mov.b @(1,r14)`), so every state-1 block keeps its bytes.
+  - `tests/golden/test_scope_painters.py` re-proves state 1 against stock and checks the
+    gate.
+- **Seven WATER FALL fill sprites at 20 × 29** (`[[image]]`, raw):
+  - They are nearest-neighbour row maps of stock images 833 and 841-846, which are the
+    painter's default and six sprites; their data addresses equal the stock literals.
+  - The 59-row SPECTRUM sprites are images 160-166 [verified]. They are type 12, which our
+    tooling does not decode; option (b) does not need them.
+  - The column map (one byte per level, `round(L · 28 / 19)`; this is our own
+    nearest-neighbour map from a level to a sprite column, not the stock level arithmetic,
+    which is a floor, §8) is computed by
+    `tools/display/layouts.py`. A test runs our painter on a 20-row block over the derived
+    sprite and compares the painted column with the host model.
+- **State 2 is not selectable.** Every state count stays 1. Taps change nothing on screen,
+  as in b2b.
+- **Pad map after c1.** The hook is at 0x0C001C40 and its table at 0x0C001C90. The painter
+  is at 0x0C001D90 (288 bytes, up to 0x0C001EB0). The scroll hook is at 0x0C001EF0 and its
+  rows at 0x0C001F80. The parameter blocks are at 0x0C001F84 (SPECTRUM) and 0x0C001FB4
+  (WATER FALL). **219 bytes are left** (a census of every TFT patch set's writes in the pad;
+all are zero in stock and in the S1 + S2 build) [verified]:
+  - 0x0C001B81-0x0C001BFF, 127 bytes, after the state byte;
+  - 0x0C001EB0-0x0C001EEF, 64 bytes, after the painter;
+  - 0x0C001FE4-0x0C001FFF, 28 bytes.
+  An earlier version of this section counted only the last range. 219 bytes are still short
+  of c2's ≈ 500, so §12.5 applies to c2.
+- **No stock reference into these ranges.**
+  - No aligned 32-bit word in the stock image holds a value in them.
+  - No `movi20` or `movi20s` immediate lands anywhere in the pad. [verified]
+  - Computed references stay inferred absent, as for the rest of the pad
+    (`display_options.md` §5).
+  - In the whole pad (0x0C001174-0x0C001FFF), only three aligned words hold pad values, and
+    none is a pointer [verified]:
+    - 0x0C024F84 (`0c001302`) and 0x0C04B030 (`0c001802`) are `movi20 #0x1302,r12` and
+      `movi20 #0x1802,r12`. Each value then goes to a `jsr/n` as a 16-bit argument in r5,
+      and nothing loads either word as a literal.
+    - 0x0C16F850 (`0c001973`) lies inside the pixel data 0x0C16F220-0x0C170030.
+
+### 13.1 Decisions for (c2) (WS8 director, provisional pending the coordinator)
+
+- **SPECTRUM mode: option (b).**
+  - 59 rows in C, bottom-aligned at y 142, with the stock sprites 160-166 and the stock
+    constants.
+  - The 12 rows of headroom at the top (y 130-141) are intentional.
+  - The centre lines are the stock 59-row lines at y 142. The derived 71-row centre lines
+    leave the S2 set in (c2).
+  - The host model's invariants relax to N ≤ H − 2 and SPECTRUM y + N = frame y + H − 1.
+- **WATER FALL mode** as in §12.2: the waterfall 50 rows in A, the spectrum 20 rows in C,
+  with the mode gate.
+- **Option (d)** is the future path once our tooling can derive type-12 images. It is not
+  built now.
+- **Space.** Our own read-only code and tables go in the repack's freed tail. This needs a
+  separate tooling PR from integration (WS1 review). Then no writability question arises.
+- **Descriptors.** The engine rewrites the RAM descriptors; it does not point cells into
+  the image.
+- **Meter hook (rule P0).** The state counts as 1 unless the frame ID at 0x0C37D30C is
+  0x20 or 0x21.
+
+## 14. State 5, SPECTRUM ONLY: analysis (design, not built) [mixed; tagged per line]
+
+A maintainer requirement, received through the WS8 director. Classic's tap cycle becomes
+five states:
+
+1. original;
+2. compact;
+3. full-screen with the original split;
+4. full-screen with the compact split;
+5. SPECTRUM ONLY: the spectrum fills the scope area.
+
+The stock menu that chooses SPECTRUM or WATER FALL keeps working in states 1-4. Menu 158
+gains the value 5. In transmit, state 5 shows the meter, as states 3 and 4 do.
+
+### 14.1 How stock draws its own SPECTRUM mode [verified]
+
+- **Only one place in the TFT branches on the mode bit.** That is the scope blit routine
+  0x0C01584C (`bld #6` at 0x0C015856, on byte 0 of the frame-0x21 record).
+  - The record is fetched in four places, all `mov #33,r4` before a call to 0x0C019D02:
+    0x0C008A82 (the main screen) and the three painters (0x0C015A26, 0x0C015C68,
+    0x0C015EAC).
+  - The parser's call at 0x0C01B826 belongs to frame reception and does not read the bit.
+  - The main screen passes the pointer only along the chain 0x0C00AC28 → 0x0C01518A →
+    0x0C01584C. 0x0C00AC28 passes r12 on only at 0x0C00ADA8, and 0x0C01518A has no
+    `bld #6`.
+  - The painters use the record only for byte 15, the colours.
+  - Labels, R/T markers, touch and the meter do not depend on the mode.
+- **With bit 6 clear** (menu SPECTRUM), the routine makes two blits:
+  - frame 159 (type 10, 316 × 61) at (2, 137);
+  - cell 0x0C37D2A4, the descriptor for buffer C at 0x0C374888, as 299 × 59 at (10, 138).
+- **With bit 6 set** (menu WATER FALL), it makes three blits:
+  - a frame 825-832, chosen by span, at (2, 137);
+  - cell 0x0C37D2AC (buffer B) as 299 × 29 at (10, 138);
+  - cell 0x0C37D2A8 (buffer A) as 299 × 29 at (10, 168).
+- **All three buffers are painted in both modes** (§12.1). The SPECTRUM painter 0x0C015A12
+  writes 59 rows of C with sprites 160-166.
+- **Sprites 160-166 are type 12, 59 × 59, and size 6 962 = 59 · 59 · 2.** Their data is
+  therefore raw RGB565, and only `ft991a.tft_images` refuses type 12; the format is not
+  the obstacle. [header verified; that the data is plain raw: inferred from the size]
+
+### 14.2 Can state 5 just force the stock SPECTRUM path? Yes, but it fills only 59 rows
+
+- **Forcing works with no new drawing code and no new buffers** [design; its parts are
+  verified]:
+  - The SPECTRUM path is stock code drawing into stock buffers, which stock writes, so
+    they are writable by construction.
+  - Forcing needs one of two mechanisms:
+    - a hook in place of the mode test. The 14 bytes 0x0C015850-0x0C01585D (the record
+      load up to the `bra`/`nop`) take "bit 6, unless the state is 5";
+    - or the c2 blit hook's per-state cell map, which sends the WATER FALL path's blits to
+      the SPECTRUM frame and cell.
+  - The painter gate from c1 needs no change. Mode 3 in a parameter block already means
+    "never": the gate expects bit 6 = 2 − mode, and −1 is never 0 or 1. [verified, gate
+    arithmetic]
+  - So state 5's blocks are SPECTRUM = mode 0 (always) and WATER FALL spectrum = mode 3.
+  - The menu bit no longer matters in state 5, and is kept as it is for states 1-4.
+- **The catch: what "fills the scope area" means.**
+
+| | frame (y, H) | SPECTRUM rows (y-range) | buffer | tag |
+|---|---|---|---|---|
+| stock SPECTRUM mode (state 1 geometry) | 137, 61 | **59** (138-196) | C, 59 rows | verified |
+| state 2 geometry, option (b) | 129, 73 | 59 (142-200), 12 rows headroom | C | verified (§12.4) |
+| **state 5 as a full-screen state (geometry of states 3/4, §6 of `scope_layouts.md`)** | 96, 106 | **104** (97-200) | none contiguous; see below | arithmetic |
+
+  - The stock path forced as it is fills a state-1 frame completely (59 of 59 interior
+    rows).
+  - In the full-screen frame it would leave 45 of 104 rows (43 %) empty.
+- **Filling 104 rows with verified RAM needs a split buffer.** This is option (d) of §12.4,
+  at 104 rows:
+  - C gives 59 rows.
+  - A + B gives rows 1-57 (57 rows). The stock line painter keeps writing A row 0, and our
+    scroll hook must write no rows in state 5.
+  - Together that is 116 ≥ 104 rows. [RAM verified]
+  - It needs a second blit and a painter that splits each column across the two buffers.
+    Those are the engine's split-buffer mechanism (§15.2).
+  - It needs no new sprites. The painter reads the stock 59-row sprites 160-166 through a
+    run-time row map (§15.2), so it does not depend on WS1 type-12 support.
+- **This is exactly what states 3 and 4 need in SPECTRUM mode,** since they have the same
+  104 rows (`scope_layouts.md` §6).
+  - So a full-screen state 5 adds nothing to S3's SPECTRUM-mode work except the forcing and
+    the cycle.
+  - It cannot come before S3 as a full-screen state.
+- **Two ways to schedule it:**
+  - **5-full, with S3.** State 5 = the geometry of state 3 with SPECTRUM forced. It shares
+    S3's split buffer and its 104-row sprites. In transmit it falls back to state 1
+    geometry with SPECTRUM forced, which is the stock path exactly.
+  - **5-lite, right after c2.** State 5 = the geometry of state 1 with SPECTRUM forced:
+    59 rows filling the 61-row frame. The meter stays, so transmit needs no special case.
+    It needs no new drawing code, buffers or art: only the forcing, the 5-state cycle and
+    the records. When S3 lands, it becomes 5-full as a data change plus S3's code.
+  - **Status (WS8 director):** 5-full is planned with S3, on the shared split-buffer
+    mechanism (§15.2). 5-lite is **not to be built** unless the maintainer accepts a
+    SPECTRUM ONLY state that keeps the meter until S3; the question is with the
+    coordinator.
+  - 5-full's transmit fallback (state 1 geometry, SPECTRUM forced) is proposed and awaits
+    confirmation.
+  - The 5-state wrap moves into the engine's code in the freed tail, not the S1 filter.
+    S1's pins change, and the PR lists the old and new pins.
+
+### 14.3 States 3 and 4 against the S1/S3 plan [geometry verified as data; buffer fit verified RAM]
+
+- **States 3 and 4 are already defined** in `scope_layouts.md` §6:
+  - state 3, "full-screen, original split": spectrum 51 and waterfall 52, close to stock's
+    29 : 29;
+  - state 4, "full-screen, compact split": spectrum 29 and waterfall 74, close to state 2's
+    20 : 50.
+  - Both hide the meter. The frame is at y 96 with H 106, and the touch rectangle is
+    (2, 96, 315, 105). In transmit they fall back to states 1 and 2 respectively.
+  - The director's naming matches them.
+- **Buffer fit with verified RAM only** (this was not in §7.4, which assumed the freed
+  block):
+  - **State 3, WATER FALL mode: fits.** The waterfall takes 52 rows of A + B (58 rows); the
+    line painter's base is A, as it must be. The spectrum takes 51 rows of C (59 rows).
+  - **State 4, WATER FALL mode: fits, as a split waterfall** (§15.2). The idea comes from
+    the New-layout agent; I checked the arithmetic.
+    - Rows 0-57 go in A + B. Row 0 stays the stock line painter's.
+    - The 16-row tail goes in C rows 29-44.
+    - The spectrum goes in C rows 0-28, so C holds 45 of its 59 rows.
+    - At y 127 + 58 = 185 the tail runs to y 200, the last interior row of the 106-row
+      frame.
+    - The first version of this note said state 4 does not fit; that was without a split.
+  - **States 3, 4 and 5, SPECTRUM mode:** the split buffer of §14.2.
+- **The S1 counter.** The filter at 0x0C001C00 advances the state byte with `add #1,r0;
+  and #3,r0` (§5 of `scope_layouts.md`) [verified]. A mask cannot wrap at 5.
+  - Five states need a compare: `cmp/eq #5,r0; bf 2f; mov #0,r0`. That is two more
+    halfwords than the `and`.
+  - The filter fills 0x0C001C00-0x0C001C3F up to the blit hook at 0x0C001C40.
+  - Decided: the wrap moves into the engine's code in the freed tail (#151), and the
+    filter is not repacked. The S1 pins change.
+
+### 14.4 Menu 158 with the value 5 [WS7 tables verified; proposal]
+
+- **Today:**
+  - EEPROM byte 0xFFB46C holds item 158 in bits 0-1 and item 159 in bit 2.
+  - On the wire, frame 0x21 byte 0x52 (the scope record's byte 0) carries the value − 1 of
+    item 158 in bits 1-2, item 159 in bit 3, and the extended-TX indicator in bit 0
+    (`analysis/main/menu.md`).
+  - Bit 6 is menu 115, the stock mode bit.
+  - Bits 4, 5 and 7 are not allocated. No TFT code reads them; the only reader of record
+    byte 0 is the bit-6 test of §14.1 [verified].
+- **Proposed encoding:** value − 1 = 0-4, as three bits.
+  - Bits 0-1 of the value go where they are today (wire bits 1-2, EEPROM bits 0-1).
+  - Bit 2 of the value goes to **wire bit 4** and **EEPROM 0xFFB46C bit 3**.
+  - Values 1-4 are then unchanged on the wire and in EEPROM.
+  - A TFT that reads only bits 1-2 shows state 1 for value 5, which is stock.
+  - Item 159 keeps bit 3.
+- **The New layout needs no further values** (from the New-layout agent):
+  - with 159 = NEW, 158 = 5 starts in SPECTRUM ONLY;
+  - every other value starts in SPLIT;
+  - the New layout ignores bit 6.
+- **Issue:** #159 ([WS8→WS7]) proposes the encoding.
+
+## 15. Buffer map by state (shared table for Classic and the New layout)
+
+This table is the single record of which rows of the stock scope buffers each state uses.
+Both Classic and the New layout extend it.
+
+- Rows are 598 bytes.
+- A = 0x0C3146B8, with A + B being 58 rows up to 0x0C31CE34.
+- C = 0x0C374888, 59 rows.
+- The stock line painter writes A row 0 on every point in every state.
+- Only one state is live at a time, and a switch clears what the new state uses.
+
+| look / state / mode | A + B rows (0-57) | C rows (0-58) | blits | status |
+|---|---|---|---|---|
+| Classic 1, WATER FALL | A 0-28 waterfall, B 29-57 spectrum | 0-58 (painted, not shown) | stock | stock |
+| Classic 1, SPECTRUM | 0-57 (painted, not shown) | 0-58 spectrum | stock | stock |
+| Classic 2, WATER FALL | 0-49 waterfall | 0-19 spectrum | B → C cell | c2 (§12.2) |
+| Classic 2, SPECTRUM | 0-49 waterfall (not shown) | 0-58 spectrum at y 142 | stock C | c2, option (b) |
+| Classic 3, WATER FALL | 0-51 waterfall | 0-50 spectrum | B → C cell | S3, fits (§14.3) |
+| Classic 4, WATER FALL | 0-57 waterfall (top of a split) | 0-28 spectrum; 29-44 waterfall tail | spectrum, top, tail (cell 0x0C37D2A4) | S3, split (§15.2) |
+| Classic 3/4/5-full, SPECTRUM | 1-45 spectrum top (45 rows), scroll off | 0-58 spectrum bottom (59 rows) | top, bottom | S3, split (§15.2) |
+| Classic 5-lite | not shown | 0-58 spectrum (stock path, forced) | stock SPECTRUM path | after c2 |
+| New, SPECTRUM ONLY | the New-layout agent's rows | the New-layout agent's rows | force SPECTRUM | the New-layout agent corrects these rows in its PR 2 |
+| New, SPLIT | the New-layout agent's rows | the New-layout agent's rows | force WATER FALL | the New-layout agent corrects these rows in its PR 2 |
+
+### 15.1 Rules for every state
+
+- **A row 0 is never ours.** The stock line painter writes it on every point.
+  - A state that shows a waterfall uses it as the newest line.
+  - A state that does not show one starts its rows at A row 1, and sets the scroll to 0
+    rows, so our scroll hook writes nothing.
+- **The waterfall's top must start at A.** The stock line painter's base is fixed
+  (0x0C016000, 0x0C01622C) [verified].
+- **A painter that a state does not show must be off**, through mode 3 in its parameter
+  block (§14.2). Otherwise it overwrites rows another part uses.
+  - The stock WATER FALL spectrum painter is replaced by ours, as are both spectrum
+    painters; only the line painter stays stock.
+- **Cells.** Three stock cells exist: 0x0C37D2A4 (SPECTRUM, descriptor 0x0C37D25C),
+  0x0C37D2A8 (waterfall, descriptor 0x0C37D274) and 0x0C37D2AC (WATER FALL spectrum,
+  descriptor 0x0C37D28C) [verified].
+  - The path that is not blitted leaves its cell idle, and a state may use that cell for a
+    split part. That the SPECTRUM cell can be reused in WATER FALL mode is inferred, until
+    an emulation test of the hook's extra blit proves it.
+  - In an **auto** state (§15.2, `path`), the menu can change the mode without changing
+    the state. So the engine writes the descriptors' height (+4), size (+12) and buffer
+    (+16) at blit time, not only on a state switch.
+    - A forced state's path never changes, but it writes them the same way, so there is
+      one code path.
+
+### 15.2 The split-buffer mechanism (engine feature; one implementation for Classic and New)
+
+One mechanism serves Classic 4 (split waterfall), Classic 3/4/5-full SPECTRUM (split
+spectrum), New SPLIT and New SPECTRUM ONLY. WS8 piece (c2) and S3 own it. The New layout
+consumes it, and must not reimplement it.
+
+**A split** is one logical buffer of N rows made of two parts:
+
+- the **top part**: k rows from address P (A + B for a waterfall, which must start at A);
+- the **bottom part**: N − k rows from address Q.
+
+Each part is drawn by its own blit at (10, y) and (10, y + k), with h = k and h = N − k.
+
+**Parameter block, extended.** c1's 48 bytes:
+
+- mode u8, rows u8, sprite stride u16;
+- buffer, X, L, default sprite and six sprites (u32 each);
+- the column map (u32).
+
+Fields that the split painter, the row map and the fill mode add, after those 48 bytes:
+
+| offset | field | meaning |
+|---|---|---|
+| +48 | `split` u8 | k, the rows in the first buffer (0 = no split: all N rows at `buffer`) |
+| +49 | `fill` u8 | 0 = sprite (as c1); 1 = row table (below) |
+| +50 | `source_rows` u16 | rows of the sprites the block reads (59 for 160-166, 29 for 833/841-846); equal to rows = no row map |
+| +52 | `second` u32 | the bottom part's address Q (row k of the logical buffer) |
+| +56 | `row_map` u32 | address of N bytes: logical row r reads sprite row row_map[r] (0 = identity) |
+
+- **Mode 3 = never.** The c1 gate already does nothing for it [verified arithmetic, §14.2].
+  `params_block` in the host model must allow it.
+- **Painting a column of N rows:** logical row r < k goes to `buffer` + r · 598, and r ≥ k
+  to `second` + (r − k) · 598.
+  - The pixel is sprite[row_map[r]][colmap[level]], with the colour key 0xF81F written as
+    0, as today.
+- **Fill mode 1, the row table** (the New layout's level-coloured fill; accepted by the
+  director):
+  - The pixel at height h above the floor is table[h] if h ≤ level, else 0.
+    - h = N − 1 − r for logical row r, because row 0 is the top as in every stock buffer.
+    - The level is quantised over N (`rows`), not over `source_rows`, with the stock
+      painter's floor arithmetic: L = floor(N·v/255) − 1, clamped to 0..N − 1 (the
+      0x80808081 multiply and `shad` −7, §8) [verified by emulation for the stock N].
+    - table[0] is the floor row.
+  - The default-sprite word points at N RGB565 words, the table. The table lives in spare
+    buffer rows that the state's buffer map reserves.
+  - `row_map`, `source_rows` and the column map are ignored, and the six sprite words are
+    unused.
+  - The cost is one compare per pixel instead of one sprite read, and no N × N sprite in
+    RAM.
+  - Like everything here, it is proven by differential emulation: fill 0 paints exactly as
+    stock, and fill 1 matches the host model.
+- **The taller spectrum uses this, not new art.** Classic 3/4/5-full SPECTRUM (104 rows)
+  and New SPECTRUM ONLY (113 rows) read the stock 59-row SPECTRUM sprites 160-166 through a
+  build-time `row_map` (`sprite_rows(59, N)`).
+  - They do not depend on WS1 type-12 support.
+  - The bar height still has 59 steps, the stock resolution, so each step is about 1.8
+    rows at N = 104.
+  - The New layout's per-row colour table (§7.6 of `scope_layouts.md`) remains its own
+    choice of sprite source. It feeds the same `row_map`/sprite interface, with its own
+    sprite and `source_rows`.
+
+**Blit path per state** (accepted by the director):
+
+- Each state's record has a `path` byte:
+  - 0 = auto: follow record bit 6, as stock does;
+  - 1 = force WATER FALL: frame plus the spectrum, waterfall and tail blits;
+  - 2 = force SPECTRUM.
+- The blit hook decides the path from this byte, not from bit 6 alone. It does so either
+  by the 14-byte hook in place of the test at 0x0C015856 (§14.2) or by mapping the other
+  path's blits; c2 picks one and proves it by emulation.
+- Classic states 1-4 are auto. Classic 5 forces SPECTRUM. The New layout forces WATER FALL
+  for SPLIT and SPECTRUM for SPECTRUM ONLY, because it ignores bit 6.
+- **The painter gate stays as c1 built it.** A forced state gives its blocks mode 0
+  (always) or 3 (never) to match its path, so no painter consults bit 6 in a forced state.
+  Only auto states use modes 1 and 2.
+
+**Scroll across the join** (a waterfall split; the scroll hook's rows word becomes a small
+record):
+
+| field | meaning |
+|---|---|
+| `rows` u16 | W − 1 lines to move (0 = no scroll: SPECTRUM-only states) |
+| `split` u16 | k, the rows in A + B (k ≤ 58) |
+| `tail` u32 | Q, C's address for logical row k |
+
+The order is newest at the top, moving down:
+
+1. the tail bottom-up: Q[N−k−2] → Q[N−k−1], down to Q[0] → Q[1];
+2. A + B row k − 1 → Q[0];
+3. A + B rows down to row 0 → row 1, as the stock loop does.
+
+The stock line painter then writes row 0. Nothing is lost at the join.
+
+**The extra blit.** The hook issues one more blit than the stock path:
+
+- the stock WATER FALL path has 3 (frame, spectrum, waterfall) and Classic 4 needs 4;
+- the stock SPECTRUM path has 2 (frame, spectrum) and a split spectrum needs 3.
+
+The extra blit uses the idle cell (0x0C37D2A4 in WATER FALL mode, 0x0C37D2A8 or 0x0C37D2AC
+in SPECTRUM mode). Before the call, its descriptor is rewritten with the part's h, size and
+address.
+
+- The call must keep r4 (the context) and re-push w, h and the flag. That is the blit's
+  calling convention [verified, §7].
+- That this gives the right picture is inferred, until an emulation test proves it.
+
+**Buffer-map entries.** Each state's record names its parts, as rows of A + B and of C
+(the table above). A state is valid only if:
+
+- its parts do not overlap within the state;
+- no part uses A row 0 unless it is the newest waterfall line;
+- the waterfall's top part starts at A.
+
+The host model checks these, as it does the layout invariants.
