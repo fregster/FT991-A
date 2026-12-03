@@ -28,7 +28,7 @@ Yaesu yourself. The tools recognise the supported stock files by SHA-256
 uv sync                        # Python >= 3.12
 uv run pre-commit install --install-hooks   # all gates on commit; mutation testing on push
 uv run ft991a identify path/to/AH067_V0207.SFL
-uv run ft991a verify   path/to/AH067_V0207.SFL path/to/AH067_V0112.dat
+uv run ft991a verify   path/to/AH067_V0207.SFL path/to/AH067_V0112.dat path/to/TFT_AH067M_V02-00.bin
 uv run ft991a extract  path/to/AH067_V0112.dat /tmp/dsp_l2.bin   # local analysis only
 ```
 
