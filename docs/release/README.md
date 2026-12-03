@@ -13,7 +13,7 @@ From the release page on GitHub:
 | file | what |
 |---|---|
 | `ft991a-<version>-py3-none-any.whl` | the `ft991a` tool (Python 3.12 or newer) |
-| `ft991a-patches-<version>.zip` | the bundle: `release-manifest.json`, the patch sets, this guide and `SAFETY.md` |
+| `ft991a-patches-<version>.zip` | the bundle: `release-manifest.json`, the patch sets, this guide, `SAFETY.md`, and the pinned OFL fonts that generated display images draw with, plus their licence ([ADR 0010](../adr/0010-bundle-carries-fonts.md)) |
 | `SHA256SUMS` | the SHA-256 of the two files above |
 
 From the FT-991A product page on yaesu.com (Files tab), the official firmware and
@@ -76,6 +76,7 @@ The tool refuses, and writes nothing, unless:
 
 - your stock file has the SHA-256 the product was made for;
 - every patch set in the bundle has the SHA-256 the manifest records;
+- every font the product draws with is in the bundle and is the file the tool pins;
 - the image it builds has exactly the SHA-256 of the image the maintainer tested on the
   bench (`output_sha256`).
 
@@ -123,7 +124,8 @@ the workflow:
 why: a patch set that is missing or invalid, a bench procedure without a committed log
 saying `Result: PASS`, or a required product left out. `release bundle` refuses unless
 the products named are ready, checks every evidence link, and writes a reproducible zip
-that holds only `.toml`, `.md` and `.json` text files.
+that holds only `.toml`, `.md`, `.json` and `.txt` text files plus pinned fonts. A
+font goes in only as the exact pinned `.ttf` at its pinned path (ADR 0010).
 
 ### The bundles
 

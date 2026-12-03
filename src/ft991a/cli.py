@@ -238,8 +238,7 @@ def _release_bundle(args: argparse.Namespace) -> int:
                 args.root,
             )
     files = {
-        path: args.root.joinpath(path).read_bytes()
-        for path in release.bundle_paths(products, lambda path: read(path) is not None)
+        path: args.root.joinpath(path).read_bytes() for path in release.bundle_paths(products, read)
     }
     files[release.MANIFEST_NAME] = release.manifest(
         products, lambda path: args.root.joinpath(path).read_bytes(), args.version

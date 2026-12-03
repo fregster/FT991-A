@@ -14,10 +14,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-N, Z, C = 0x08, 0x04, 0x01
+H, N, Z, C = 0x20, 0x08, 0x04, 0x01
 FLASH_END = 0x80000
 #: 8-bit branches: opcode -> mnemonic (bra, bcc, bcs, bne, beq, bmi).
 _BRANCHES = {0x40: "bra", 0x44: "bcc", 0x45: "bcs", 0x46: "bne", 0x47: "beq", 0x4B: "bmi"}
+#: 16-bit branches (58 c0 d16): condition nibble -> the same mnemonics.
+_BRANCHES16 = {0x0: "bra", 0x4: "bcc", 0x5: "bcs", 0x6: "bne", 0x7: "beq", 0xB: "bmi"}
 
 
 class ModelError(RuntimeError):
@@ -97,11 +99,34 @@ class Cpu:
         self._flags(zero=result == 0, carry=a < b + borrow, neg=bool(result >> (bits - 1)))
         return result
 
-    def _add(self, a: int, b: int, bits: int) -> int:
+    def _add(self, a: int, b: int, bits: int, carry: int = 0) -> int:
+        """``a + b + carry`` with Z, N, C and (for bytes) H set; returns the result."""
         mask = (1 << bits) - 1
-        result = (a + b) & mask
-        self._flags(zero=result == 0, carry=a + b > mask, neg=bool(result >> (bits - 1)))
+        result = (a + b + carry) & mask
+        self._flags(zero=result == 0, carry=a + b + carry > mask, neg=bool(result >> (bits - 1)))
+        half = (a & 0xF) + (b & 0xF) + carry > 0xF
+        self.ccr = (self.ccr | H) if half else (self.ccr & ~H)
         return result
+
+    def _daa(self, n: int) -> None:
+        """Decimal adjust after an add, from C and H as the add left them."""
+        value = self.r8(n)
+        adjust = 0x06 if self.ccr & H or value & 0xF > 9 else 0
+        carry = self.c or value > 0x99
+        adjust |= 0x60 if carry else 0
+        result = (value + adjust) & 0xFF
+        self.set_r8(n, result)
+        self._flags(zero=result == 0, carry=carry, neg=bool(result & 0x80))
+
+    def _taken(self, mnemonic: str) -> bool:
+        return {
+            "bra": True,
+            "bcc": not self.c,
+            "bcs": self.c,
+            "bne": not self.z,
+            "beq": self.z,
+            "bmi": self.n,
+        }[mnemonic]
 
     def _unknown(self) -> None:
         msg = f"0x{self.pc:X}: {bytes(self.read8(self.pc + i) for i in range(8)).hex()}"
@@ -116,17 +141,49 @@ class Cpu:
         size = 2
         if op in _BRANCHES:
             disp = b1 - 0x100 if b1 & 0x80 else b1
-            taken = {
-                "bra": True,
-                "bcc": not self.c,
-                "bcs": self.c,
-                "bne": not self.z,
-                "beq": self.z,
-                "bmi": self.n,
-            }[_BRANCHES[op]]
-            if taken:
+            if self._taken(_BRANCHES[op]):
                 self.pc = pc + 2 + disp
                 return
+        elif op == 0x58 and not lo and hi in _BRANCHES16:  # 16-bit branch
+            disp = self.read(pc + 2, 2)
+            disp -= 0x10000 if disp & 0x8000 else 0
+            if self._taken(_BRANCHES16[hi]):
+                self.pc = pc + 4 + disp
+                return
+            size = 4
+        elif op == 0x0E:  # addx rs,rd (Z only cleared, as the H8 does)
+            zero = self.z
+            self.set_r8(lo, self._add(self.r8(lo), self.r8(hi), 8, int(self.c)))
+            self.ccr = self.ccr if zero and not self.r8(lo) else self.ccr & ~Z
+        elif op == 0x0F and hi == 0:  # daa rd
+            self._daa(lo)
+        elif op == 0x0D:  # mov.w rs,rd
+            self.set_r16(lo, self.r16(hi))
+            self._flags(zero=self.r16(lo) == 0, neg=bool(self.r16(lo) & 0x8000))
+        elif op in {0x10, 0x11} and hi == 4:  # shll.b / shlr.b #2,rd
+            value = self.r8(lo) << 2 & 0xFF if op == 0x10 else self.r8(lo) >> 2
+            self.set_r8(lo, value)
+            self._flags(zero=value == 0, neg=bool(value & 0x80))
+        elif op == 0x11 and hi in {1, 3}:  # shlr.w rd / shlr.l erd
+            value = self.r16(lo) if hi == 1 else self.er[lo & 7]
+            result = value >> 1
+            if hi == 1:
+                self.set_r16(lo, result)
+            else:
+                self.er[lo & 7] = result
+            self._flags(zero=result == 0, carry=bool(value & 1))
+        elif op == 0x6C and not hi & 8:  # mov.b @ers+,rd
+            value = self.read8(self.er[hi & 7] & 0xFFFFFF)
+            self.er[hi & 7] = (self.er[hi & 7] + 1) & 0xFFFFFFFF
+            self.set_r8(lo, value)
+            self._flags(zero=value == 0, neg=bool(value & 0x80))
+        elif op == 0x01 and b1 == 0x73 and self.read8(pc + 2) == 0x6C and self.read8(pc + 3) & 0x80:
+            b3 = self.read8(pc + 3)  # mov.b rs,@erd+
+            value = self.r8(b3 & 0x0F)
+            self.write(self.er[b3 >> 4 & 7] & 0xFFFFFF, value, 1)
+            self.er[b3 >> 4 & 7] = (self.er[b3 >> 4 & 7] + 1) & 0xFFFFFFFF
+            self._flags(zero=value == 0, neg=bool(value & 0x80))
+            size = 4
         elif op == 0x00 and b1 == 0x00:  # nop
             pass
         elif op == 0x04:  # orc #imm,ccr
@@ -240,12 +297,22 @@ class Cpu:
             size = 8
         elif op == 0x6A and (b1 >> 4 in {0x2, 0xA} or b1 in {0x30, 0x38}):
             size = self._absolute(pc, b1)
-        elif op == 0x7D and not lo and self.read8(pc + 2) == 0x70 and not self.read8(pc + 3) & 0x8F:
-            address = self.er[hi & 7] & 0xFFFFFF  # bset #n,@erd
-            self.write(address, self.read8(address) | 1 << (self.read8(pc + 3) >> 4), 1)
+        elif (
+            op == 0x7D
+            and not lo
+            and self.read8(pc + 2) in {0x70, 0x72}
+            and not self.read8(pc + 3) & 0x8F
+        ):
+            address = self.er[hi & 7] & 0xFFFFFF  # bset / bclr #n,@erd
+            mask = 1 << (self.read8(pc + 3) >> 4)
+            value = self.read8(address)
+            self.write(address, value & ~mask if self.read8(pc + 2) == 0x72 else value | mask, 1)
             size = 4
         elif op == 0x01 and b1 == 0x00:  # mov.l push / pop / @(d16,ers)
             size = self._mov_l(pc)
+        elif op == 0x67 and not hi & 8:  # bst #n,rd
+            bit = 1 << hi
+            self.set_r8(lo, self.r8(lo) | bit if self.c else self.r8(lo) & ~bit)
         elif op == 0x6E:  # mov.b @(d16,ers),rd / mov.b rs,@(d16,erd)
             disp = self.read(pc + 2, 2)
             disp -= 0x10000 if disp & 0x8000 else 0
@@ -255,18 +322,6 @@ class Cpu:
                 self.write(address, value, 1)
             else:
                 self.set_r8(lo, value)
-            self._flags(zero=value == 0, neg=bool(value & 0x80))
-            size = 4
-        elif op == 0x6C and not hi & 8:  # mov.b @ers+,rd
-            value = self.read8(self.er[hi] & 0xFFFFFF)
-            self.er[hi] = (self.er[hi] + 1) & 0xFFFFFFFF
-            self.set_r8(lo, value)
-            self._flags(zero=value == 0, neg=bool(value & 0x80))
-        elif op == 0x01 and b1 == 0x73 and self.read8(pc + 2) == 0x6C and self.read8(pc + 3) & 0x80:
-            b3 = self.read8(pc + 3)  # mov.b rs,@erd+ (H8SX)
-            value = self.r8(b3 & 0x0F)
-            self.write(self.er[b3 >> 4 & 7] & 0xFFFFFF, value, 1)
-            self.er[b3 >> 4 & 7] = (self.er[b3 >> 4 & 7] + 1) & 0xFFFFFFFF
             self._flags(zero=value == 0, neg=bool(value & 0x80))
             size = 4
         elif (op >> 4) == 0xC:  # or.b #imm,rd
@@ -279,6 +334,10 @@ class Cpu:
             self._sub(self.r8(op & 0x0F), b1, 8)
         elif (op >> 4) == 0xB:  # subx #imm,rd
             self.set_r8(op & 0x0F, self._sub(self.r8(op & 0x0F), b1, 8, int(self.c)))
+        elif op == 0x70 and not hi & 8:  # bset #n,rd
+            self.set_r8(lo, self.r8(lo) | 1 << hi)
+        elif op == 0x73 and not hi & 8:  # btst #n,rd (Z only)
+            self.ccr = (self.ccr & ~Z) if self.r8(lo) >> hi & 1 else (self.ccr | Z)
         elif (op >> 4) == 0xE:  # and.b #imm,rd
             value = self.r8(op & 0x0F) & b1
             self.set_r8(op & 0x0F, value)
@@ -304,8 +363,13 @@ class Cpu:
             self.write(address, value, 1)
             self._flags(zero=value == 0, neg=bool(value & 0x80))
             return 6
-        if b1 == 0x30 and b6 == 0x73 and not b7 & 0x8F:  # btst #n,@aa:32
-            self._flags(zero=not self.read8(address) >> (b7 >> 4) & 1)
+        if b1 == 0x30 and b6 in {0x73, 0x74, 0x77} and not b7 & 0x8F:  # btst / bor / bld @aa:32
+            value = self.read8(address) >> (b7 >> 4) & 1
+            if b6 == 0x73:  # btst: Z only
+                self._flags(zero=not value)
+            else:  # bld: C = bit; bor: C |= bit
+                carry = bool(value) or (b6 == 0x74 and self.c)
+                self.ccr = (self.ccr | C) if carry else (self.ccr & ~C)
             return 8
         if b1 == 0x38 and b6 == 0xA0:  # cmp.b #imm,@aa:32
             self._sub(self.read8(address), b7, 8)

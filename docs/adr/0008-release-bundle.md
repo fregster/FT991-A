@@ -62,7 +62,8 @@ One release on GitHub has these assets, and nothing else:
 
 `ft991a release bundle` writes the zip deterministically (fixed timestamps and order) and
 refuses any file the firmware guard flags, and any file that is not `.toml`, `.md` or
-`.json`. A release can only contain products whose bench procedures have a committed log
+`.json` (amended by [ADR 0010](0010-bundle-carries-fonts.md): also `.txt` licences, and the
+pinned fonts that generated images draw with). A release can only contain products whose bench procedures have a committed log
 with `Result: PASS` (`ft991a release check`), and whose `requires` are in the same
 release.
 

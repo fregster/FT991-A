@@ -7,8 +7,9 @@ pinned stock file. Products are listed in ``release/products.toml``.
 - :func:`problems` says why products cannot be released yet: a missing or invalid patch
   set, a missing bench log with ``Result: PASS``, or a required product left out.
 - :func:`bundle` writes the zip a release ships: ``release-manifest.json`` plus the patch
-  sets and documents, each checked to be UTF-8 text that is not a pinned file. It never
-  contains an image.
+  sets and documents, each checked to be UTF-8 text that is not a pinned file, and the
+  pinned OFL fonts that generated TFT images draw with (ADR 0010), each checked against
+  its pin. It never contains an image.
 - :func:`build_product` is the user's side: it rebuilds a product from the bundle and the
   user's stock file, and refuses unless every hash matches the manifest.
 
@@ -26,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Final
 
-from ft991a import build, known_files
+from ft991a import build, fonts, known_files, tft_generated
 from ft991a.errors import Ft991aError
 from ft991a.patchset import PatchSet
 
@@ -47,8 +48,12 @@ FORMAT: Final = 1
 MANIFEST_NAME: Final = "release-manifest.json"
 #: Documents every bundle carries, besides the patch sets and their READMEs.
 DOCUMENTS: Final = ("SAFETY.md", "docs/release/README.md")
-#: The only file types a bundle may hold. No image or binary can pass.
-BUNDLE_SUFFIXES: Final = frozenset({".toml", ".md", ".json"})
+#: The only text file types a bundle may hold (``.txt`` for font licences).
+BUNDLE_SUFFIXES: Final = frozenset({".toml", ".md", ".json", ".txt"})
+#: The one binary type a bundle may hold: a pinned font, at its pinned path (ADR 0010).
+FONT_SUFFIX: Final = ".ttf"
+#: The files that go with a font, next to it, when they exist: its licence and README.
+FONT_COMPANIONS: Final = ("OFL.txt", "README.md")
 MAX_FILE_BYTES: Final = 256 * 1024
 #: The fixed timestamp of every zip entry, so a bundle is reproducible.
 ZIP_TIME: Final = (1980, 1, 1, 0, 0, 0)
@@ -281,41 +286,83 @@ def manifest(products: Sequence[Product], read: Callable[[str], bytes], version:
     entries = []
     for product in products:
         patch_sets = [_patch_set(product, p, read(p)) for p in product.patch_sets]
-        entries.append(
-            {
-                "name": product.name,
-                "version": product.version,
-                "description": product.description,
-                "target": product.target.value,
-                "base_sha256": patch_sets[0].base,
-                "patch_sets": [
-                    {"path": path, "sha256": ps.sha256}
-                    for path, ps in zip(product.patch_sets, patch_sets, strict=True)
-                ],
-                "output_sha256": product.output_sha256,
-                "bench": list(product.bench),
-                "requires": list(product.requires),
-            }
-        )
+        entry: dict[str, object] = {
+            "name": product.name,
+            "version": product.version,
+            "description": product.description,
+            "target": product.target.value,
+            "base_sha256": patch_sets[0].base,
+            "patch_sets": [
+                {"path": path, "sha256": ps.sha256}
+                for path, ps in zip(product.patch_sets, patch_sets, strict=True)
+            ],
+            "output_sha256": product.output_sha256,
+            "bench": list(product.bench),
+            "requires": list(product.requires),
+        }
+        if used := fonts_used(patch_sets):
+            entry["fonts"] = [{"name": f.name, "path": f.path, "sha256": f.sha256} for f in used]
+        entries.append(entry)
     document = {"format": FORMAT, "version": version, "products": entries}
     return (json.dumps(document, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
-def bundle_paths(products: Sequence[Product], exists: Callable[[str], bool]) -> list[str]:
-    """Every file a bundle of ``products`` carries, except the manifest, sorted."""
+def fonts_used(patch_sets: Sequence[PatchSet]) -> tuple[fonts.FontFile, ...]:
+    """The pinned fonts the sets' ``[[generated]]`` images draw with, by name.
+
+    Raises:
+        FormatError: a set names a font that is not pinned.
+    """
+    names = {
+        name
+        for patch_set in patch_sets
+        for image in patch_set.images
+        if image.generator is not None
+        for name in tft_generated.fonts_used(image.generator)
+    }
+    return tuple(fonts.pinned(name) for name in sorted(names))
+
+
+def bundle_paths(products: Sequence[Product], read: Reader) -> list[str]:
+    """Every file a bundle of ``products`` carries, except the manifest, sorted.
+
+    That is the documents, each patch set and its README, and every pinned font the
+    patch sets draw with, with the licence and README next to it.
+    """
     paths = set(DOCUMENTS)
     for product in products:
+        sets = []
         for path in product.patch_sets:
             paths.add(path)
             readme = str(PurePosixPath(path).parent / "README.md")
-            if exists(readme):
+            if read(readme) is not None:
                 paths.add(readme)
+            raw = read(path)
+            if raw is not None:
+                sets.append(PatchSet.from_bytes(raw, source=path))
+        for font in fonts_used(sets):
+            paths.add(font.path)
+            for name in FONT_COMPANIONS:
+                companion = str(PurePosixPath(font.path).parent / name)
+                if read(companion) is not None:
+                    paths.add(companion)
     return sorted(paths)
 
 
+def _check_font(path: str, raw: bytes) -> None:
+    pins = [f for f in fonts.FONTS if f.path == path]
+    if not pins or known_files.sha256(raw) != pins[0].sha256:
+        msg = f"{path}: a {FONT_SUFFIX} file in a bundle must be a pinned font at its pinned path"
+        raise ReleaseError(msg)
+
+
 def _check_file(path: str, raw: bytes) -> None:
-    if PurePosixPath(path).suffix not in BUNDLE_SUFFIXES:
-        msg = f"{path}: only {sorted(BUNDLE_SUFFIXES)} files may go in a bundle"
+    suffix = PurePosixPath(path).suffix
+    if suffix == FONT_SUFFIX:
+        _check_font(path, raw)
+        return
+    if suffix not in BUNDLE_SUFFIXES:
+        msg = f"{path}: only {sorted(BUNDLE_SUFFIXES)} files and pinned fonts may go in a bundle"
         raise ReleaseError(msg)
     if len(raw) > MAX_FILE_BYTES:
         msg = f"{path}: larger than {MAX_FILE_BYTES} bytes"
@@ -334,8 +381,9 @@ def bundle(files: Mapping[str, bytes]) -> bytes:
     """A reproducible zip of ``files`` (path to bytes), after checking every file.
 
     Raises:
-        ReleaseError: a file is not a ``.toml``, ``.md`` or ``.json`` UTF-8 text file of
-            at most :data:`MAX_FILE_BYTES`, or it is a pinned firmware or tool file.
+        ReleaseError: a file is not a ``.toml``, ``.md``, ``.json`` or ``.txt`` UTF-8 text
+            file or a pinned font at its pinned path, is larger than
+            :data:`MAX_FILE_BYTES`, or is a pinned firmware or tool file.
     """
     if MANIFEST_NAME not in files:
         msg = f"a bundle needs {MANIFEST_NAME}"
@@ -397,13 +445,33 @@ def _recorded(entry: Mapping[str, object]) -> tuple[str, str, list[tuple[str, st
     return str(base), str(output), [(str(p), str(s)) for p, s in pairs]
 
 
+def _fonts(entry: Mapping[str, object]) -> list[tuple[str, str]]:
+    """The recorded fonts of a manifest entry, as (name, path); each must be a pin."""
+    raw = entry.get("fonts", [])
+    items = raw if isinstance(raw, list) else [None]
+    pins = {(f.name, f.path, f.sha256): (f.name, f.path) for f in fonts.FONTS}
+    found = []
+    for item in items:
+        key = (
+            (item.get("name"), item.get("path"), item.get("sha256"))
+            if isinstance(item, dict)
+            else None
+        )
+        if key not in pins:
+            msg = f"{MANIFEST_NAME}: product {entry.get('name')!r} records an unpinned font"
+            raise ReleaseError(msg)
+        found.append(pins[key])
+    return found
+
+
 def build_product(bundle_zip: bytes, name: str, stock: bytes) -> build.BuildResult:
     """Build product ``name`` from a release bundle and the user's own stock file.
 
     Raises:
         ReleaseError: the bundle or manifest is malformed; the stock file, a patch set or
             the built image does not have the SHA-256 the manifest records.
-        PatchError, PatchSetError, FormatError: the build itself is refused.
+        PatchError, PatchSetError, FormatError: the build itself is refused, or a
+            font in the bundle is not its pinned file.
     """
     try:
         archive = zipfile.ZipFile(io.BytesIO(bundle_zip))
@@ -416,7 +484,8 @@ def build_product(bundle_zip: bytes, name: str, stock: bytes) -> build.BuildResu
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             msg = f"{MANIFEST_NAME}: not valid JSON"
             raise ReleaseError(msg) from exc
-        base, output, recorded = _recorded(_entry(document, name))
+        entry = _entry(document, name)
+        base, output, recorded = _recorded(entry)
         if (digest := known_files.sha256(stock)) != base:
             msg = f"the stock file's SHA-256 is {digest}; product {name} needs {base}"
             raise ReleaseError(msg)
@@ -427,7 +496,8 @@ def build_product(bundle_zip: bytes, name: str, stock: bytes) -> build.BuildResu
                 msg = f"{path} in the bundle does not have the SHA-256 the manifest records"
                 raise ReleaseError(msg)
             patch_sets.append(PatchSet.from_bytes(raw, source=path))
-    result = build.apply_patch_sets(stock, patch_sets)
+        loaded = {font: fonts.parse(font, _member(archive, path)) for font, path in _fonts(entry)}
+    result = build.apply_patch_sets(stock, patch_sets, loaded)
     if (digest := known_files.sha256(result.image)) != output:
         msg = f"the built image's SHA-256 is {digest}, not the released {output}: do not flash it"
         raise ReleaseError(msg)

@@ -37,11 +37,12 @@ The compact layout (state 2, S2) follows **M0OAI**'s bench-tested "Patch C" in
   - For any other code, the filter gives exactly the stock hit result.
   - For 0xF0 it gives the stock **miss** result. Both press paths then do what they do on
     stock for a scope tap: nothing is queued for MAIN.
-  - On touch-down only, it also advances the state byte at 0x0C001B80 (0 → 1 → 2 → 3 → 0).
+  - On touch-down only, it also advances the state byte at 0x0C001B80 to the next state in
+    the table at 0x0C001B81 (today 0 → 4 → 0, i.e. state 1 ↔ state 5; see 5-lite below).
     Holding or sliding a finger does not advance it again.
-- **State byte 0x0C001B80:** 0 at power-on (state 1, stock). Nothing reads it in S1.
-- **Pad allocation:** 0x0C001B80–0x0C001FFF belongs to this set. S1 uses 0x0C001B80 and
-  0x0C001C00–0x0C001C3F.
+- **State byte 0x0C001B80:** 0 at power-on (state 1, stock). S1 alone never reads it.
+- **Pad allocation:** 0x0C001B80–0x0C001FFF belongs to this set. S1 uses 0x0C001B80, the
+  table 0x0C001B81–0x0C001B85 and 0x0C001C00–0x0C001C3F.
 
 Combined with `tft-waterfall`, no bytes overlap and the order does not matter.
 
@@ -146,20 +147,54 @@ stock. The buffer fit for state 2 and the space for its tables are open
   at 0, 1 and 255, checks the gate, and paints a 20-row column from a derived sprite
   against the host model (`sprite_rows`, `column_map`).
 
+## What 5-lite adds (Classic state 5, SPECTRUM ONLY, interim)
+
+A tap on the scope now switches between state 1 (stock) and **state 5, SPECTRUM ONLY**.
+State 5 is the stock SPECTRUM display, whatever menu 115 says: stock code drawing the stock
+59-row buffer, with the meter kept. The full-screen version comes with S3. Details are in
+`analysis/tft/layout_state2.md` §16.
+
+- **S1:** the tap cycle becomes a table.
+  - The filter's `and #3,r0` becomes `mov.b @(r0,r1),r0`, which reads the next state from
+    0x0C001B81 + state byte.
+  - The table is 04 00 00 00 00, so taps go 1 ↔ 5. c2 and S3 widen it as data.
+- **S2:** every state has a scope path byte (0x0C001B88 + state byte): 0 = auto (stock,
+  record byte 0 bit 6), 1 = force WATER FALL, 2 = force SPECTRUM.
+  - The stock mode test at 0x0C015850 (14 bytes) calls a 22-byte path routine at
+    0x0C001BC0.
+  - States 1-4 are auto; state 5 forces SPECTRUM.
+- **Pad:** 32 bytes, plus the 14 bytes replaced in place. 187 bytes of the pad are left.
+- **Proof:** `tests/golden/test_scope_path.py`.
+  - Static: the replaced bytes are the stock mode test, and the pool word holds the blit
+    hook.
+  - Differential emulation against stock: every auto state takes stock's path for every
+    record byte 0, with the same registers; state 5 always takes SPECTRUM; a forced
+    WATER FALL state takes WATER FALL.
+  - Our filter, emulated: 1 ↔ 5 on touch-down only, other codes pass through.
+- **S1's and S2's pins change** (below). The previous pins were:
+  - `scope-layout.toml`: `a2f825c608d7fb26c0755bddfaa7077e4ec59dd7451c5b092ef9997f64baa7db`;
+  - with `tft-waterfall`: `3c1cae694188379b5799e3f37056d3f72cfa7818cb3195897dfa547bdbfec440`;
+  - `scope-layout-s2.toml`: `f0c3e076052d6b53c56f54858486605806cba227b293b271ecd81ff5319f2faa`;
+  - S1 + S2: `618c304c525e6a5f8c5160b1fa1be36957e15958ceb1e16b2b446b814beffc2b`;
+  - S1 + S2 + `tft-waterfall`: `9bb698c6764dd817a75f3a182040be89ab8b3b2a0cf5daac5aa22b7850047c3a`.
+- `bench-trace.toml` is unchanged. It keeps `and #3`, because its counter is the trace mode.
+- Menu 158 value 5 is WS7's (#159). Until it lands, state 5 is reachable only by tap.
+
 ## Pins (TFT V02-00)
 
 | build | SHA-256 |
 |---|---|
-| `scope-layout.toml` | `a2f825c608d7fb26c0755bddfaa7077e4ec59dd7451c5b092ef9997f64baa7db` |
-| `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `3c1cae694188379b5799e3f37056d3f72cfa7818cb3195897dfa547bdbfec440` |
-| `scope-layout-s2.toml` | `f0c3e076052d6b53c56f54858486605806cba227b293b271ecd81ff5319f2faa` |
-| `scope-layout.toml` + `scope-layout-s2.toml` | `618c304c525e6a5f8c5160b1fa1be36957e15958ceb1e16b2b446b814beffc2b` |
-| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `9bb698c6764dd817a75f3a182040be89ab8b3b2a0cf5daac5aa22b7850047c3a` |
+| `scope-layout.toml` | `a3a876397fbd941213b9b6530b22ac59359d2fa60d65a6c4419e46470d8218bf` |
+| `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `37d3eff596c70b6470db1c83afa30f942d24e969e1d2b23fd076076215349e14` |
+| `scope-layout-s2.toml` | `66337903f469d745b7ca133a0e821c03bc5280c04a469df55f7b87f43df96d28` |
+| `scope-layout.toml` + `scope-layout-s2.toml` | `efc68cb5458cfc3fa698e2d417e4c5c47b74fe17a866babc5f10ebec3f2253d3` |
+| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `f21d2f398ad61d4ecba4612e289baaf0feaccccb769d9ea704a11a291c4f727c` |
 | `bench-trace.toml` + `../tft-waterfall/tft-waterfall.toml` (bench only) | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 The golden test `tests/golden/test_scope_layout.py` checks these pins, and checks the
 table against a model of the stock hit test. It also checks that `bench-trace.toml` differs
-from `scope-layout.toml` only in the 4-byte state-address literal at 0x0C001C3C.
+from `scope-layout.toml` only in the 4-byte state-address literal at 0x0C001C3C and in the
+wrap instruction (`and #3,r0` instead of the table read), and lacks the wrap table.
 `tests/golden/test_scope_layout_s2.py` checks the S2 pins, that the diff stays inside the
 declared regions, and that every image keeps or derives its pixels.
 

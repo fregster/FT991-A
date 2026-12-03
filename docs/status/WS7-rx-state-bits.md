@@ -1,0 +1,4 @@
+- Done: AGC (OFF sent as 4, 0 = no data), NB and DNR state in common-block bytes 35 and 38 for the TFT (`patches/rx-state-bits/`, issue #99), PR #185. Golden test: the hook against stock for every AGC byte value, NB/DNR and four buffer patterns; sources verified in `analysis/main/rx_state.md`.
+- Next: D7.3 (YN/YL/YP). The ext-TX indicator bit (fb37 bit 5) is #186.
+- Blocked: the TFT tiles that read these bits (WS8).
+- Bench: move `patches/rx-state-bits/bench.md` to `docs/bench/rx-state-bits.md` (standard Safety blocks from TEMPLATE), add its row (WS7, MAIN, receive only) to docs/bench/README.md and schedule it in PLAN.md next to WS8's tile session.

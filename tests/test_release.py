@@ -327,8 +327,8 @@ def test_manifest_refuses_an_invalid_patch_set() -> None:
 
 
 def test_bundle_paths() -> None:
-    exists = {"patches/demo/README.md"}.__contains__
-    paths = release.bundle_paths([product(), product(patch_sets=("x/y.toml",))], exists)
+    files = {SET_PATH: SET, "patches/demo/README.md": b"# demo\n"}
+    paths = release.bundle_paths([product(), product(patch_sets=("x/y.toml",))], files.get)
     assert paths == [
         "SAFETY.md",
         "docs/release/README.md",
@@ -363,8 +363,8 @@ def test_bundle_needs_a_manifest() -> None:
 @pytest.mark.parametrize(
     ("path", "raw", "message"),
     [
-        ("image.bin", b"x", r"image.bin: only \['.json', '.md', '.toml'\] files"),
-        ("notes.txt", b"x", "only"),
+        ("image.bin", b"x", r"image.bin: only \['.json', '.md', '.toml', '.txt'\] files"),
+        ("notes.ini", b"x", "only"),
         ("big.md", b"x" * (release.MAX_FILE_BYTES + 1), "big.md: larger than 262144 bytes"),
         ("pinned.md", b"pinned", "pinned.md: matches a pinned firmware or tool SHA-256"),
         ("binary.md", b"\xff\xfe\x00", "binary.md: not UTF-8 text"),
