@@ -1,5 +1,21 @@
 # ft991a — open tooling for Yaesu FT-991A firmware
 
+> **Better receive, a better screen, and always a way back, for the FT-991A you already own.**
+>
+> - **Quieter receive, chosen per mode:** Wiener noise reduction for voice, a retuned
+>   low-delay filter for CW and data, and a menu to choose.
+> - **A waterfall you can read:** 64 colour steps instead of 29, an adjustable level
+>   window, smoothed or peak-hold trace, and spans down to 5 kHz.
+> - **Your screen, your way:** tap the scope to cycle five layouts, or switch to the New
+>   layout with arc-meter needles and tap-to-toggle tiles.
+> - **Safe by design:** you build the image yourself from Yaesu's own files, it must match
+>   the tested image byte for byte, and Yaesu's own updater takes you back to stock.
+>
+> **[What's new](docs/user/WHATS-NEW.md)**: every change, its benefits and trade-offs,
+> and its status. **[Install guide](docs/user/INSTALL.md)**: install and go back to
+> stock. Not released yet: release 1 is awaiting bench sign-off, and most final-release
+> features are proven in tests and emulators only.
+
 Tools and documented reverse engineering for the Yaesu FT-991A main-CPU firmware (Renesas
 H8SX, `.SFL`) and DSP firmware (TI C674x, `.dat`). The goal is to add capabilities
 (a better DNR, new menu items, new CAT commands) as small, reviewable, reversible patches
@@ -44,6 +60,7 @@ FT991A_FIRMWARE_DIR=~/Downloads/ft991a uv run pytest
 |---|---|
 | `src/ft991a/` | The library and CLI: `.SFL` codec, S-records, MAIN and DSP image models, firmware guard |
 | `tests/` | Unit and property tests on synthetic data (run in CI), golden tests on real files (local) |
+| `docs/user/` | **For radio owners:** [what's new](docs/user/WHATS-NEW.md) and the [install guide](docs/user/INSTALL.md) |
 | `docs/PROGRAM.md` | **Program of work**: phases, exit gates, scope |
 | `docs/workstreams/` | Workstream briefs (WS1–WS9) for director agents, with ownership and gates |
 | `CLAUDE.md` | Rules every agent working in this repo follows |

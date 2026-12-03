@@ -6,6 +6,9 @@ Yaesu, and you flash it with Yaesu's own updater. The design is in
 [ADR 0008](../adr/0008-release-bundle.md). Read [`SAFETY.md`](../../SAFETY.md) first; it
 ships in the bundle too.
 
+Radio owners: the step-by-step [install guide](../user/INSTALL.md) covers the same steps
+in plain English, with the flashing order and the way back to stock.
+
 ## What you download
 
 From the release page on GitHub:
