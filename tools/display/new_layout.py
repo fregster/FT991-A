@@ -125,7 +125,7 @@ BOXES: Final[dict[str, Box]] = {
     "bar": (BAR_X0, BAR_Y0, BAR_X0 + BAR_PITCH * (BAR_SEGMENTS - 1) + BAR_W - 1, BAR_Y1),
     "vfo-b-text": (128, 77, 225, 86),
     "vox-badge": (208, 77, 225, 86),
-    #: AGC/NB/DNR (#99), provisional: right-aligned here outside memory states.
+    #: AGC/NB/DNR (#99): right-aligned here outside memory states (maintainer, 2026-12-03).
     "dsp-badges": (128, 77, 205, 86),
     "hi-swr": (228, 77, 265, 86),
     "tone-badge": (228, 77, 245, 86),
@@ -1299,7 +1299,7 @@ def _status_line(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> Non
     if frame[8] & 0xF == SUB_MEMORY:
         pen = (BOXES["vfo-b-text"][2] - 20, STATUS_BASELINE)
         canvas.text_right(strip, f"B {vfo_a_text(frame[15:20])}", pen, GREY_DIGITS, "status-text")
-    else:  # provisional (#99): memory states keep the VFO-B text here
+    else:  # memory states keep the VFO-B text here (maintainer, 2026-12-03)
         x = BOXES["dsp-badges"][2]
         for text in reversed(dsp_badges(dsp_state(frame))):
             canvas.text_right(strip, text, (x, STATUS_BASELINE), MODE_B_TEXT, "dsp-badge")
