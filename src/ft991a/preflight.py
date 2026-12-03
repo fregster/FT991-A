@@ -37,6 +37,7 @@ from ft991a import (
     tft_images,
 )
 from ft991a.errors import Ft991aError, PatchError
+from ft991a.patchset import distinct_repacks
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -565,7 +566,7 @@ def _tft_low_window(inputs: _Inputs) -> tuple[Status, str]:
 
 
 def _tft_images(inputs: _Inputs) -> tuple[Status, str]:
-    repacks = [r for p in inputs.patch_sets for r in p.repacks]
+    repacks = [r for r, _ in distinct_repacks(inputs.patch_sets)]
     derived = [i for p in inputs.patch_sets for i in p.images]
     if not repacks and not derived:
         return Status.PASS, "no [[image]], [[generated]] or [[repack]] records"
