@@ -2,80 +2,24 @@
 #
 # A product ships only when every procedure in `bench` has a committed log in
 # docs/bench/logs/ with "Result: PASS" and every product in `requires` ships with it
-# (`uv run ft991a release check`). `output_sha256` is the image the bench procedure
-# flashed; tests/golden/test_release_products.py rebuilds it from the stock file.
+# (`uv run ft991a release check`). `output_sha256` is the image the bench round flashes;
+# tests/golden/test_release_bundle_builds.py rebuilds it from the stock file, in both
+# patch-set orders (ft991a build refuses overlaps, so a product that builds has none).
 #
-# A user flashes one image per chip, so the release offers a bundle per chip as well as
-# the single features. Release 1 is main-bundle, dsp-bundle (DNR v2a) and tft-bundle;
-# release 2 adds main-bundle-dnr and dsp-bundle-wiener, which need each other. A bundle's
-# `bench` lists every part's procedure and the bundle's own (docs/bench/bundle-*.md);
-# tests/golden/test_release_bundle_builds.py proves each one builds with no overlaps.
+# A user flashes one image per chip, so products are per-chip bundles, benched in the
+# single round of docs/bench/PLAN.md: configuration A (stock), B (release 1) and C (final).
+# - Release 1: main-bundle, dsp-bundle, tft-bundle. Each is safe with stock or release 1
+#   in the other chips, so none requires another.
+# - Final: main-final, dsp-final, tft-final, pinned to the parts merged so far. As each
+#   part in PLAN.md "Parts still to land" merges, add its patch set here, re-pin, and
+#   update the round-C checklist's section 2. main-final carries extended TX, so it
+#   requires tft-final, which must carry the TFT indicator before round C can pass
+#   (SAFETY.md, issue #53); it also carries the DNR menus, which act only with dsp-final.
 #
-# Not listed:
-# - ext-tx: needs WS8's TFT indicator product to require (SAFETY.md, issue #53).
-# - tx-status-bit: a prerequisite of scope-layout S3, nothing visible on its own.
-# - cat-build-id, menu-ext: no product of their own; both ship inside main-bundle.
-# - scope-frame is a product but in no bundle: nothing visible until menu items 155-157.
-# - dsp-noop-hook, scope-layout S1, every bench overlay: spikes and stages.
+# Not listed: single-feature images (never flashed in the round), the spikes and stages
+# (dsp-noop-hook, scope-layout S1 on its own) and every bench overlay.
 
 format = 1
-
-[[product]]
-name = "dnr-v2a"
-version = "1.0.0"
-description = "DNR v2 stage A: the FTDX10 DNR parameters and -10/+10 dB scaling on the stock LMS filter (DSP)."
-target = "dsp"
-patch_sets = ["patches/dnr-v2a/dnr-v2a.toml"]
-output_sha256 = "f7bbffbfcfbd75f8d1052a7bfd32ff483705dd19aac04f70dbd6acc034e47072"
-bench = ["dnr-v2a"]
-
-[[product]]
-name = "scope-spans"
-version = "1.0.0"
-description = "Band scope spans of 5, 10 and 20 kHz in menu 116 (MAIN)."
-target = "main"
-patch_sets = ["patches/scope-spans/scope-spans.toml"]
-output_sha256 = "29d9cfb3163acbdb03a100e3486e7c482d5ee26c2bdb8bafea50ab12ac0bb7fc"
-bench = ["scope-spans"]
-
-[[product]]
-name = "tft-waterfall"
-version = "1.0.0"
-description = "64-step waterfall palettes, full-range window and averaged scope trace (TFT)."
-target = "display"
-patch_sets = ["patches/tft-waterfall/tft-waterfall.toml"]
-output_sha256 = "363789e987ddcd6997ac68ff9a61712b1f096a4f726a1b79e4fc7ca5ff734c06"
-bench = ["tft-waterfall"]
-
-[[product]]
-name = "dnr-v2b"
-version = "1.0.0"
-description = "DNR v2 stage B: Wiener NR for voice, stage-A LMS for CW and data, and a new DNF (DSP). Needs menu-dsp in MAIN."
-target = "dsp"
-patch_sets = ["patches/dnr-v2b/dnr-v2b-noborrow.toml", "patches/dnr-v2a/dnr-v2a-params.toml"]
-output_sha256 = "90bc2a14f42e66a5dbbdbe31d3d4491e4954a046b0d814e65b4b0ff48ffc7e52"
-bench = ["dsp-noop-hook", "dnr-v2b"]
-requires = ["menu-dsp"]
-
-[[product]]
-name = "menu-dsp"
-version = "1.0.0"
-description = "Menu items 160 DNR RESPONSE, 161 DNF SPEED and 162 DNR ALGORITHM, sent to the DSP (MAIN). They act only with dnr-v2b in the DSP."
-target = "main"
-patch_sets = ["patches/menu-ext/menu-ext.toml", "patches/menu-dsp/menu-dsp.toml"]
-output_sha256 = "9608ee5220098f85d4ce7766cae6b6b6217abd40cbbf6aa478d3fa47ed0d3eb3"
-bench = ["cat-build-id", "menu-dsp", "dnr-v2b"]
-requires = ["dnr-v2b"]
-
-[[product]]
-name = "scope-frame"
-version = "1.0.0"
-description = "MAIN sends the waterfall reference level, range and trace mode to the TFT in frame 0x21 (MAIN). Values are 0 (stock look) until their menu items 155-157 exist."
-target = "main"
-patch_sets = ["patches/scope-frame/scope-frame.toml"]
-output_sha256 = "eaa6fb05333452c2e867c9adb8fcb9409ec46e9c947b7a08a0b373cf0451886d"
-bench = ["cat-build-id", "scope-frame"]
-requires = ["tft-waterfall"]
 
 [[product]]
 name = "main-bundle"
@@ -88,22 +32,7 @@ patch_sets = [
   "patches/cat-build-id/cat-build-id.toml",
 ]
 output_sha256 = "48ab04479e013badff522fce6ce2a34faefe0bf61250a3c07aecd4f6e02631e7"
-bench = ["cat-build-id", "scope-spans", "bundle-main"]
-
-[[product]]
-name = "main-bundle-dnr"
-version = "1.0.0"
-description = "Release-2 MAIN: main-bundle plus DNR/DNF menu items 160-162 for the Wiener DSP (MAIN). Needs dsp-bundle-wiener or dnr-v2b in the DSP."
-target = "main"
-patch_sets = [
-  "patches/menu-ext/menu-ext.toml",
-  "patches/scope-spans/scope-spans.toml",
-  "patches/cat-build-id/cat-build-id.toml",
-  "patches/menu-dsp/menu-dsp.toml",
-]
-output_sha256 = "ee452736ae3155cdfd2b7e19f82bc8b4662f989e9d6e7875d5f274ed20b7a63b"
-bench = ["cat-build-id", "scope-spans", "menu-dsp", "dnr-v2b", "bundle-main", "bundle-main-dnr"]
-requires = ["dnr-v2b"]
+bench = ["round-a-stock", "round-b-main"]
 
 [[product]]
 name = "dsp-bundle"
@@ -112,23 +41,61 @@ description = "Release-1 DSP: DNR v2 stage A, the FTDX10 DNR parameters and -10/
 target = "dsp"
 patch_sets = ["patches/dnr-v2a/dnr-v2a.toml"]
 output_sha256 = "f7bbffbfcfbd75f8d1052a7bfd32ff483705dd19aac04f70dbd6acc034e47072"
-bench = ["dsp-noop-hook", "dnr-v2a", "bundle-dsp"]
-
-[[product]]
-name = "dsp-bundle-wiener"
-version = "1.0.0"
-description = "Release-2 DSP: DNR v2 stage B, Wiener NR for voice and stage-A LMS for CW and data, and the new DNF (DSP). Needs main-bundle-dnr in MAIN."
-target = "dsp"
-patch_sets = ["patches/dnr-v2b/dnr-v2b-noborrow.toml", "patches/dnr-v2a/dnr-v2a-params.toml"]
-output_sha256 = "90bc2a14f42e66a5dbbdbe31d3d4491e4954a046b0d814e65b4b0ff48ffc7e52"
-bench = ["dsp-noop-hook", "dnr-v2b", "bundle-dsp-wiener"]
-requires = ["main-bundle-dnr"]
+bench = ["round-a-stock", "round-b-dsp"]
 
 [[product]]
 name = "tft-bundle"
 version = "1.0.0"
-description = "Every TFT feature in one image: 64-step waterfall, full-range window, averaged trace and the frame-0x21 settings from MAIN (TFT)."
+description = "Release-1 TFT: 64-step waterfall, full-range window, averaged trace and the frame-0x21 settings from MAIN (TFT)."
 target = "display"
 patch_sets = ["patches/tft-waterfall/tft-waterfall.toml"]
 output_sha256 = "363789e987ddcd6997ac68ff9a61712b1f096a4f726a1b79e4fc7ca5ff734c06"
-bench = ["tft-waterfall", "bundle-tft"]
+bench = ["round-a-stock", "round-b-tft"]
+
+[[product]]
+name = "main-final"
+version = "1.0.0"
+description = "Final MAIN: release 1 plus DNR/DNF menus 160-162, scope settings to the TFT, display menus 158-159, opt-in extended TX (item 154, default off) and the TX flag for the layouts (MAIN)."
+target = "main"
+patch_sets = [
+  "patches/menu-ext/menu-ext.toml",
+  "patches/scope-spans/scope-spans.toml",
+  "patches/cat-build-id/cat-build-id.toml",
+  "patches/menu-dsp/menu-dsp.toml",
+  "patches/scope-frame/scope-frame.toml",
+  "patches/menu-display/menu-display.toml",
+  "patches/ext-tx/ext-tx-core.toml",
+  "patches/ext-tx/ext-tx-menu.toml",
+  "patches/tx-status-bit/tx-status-bit.toml",
+  "patches/tile-keys/tile-keys.toml",
+  "patches/po-in-tx/po-in-tx.toml",
+  "patches/menu-waterfall/menu-waterfall.toml",
+  "patches/rx-state-bits/rx-state-bits.toml",
+]
+output_sha256 = "2d63a704a6d742e78a0acd3ce390a59d3b36d87809436b8448da9cc39eb2f19e"
+bench = ["round-a-stock", "round-c-main"]
+requires = ["dsp-final", "tft-final"]
+
+[[product]]
+name = "dsp-final"
+version = "1.0.0"
+description = "Final DSP: DNR v2 stage B, Wiener NR for voice and stage-A LMS for CW and data, and the new DNF (DSP). Needs main-final for the menus."
+target = "dsp"
+patch_sets = ["patches/dnr-v2b/dnr-v2b-noborrow.toml", "patches/dnr-v2a/dnr-v2a-params.toml"]
+output_sha256 = "90bc2a14f42e66a5dbbdbe31d3d4491e4954a046b0d814e65b4b0ff48ffc7e52"
+bench = ["round-a-stock", "round-c-dsp"]
+requires = ["main-final"]
+
+[[product]]
+name = "tft-final"
+version = "1.0.0"
+description = "Final TFT: release 1 plus the scope-tap layout engine (S1, S2) (TFT)."
+target = "display"
+patch_sets = [
+  "patches/tft-waterfall/tft-waterfall.toml",
+  "patches/scope-layout/scope-layout.toml",
+  "patches/scope-layout/scope-layout-s2.toml",
+  "patches/ext-tx-label/ext-tx-label.toml",
+]
+output_sha256 = "2a6af9b7e7726df52bdb3509447ece40007344df181d90386974852838b4246c"
+bench = ["round-a-stock", "round-c-tft"]

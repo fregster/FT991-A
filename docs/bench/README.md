@@ -2,9 +2,23 @@
 
 Written procedures for the human maintainer, who is the only person who flashes or
 operates the radio. Agents write them and never run them (CLAUDE.md rules 2 and 3). The
-format is in [`TEMPLATE.md`](TEMPLATE.md); results go in [`logs/`](logs/). The order to
-run them in, session by session, is [`PLAN.md`](PLAN.md); a new procedure must be
-scheduled there too (`tests/test_bench_plan.py`).
+format is in [`TEMPLATE.md`](TEMPLATE.md); results go in [`logs/`](logs/).
+
+**The bench is one round** ([`PLAN.md`](PLAN.md)): stock, release 1 and final, one
+session per chip each, and one merged checklist per image. A new feature procedure must be
+covered by a round checklist ("Covers") too (`tests/test_bench_plan.py`).
+
+## The round (WS9 D9.3)
+
+| ID | Configuration | Chip |
+|---|---|---|
+| [`round-a-stock`](round-a-stock.md) | A: stock baseline and rollback drills | MAIN, DSP, TFT |
+| [`round-b-main`](round-b-main.md) | B: release 1 | MAIN |
+| [`round-b-dsp`](round-b-dsp.md) | B: release 1 | DSP |
+| [`round-b-tft`](round-b-tft.md) | B: release 1 | TFT |
+| [`round-c-tft`](round-c-tft.md) | C: final | TFT |
+| [`round-c-dsp`](round-c-dsp.md) | C: final | DSP |
+| [`round-c-main`](round-c-main.md) | C: final, and everything together | MAIN |
 
 ## Base procedures (WS9)
 
@@ -17,7 +31,7 @@ scheduled there too (`tests/test_bench_plan.py`).
 | [`tx-sanity`](tx-sanity.md) | Power, ALC and spectral purity unchanged from stock, into a dummy load | transmit into a dummy load |
 | [`cat-conformance`](cat-conformance.md) | CAT conformance suite: the stock regression recording, an image's recording, and the diff | receive only |
 
-## Feature procedures
+## Feature procedures (reference; their checks run inside the round checklists)
 
 | ID | Owner | What it decides |
 |---|---|---|
@@ -32,14 +46,9 @@ scheduled there too (`tests/test_bench_plan.py`).
 | [`tx-status-bit`](tx-status-bit.md) | WS8 D8.3 | Whether the MAIN TX flag in status frame byte 2 can be released (frame 0x20 keeps flowing in TX) |
 | [`po-in-tx`](po-in-tx.md) | WS8 §7.8 N3 | Whether MAIN can carry PO in TX in the unread frequency nibbles with no visible change on the stock TFT. Runs after `tx-status-bit` |
 | [`ext-tx`](ext-tx.md) | WS7 D7.5 | Whether the MAIN side of opt-in extended TX (menu item 154) behaves as `SAFETY.md` requires |
-| [`tile-keys`](tile-keys.md) | WS8 D8.3 | Whether touch codes 5–9 toggle ATT, IPO, TUNER, SPLIT and VOX on a tap, and a hold on the TUNER tile never tunes (waits for a TFT that sends the codes) |
 | [`ext-tx-label`](ext-tx-label.md) | WS8, issue #53 | Whether the TFT's `EXT TX` label shows on every page while item 154 is ON (extended TX is released only with it) |
+| [`tile-keys`](tile-keys.md) | WS8 D8.3 | Whether touch codes 5–9 toggle ATT, IPO, TUNER, SPLIT and VOX on a tap, and a hold on the TUNER tile never tunes (waits for a TFT that sends the codes) |
 | [`menu-dsp`](menu-dsp.md) | WS9, for WS7 #84 | Whether WS7's MAIN image M (menu items 160–162) is safe with the stock DSP: the MAIN half of DNR v2b phase 2 |
-| [`bundle-main`](bundle-main.md) | WS9 D9.4 | Whether the release-1 MAIN bundle (scope spans, vendor `YI`, empty menu extension) can be released |
-| [`bundle-main-dnr`](bundle-main-dnr.md) | WS9 D9.4 | Whether the release-2 MAIN bundle (release 1 plus menu items 160–162) can be released |
-| [`bundle-dsp`](bundle-dsp.md) | WS9 D9.4 | Whether the release-1 DSP bundle (DNR v2a) can be released under the MAIN bundle |
-| [`bundle-dsp-wiener`](bundle-dsp-wiener.md) | WS9 D9.4 | Whether the release-2 DSP bundle (DNR v2b, Wiener) can be released under the release-2 MAIN bundle |
-| [`bundle-tft`](bundle-tft.md) | WS9 D9.4 | Whether the TFT release bundle can be released, with all three release-1 bundles in the radio |
 | [`perf-dsp`](perf-dsp.md) | WS10 D10.5 | Whether the DSP performance sets (perf-lms, perf-idle, perf-lms-dnroff) sound like stock, lose no link bytes, and lower supply current |
 | [`perf-main-pass-time`](perf-main-pass-time.md) | WS10 D10.5 | How long a MAIN super-loop pass takes (passive link timing, no flash, no CAT), and whether MAIN or TFT pass-time work is worth doing |
 
