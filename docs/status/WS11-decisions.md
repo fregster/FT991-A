@@ -1,0 +1,16 @@
+- Done: D11.1b NLMS refinement, PR #174 (merged).
+  - Method: the gate and search ranges were frozen and pushed before any run (3234d84). Tuned on a separate signal set; the gate is reported on the held-out D5.2 set.
+  - Result: gate failures fall from 63 to 32. Full-scale stability, headroom (≥ +8.9 dBFS RMS) and level independence are all kept.
+  - **Decision (maintainer, 2026-12-02):** `nlms-refined` is the D11.2 specification. The 32 remaining held-out cells are accepted: mostly low-level steady carriers (−3 to −5 dB) and kurtosis-only cells on loud tones. The step bound is not relaxed.
+- Done: D11.6 second pass (robustness of the BOTH tonal-bin protection), PR #175 (merged). The gate was frozen before the run; no detector setting passes it.
+  - **Decision (maintainer, 2026-12-02):** BOTH is not worth building. D11.6 and D11.7 are closed, and no redesign is funded. WS10's Wiener optimisation (D10.9) goes ahead on its own merits.
+- Done (brief rows lost when #121 was squash-merged, restored here):
+  - D11.5 is closed for selectivity (#137);
+  - D11.11, APF re-centring, is conditional on bench #143;
+  - a D11.1b row is added;
+  - the D11.1, D11.6 and D11.7 rows record the decisions above.
+- Done: D11.2 kernel for the D11.1 spec, rebuilt by WS2 as #184 (merged; #149 closed).
+- Next: update the D11.2 kernel to `nlms-refined` on `ws11-nlms-kernel-refined` (one unstacked PR) and prove it again (translation validation and differential emulation). Then WS10's optimisation pass: fold the energy into the tap loop and use the Newton form r + r(1 − P·r). Rebase onto the upstream emulator: the ILC rule is the hardware one (SPRUFE8B §7.9.7, 3 cycles); the 3-execute-packet rule is only a TI-assembler diagnostic and is dropped. Measured cycles go on that PR.
+- Blocked:
+  - D11.11 waits on WS9's bench check #143.
+- Bench: none.
