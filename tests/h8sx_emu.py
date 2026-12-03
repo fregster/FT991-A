@@ -270,6 +270,10 @@ class Cpu:
         elif op == 0x59 and lo == 0:  # jmp @ern
             self.pc = self.er[hi & 7] & 0xFFFFFF
             return
+        elif op == 0x5D and lo == 0:  # jsr @ern
+            self.push(pc + 2)
+            self.pc = self.er[hi & 7] & 0xFFFFFF
+            return
         elif op in {0x5A, 0x5E}:  # jmp / jsr @aa:24
             target = self.read(pc + 1, 3)
             if op == 0x5E:
