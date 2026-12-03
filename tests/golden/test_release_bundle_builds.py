@@ -79,7 +79,7 @@ def test_generated_images_build_from_the_bundle_alone(
     assert known_files.sha256(result.image) == NEW_LAYOUT[names]
 
 
-BUNDLES = [p for p in PRODUCTS if p.name.endswith("-bundle")]
+BUNDLES = PRODUCTS
 
 
 @pytest.mark.parametrize("product", BUNDLES, ids=lambda p: p.name)

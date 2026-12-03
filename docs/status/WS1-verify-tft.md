@@ -1,0 +1,2 @@
+- Done: `ft991a verify` handles the TFT `.bin` (raised by the user guide, #197). The TFT image has no checksum (`analysis/tft/NOTES.md`, verified absence), so verify says so explicitly and checks what exists: size and alignment, the stock reset vectors (fails if they differ), and whether it is a pinned stock file (a built image is reported as not pinned, with a pointer to `ft991a preflight`). SAFETY.md rule 5 now says what verify checks for each image. Verified on the stock TFT V02.00 and DSP files.
+- Next: `python -m ft991a` (`__main__.py`).

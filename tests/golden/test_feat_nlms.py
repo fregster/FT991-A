@@ -1,21 +1,23 @@
 """Golden test for WS11 D11.2 (``dsp/target/feat_nlms/``): the NLMS ``lms()`` kernel.
 
-The kernel is new behaviour, so it is proved against the D11.1 specification
-(``lab/ft991a_lab/nlms.py``, module docstring and ``NlmsDnr._lms``), not against stock.
-The method is WS10 D10.1's (``tests/golden/test_perf_lms.py``): the C674x interpreter
-``tests/c674x_emu.py`` runs the assembled kernel's objdump listing on symbolic inputs at
-stock's real argument addresses, and :func:`reference` builds the specification's
-operation graphs from the same symbols. Identical hash-consed graphs mean the same float
-operations on the same operands in the same order.
+The kernel is new behaviour, so it is proved against its specification, not against
+stock: ``lab/ft991a_lab/nlms.py`` with the ``nlms-refined`` variant (D11.1b; module
+docstring, ``NlmsDnr.reciprocals`` and ``NlmsDnr._lms``). The method is WS10 D10.1's
+(``tests/golden/test_perf_lms.py``): the C674x interpreter ``tests/c674x_emu.py`` runs the
+assembled kernel's objdump listing on symbolic inputs at stock's real argument addresses,
+and :func:`reference` builds the specification's operation graphs from the same symbols.
+Identical hash-consed graphs mean the same float operations on the same operands in the
+same order.
 
 Three things are added here, for this kernel only (WS10's files are not edited):
 
-- :class:`NlmsMachine` models the instructions the kernel uses beyond D10.1's set
-  (``LDDW``, ``LDNDW``, ``STDW``, ``STNDW``, ``RCPSP``, ``SHRU``) and two extra per-cycle
-  resource rules (one cross-path read per side, at most four reads of one register);
-- :class:`NlmsPool` collapses the kernel's reciprocal sequence (``RCPSP`` and two Newton
-  steps ``r·(2 - P·r)``) into one opaque node ``recip(P)``, so the reciprocal is the only
-  place where the kernel may differ from the specification's IEEE ``1/x``;
+- :class:`NlmsMachine` models what the shared machine lacks for this kernel (``LDNDW``,
+  ``STNDW``, a symbolic ``RCPSP``) and one more per-cycle rule (at most four reads of one
+  register);
+- :class:`NlmsPool` collapses the kernel's reciprocal sequence (``RCPSP``, a Newton step
+  ``r·(2 - P·r)`` and a step ``r + r·(1 - P·r)``) into one opaque node ``recip(P)``, so
+  the reciprocal is the only place where the kernel may differ from the specification's
+  IEEE ``1/x``;
 - :class:`NlmsPool` also folds ``ite(c, f(.., a, ..), f(.., b, ..))`` into
   ``f(.., ite(c, a, b), ..)``. This is sound for any deterministic ``f`` and lets the
   kernel select among precomputed results with the clip predicates instead of waiting for
@@ -97,7 +99,9 @@ TWO: Final = 0x40000000
 # except for the scratch base, a link-time symbol).
 CODE: Final = 0x11840000
 SCRATCH: Final = 0x11841000
-SCRATCH_BYTES: Final = 1472  # m[176] + 48 windows x 4 lanes (s[48] reuses the lanes area)
+SCRATCH_BYTES: Final = 2728  # K, ps, MQ[176], lanes of windows 0-3, 52 records
+K_ADDR: Final = SCRATCH  # K[level], an input the dispatcher sets
+PS_ADDR: Final = SCRATCH + 4  # ps, the smoothed regressor power: input and output
 
 
 def f32_bits(value: float | np.floating) -> int:
@@ -111,8 +115,14 @@ def bits_f32(bits: Value) -> np.float32:
     return np.float32(struct.unpack("<f", struct.pack("<I", bits & MASK32))[0])
 
 
-K: Final = f32_bits(nlms.NLMS_FTDX10.scale())
+SPEC: Final = nlms.NLMS_REFINED
+"""The D11.2 specification, adopted by the maintainer (2026-12-02)."""
 FLOOR: Final = f32_bits(nlms.FLOOR)
+A_COEF, B_COEF = (f32_bits(v) for v in SPEC.smoothing())
+CINV: Final = f32_bits(SPEC.cap_inverse())
+ONE: Final = 0x3F800000
+LEVEL: Final = 10
+"""The DNR level whose ``K`` the concrete tests pass."""
 
 
 # --------------------------------------------------------------------------- reciprocal
@@ -138,7 +148,10 @@ def _f(bits: int) -> np.float32:
 
 @dataclass
 class NlmsPool(Pool):
-    """D10.1's pool plus RCPSP, the reciprocal collapse and ite folding."""
+    """D10.1's pool plus RCPSP, the reciprocal collapse and ite folding.
+
+    The reciprocal is RCPSP, then ``r1 = r0·(2 - P·r0)``, then ``r = r1 + r1·(1 - P·r1)``.
+    """
 
     seed: Callable[[int], int] = rcpsp_truncated
     _levels: dict[int, tuple[int, Value]] = field(default_factory=dict)
@@ -152,18 +165,25 @@ class NlmsPool(Pool):
         return found
 
     def fop(self, op: str, a: Value, b: Value) -> Value:
-        """Float operations; ``r·(2 - P·r)`` on a level-k reciprocal of P is level k+1."""
-        if op == "mpysp" and isinstance(a, Node) and isinstance(b, Node):
-            level = self._levels.get(id(a))
-            if level is not None and level[0] < 2:
-                k, p = level
-                product = self.node("mpysp", p, a)
-                if b is self.node("subsp", TWO, product):
-                    name = "recip" if k == 1 else "newton1"
-                    found = self.node(name, p)
-                    self._levels[id(found)] = (k + 1, p)
-                    return found
+        """Float operations, with the two Newton steps on a reciprocal of P collapsed.
+
+        ``mpysp(r0, subsp(2, mpysp(P, r0)))`` on ``r0 = rcpsp(P)`` is ``newton1(P)``;
+        ``addsp(r1, mpysp(r1, subsp(1, mpysp(P, r1))))`` on ``r1 = newton1(P)`` is
+        ``recip(P)``.
+        """
+        level = self._levels.get(id(a)) if isinstance(a, Node) and isinstance(b, Node) else None
+        if level is not None:
+            k, p = level
+            if k == 0 and op == "mpysp" and b is self.node("subsp", TWO, self.node("mpysp", p, a)):
+                return self._level(self.node("newton1", p), 1, p)
+            correction = self.node("mpysp", a, self.node("subsp", ONE, self.node("mpysp", p, a)))
+            if k == 1 and op == "addsp" and b is correction:
+                return self._level(self.node("recip", p), 2, p)
         return super().fop(op, a, b)
+
+    def _level(self, found: Node, k: int, p: Value) -> Node:
+        self._levels[id(found)] = (k, p)
+        return found
 
     ieee: bool = False
     """Concrete only: the reference's reciprocal is IEEE ``1/x`` instead of the kernel's."""
@@ -172,16 +192,16 @@ class NlmsPool(Pool):
         """The specification's reciprocal: the opaque node the collapse produces.
 
         Concrete: IEEE ``1/x`` (with the C674x flush) when :attr:`ieee`, else the kernel's
-        sequence ``r0 = seed(P)``, ``r = r·(2 - P·r)`` twice.
+        sequence ``r0 = seed(P)``, ``r1 = r0·(2 - P·r0)``, ``r = r1 + r1·(1 - P·r1)``.
         """
         if not (self.concrete and isinstance(value, int)):
             return self.node("recip", value)
         if self.ieee:
             return f32_bits(np.float32(1.0) / _f(value)) if _f(value) != 0 else self.seed(value)
         r: Value = self.seed(value)
-        for _ in range(2):
-            r = self.fop("mpysp", r, self.fop("subsp", TWO, self.fop("mpysp", value, r)))
-        return r
+        r = self.fop("mpysp", r, self.fop("subsp", TWO, self.fop("mpysp", value, r)))
+        correction = self.fop("mpysp", r, self.fop("subsp", ONE, self.fop("mpysp", value, r)))
+        return self.fop("addsp", r, correction)
 
     def ite(self, cond: Value, then: Value, other: Value) -> Value:
         """``ite(c, f(.., a, ..), f(.., b, ..))`` is ``f(.., ite(c, a, b), ..)``."""
@@ -206,47 +226,35 @@ class NlmsPool(Pool):
 
 
 # --------------------------------------------------------------------------- machine
-_MEM = re.compile(
-    r"^\*(?P<pre>\+\+|--|\+|-)?(?P<base>[ab]\d+)(?P<post>\+\+|--)?"
-    r"(?:\((?P<bytes>\d+)\)|\[(?P<units>\d+)\])?$"
-)
 MAX_READS: Final = 4
-DOUBLE_WORD: Final = 8
 
 
 @dataclass
 class NlmsMachine(Machine):
-    """D10.1's machine plus the instructions and resource rules this kernel needs."""
+    """The shared machine plus what it lacks for this kernel: ``LDNDW``, ``STNDW``, a
+    symbolic ``RCPSP`` and the register-read rule.
 
-    packets_since_ilc: int = 0
+    WS10 is upstreaming these (#152); once ``tests/c674x_emu.py`` has them, this class and
+    :func:`_sources` reduce to nothing.
+    """
 
     def execute(self, work: Iterable[tuple[Packet, int]], *, in_buffer: bool) -> None:
-        """Two more per-cycle rules, then D10.1's checks and issue."""
+        """At most four reads of one register per cycle, then the shared checks and issue."""
         work = list(work)
-        crossings: dict[str, int] = {}
         reads: dict[str, int] = {}
         for packet, _ in work:
             for insn in packet.insns:
-                if insn.cross:
-                    crossings[insn.side] = crossings.get(insn.side, 0) + 1
-                    if crossings[insn.side] > 1:
-                        msg = f"0x{insn.address:08X}: two cross-path reads on side {insn.side}"
-                        raise ModelError(msg)
                 for reg in _sources(insn):
                     reads[reg] = reads.get(reg, 0) + 1
                     if reads[reg] > MAX_READS:
                         msg = f"0x{insn.address:08X}: {reg} read more than {MAX_READS} times"
                         raise ModelError(msg)
-        if not in_buffer:
-            self.packets_since_ilc += 1
         super().execute(work, in_buffer=in_buffer)
 
-    def issue(self, insn: Insn) -> None:  # noqa: C901 - one dispatch table
-        """The added instructions; everything else is D10.1's."""
+    def issue(self, insn: Insn) -> None:
+        """``LDNDW``, ``STNDW`` and ``RCPSP`` (a seed node or seed model); the rest shared."""
         op, ops = insn.op, insn.operands
-        if op not in {"lddw", "ldndw", "stdw", "stndw", "rcpsp", "shru", "shl", "addk"}:
-            if op == "mvc" and ops[1] == "ilc":
-                self.packets_since_ilc = 0
+        if op not in {"ldndw", "stndw", "rcpsp"}:
             super().issue(insn)
             return
         self._symbolic_pred = (None, False)
@@ -257,58 +265,23 @@ class NlmsMachine(Machine):
                 raise ModelError(msg)
             if (value != 0) == insn.pred[1]:
                 return
-        if op in {"lddw", "ldndw"}:
-            address = self._dw_address(insn, ops[0], aligned=op == "lddw")
+        if op == "rcpsp":
+            assert isinstance(self.pool, NlmsPool)
+            self.schedule(insn, ops[1], self.pool.rcpsp(self.operand(ops[0])), 0)
+            return
+        text = ops[0] if op == "ldndw" else ops[1]
+        address = self._address(insn, text, scale=8)
+        if address % 4:  # the model's memory holds words
+            msg = f"0x{insn.address:08X}: {op} address 0x{address:08X} is not word aligned"
+            raise ModelError(msg)
+        if op == "ldndw":
             high, low = ops[1].split(":")
             self.schedule(insn, low, self.load(address), LOAD_DELAY)
             self.schedule(insn, high, self.load(address + 4), LOAD_DELAY)
-        elif op in {"stdw", "stndw"}:
+        else:
             high, low = ops[0].split(":")
-            address = self._dw_address(insn, ops[1], aligned=op == "stdw")
             self.store(address, self.read(low))
             self.store(address + 4, self.read(high))
-        elif op == "rcpsp":
-            assert isinstance(self.pool, NlmsPool)
-            self.schedule(insn, ops[1], self.pool.rcpsp(self.operand(ops[0])), 0)
-        elif op == "shru":
-            self.schedule(insn, ops[2], self.integer(ops[0]) >> int(ops[1]), 0)
-        elif op == "addk":
-            self.schedule(insn, ops[1], (int(ops[0]) + self.integer(ops[1])) & MASK32, 0)
-        else:  # shl
-            self.schedule(insn, ops[2], (self.integer(ops[0]) << int(ops[1])) & MASK32, 0)
-
-    def _dw_address(self, insn: Insn, text: str, *, aligned: bool) -> int:
-        match = _MEM.match(text)
-        if match is None:
-            msg = f"0x{insn.address:08X}: addressing mode {text!r} is outside the model"
-            raise ModelError(msg)
-        base = match.group("base")
-        offset = int(match.group("bytes") or 0) + DOUBLE_WORD * int(match.group("units") or 0)
-        pre, post = match.group("pre"), match.group("post")
-        start = self.integer(base)
-        if pre in {"+", "++"}:
-            address = start + offset
-        elif pre in {"-", "--"}:
-            address = start - offset
-        else:
-            address = start
-        if pre in {"++", "--"}:
-            self.schedule(insn, base, address & MASK32, 0)
-        elif post is not None:
-            step = offset if post == "++" else -offset
-            self.schedule(insn, base, (start + step) & MASK32, 0)
-        address &= MASK32
-        if address % (DOUBLE_WORD if aligned else 4):
-            msg = f"0x{insn.address:08X}: {insn.op} address 0x{address:08X} is misaligned"
-            raise ModelError(msg)
-        return address
-
-    def sploop(self, packet: Packet) -> int:
-        """D10.1's SPLOOP, plus: MVC to ILC is outside the 3 packets before SPLOOP."""
-        if self.packets_since_ilc < 3:
-            msg = f"0x{packet.address:08X}: MVC to ILC within 3 execute packets of SPLOOP"
-            raise ModelError(msg)
-        return super().sploop(packet)
 
 
 def _sources(insn: Insn) -> list[str]:
@@ -362,6 +335,8 @@ class Block:
     leak: Value
     beta: Value
     e_prev: Value
+    k: Value
+    ps: Value
 
 
 def symbolic(pool: Pool, taps: int, samples: int) -> Block:
@@ -371,6 +346,7 @@ def symbolic(pool: Pool, taps: int, samples: int) -> Block:
         [pool.symbol("w", i) for i in range(max(taps, 0))],
         [pool.symbol("d", i) for i in range(max(samples, 0))],
         pool.symbol("mu"), pool.symbol("leak"), pool.symbol("beta"), pool.symbol("e_prev"),
+        pool.symbol("K"), pool.symbol("ps"),
     )  # fmt: skip
 
 
@@ -392,15 +368,18 @@ def run(text: str, pool: Pool, taps: int, samples: int, block: Block) -> Outcome
         for index, value in enumerate(values):
             memory[base + 4 * index] = value
     memory[MU], memory[LEAK] = block.mu, block.leak
+    memory[K_ADDR], memory[PS_ADDR] = block.k, block.ps
     regs: dict[str, Value] = {name: pool.symbol(name) for name in REGISTERS}
     regs.update(
         a4=X, b4=W, a6=D, b6=E_OUT, a8=Y_OUT, b8=block.beta, a10=block.e_prev,
         b10=taps & MASK32, a12=samples & MASK32, b14=DP, b15=SP, b3=RETURN,
     )  # fmt: skip
     initial = dict(regs)
-    outputs = {W + 4 * i for i in range(max(taps, 0))} | {
-        base + 4 * n for base in (Y_OUT, E_OUT) for n in range(max(samples, 0))
-    }
+    outputs = (
+        {W + 4 * i for i in range(max(taps, 0))}
+        | {PS_ADDR}
+        | {base + 4 * n for base in (Y_OUT, E_OUT) for n in range(max(samples, 0))}
+    )
     scratch = range(SCRATCH, SCRATCH + SCRATCH_BYTES)
     packets = parse_listing(text)
     loops = [a for a, p in sorted(packets.items()) if p.insns[0].op == "sploop"]
@@ -423,7 +402,7 @@ def run(text: str, pool: Pool, taps: int, samples: int, block: Block) -> Outcome
         name: machine.regs[name] for name in CALLEE_SAVED if machine.regs[name] != initial[name]
     }
     marks = [starts.get(a, cycles) for a in loops] + [cycles]
-    names = ("setup", "m", "energy", "recip", "samples")
+    names = ("setup", "m", "energy", "power", "recip", "samples")
     phases = dict(
         zip(
             names,
@@ -452,15 +431,26 @@ def lanes(pool: Pool, terms: list[Value]) -> Value:
 def reference(
     pool: NlmsPool, taps: int, samples: int, block: Block
 ) -> tuple[Value, dict[int, Value]]:
-    """The D11.1 specification (nlms.py ``NlmsDnr._lms``): return value and memory written."""
+    """The specification (nlms.py ``NlmsDnr._lms``, nlms-refined): return value and writes.
+
+    ``NlmsDnr.reciprocals`` with smoothing: ``p = energy(x_n)``, ``t1 = a·ps``,
+    ``t2 = b·p``, ``ps = t1 + t2``, ``pe = max(ps, p·cinv)`` (``max`` keeps ``ps`` unless
+    ``p·cinv > ps``), ``s[n] = (beta·K)·recip(pe + FLOOR)``.
+    """
     written: dict[int, Value] = {}
     x, w = block.x, list(block.w)
-    b = pool.fop("mpysp", block.beta, K)
+    b = pool.fop("mpysp", block.beta, block.k)
     m = [pool.fop("mpysp", block.mu, v) for v in x]
     s = []
+    ps = block.ps
     for n in range(samples):
         p = lanes(pool, [pool.fop("mpysp", v, v) for v in x[n : n + taps]])
-        s.append(pool.fop("mpysp", b, pool.recip(pool.fop("addsp", p, FLOOR))))
+        ps = pool.fop("addsp", pool.fop("mpysp", A_COEF, ps), pool.fop("mpysp", B_COEF, p))
+        q = pool.fop("mpysp", p, CINV)
+        pe = pool.ite(pool.fop("cmpgtsp", q, ps), q, ps)
+        s.append(pool.fop("mpysp", b, pool.recip(pool.fop("addsp", pe, FLOOR))))
+    if samples > 0:
+        written[PS_ADDR] = ps
     e = block.e_prev
     for n in range(samples):
         g1 = pool.fop("mpysp", e, s[n])
@@ -479,9 +469,16 @@ def reference(
 
 # --------------------------------------------------------------------------- concrete data
 def concrete(  # noqa: PLR0913 - the call's inputs
-    x: np.ndarray, w: np.ndarray, d: np.ndarray, *, leak: float, beta: float, e_prev: float
+    x: np.ndarray,
+    w: np.ndarray,
+    d: np.ndarray,
+    *,
+    leak: float,
+    beta: float,
+    e_prev: float,
+    ps: float = 0.0,
 ) -> Block:
-    """Concrete float32 inputs (as bits); ``mu`` is the model's 4.0."""
+    """Concrete float32 inputs (as bits); ``mu`` is the model's 4.0, ``K`` is level 10's."""
 
     def words(values: np.ndarray) -> list[Value]:
         return [int(v) for v in np.asarray(values, dtype=np.float32).view(np.uint32)]
@@ -491,18 +488,32 @@ def concrete(  # noqa: PLR0913 - the call's inputs
         words(w),
         words(d),
         f32_bits(dnr_lms.MU), f32_bits(leak), f32_bits(beta), f32_bits(e_prev),
+        f32_bits(SPEC.scale(LEVEL)), f32_bits(ps),
     )  # fmt: skip
 
 
-def model(block: Block) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.float32]:
-    """``NlmsDnr._lms`` on the same block: y, e, w and the returned e."""
-    dnr = nlms.NlmsDnr(nlms.NLMS_FTDX10)
+@dataclass(frozen=True)
+class Result:
+    """What ``NlmsDnr._lms`` produces for one block."""
+
+    y: np.ndarray
+    e: np.ndarray
+    w: np.ndarray
+    last: np.float32
+    ps: np.float32
+
+
+def model(block: Block) -> Result:
+    """``NlmsDnr._lms`` (nlms-refined) on the same block."""
+    dnr = nlms.NlmsDnr(SPEC)
     dnr.line[:] = [bits_f32(v) for v in block.x]
     dnr.weights[:] = [bits_f32(v) for v in block.w]
     dnr.error_prev = bits_f32(block.e_prev)
+    dnr.scale = bits_f32(block.k)
+    dnr.power = bits_f32(block.ps)
     desired = np.array([bits_f32(v) for v in block.d], dtype=np.float32)
     y, e = dnr._lms(desired, bits_f32(block.leak), bits_f32(block.beta))  # noqa: SLF001 - the specification
-    return y, e, dnr.weights.copy(), dnr.error_prev
+    return Result(y, e, dnr.weights.copy(), dnr.error_prev, dnr.power)
 
 
 def floats(outcome: Outcome, base: int, count: int) -> np.ndarray:
@@ -516,7 +527,7 @@ def random_block(rng: np.random.Generator, scale: float = 0.05) -> Block:
         (scale * rng.standard_normal(TAPS + SAMPLES)).astype(np.float32),
         (0.01 * rng.standard_normal(TAPS)).astype(np.float32),
         (scale * rng.standard_normal(SAMPLES)).astype(np.float32),
-        leak=float(dnr_lms.FTDX10_LEAK[5]), beta=0.7, e_prev=0.003,
+        leak=float(dnr_lms.FTDX10_LEAK[5]), beta=0.7, e_prev=0.003, ps=128 * scale**2,
     )  # fmt: skip
 
 
@@ -571,23 +582,28 @@ def test_the_reference_is_the_model() -> None:
     rng = np.random.default_rng(2)
     block = random_block(rng)
     result, written = reference(NlmsPool(concrete=True, ieee=True), TAPS, SAMPLES, block)
-    y, e, w, last = model(block)
+    want = model(block)
 
     def got(base: int, count: int) -> np.ndarray:
         return np.array([bits_f32(written[base + 4 * i]) for i in range(count)])
 
-    assert np.array_equal(got(Y_OUT, SAMPLES), y)
-    assert np.array_equal(got(E_OUT, SAMPLES), e)
-    assert np.array_equal(got(W, TAPS), w)
-    assert bits_f32(result) == last
+    assert np.array_equal(got(Y_OUT, SAMPLES), want.y)
+    assert np.array_equal(got(E_OUT, SAMPLES), want.e)
+    assert np.array_equal(got(W, TAPS), want.w)
+    assert bits_f32(result) == want.last
+    assert bits_f32(written[PS_ADDR]) == want.ps
 
 
-TOLERANCE: Final = 1e-6
+TOLERANCE: Final = 2e-5
 """Kernel vs model, per block: |difference| <= TOLERANCE x the block's peak |value|.
 
-The only intended difference is the reciprocal (RCPSP + Newton is within 2 ulp of IEEE
-``1/x``; see the README), plus the C674x denormal flush, which the model does not do.
-Measured: below 3e-7 on every case here and in the README's wider study.
+The only intended difference is the reciprocal (RCPSP + two Newton steps is within 1 ulp
+of IEEE ``1/x``; see the README), plus the C674x denormal flush, which the model does not
+do. The adaptation amplifies a 1-ulp step difference when the step is near its bound:
+measured worst 8e-6 of peak ("jump": the cap acting after a 55 dB rise) and 3.6e-6 across
+blocks; at most 3e-7 in the other cases. That the reciprocal is the only difference is
+proved bit for bit elsewhere (the symbolic and IEEE-arithmetic tests). ``ps`` has no
+reciprocal in its chain, so it is compared bit for bit.
 """
 
 
@@ -607,19 +623,23 @@ def _cases() -> list[tuple[str, Block]]:
     impulse[100] = 1.0
     square = np.where(rng.random(TAPS + SAMPLES) < 0.5, -10.0, 10.0).astype(np.float32)
 
-    def case(x: np.ndarray, w: np.ndarray, d: np.ndarray, beta: float, e_prev: float) -> Block:
-        return concrete(x, w, d, leak=leak, beta=beta, e_prev=e_prev)
+    def case(  # noqa: PLR0913, PLR0917 - one block's inputs
+        x: np.ndarray, w: np.ndarray, d: np.ndarray, beta: float, e_prev: float, ps: float
+    ) -> Block:
+        return concrete(x, w, d, leak=leak, beta=beta, e_prev=e_prev, ps=ps)
 
     zeros = np.zeros(TAPS + SAMPLES, dtype=np.float32)
     return [
-        ("quiet", case(noise(1e-4, 176), noise(0.01, 128), noise(1e-4, 48), 0.7, 1e-4)),
-        ("typical", case(noise(0.05, 176), noise(0.01, 128), noise(0.05, 48), 0.7, 0.003)),
-        ("loud", case(noise(3.0, 176), noise(0.01, 128), noise(3.0, 48), 1.5, 1.0)),
-        ("zeros", case(zeros, zeros[:TAPS], zeros[:SAMPLES], 0.7, 0.0)),
-        ("impulse", case(impulse, noise(0.01, 128), noise(0.1, 48), 0.7, 0.5)),
-        ("full scale", case(square, noise(0.1, 128), noise(10.0, 48), 0.7, 5.0)),
-        ("clips", case(noise(0.5, 176), noise(0.5, 128), noise(50.0, 48), 0.7, 10.0)),
-        ("denormal", case(noise(1e-39, 176), noise(0.01, 128), noise(0.01, 48), 0.7, 0.003)),
+        ("quiet", case(noise(1e-4, 176), noise(0.01, 128), noise(1e-4, 48), 0.7, 1e-4, 1e-6)),
+        ("typical", case(noise(0.05, 176), noise(0.01, 128), noise(0.05, 48), 0.7, 0.003, 0.3)),
+        ("loud", case(noise(3.0, 176), noise(0.01, 128), noise(3.0, 48), 1.5, 1.0, 1100.0)),
+        ("zeros", case(zeros, zeros[:TAPS], zeros[:SAMPLES], 0.7, 0.0, 0.0)),
+        ("impulse", case(impulse, noise(0.01, 128), noise(0.1, 48), 0.7, 0.5, 0.0)),
+        ("full scale", case(square, noise(0.1, 128), noise(10.0, 48), 0.7, 5.0, 12800.0)),
+        ("clips", case(noise(0.5, 176), noise(0.5, 128), noise(50.0, 48), 0.7, 10.0, 32.0)),
+        ("jump", case(noise(0.5, 176), noise(0.01, 128), noise(0.5, 48), 0.7, 0.1, 1e-4)),
+        ("decay", case(noise(1e-3, 176), noise(0.01, 128), noise(1e-3, 48), 0.7, 0.01, 50.0)),
+        ("denormal", case(noise(1e-39, 176), noise(0.01, 128), noise(0.01, 48), 0.7, 0.003, 0.0)),
     ]
 
 
@@ -627,11 +647,43 @@ def _cases() -> list[tuple[str, Block]]:
 @pytest.mark.parametrize(("name", "block"), _cases(), ids=[name for name, _ in _cases()])
 def test_kernel_matches_the_model_within_the_tolerance(name: str, block: Block) -> None:
     outcome = run(kernel_listing(), NlmsPool(concrete=True), TAPS, SAMPLES, block)
-    y, e, w, last = model(block)
-    assert _close(floats(outcome, Y_OUT, SAMPLES), y), name
-    assert _close(floats(outcome, E_OUT, SAMPLES), e), name
-    assert _close(floats(outcome, W, TAPS), w), name
-    assert _close(np.array([bits_f32(outcome.result)]), np.array([last])), name
+    want = model(block)
+    assert _close(floats(outcome, Y_OUT, SAMPLES), want.y), name
+    assert _close(floats(outcome, E_OUT, SAMPLES), want.e), name
+    assert _close(floats(outcome, W, TAPS), want.w), name
+    assert _close(np.array([bits_f32(outcome.result)]), np.array([want.last])), name
+    assert bits_f32(outcome.memory[PS_ADDR]) == want.ps, name
+
+
+@needs_tic6x
+def test_kernel_follows_the_model_across_blocks() -> None:
+    """Weights, e_prev and ps carried from block to block, by the kernel and by the model.
+
+    The input steps from quiet to loud and back, so the cap (``p·cinv > ps``) and the
+    smoothing both act; each block's outputs stay within the tolerance of the model's.
+    """
+    rng = np.random.default_rng(5)
+    leak, beta = float(dnr_lms.FTDX10_LEAK[5]), 0.7
+    dnr = nlms.NlmsDnr(SPEC)
+    dnr.scale = np.float32(SPEC.scale(LEVEL))
+    w = np.zeros(TAPS, dtype=np.float32)
+    e_prev, ps = 0.0, 0.0
+    line = np.zeros(TAPS + SAMPLES, dtype=np.float32)
+    for level in (1e-3, 1e-3, 0.3, 0.3, 0.3, 1e-3):
+        line = np.concatenate((line[SAMPLES:], (level * rng.standard_normal(SAMPLES))))
+        line = line.astype(np.float32)
+        d = (level * rng.standard_normal(SAMPLES)).astype(np.float32)
+        block = concrete(line, w, d, leak=leak, beta=beta, e_prev=e_prev, ps=ps)
+        outcome = run(kernel_listing(), NlmsPool(concrete=True), TAPS, SAMPLES, block)
+        dnr.line[:] = line
+        y, e = dnr._lms(d, np.float32(leak), np.float32(beta))  # noqa: SLF001 - the specification
+        assert _close(floats(outcome, Y_OUT, SAMPLES), y)
+        assert _close(floats(outcome, E_OUT, SAMPLES), e)
+        w = floats(outcome, W, TAPS).astype(np.float32)
+        assert _close(w, dnr.weights)
+        e_prev = float(bits_f32(outcome.result))
+        ps = float(bits_f32(outcome.memory[PS_ADDR]))
+        assert ps == dnr.power
 
 
 @needs_tic6x
@@ -639,7 +691,7 @@ def test_cycles_per_block() -> None:
     pool = NlmsPool()
     outcome = run(kernel_listing(), pool, TAPS, SAMPLES, symbolic(pool, TAPS, SAMPLES))
     assert outcome.cycles == sum(outcome.phases.values())
-    assert outcome.cycles <= 14_000  # gate 40k; stock 180k; D10.1 26.8k (README table)
+    assert outcome.cycles <= 11_800  # gate 40k; stock 180k; D10.1 26.8k (README table)
     assert outcome.phases["samples"] <= 48 * 236
 
 
@@ -697,13 +749,8 @@ def test_model_refuses_a_fresh_cross_path_read_from_side_a() -> None:
         )
 
 
-def test_model_refuses_ilc_in_the_three_packets_before_sploop() -> None:
-    with pytest.raises(ModelError, match="within 3 execute packets"):
-        _tiny("mvc .S2 b0,ilc", "nop 5", "sploop 1", "spkernel 0,0", "bnop .S2 b3,5")
-
-
 @needs_tic6x
 def test_model_refuses_a_misaligned_double_word() -> None:
     pool = NlmsPool()
-    with pytest.raises(ModelError, match="misaligned"):
+    with pytest.raises(ModelError, match="not aligned"):
         run(listing(assemble(scratch=SCRATCH + 4), CODE), pool, 4, 1, symbolic(pool, 4, 1))

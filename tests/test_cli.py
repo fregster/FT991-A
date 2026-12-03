@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from builders import make_dat, make_sfl, patch_set_toml
+from builders import make_dat, make_sfl, make_tft, patch_set_toml
 from ft991a import __version__, cli, known_files, sfl2
 from ft991a.dsp_fw import L2_END, L2_START
 from ft991a.main_fw import IMAGE_SIZE, MainFirmware
@@ -77,6 +77,30 @@ def test_verify_a_newer_sfl(
     path.write_bytes(raw[:-1] + b"\x00")
     assert cli.main(["verify", str(path)]) == 2
     assert "no known salt gives the stored CRC" in capsys.readouterr().err
+
+
+def test_verify_a_tft_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    raw = make_tft([])
+    path = tmp_path / "TFT.bin"
+    path.write_bytes(raw)
+    assert cli.main(["verify", str(path)]) == 0
+    assert capsys.readouterr().out == (
+        f"{path}: TFT ok, {len(raw)} bytes, PC 0x0C000800 SP 0xFFF80400 (stock vectors), no "
+        "checksum to verify (the image has none), not a pinned file (a built image: check it "
+        "with `ft991a preflight` and its manifest)\n"
+    )
+    pinned = next(k for k in known_files.KNOWN_FILES if k.kind is known_files.Kind.DISPLAY)
+    monkeypatch.setattr(known_files, "_BY_HASH", {known_files.sha256(raw): pinned})
+    assert cli.main(["verify", str(path)]) == 0
+    assert capsys.readouterr().out.endswith(f", pinned {pinned.name} {pinned.version}\n")
+    path.write_bytes(raw[:4] + b"\x00" * 4 + raw[8:])  # SP changed
+    assert cli.main(["verify", str(path)]) == 1
+    assert "(NOT the stock vectors)" in capsys.readouterr().out
+    path.write_bytes(raw[:6])
+    assert cli.main(["verify", str(path)]) == 2
+    assert "a TFT image is a multiple of 4 bytes" in capsys.readouterr().err
 
 
 def test_extract_main_and_dsp(sfl_path: Path, dat_path: Path, tmp_path: Path) -> None:
