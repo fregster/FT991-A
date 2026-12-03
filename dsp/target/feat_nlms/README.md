@@ -7,7 +7,8 @@ maintainer chose on 2026-12-02, **`nlms-refined`** (D11.1b, `nlms.NLMS_REFINED`;
 a per-level `K` table. It keeps the stock
 signature, so D11.3 can call it from the same `callp` in `dnr_process`. This deliverable
 is the **kernel only**: no patch set and no image. Placement of the code and of its scratch
-buffer is D11.3's (with WS6, #126).
+buffer is D11.3's: `patches/dnr-v2b/dnr-v2b-nlms.toml` places it at 0x11806B20 with the scratch at
+the start of `wnr` (`patches/dnr-v2b/README.md`, "NLMS").
 
 - **Status:** proved against `nlms-refined` by translation validation, with the
   reciprocal as the one opaque operation, and checked concretely against the model within
