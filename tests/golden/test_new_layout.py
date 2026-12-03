@@ -29,8 +29,8 @@ TABLE_825 = tft_images.TABLE + 4 * 825
 
 #: patch-set files built together -> output SHA-256
 PINS = {
-    (NEW_LAYOUT,): "1a3a93d60ecb61d8ded1a2b26887f3f6685faabdc6d00f6b678686e1aa20ba01",
-    (NEW_LAYOUT, WATERFALL): "e1a7f70d23fc39d2f4d0606d6fbb73d9723864d44522907492c2d2abbbfe4250",
+    (NEW_LAYOUT,): "c94a906584d41fbce917ade07dfc14b7d3cb3e25803d20a7c051089197413226",
+    (NEW_LAYOUT, WATERFALL): "f6cc83546e656edba2dc796c03d201b4032d92c3ece0f172a8721bb73a66e24c",
 }
 
 

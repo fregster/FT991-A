@@ -15,6 +15,12 @@ layout engine (PR #141) has merged.
 - **13 `[[generated]]` images**, drawn at build time from our own parameters and the vendored
   Saira fonts (SIL OFL 1.1, ADR 0009). They are packed down from the top of the freed block,
   0x0C0DBADC–0x0C0E3F80 (33 956 bytes), so its bottom stays free for the S2/S3 art and code.
+- **4 `[[section]]`s, the needle (§7.8):** our SH-2A routine at 0x0C0D9400 (132 bytes,
+  0x100 reserved), then the outer band's span block (S and TX scales, 5384 bytes) at
+  0x0C0D9500 and the inner (PO) band's (3728 bytes) at 0x0C0DAA08, ending at 0x0C0DB898,
+  below the art. The outer block is two sections (0x0C0D9500, 0x0C0DA500), as the firmware
+  guard exempts assembly records up to 4096 bytes. Nothing calls the routine yet (the meter hook comes with PR 2).
+  `tests/test_new_layout_needle.py` checks that the sections are the model's.
   No table slot is used: code draws each image through its cell (`images.md` §1, verified).
 
 | image | what | size |
@@ -88,8 +94,8 @@ seven accent colours. The soft keys show as placeholders: the stock routine draw
 
 | build | SHA-256 |
 |---|---|
-| `new-layout.toml` | `1a3a93d60ecb61d8ded1a2b26887f3f6685faabdc6d00f6b678686e1aa20ba01` |
-| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `e1a7f70d23fc39d2f4d0606d6fbb73d9723864d44522907492c2d2abbbfe4250` |
+| `new-layout.toml` | `c94a906584d41fbce917ade07dfc14b7d3cb3e25803d20a7c051089197413226` |
+| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `f6cc83546e656edba2dc796c03d201b4032d92c3ece0f172a8721bb73a66e24c` |
 
 Preflight T6 warns on about 20 `mov.l`-shaped halfwords inside the generated pixel data
 (T6 skips the pixel data of images in the table, and these images have no table slot).

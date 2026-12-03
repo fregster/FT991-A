@@ -1016,6 +1016,45 @@ def needle_asm() -> str:
     )
 
 
+#: Placement in the freed frame block, just below the art (lowest 0x0C0DBADC): the routine,
+#: then the outer (S/TX) band block, then the inner (PO) band block, each word-aligned.
+NEEDLE_AT: Final = 0x0C0D9400
+NEEDLE_CODE_MAX: Final = 0x100
+ART_FLOOR: Final = 0x0C0DBADC
+#: The firmware guard exempts assembly records up to 4096 bytes, so a band block is placed
+#: as contiguous sections of at most this many bytes.
+SECTION_MAX: Final = 4096
+#: The bands' art positions, by art name.
+NEEDLE_BANDS: Final = (("nl-arc-s", "outer"), ("nl-arc-po-inner", "inner"))
+
+
+def needle_words(block: bytes) -> str:
+    """``block`` as SH-2A ``.word`` lines (8 per line), for a display ``[[section]]``."""
+    words = [f"0x{int.from_bytes(block[i : i + 2], 'big'):04X}" for i in range(0, len(block), 2)]
+    return "".join(f"\t.word {', '.join(words[i : i + 8])}\n" for i in range(0, len(words), 8))
+
+
+def needle_layout(art: Art) -> tuple[tuple[str, int, str], ...]:
+    """The needle sections: (name, address, asm), the routine, then each band block in parts.
+
+    Raises:
+        ValueError: the blocks run into the art above them.
+    """
+    at = {"outer": ARC_OUTER_AT, "inner": ARC_INNER_AT}
+    out = [("needle", NEEDLE_AT, needle_asm())]
+    cursor = NEEDLE_AT + NEEDLE_CODE_MAX
+    for name, where in NEEDLE_BANDS:
+        block = band_block(art.specs[name], at[where], NEEDLE)
+        for part, start in enumerate(range(0, len(block), SECTION_MAX)):
+            piece = block[start : start + SECTION_MAX]
+            out.append((f"needle-{where}-{part}", cursor + start, needle_words(piece)))
+        cursor += (len(block) + 3) & ~3
+    if cursor > ART_FLOOR:
+        msg = f"needle data ends at 0x{cursor:X}, above the art at 0x{ART_FLOOR:X}"
+        raise ValueError(msg)
+    return tuple(out)
+
+
 #: Frame byte 10 bit 4: MAIN's po-in-tx marker (#172, ``analysis/tft/po_in_tx.md``).
 PO_MARKER: Final = 0x10
 

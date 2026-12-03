@@ -1013,8 +1013,9 @@ step on the user's image (found by hash, skipped when absent).
   It saves r10–r14 and PR and applies stock's FPSCR mask after every call.
   `tests/test_new_layout_needle.py` runs it in `tests/sh2a_emu.py` with the three stock
   calls stubbed: every step of both bands makes exactly the model's calls, in order
-  (clip, colour, one fill per span, clip reset), and keeps r8–r15. Placement in the freed
-  tail (`[[section]]`, #151) comes with PR 2.
+  (clip, colour, one fill per span, clip reset), and keeps r8–r15. It is placed by
+  `new-layout.toml` at 0x0C0D9400, with the band blocks at 0x0C0D9500 and 0x0C0DAA08, below
+  the art (not yet called).
 - **PO in transmit.** The inner needle takes its position from one accessor, `po_step`:
   1. MAIN's po-in-tx value (#172, `analysis/tft/po_in_tx.md`) when frame byte 2 bit 1 (TX)
      and byte 10 bit 4 (marker) are both set: PO7 = (byte 10 bits 7–5) << 4 | byte 14

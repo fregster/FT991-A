@@ -8,6 +8,7 @@ match the host model's spans, in order, with the registers and FPSCR as the cont
 
 import importlib.util
 import sys
+import tomllib
 from pathlib import Path
 from types import ModuleType
 
@@ -128,3 +129,41 @@ def test_routine_draws_the_model_spans(name: str, at: tuple[int, int]) -> None:
         assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
         assert cpu.r[15] == stack
         assert not cpu.fpscr & 0x00180000
+
+
+def test_patch_set_places_the_model_needle() -> None:
+    """new-layout.toml's needle sections are the model's routine and band blocks, below the art."""
+    with (REPO_ROOT / "patches" / "scope-layout" / "new-layout.toml").open("rb") as handle:
+        raw = tomllib.load(handle)
+    placed = {s["address"]: s["data"] for s in raw["section"]}
+    layout = nl.needle_layout(ART)
+    assert len(placed) == len(layout)
+    for name, address, source in layout:
+        data = placed[address]
+        assert data["arch"] == "sh2a"
+        assert data["asm"] == source, name
+    code = bytes.fromhex(placed[nl.NEEDLE_AT]["bytes"])
+    assert len(code) <= nl.NEEDLE_CODE_MAX
+    at = {"outer": nl.ARC_OUTER_AT, "inner": nl.ARC_INNER_AT}
+    parts = sorted(placed.items())[1:]
+    cursor = nl.NEEDLE_AT + nl.NEEDLE_CODE_MAX
+    for name, where in nl.NEEDLE_BANDS:
+        block = nl.band_block(ART.specs[name], at[where], nl.NEEDLE)
+        joined = b""
+        while len(joined) < len(block):
+            address, data = parts.pop(0)
+            assert address == cursor + len(joined)
+            piece = bytes.fromhex(data["bytes"])
+            assert len(piece) <= nl.SECTION_MAX
+            joined += piece
+        assert joined == block
+        assert cursor % 4 == 0
+        cursor += (len(block) + 3) & ~3
+    assert not parts
+    assert cursor <= nl.ART_FLOOR
+
+
+def test_needle_layout_refuses_to_reach_the_art(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(nl, "ART_FLOOR", nl.NEEDLE_AT + nl.NEEDLE_CODE_MAX)
+    with pytest.raises(ValueError, match="above the art"):
+        nl.needle_layout(ART)
