@@ -722,7 +722,7 @@ Listen on the bench as part of `docs/bench/dnr-v2b.md` (voice in band noise, NOR
 FAST, levels 1, 8, 15, and a burst of impulsive noise in FAST); nothing new is needed
 beyond that procedure. D10.9 (a2) is the first D10.9 change to alter the DSP image.
 
-### 9.7 Cycles measured in the interpreter; D10.9 (c): the FFT restructured in C
+### 9.7 Cycles measured in the interpreter; D10.9 (c) and (d): the FFT in C, then in SPLOOP
 
 **Method [verified].** `tests/golden/test_wnr_cycles.py` disassembles the code section of the
 committed `dnr-v2b-noborrow` set and runs it in `tests/c674x_emu.py` with concrete data:
@@ -748,6 +748,7 @@ the DSP's arithmetic therefore agree on the whole kernel, and the static study's
 |---|---:|---:|---:|---:|---:|---:|
 | (a2), baseline | 249,725 | 119,705 | 68,362 | 73,239 | 1,636 | 11,140 B |
 | (c) | 213,028 | 103,646 | 49,949 | 54,955 | 1,636 | 11,268 B |
+| (d) | 153,584 | 78,570 | 20,227 | 25,233 | 1,636 | 11,556 B |
 
 **(c) [verified: host bit identity, interpreter digest].** `cfft` is restructured with the same
 float operations in the same order:
@@ -765,3 +766,47 @@ Saved: 36.7k cycles (−14.7 %) in the NORMAL worst block and 16.1k in FAST, for
 Option C estimated about 50k with a 26-cycle butterfly. GCC's loop is 31 cycles: the
 MPYSP→SUBSP→ADDSP chain of one butterfly sets it, because GCC does not overlap butterflies.
 Bit reversal fell from about 35 to 9 cycles per index. (d) removes the latency bound.
+
+**(d) [verified: translation validation, host bit identity, interpreter digest].** Every
+butterfly now runs in one hand-scheduled SPLOOP, `wnr_bfly` in `wnr_fft.c` (top-level
+`__asm__`, compiled only for the C674x; the host build keeps a C loop with the same
+definition). One iteration takes 24 cycles and a new one starts every 4 (ii = 4), so a run
+of n butterflies costs 4n + 31 cycles with the call's set-up and return. The kernel takes
+the twiddle's real and sine parts through two pointers (`wr_at`, `ws_at`), each read with
+LDW, and flips the sign by XOR with a mask, so one kernel covers the direct twiddles, the
+ones past the quarter turn (the two parts swapped, one negated) and the inverse transform's
+conjugate. `stage()` drives it with one run per twiddle over every group while the twiddles
+are few (len ≤ 2 · groups, the early stages), and one run per group of its direct twiddles
+and one of its quarter-turn ones otherwise. The 256-point complex transform inside a
+512-point real one is 1,024 butterflies in 45 runs (31 in the five early stages, 14 in the
+three late ones). Butterflies of one stage touch disjoint values, so the order of runs is
+free.
+
+- **Proof.** `test_wnr_cycles.py` runs the image's `wnr_bfly` on symbolic data for six run
+  shapes (one butterfly, a twiddle over every group, a group over its twiddles, the largest
+  of each), direct and quarter-turn, forward and inverse. Its stores must be the very
+  hash-consed operation graphs of the C definition (the D10.1 method), it must take
+  4n + 31 cycles and it must leave A0–A15 and B0–B15 alone. The interpreter checks the
+  schedule's resource rules on the way: one unit, T path and cross path per cycle modulo
+  4, no fresh cross-path read in the loop buffer (SPRUFE8B 7.16), ILC written 4 cycles
+  before SPLOOP. It also passes the four-reads-per-register rule of `ws10-emu-upstream`.
+- **Identity.** `test_wnr.c` checks 20,000 transforms against the frozen old FFT; the output
+  digests of both modes are unchanged.
+- **Alignment.** LDDW/STDW need 8-byte addresses. The FFT's data is `work[]` in the state,
+  at a multiple of 8 (`wnr.c` checks `offsetof` at compile time), and every image places
+  the state at a multiple of 8 (`test_wnr_cycles.py` checks each layout). The twiddles are
+  read with LDW, so the table needs no more than its natural alignment.
+- **Code.** +288 B over (c) (one 160-B kernel; `runs()` is kept out of line, or GCC
+  inlines it three times). Region A keeps 600 B spare, the canary image 56 B. A first
+  version with two kernels (LDDW of the twiddle pair, one kernel per part order) was 192 B
+  larger and did not fit the canary image.
+- **Stack [inferred, `-fstack-usage`].** The deepest chain grows from 152 B to 272 B
+  (`cfft` 56 B and `runs` 72 B, which save callee-saved registers around their calls). The
+  stock stack's headroom below the DNR call site is unverified (`dsp/target/README.md`).
+
+Saved: 59.4k cycles (−27.9 %) in the NORMAL worst block over (c), 25.1k (−24.2 %) in FAST;
+from the (a2) baseline, 96.1k (−38.5 %) and 41.1k (−34.4 %). Each 512-point transform is
+now about 20–25k cycles, of which the runs are about 5.5k (1,024 × 4 + 45 × 31) [inferred
+from the kernel's measured cost]. The rest is the bit reversal (about 2.3k), the calls and
+the real-transform post- and pre-processing loops of `wnr_rfft`/`wnr_irfft`, which GCC does
+not pipeline; they are the next FFT-side target, with (e) and (f).

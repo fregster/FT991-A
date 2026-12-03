@@ -73,7 +73,7 @@ def test_images_keep_or_derive_their_pixels(firmware_file: Loader) -> None:
     assert repack.images == tuple(range(825, 833))
     for index in repack.images:
         assert t.stock_image(image, index).pixmap() == t.stock_image(stock, index).pixmap()
-    assert len(s2.images) == 32
+    assert len(s2.images) == 32 + 19  # S2's art, then S3b's 106- and 104-row images
     for item in s2.images:
         header = int.from_bytes(image[item.address - t.LOAD_ADDRESS :][:4], "big")
         built = t.read_image(image, header)
@@ -93,8 +93,9 @@ def test_images_keep_or_derive_their_pixels(firmware_file: Loader) -> None:
     assert {heights[n] for n in heights if n.startswith(("meter-", "overlay-"))} <= {30, 13}
     assert heights["box-124-118"] == 118
     assert heights["box-145-36"] == 36
-    assert {heights[n] for n in heights if n.startswith("frame-")} == {73}
-    assert not [n for n in heights if n.startswith("centre-line-")]  # stock lines (§13.1)
+    assert {heights[n] for n in heights if n.startswith("frame-")} == {73, 106}  # S2, S3b
+    # state 2 keeps the stock centre lines (§13.1); the full-screen states get 104-row ones
+    assert {heights[n] for n in heights if n.startswith("centre-line-")} == {104}
     assert {heights[n] for n in heights if n.startswith("wf-sprite-")} == {20}
     for item in s2.images:  # the painter blocks take a sprite's data as its cell + 4
         assert t.read_image(image, _cell(image, item.address)).header.data == item.address + 4

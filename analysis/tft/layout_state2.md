@@ -1052,9 +1052,9 @@ Both Classic and the New layout extend it.
 | Classic 1, SPECTRUM | 0-57 (painted, not shown) | 0-58 spectrum | stock | stock |
 | Classic 2, WATER FALL | 0-49 waterfall | 0-19 spectrum | B → C cell | built (§17) |
 | Classic 2, SPECTRUM | 0-49 waterfall (not shown) | 0-58 spectrum at y 142 | stock C | built (§17), option (b) |
-| Classic 3, WATER FALL | 0-51 waterfall | 0-50 spectrum | B → C cell | S3, fits (§14.3) |
-| Classic 4, WATER FALL | 0-57 waterfall (top of a split) | 0-28 spectrum; 29-44 waterfall tail | spectrum, top, tail (cell 0x0C37D2A4) | S3, split (§15.2) |
-| Classic 3/4/5-full, SPECTRUM | 1-45 spectrum top (45 rows), scroll off | 0-58 spectrum bottom (59 rows) | top, bottom | S3, split (§15.2) |
+| Classic 3, WATER FALL | 0-51 waterfall (A, y 149) | 0-50 spectrum (y 97) | stock cells, buffers swapped | built (§19) |
+| Classic 4, WATER FALL | 0-57 waterfall (top of a split, y 127) | 0-28 spectrum (y 97); 29-44 waterfall tail (y 185) | spectrum, top, tail (cell 0x0C37D2A4) | built (§19) |
+| Classic 3/4/5-full, SPECTRUM | 1-45 spectrum top (45 rows, y 97), scroll off | 0-58 spectrum bottom (59 rows, y 142) | top (cell 0x0C37D2A8), bottom | built (§19) |
 | Classic 5-lite | not shown (stock painters, state 1 blocks) | 0-58 spectrum (stock path, forced) | stock SPECTRUM path | built (§16) |
 | New, SPECTRUM ONLY | the New-layout agent's rows | the New-layout agent's rows | force SPECTRUM | the New-layout agent corrects these rows in its PR 2 |
 | New, SPLIT | the New-layout agent's rows | the New-layout agent's rows | force WATER FALL | the New-layout agent corrects these rows in its PR 2 |
@@ -1389,4 +1389,100 @@ states 1 and 2, and against the host model `paint_column` for the new fields).
   So the stock clear (106, 112) covers 7 rows, y 106–112, and a rectangle
   (top, bottom) = (t, t) clears exactly row t. The earlier notes called the bottom
   exclusive; that was wrong.
-- **No state uses any of it yet.** S3b's states 3, 4 and full-screen 5 will.
+- **No state uses any of it yet.** S3b's states 3, 4 and full-screen 5 do (§19).
+
+## 19. S3b: states 3, 4 and 5-full [verified]
+
+S3b adds the full-screen states and the transmit fallback on top of S3a, using only the
+stock buffers (§15) and the freed image block. A scope tap now cycles 1 → 2 → 3 → 4 → 5 → 1
+(the S1 wrap table is `0102030400`). Proofs, all differential emulation against the
+pinned stock image or against host models: `test_scope_state2.py` (blits, meters,
+rectangle, transmit), `test_scope_painters.py`, `test_scope_scroll.py`,
+`test_scope_path.py` (the five-state cycle) and `test_layouts_model.py`.
+
+- **Geometry.** States 3, 4 and 5 hide the meter: the scope runs from y 97 to 201 (104
+  rows), with the 106-row frames derived from stock frames 825-832 (`frame-82x-106-s3`,
+  `-s4`), frame 159 at 106 rows and the centre lines 152 and 167 at 104 rows: 19 derived
+  images at 0x0C0B3800-0x0C0C8B9C in the freed block. State 5 is state 3's layout with
+  SPECTRUM forced through the stock path table (as 5-lite).
+- **Buffers** (§15 table): SPECTRUM mode splits the 104-row spectrum into a top part, A + B
+  rows 1-45 (A + 598, clear of A row 0, which the line painter writes on every point),
+  and C rows 0-58 below it. State 3 WATER FALL puts the 51-row spectrum in C and the
+  52-row waterfall in A. State 4 WATER FALL puts the 29-row spectrum in C rows 0-28 and a
+  74-row waterfall in A + B rows 0-57 plus a tail in C rows 29-44 (C + 29 × 598).
+- **Extra blits** (kind 3, §18): the SPECTRUM top goes through the idle waterfall cell
+  0x0C37D2A8 at y 97, h 45; state 4's waterfall tail through the idle SPECTRUM cell
+  0x0C37D2A4 at y 185, h 16. The main blits are unchanged.
+- **Hidden meters** (hook kind 4): the hook returns with `rts/n` before the blit for the
+  meter calls (0x0C00ADA0, 0x0C014FEC, 0x0C0150F8, 0x0C014F14, 0x0C014F68). No caller
+  reads r0 after those blits [verified, disassembly]. The bar-zone clear still runs, so
+  the rectangle hook sets it to row 205 alone, (205, 205): both far edges are inclusive
+  (§18), and row 205 is cleared by 0x0C00AC28 on every redraw anyway [inferred safe].
+  Row 206, the soft-key bar's top row, is not touched.
+- **Painters.** Full SPECTRUM: N = 104, split 45, from the 59-row sprites through row map
+  `sprite_rows(59, 104)` and column map `column_map(104, 59)`; painted in SPECTRUM mode
+  only (always in state 5). WATER FALL spectrum: state 3 N = 51 into C through
+  `column_map(51, 29)` and `sprite_rows(29, 51)`; state 4 N = 29 into C, no maps; state 5
+  never. The tables live in the tail (0x0C0B2A34-0x0C0B2B80).
+- **Scroll** (S3b record: W u16, k u8, gate u8, Q u32). The hook moves to the freed tail at
+  0x0C0B3200 (260 bytes; the copy literal 0x0C016004 points there) and frees its pad
+  region. A gated record (states 3 and 4) scrolls only while frame 0x21 byte 0 bit 6
+  shows WATER FALL mode (the hook calls 0x0C019D02(33), then masks FPSCR as stock does),
+  so the split spectrum and the waterfall never share A + B rows in one mode. W = 0
+  (state 5) never scrolls; W ≤ 1 moves nothing (§18).
+- **Transmit fallback.** Frame byte 2 bit 1 (0x0C31CF79 bit 1, the TFT copy of MAIN's
+  TX status) selects the second half of a 16-byte state map: RX `0 1 2 3 4 0 0 0`, TX
+  `0 1 0 1 0 0 0 0`. So in TX states 3 and 4 draw as states 1 and 2 (the meter comes
+  back), and state 5 draws with state 1's geometry but keeps SPECTRUM forced (the path
+  table is still indexed by the state byte). Every routine uses the same index
+  (`index_asm`): the hook and the rectangle hook apply rule P0 (frame 0x20/0x21) after
+  it; the painter and the scroll hook do not.
+  **This needs MAIN's `tx-status-bit` patch (#85).** On stock MAIN the bit is always 0, so
+  states 3, 4 and 5 keep the meter hidden during TX [inferred: the TFT side reads only
+  that bit, verified; that stock MAIN leaves it 0 is from #85's analysis]. The bench procedure lists #85 under "Needs first".
+- **Tap areas (maintainer decision 2026-12-03).** States 1 and 2 keep stock's area, S1's
+  entry (2, 137, 315, 60), y 137-197; the full-screen states 3-5 take their whole frame,
+  y 96-201 (the hit test is inclusive, so h = 105); in transmit every state takes stock's,
+  the area of the layout drawn. The stock hit test 0x0C01D9F0 points r6 at the screen's
+  table at 0x0C01DA20 before it scans the entries [verified, disassembly]; S2 replaces
+  those 20 bytes with a call to our routine at 0x0C0B2B80 (140 bytes, the freed tail),
+  which, when table 0 has S1's five entries, writes entry 4's y and h (0x0C258E84,
+  0x0C258E88) from the area table at 0x0C0B2C10 for the engine's state index (transmit
+  included) on the scope screens (frame ID 0x20/0x21, rule P0), else stock's, and then sets
+  r0-r2 and r5-r7 as the stock instructions did. So the entry is right before every scan,
+  for every touch event, whatever changed the state (a tap, the start state, transmit).
+  Proof: `test_scope_touch.py`, the whole hit test with S1's filter, emulated, against the
+  build without S2: states 1 and 2 (and state byte 255), transmit in every state, and other
+  screens are identical for every y 0-239, seven x values and both touch events (registers,
+  filter outputs, state byte and all RAM, table 0 included); in states 3-5 a touch-down on
+  x 2-317, y 96-201 advances the state, a held finger does not, and every other touch gives
+  the same result as before (only the stock scratch copy of the last scanned entry,
+  0x0C31FC10-0x0C31FC17, differs) [verified]. That table 0 (in the loaded image) is
+  writable at run time is **inferred**, like the pad's state byte (§7); the bench
+  writability gate checks both. If it were not, states 3-5 would keep stock's area: a safe
+  failure. S1 alone keeps stock's area in every state.
+- **Known cosmetic effects [inferred, for the bench]:** after a mode switch in states 3
+  and 4, stale rows stay until they scroll out or are repainted; during TX the sweep
+  probably stops, so frozen buffers show in state 1/2 geometry.
+
+## 20. Freed-block allocation (one table for Classic and the New layout)
+
+The repack of frames 825-832 frees 0x0C098A20-0x0C0E3F80 (`images.md` §5). Classic (the
+engine and its art, `scope-layout-s2.toml`) grows **up** from the bottom; the New layout
+(`new-layout.toml`) grows **down** from the top. Each owner stays inside its range; a new
+`[[section]]` or `[[image]]` is added to this table in the same PR.
+
+| range | what | owner |
+|---|---|---|
+| 0x0C098A20-0x0C09E9DB | frames 825-832, row-RLE (the repack itself) | both (same record) |
+| 0x0C09E9DC-0x0C0B1FFF | state-2 art and WATER FALL sprites (32 images, up to 0x0C0B0EEC + its size) | Classic c1/c2 |
+| 0x0C0B2000-0x0C0B206F | bar-zone clear hook (`rect_asm`, 112 bytes) | Classic c2 |
+| 0x0C0B20A0-0x0C0B2B7F | engine tables (`engine_tail`, 2784 bytes) | Classic c2/S3a/S3b |
+| 0x0C0B2B80-0x0C0B2C0B | tap-area routine (`touch_asm`, 140 bytes) | Classic S3b |
+| 0x0C0B2C10-0x0C0B2C23 | tap areas (`touch_areas`, 20 bytes) | Classic S3b |
+| 0x0C0B3000-0x0C0B31BF | painter (`paint_asm`, 448 bytes) | Classic S3a |
+| 0x0C0B3200-0x0C0B3303 | scroll hook (`scroll_asm`, 260 bytes) | Classic S3b |
+| 0x0C0B3800-0x0C0C8B9B | full-screen art (19 images) | Classic S3b |
+| 0x0C0C8B9C-0x0C0CBFFF | free, reserved for Classic | Classic |
+| 0x0C0CC000-0x0C0DBADB | free, reserved for the New layout's code and tables | New layout |
+| 0x0C0DBADC-0x0C0E3F7F | generated images (13, packed down from the top) | New layout |

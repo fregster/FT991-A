@@ -81,6 +81,6 @@ evidence = "analysis/tft/scope_layouts.md#5-s1-catch-scope-taps-inside-the-tft-v
 [[patch]]
 address = 0x0C001B81
 expected = "0000000000"
-replacement = "0104000000"
-reason = "Tap cycle (next state per state byte 0-4): 0 -> 1 -> 4 -> 0, i.e. state 1 -> state 2 (Compact, c2) -> state 5 (SPECTRUM ONLY, 5-lite) -> state 1. States 3 and 4 are not reachable yet; a state byte outside the cycle goes back to 0. tools/display/layouts.py wrap_table(CYCLE)."
-evidence = "analysis/tft/layout_state2.md#17-piece-c2-what-it-adds-verified"
+replacement = "0102030400"
+reason = "Tap cycle (next state per state byte 0-4): 0 -> 1 -> 2 -> 3 -> 4 -> 0, i.e. state 1 -> 2 (Compact) -> 3 and 4 (full screen) -> 5 (SPECTRUM ONLY) -> state 1. A state byte outside the cycle goes back to 0. tools/display/layouts.py wrap_table(CYCLE)."
+evidence = "analysis/tft/layout_state2.md#19-s3b-states-3-4-and-5-full-verified"

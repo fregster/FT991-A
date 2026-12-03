@@ -130,7 +130,7 @@ def in_state_2(image: bytes) -> bytes:
     offset = lm.STATE_BYTE - lm.BASE
     rows = lm.SCROLL_ROWS - lm.BASE
     assert image[offset] == 0
-    assert image[rows : rows + 16] == lm.scroll_rows(lm.STATES[:2])
+    assert image[rows : rows + 40] == lm.scroll_rows(lm.ENGINE_STATES)
     return image[:offset] + b"\x01" + image[offset + 1 :]
 
 
@@ -226,39 +226,90 @@ def test_only_the_line_painter_loads_the_copy_literal(images: dict[str, bytes], 
     assert pointing == [lm.COPY_LITERAL]
 
 
-TAIL_ROWS = 0x0C3E8000  # a test-only tail part
+def in_state(image: bytes, state: int) -> bytes:
+    offset = lm.STATE_BYTE - lm.BASE
+    return image[:offset] + bytes((state,)) + image[offset + 1 :]
 
 
-def test_a_split_waterfall_scrolls_across_the_join(images: dict[str, bytes]) -> None:
-    """S3a: a 74-row waterfall split at 58 (A + B rows 0-57, then 16 tail rows): every
-    logical row j takes row j - 1 once, bottom-up, the tail first, A + B row 57 into tail
-    row 0, and nothing is lost at the join (§15.2)."""
-    image = in_state_2(images["s2"])
-    at = lm.SCROLL_ROWS + 8 - lm.BASE  # state 2's record
-    image = image[:at] + lm.scroll_record(74, 58, TAIL_ROWS) + image[at + 8 :]
-    base: int = lm.WATERFALL_BUFFER
-    row: int = lm.ROW_BYTES
-
-    def address(j: int) -> int:
-        return base + j * row if j < 58 else TAIL_ROWS + (j - 58) * row
-
+def scroll(
+    image: bytes, byte0: int | None, *, tx: bool = False, rows: int = 74
+) -> tuple[list[tuple[int, int, int]], Cpu]:
+    """Run the line painter's scroll branch; frame 0x21 byte 0 is ``byte0`` (None: none)."""
     calls: list[tuple[int, int, int]] = []
 
     def counted(cpu: Cpu) -> None:
         calls.append((cpu.r[4], cpu.r[5], cpu.r[6]))
         memmove(cpu)
 
+    def lookup(c: Cpu) -> None:
+        c.r[0] = 0 if byte0 is None else FRAME
+
     cpu = Cpu(image)
     cpu.r[4], cpu.r[5], cpu.r[15] = LEVELS, 0, STACK
-    for j in range(74):
+    for j in range(rows):
         cpu.write(address(j) + 10, 0x1000 + j, 2)
-    cpu.stubs[FRAME_LOOKUP] = lambda c: c.r.__setitem__(0, 0)
+    if byte0 is not None:
+        cpu.write(FRAME, byte0, 1)
+    cpu.write(lm.TX_BYTE, 0x02 if tx else 0, 1)
+    cpu.stubs[FRAME_LOOKUP] = lookup
     cpu.stubs[lm.COPY] = counted
     cpu.call(lm.LINE_PAINTER)
+    assert cpu.r[15] == STACK
+    return calls, cpu
+
+
+def address(j: int) -> int:
+    """Logical waterfall row j of state 4: A + B rows 0-57, then C rows 29-44 (§15)."""
+    row: int = lm.ROW_BYTES
+    split: int = lm.AB_ROWS
+    if j < split:
+        return int(lm.WATERFALL_BUFFER) + j * row
+    return int(lm.WATERFALL_TAIL) + (j - split) * row
+
+
+def test_state_4_scrolls_its_split_waterfall_across_the_join(images: dict[str, bytes]) -> None:
+    """S3a/S3b: state 4's 74 rows, split at 58 with the tail in C rows 29-44, in WATER FALL
+    mode: every logical row j takes row j - 1 once, bottom-up, the tail first, A + B row 57
+    into tail row 0, and nothing is lost at the join (§15.2)."""
+    calls, cpu = scroll(in_state(images["s2"], 3), 0x40)
+    row = lm.ROW_BYTES
     assert calls == [(address(j + 1), address(j), row) for j in range(72, -1, -1)]
     for j in range(1, 74):
         assert cpu.read(address(j) + 10, 2) == 0x1000 + j - 1, j
-    assert cpu.r[15] == STACK
+    assert lm.BUFFER_C + 29 * row == lm.WATERFALL_TAIL
+
+
+def test_state_3_scrolls_52_rows_in_a_and_b(images: dict[str, bytes]) -> None:
+    calls, _ = scroll(in_state(images["s2"], 2), 0xFF, rows=58)
+    base, row = lm.WATERFALL_BUFFER, lm.ROW_BYTES
+    assert calls == [(base + (k + 1) * row, base + k * row, row) for k in range(50, -1, -1)]
+
+
+@pytest.mark.parametrize(
+    ("state", "byte0"),
+    [(2, 0x00), (3, 0xBF), (2, None), (3, None), (4, 0x40), (4, 0x00), (4, None)],
+)
+def test_no_scroll_while_the_spectrum_uses_a_and_b(
+    images: dict[str, bytes], state: int, byte0: int | None
+) -> None:
+    """States 3 and 4 move no row in SPECTRUM mode or without a frame record (their
+    SPECTRUM path keeps its top part in A + B rows 1-45); state 5 never moves one."""
+    calls, cpu = scroll(in_state(images["s2"], state), byte0)
+    assert calls == []
+    for j in range(74):
+        assert cpu.read(address(j) + 10, 2) == 0x1000 + j, j
+
+
+@pytest.mark.parametrize(("state", "shown"), [(2, 0), (3, 1), (4, 0)])
+def test_transmit_scrolls_as_the_meter_state(
+    images: dict[str, bytes], state: int, shown: int
+) -> None:
+    """Transmitting, states 3-5 scroll as states 1, 2 and 1: state 1 hands every copy to
+    the copy routine (28 rows, stock), state 2 moves 49 rows at once."""
+    calls, _ = scroll(in_state(images["s2"], state), 0x00, tx=True)
+    base, row = lm.WATERFALL_BUFFER, lm.ROW_BYTES
+    rows = 28 if shown == 0 else 49
+    assert calls == [(base + (k + 1) * row, base + k * row, row) for k in range(rows - 1, -1, -1)]
 
 
 @pytest.mark.parametrize("rows", [0, 1])
