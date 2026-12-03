@@ -84,10 +84,10 @@ data area, 0x11835FC0–0x11837FFF (8,256 B); both are verified free (static, NO
 | Range | Bytes | Contents | Kind | Region |
 |---|---:|---|---|---|
 | 0x1181EB24–0x1181EBFF | 220 | v2a's wrapper range (padding in stage B) | loaded | A's lead-in |
-| 0x1181EC00–0x11820F1F | 8,992 | code: the five entry points, Wiener NR, DNF, `rt/`, libgcc | loaded | A |
-| 0x11820F20–0x118217C3 | 2,212 | Wiener tables (`.const`), then the `ready` flag | loaded | A |
-| 0x118217C8–0x11821C47 | 1,152 | `wnr_buffers` (output ring) | state | A |
-| 0x11821C48–0x11821FFF | 952 | spare | — | A |
+| 0x1181EC00–0x11820F3F | 9,024 | code: the five entry points, Wiener NR, DNF, `rt/`, libgcc | loaded | A |
+| 0x11820F40–0x11821803 | 2,244 | Wiener tables (`.const`), then the `ready` flag | loaded | A |
+| 0x11821808–0x11821C87 | 1,152 | `wnr_buffers` (output ring) | state | A |
+| 0x11821C88–0x11821FFF | 888 | spare | — | A |
 | 0x11835FC0–0x1183648F | 1,232 | `dnf_state` | state | B |
 | 0x11836490–0x11837CDF | 6,224 | `wnr_state` (core) | state | B |
 | 0x11837CE0–0x11837CE7 | 8 | `dnf_reset_pending`, `in_wiener` | state | B |
@@ -100,7 +100,7 @@ which WS2 found safe to borrow once all three calls into the stock DNF are redir
 0x11836497), leaving 7,016 B spare there and 9,256 B in the stock DNF's RAM.
 
 **Canary image** (`dnr_v2b_canary`): the no-borrow layout with 544 more bytes of code (to
-0x118219E3), `wnr_buffers` at 0x118219E8, 408 B spare in A and 784 B in B. The whole stock
+0x11821A23), `wnr_buffers` at 0x11821A28, 344 B spare in A and 784 B in B. The whole stock
 DNF RAM is reserved for the canary.
 
 Nothing clears L2 at boot, so state starts undefined: the init functions set it up. A flag
@@ -115,6 +115,6 @@ the stock stack below the DNR call site. The stock stack's headroom is not known
 
 **Which layout.** The no-borrow layout needs nothing from the stock image's RAM, so WS2's
 residual risk for the stock DNF RAM (an address formed in a way the static scan did not
-model) cannot reach our state; its margins (952 B in A, 792 B in B) are enough for the
+model) cannot reach our state; its margins (888 B in A, 792 B in B) are enough for the
 current kernels. The borrow layout is kept, built and pinned for growth. The canary image
 tests that residual risk on the bench, which is what would let the borrow layout be used.

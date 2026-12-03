@@ -18,7 +18,7 @@ sessions A-M, A-D and A-T, one chip each. It merges the checks of every feature 
 this page is all you work from for this image. The feature procedures stay as the
 reference for why each check exists; their own steps are not run separately.
 
-Covers: `cat-conformance` (5.1), `tx-sanity` (stock numbers), `ext-tx` (5.1, 5.2), `tx-status-bit` (5.1), `scope-spans` (stock reference), `tft-waterfall` and `scope-layout` (stock photos), `dnr-v2a` and `dnr-v2b` (S recordings), `dsp-noop-hook` (S reference).
+Covers: `cat-conformance` (5.1), `tx-sanity` (stock numbers), `ext-tx` (5.1, 5.2), `tx-status-bit` (5.1), `po-in-tx` (5.1), `scope-spans` (stock reference), `tft-waterfall` and `scope-layout` (stock photos), `dnr-v2a` and `dnr-v2b` (S recordings), `dsp-noop-hook` (S reference).
 
 ## Safety
 
@@ -130,8 +130,14 @@ Updater, TFT: the official `TFW.exe` V02.00, SHA-256
    and the transmit limits. These are the references for rounds B and C.
 5. `ext-tx` 5.2: the stock transmit reference at each of its test points (5 W, at most
    2 s each, dummy load). **Record:** transmits or refused, per point.
-6. `tx-status-bit` 5.1: the reference video of the display through a 10 s CW carrier
-   into the dummy load, stepping the meter selection while it runs.
+6. `tx-status-bit` 5.1 and `po-in-tx` 5.1: the reference video of the display through a
+   10 s CW carrier into the dummy load, stepping the meter selection while it runs, then
+   10 s SSB with PTT and no audio while the output power is turned up and down, then a
+   10 s carrier at about 20 W. Note the VFO-A digits throughout.
+7. AGC, NB and DNR reference (receive only; `rx-state-bits` 5.1): video of the display
+   while AGC steps through every setting, NB and DNR go off and on (also from the SWAP soft
+   keys), and the mode goes to CW, AM and FM and back to USB. Note the soft keys, the
+   MULTI-knob label, the icon band and the clock.
 
 ### 5.2 Session A-D (DSP)
 
@@ -187,7 +193,7 @@ Copy into `docs/bench/logs/round-a-stock-<YYYY-MM-DD>.md`, under the common head
 |---|---|
 | pre-round evidence (D1 sign-off, M1 and T1 flashes): smoke only | |
 | SHA-256 of the three stock files and updaters | |
-| 5.1 MAIN drill; `cat-conformance` summary and `stock.json` SHA-256; menu; `tx-sanity` tables; `ext-tx` points; TX video | |
+| 5.1 MAIN drill; `cat-conformance` summary and `stock.json` SHA-256; menu; `tx-sanity` tables; `ext-tx` points; TX and PO video; AGC/NB/DNR video | |
 | 5.2 DSP drill; weak-tone level used; recordings | |
 | 5.3 TFT drill; photos; sweeps per 30 s at 100 and 1000 kHz; tap behaviour | |
 | stop conditions hit | |

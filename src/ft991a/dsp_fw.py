@@ -2,15 +2,15 @@
 
 Layout (all little-endian u32):
 
-=======  ===========================================================
-offset   field
-=======  ===========================================================
-0x00     total file size in bytes
-0x04     checksum: 32-bit sum of every byte from offset 0x08 to EOF
-0x08     entry point (DSP address)
-0x0C...  sections: ``byte_count, load_address, data[byte_count]``
-...      terminator: ``byte_count == 0`` (four zero bytes) at EOF
-=======  ===========================================================
+========  ===========================================================
+offset    field
+========  ===========================================================
+0x00      total file size in bytes
+0x04      checksum: 32-bit sum of every byte from offset 0x08 to EOF
+0x08      entry point (DSP address)
+0x0C...   sections: ``byte_count, load_address, data[byte_count]``
+...       terminator: ``byte_count == 0`` (four zero bytes) at EOF
+========  ===========================================================
 
 Recovered from the stock V01.12 image and verified on stock and patched files; see
 ``analysis/dsp/NOTES.md``.

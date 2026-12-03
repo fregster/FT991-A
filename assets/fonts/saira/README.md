@@ -20,5 +20,7 @@ generated TFT images (`[[generated]]` records, ADR 0009) build offline and repro
 - **Pins:** `src/ft991a/fonts.py` pins each font by SHA-256, and a build refuses any other
   file. To add a font or a weight, add the file, its licence, a row here and a pin in
   `fonts.py`, with tests.
+- **Release bundles:** a bundle carries each font its products draw with, unmodified, with
+  this README and `OFL.txt` next to it (ADR 0010).
 - **Built images:** an image built from these fonts holds rendered bitmaps, not Font
   Software. It is never committed, like every other built image.

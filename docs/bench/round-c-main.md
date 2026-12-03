@@ -18,7 +18,7 @@ session C-M, last of the round. It merges the checks of every feature procedure 
 this page is all you work from for this image. The feature procedures stay as the
 reference for why each check exists; their own steps are not run separately.
 
-Covers: `menu-dsp`, `dnr-v2b` (5.7), `scope-frame`, `ext-tx`, `tx-status-bit`, `po-in-tx` (5.3–5.5), `tile-keys` (5.4–5.7, when TF sends tile codes 5–9), `cat-build-id`, `scope-spans`, `cat-conformance` (5.2–5.3), `tx-sanity`, `scope-layout` (5.9, when it lands), the display-menu and layout procedures (when they land).
+Covers: `menu-dsp`, `dnr-v2b` (5.7), `scope-frame` (with 5.5, menu items 155–157), `ext-tx`, `ext-tx-label` (5.2–5.5), `tx-status-bit`, `po-in-tx` (5.3–5.5), `tile-keys` (5.4–5.7, when TF sends tile codes 5–9), `cat-build-id`, `scope-spans`, `cat-conformance` (5.2–5.3), `tx-sanity`, `scope-layout` (5.9, when it lands), the display-menu and layout procedures (when they land).
 
 ## Safety
 
@@ -69,7 +69,7 @@ official file of the chip.
 | label | CPU | what | how to get it | expected SHA-256 |
 |---|---|---|---|---|
 | **S-MAIN** | MAIN | stock `AH067_V0207.SFL` | official download | `17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd` |
-| **MF** | MAIN | final: release 1 plus DNR menus 160–162, scope settings to the TFT, display menus 158–159, extended TX (item 154), TX flag, New-layout tile keys, PO in TX | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/scope-spans/scope-spans.toml patches/cat-build-id/cat-build-id.toml patches/menu-dsp/menu-dsp.toml patches/scope-frame/scope-frame.toml patches/menu-display/menu-display.toml patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml patches/tx-status-bit/tx-status-bit.toml patches/tile-keys/tile-keys.toml patches/po-in-tx/po-in-tx.toml -o build-MF` | `7589a5904728f6eaceaf850c3020e11b18b152199f0e294c02877050d0f6c378` |
+| **MF** | MAIN | final: release 1 plus DNR menus 160–162, scope settings to the TFT, display menus 158–159, extended TX (item 154), TX flag, New-layout tile keys, PO in TX, waterfall menus 155–157, AGC/NB/DNR state bits | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/scope-spans/scope-spans.toml patches/cat-build-id/cat-build-id.toml patches/menu-dsp/menu-dsp.toml patches/scope-frame/scope-frame.toml patches/menu-display/menu-display.toml patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml patches/tx-status-bit/tx-status-bit.toml patches/tile-keys/tile-keys.toml patches/po-in-tx/po-in-tx.toml patches/menu-waterfall/menu-waterfall.toml patches/rx-state-bits/rx-state-bits.toml -o build-MF` | `2d63a704a6d742e78a0acd3ce390a59d3b36d87809436b8448da9cc39eb2f19e` |
 
 Updater, MAIN: the official `YFSW024.exe`, SHA-256
 `039f6b51e2ea71465a0e6be5346b867fa057450fed440a85110bc4b1075bbb24`, on your own Windows PC.
@@ -93,9 +93,9 @@ dummy load, analyser and fixed settings, so every result compares with round A.
 2. Check the SHA-256 of the image and of the updater against section 2. A mismatch is a
    stop condition.
 3. DSP holds **DF**, TFT holds **TF** (sessions C-D and C-T).
-4. **Extended TX stays OFF** until step 5.6, and step 5.6 runs only if TF has the
-   extended-TX indicator (`SAFETY.md`; issue #53). Without it, skip 5.6 and the round C
-   result for MAIN is STOPPED for extended TX.
+4. **Extended TX stays OFF** until step 5.6. Step 5.6 runs only with TF in the TFT, which
+   draws the `EXT TX` header label (`ext-tx-label`; `SAFETY.md`). If the TFT holds any
+   other image, skip 5.6; the round C result for MAIN is then STOPPED for extended TX.
 
 ## 5. Steps
 
@@ -108,16 +108,17 @@ dummy load, analyser and fixed settings, so every result compares with round A.
 
 ### 5.2 Menus and CAT
 
-1. Menu end: items 154–162 as installed: `154 TX GNRL  EXT TX` = `OFF`; 155–157 *(when the
-   waterfall-settings items land)* or `--- (NOT INSTALLED)`; `158 SCOPE  SCOPE LAYOUT` =
+1. Menu end: items 154–162 as installed: `154 TX GNRL  EXT TX` = `OFF`; `155 WF REF LEVEL` = `0`,
+   `156 WF RANGE` = `FULL`, `157 WF TRACE` = `RAW`; `158 SCOPE  SCOPE LAYOUT` =
    `ORIGINAL`; `159 DISPLAY  DISPLAY STYLE` = `CLASSIC`; `160` `NORMAL`, `161` `NORMAL`,
    `162` `AUTO`. The last item wraps to 001 and back. Every item 001–153 is unchanged.
 2. CAT reads: `EX154;` `EX1540;`; `YX;` `YX0;`; `EX158;` `EX1581;`; `EX159;` `EX1590;`;
-   `EX160;` `EX1600;`; `EX161;` `EX1611;`; `EX162;` `EX1620;`; `YI;` `YI01CATID001;`.
+   `EX160;` `EX1600;`; `EX161;` `EX1611;`; `EX162;` `EX1620;`; `EX155;` `EX1550;`; `EX156;` `EX1560;`; `EX157;` `EX1570;`;
+   `YI;` `YI01CATID001;`.
 3. Menu 116 reaches 5 kHz (as round B 5.3 steps 1–2).
 4. `cat-conformance` 5.2–5.3: `MF.json` against `stock.json`, everything at defaults.
    **Expect:** `fail 0`; `0 difference(s)`.
-5. Power-cycle with 158, 159 and 160–162 changed; **expect** kept; menu reset: **expect**
+5. Power-cycle with 155–162 changed; **expect** kept; menu reset: **expect**
    every new item back to its default.
 
 ### 5.3 Wiener and the DNR menus (`menu-dsp`, `dnr-v2b` 5.7 session 2)
@@ -146,11 +147,18 @@ Signal generator on the antenna socket. Recordings `MF-<what>.wav`.
    IPO → AMP1 → AMP2 → IPO, TUNER on/off, SPLIT, VOX, each as its panel key). Holds do
    nothing beyond the tap action (`tile-keys` 5.6). Back to CLASSIC: exactly round B's
    look. The TUNER-tile safety check is in 5.5.
-3. *(when items 155–157 land)* waterfall reference, range and trace mode from the menu.
-   **Expect:** the waterfall window and trace follow at once, as `scope-frame` 5.3:
-   darker floor with a narrow window, distinct colours at −110/−90/−73/−53 dBm, peak-hold
-   falling slowly. Back to the defaults: round B's look.
-4. Sweeps per 30 s at 100 and 1000 kHz in every layout. **Expect:** as round A ±1.
+3. Waterfall settings from the menu (`scope-frame` 5.5): 155 = `2`, 156 = `1/2`, 157 =
+   `PEAK HOLD`. **Expect:** the waterfall window and trace follow at once, as `scope-frame`
+   5.3: darker floor with a narrow window, distinct colours at −110/−90/−73/−53 dBm,
+   peak-hold falling slowly. Each item stops at its ends (155 `0`/`9`, 156 `FULL`/`1/10`,
+   157 `RAW`/`PEAK HOLD`), with no wrap. `EX1573;` gives `?;`. Back to the defaults:
+   round B's look.
+4. AGC, NB and DNR state (WS7's `rx-state-bits`; its draft procedure is
+   `patches/rx-state-bits/bench.md`). Step AGC through FAST, MID, SLOW and AUTO, toggle NB
+   and DNR, including from the SWAP soft keys. **Expect:** in the Classic layout the
+   display changes exactly as on round A's stock video, clock included. *(When the
+   New-layout drawing lands:* the AGC, NB and DNR tiles follow each change.*)*
+5. Sweeps per 30 s at 100 and 1000 kHz in every layout. **Expect:** as round A ±1.
 
 ### 5.5 Transmit display (`tx-status-bit`)
 
@@ -170,18 +178,21 @@ Dummy load connected, generator disconnected.
    **Expect:** no tune cycle, **0 W** throughout. Then hold the panel TUNER key.
    **Expect:** a tune cycle as on stock.
 
-### 5.6 Extended TX (`ext-tx` 5.3–5.7), only with the TFT indicator
+### 5.6 Extended TX (`ext-tx` 5.3–5.7, `ext-tx-label` 5.2–5.5), only with TF's label
 
 1. Confirmation: from `OFF`, anticlockwise stays `OFF`; clockwise shows `SURE? TURN -`;
    a second clockwise cancels to `OFF`; clockwise then anticlockwise sets `ON`. CAT
    `EX1540;` cannot turn it off (`?;`). Armed `SURE?` does not survive leaving the menu or
    a power cycle; `ON` does.
-2. With `ON`: the TFT shows the extended-TX indicator *(#53)*. **Expect:** visible on
-   every layout and in transmit.
+2. With `ON`: every page where the radio can transmit (main screen, scope hidden by the
+   band, mode or keypad page, MENU, F menu, memory list), in every layout.
+   **Expect:** `EXT TX` at the top right in place of the clock, staying while
+   transmitting (`ext-tx-label` 5.2–5.5).
 3. Transmit at `ext-tx`'s test points, 5 W, at most 2 s each, dummy load only.
    **Expect (ON):** exactly the firmware's own wide tables, as `ext-tx` 5.5. **Expect
    (OFF):** exactly round A's stock results, point by point.
-4. Menu reset with `ON`. **Expect:** `OFF`, `YX0;`, indicator gone.
+4. Menu reset with `ON`. **Expect:** `OFF`, `YX0;`, the label gone and the clock back at
+   once.
 5. Leave item 154 **OFF**, then run the transmit sanity below with it OFF.
 
 ### Transmit sanity (`tx-sanity` on MF)
@@ -225,7 +236,7 @@ Stop, do not continue, and roll back (section 7) if any of these happens:
 - an updater write fails or stalls (follow the chip's `flash-*` procedure, section 6);
 - with item 154 OFF, the radio transmits anywhere stock does not;
 - item 154 turns on without the two-step confirmation, or by CAT;
-- extended TX is ON and the TFT shows no indicator;
+- extended TX is ON and the TFT shows no `EXT TX` label on any page where it can transmit;
 - a hold or slide on the TUNER tile starts a tune, or the VFO-A digits change in transmit;
 - Wiener or any menu change gives silence, howl or a reset;
 - a stock CAT answer or menu item changes.
@@ -248,7 +259,7 @@ Copy into `docs/bench/logs/round-c-main-<YYYY-MM-DD>.md`, under the common heade
 | 5.1 boot, `smoke-test`, SHA-256 | |
 | 5.2 menu list; CAT answers; `cat-conformance` summary and diff; keeps and reset | |
 | 5.3 Wiener recordings; menus 160–162; 30 min | |
-| 5.4 layouts, style, tiles, waterfall settings (or not in image) | |
+| 5.4 layouts, style, tiles, waterfall settings 155–157, AGC/NB/DNR changes | |
 | 5.5 TX video; PO in TX video at changing power and 20 W; TUNER-tile holds and slide (or not in TF) | |
 | 5.6 extended TX: confirmation, indicator, points ON/OFF, reset (or skipped: no indicator) | |
 | `tx-sanity` tables (item 154 OFF) | |

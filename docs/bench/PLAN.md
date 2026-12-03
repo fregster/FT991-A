@@ -125,9 +125,9 @@ uv run ft991a build <stock-tft> patches/tft-waterfall/tft-waterfall.toml -o buil
 Final (configuration C), with the parts merged so far:
 
 ```sh
-uv run ft991a build <stock-tft> patches/tft-waterfall/tft-waterfall.toml patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml -o build/C-TF
+uv run ft991a build <stock-tft> patches/tft-waterfall/tft-waterfall.toml patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/ext-tx-label/ext-tx-label.toml -o build/C-TF
 uv run ft991a build <stock-dsp> patches/dnr-v2b/dnr-v2b-noborrow.toml patches/dnr-v2a/dnr-v2a-params.toml -o build/C-DF
-uv run ft991a build <stock-main> patches/menu-ext/menu-ext.toml patches/scope-spans/scope-spans.toml patches/cat-build-id/cat-build-id.toml patches/menu-dsp/menu-dsp.toml patches/scope-frame/scope-frame.toml patches/menu-display/menu-display.toml patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml patches/tx-status-bit/tx-status-bit.toml patches/tile-keys/tile-keys.toml patches/po-in-tx/po-in-tx.toml -o build/C-MF
+uv run ft991a build <stock-main> patches/menu-ext/menu-ext.toml patches/scope-spans/scope-spans.toml patches/cat-build-id/cat-build-id.toml patches/menu-dsp/menu-dsp.toml patches/scope-frame/scope-frame.toml patches/menu-display/menu-display.toml patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml patches/tx-status-bit/tx-status-bit.toml patches/tile-keys/tile-keys.toml patches/po-in-tx/po-in-tx.toml patches/menu-waterfall/menu-waterfall.toml patches/rx-state-bits/rx-state-bits.toml -o build/C-MF
 ```
 
 ## Final products
@@ -145,13 +145,9 @@ with what has landed (the checklists mark the steps of a missing part "not in im
 |---|---|---|
 | scope-layout S2 states beyond state 1 and S3 (the Classic layout cycle); its TX step 5.9 runs in C-M | TFT | none yet |
 | spectrum-only layout, TFT side (draws menu 158 value 5; the MAIN side is in MF) | TFT | none yet |
-| `new-layout` art and its drawing (PR 2); release bundles must first carry the fonts its `[[generated]]` images are drawn with (WS9 tooling) | TFT | none yet |
-| waterfall settings, menu items 155–157 | MAIN | none yet |
-| extended-TX indicator | TFT | #53 |
-| new `dnr-v2b` pins | DSP | #135 |
-| `perf-lms` (SPLOOP `lms()`, skip while DNR off) | DSP | #115 |
-| `perf-idle` | DSP | #119 |
-| NLMS | DSP | #149 |
+| `new-layout` art and its drawing (PR 2) | TFT | none yet |
+| `perf-lms` / `perf-lms-dnroff` and `perf-idle` in DF (merged as patch sets; added once P1 passes) | DSP | none yet |
+| NLMS as a patch set (the kernel is merged, #184). Maintainer decision: AUTO DNR uses NLMS on CW and data once it lands; WS2 files the round-C step | DSP | none yet |
 | APF | DSP | none yet |
 
 ## Build exclusions

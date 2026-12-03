@@ -11,7 +11,9 @@ the safety properties of ``SAFETY.md``:
 - CAT ``EX154`` set is refused for any value, and ``EX154`` read reports 1 only for ON;
 - the armed state never persists: leaving edit mode, closing the menu and the start-up
   load turn 0x01 into OFF and otherwise behave exactly as stock;
-- the indicator bit is set exactly while the flag is ON, without disturbing menu 115's bit.
+- the indicator bit is set exactly while the flag is ON, without disturbing menu 115's bit;
+- frame byte 37 bit 5 (WS8's header label) is written both ways, 1 exactly while the flag is
+  ON, and the status-block builder is otherwise stock.
 """
 
 from collections.abc import Callable
@@ -33,7 +35,7 @@ SETS = [
     REPO_ROOT / "patches" / "ext-tx" / "ext-tx-core.toml",
     REPO_ROOT / "patches" / "ext-tx" / "ext-tx-menu.toml",
 ]
-PIN = ("927d4e65f0f20587361734873f46410c0f93b7cb3a91c68c3a6db91068c01356", 719_438)
+PIN = ("ff45a255568b202c86d9c138d1bd324780e32fb455be56b929fb1b4d20f72836", 719_530)
 
 FLAG, ON, ARMED, OFF = 0xFFB468, 0xA5, 0x01, 0x00
 MENU_115 = 0xFFB445  # bit 7: the stock flag behind frame 0x21 byte 0x52 bit 6
@@ -43,6 +45,8 @@ INC, DEC, IS_DEFAULT, SET_DEFAULT = 0x16A06, 0x175F8, 0x1817E, 0x18C32
 FORMAT, EX_SET, EX_READ = 0x19640, 0x1C968, 0x1E0A6
 VALUE_COPY, EX_DIGIT = 0x19936, 0x1E37A  # stock tails the cases jump to
 FRAME_52 = 0x2F8C2
+BYTE_37 = 0x2D1CA  # status-block builder 0x2CBAA, end of frame byte 37
+BUILDER_STATE = 0xFF203A  # the stock bclr #1 after byte 37 clears bit 1
 CALLER = 0xABCDE0
 STACK = 0xFFC000
 BUFFER = 0xFF2800
@@ -162,6 +166,30 @@ def test_indicator_bit(image: bytes) -> None:
             assert cpu.read8(BUFFER) == expected, (flag, menu_115)
             assert cpu.er[:7] == [0x1111, 0x2222, BUFFER, 0, 0, 0, 0]
             assert cpu.er[7] == STACK - 4
+
+
+def run_byte_37(image: bytes, flag: int, byte: int, state: int) -> Cpu:
+    regs = [0x10101010 * k for k in range(7)]
+    regs[2] = BUFFER
+    cpu = Cpu(
+        image, BYTE_37, ram={FLAG: flag, BUFFER: byte, BUILDER_STATE: state}, er=[*regs, STACK]
+    )
+    cpu.run_until({BYTE_37 + 10})
+    return cpu
+
+
+def test_header_indicator_bit(stock: bytes, image: bytes) -> None:
+    cases = [(f, b, s) for f in range(256) for b in (0x00, 0xFF, 0xA5, 0x5A) for s in (0x00, 0xFF)]
+    cases += [(f, b, 0x02) for f in (OFF, ARMED, ON) for b in range(256)]
+    for flag, byte, state in cases:
+        before = run_byte_37(stock, flag, byte, state)
+        after = run_byte_37(image, flag, byte, state)
+        want = (byte & ~0x20) | (0x20 if flag == ON else 0)
+        assert after.read8(BUFFER) == want, (flag, byte, state)
+        assert before.read8(BUFFER) == byte
+        assert after.read8(BUILDER_STATE) == before.read8(BUILDER_STATE) == state & ~0x02
+        assert after.er[1:] == before.er[1:]  # er2 advanced past byte 37, stack balanced
+        assert after.er[0] & ~0xFF == before.er[0] & ~0xFF  # only r0l changes (dead)
 
 
 def disarmed(flag: int) -> int:

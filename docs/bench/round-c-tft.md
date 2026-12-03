@@ -18,7 +18,7 @@ session C-T, first of round C. It merges the checks of every feature procedure l
 this page is all you work from for this image. The feature procedures stay as the
 reference for why each check exists; their own steps are not run separately.
 
-Covers: `scope-layout` (5.2–5.4), `tft-waterfall` (5.5, 5.6), the scope-layout S2/S3 and New-layout procedures (when they land).
+Covers: `scope-layout` (5.2–5.4), `tft-waterfall` (5.5, 5.6), `ext-tx-label` (5.1, under the release-1 MAIN), the scope-layout S2/S3 and New-layout procedures (when they land).
 
 ## Safety
 
@@ -60,7 +60,7 @@ official file of the chip.
 | label | CPU | what | how to get it | expected SHA-256 |
 |---|---|---|---|---|
 | **S-TFT** | TFT | stock `TFT_AH067M_V02-00.bin` | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
-| **TF** | TFT | final: release 1 plus the scope-tap layout engine (S1) and the layout engine S2 (state 1 so far) | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml -o build-TF` | `9bb698c6764dd817a75f3a182040be89ab8b3b2a0cf5daac5aa22b7850047c3a` |
+| **TF** | TFT | final: release 1 plus the scope-tap layout engine (S1), the layout engine S2 (state 1 so far) and the EXT TX header label | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/ext-tx-label/ext-tx-label.toml -o build-TF` | `0d6c5fe564b1ead3990bda86c1de11b1166cd102ce707f3fc9b4524917a9b75e` |
 
 Updater, TFT: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a` (needs .NET Framework 3.5), on your own Windows PC.
@@ -113,7 +113,14 @@ dummy load, analyser and fixed settings, so every result compares with round A.
 3. *(when SPECTRUM ONLY lands, #164)* the cycle includes the spectrum-only state.
 4. Menus, pop-ups and touch keys in every state. **Expect:** as stock.
 
-### 5.4 Stability
+### 5.4 Header label off (`ext-tx-label` 5.1)
+
+1. The top right of the screen on every page where the radio can transmit (main screen,
+   scope hidden by the band, mode or keypad page, MENU, F menu, memory list).
+   **Expect:** the clock, exactly as round A's photos. MB has no extended TX, so `EXT TX`
+   never appears.
+
+### 5.5 Stability
 
 1. 30 minutes of normal use, cycling the layout now and then. **Expect:** no freeze,
    reset or artefact.
@@ -128,6 +135,7 @@ Stop, do not continue, and roll back (section 7) if any of these happens:
   check's own notes;
 - an updater write fails or stalls (follow the chip's `flash-*` procedure, section 6);
 - a tap changes frequency, mode or a setting;
+- `EXT TX` appears, or the clock is missing, under MB;
 - any layout state shows corruption, or the screen does not return to stock in state 1.
 
 ## 7. Rollback
@@ -149,7 +157,8 @@ Copy into `docs/bench/logs/round-c-tft-<YYYY-MM-DD>.md`, under the common header
 | 5.1 boot, `smoke-test`, SHA-256 | |
 | 5.2 photos; sweeps | |
 | 5.3 taps; states seen; parts not in image | |
-| 5.4 30 min | |
+| 5.4 clock on every page, no label | |
+| 5.5 30 min | |
 | stop conditions hit | |
 | rollback done and checked (or the image left in the radio for the next session) | |
 | Result | PASS / FAIL / STOPPED |
