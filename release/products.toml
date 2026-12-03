@@ -53,7 +53,7 @@ version = "1.0.0"
 description = "DNR v2 stage B: Wiener NR for voice, stage-A LMS for CW and data, and a new DNF (DSP). Needs menu-dsp in MAIN."
 target = "dsp"
 patch_sets = ["patches/dnr-v2b/dnr-v2b-noborrow.toml", "patches/dnr-v2a/dnr-v2a-params.toml"]
-output_sha256 = "90bc2a14f42e66a5dbbdbe31d3d4491e4954a046b0d814e65b4b0ff48ffc7e52"
+output_sha256 = "97a55e27fe1a2dc41e0a1712c5311b99c8313e8a5037d2c01cf3563781a78ee5"
 bench = ["dsp-noop-hook", "dnr-v2b"]
 requires = ["menu-dsp"]
 
@@ -120,7 +120,7 @@ version = "1.0.0"
 description = "Release-2 DSP: DNR v2 stage B, Wiener NR for voice and stage-A LMS for CW and data, and the new DNF (DSP). Needs main-bundle-dnr in MAIN."
 target = "dsp"
 patch_sets = ["patches/dnr-v2b/dnr-v2b-noborrow.toml", "patches/dnr-v2a/dnr-v2a-params.toml"]
-output_sha256 = "90bc2a14f42e66a5dbbdbe31d3d4491e4954a046b0d814e65b4b0ff48ffc7e52"
+output_sha256 = "97a55e27fe1a2dc41e0a1712c5311b99c8313e8a5037d2c01cf3563781a78ee5"
 bench = ["dsp-noop-hook", "dnr-v2b", "bundle-dsp-wiener"]
 requires = ["main-bundle-dnr"]
 
