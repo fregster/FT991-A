@@ -144,6 +144,37 @@ Output of `cat_reconcile.py` on stock V02-07 [verified]:
     manual does not document, which is acceptable [inferred].
   - **Relocate** the three tables to free flash (D3.6), then patch the pointers at
     0x203A8, 0x25468 and the two inline switch tables.
+  - **Extend** (chosen for D7.3, §6.1): keep the stock tables, and search a vendor table
+    after the stock scan fails.
+
+### 6.1 Vendor table hook sites [verified]
+
+The stub slots run out after BG, FK and KC (ADR 0006). `patches/cat-ext/` adds a small vendor
+table that both dispatchers search **only after** the stock scan has failed. This replaces
+the relocation plan above, so the 113 stock codes and both handler tables stay exactly where
+they are.
+
+- **Port 1.** The scan loop 0x203C2–0x203D7 ends with `dec.b r0h; bne 0x203C2` at
+  0x203D4/0x203D6 and `bra 0x203FA` (`?;`) at 0x203D8 (`1a 00 46 ea 40 20`). The code
+  stays in r3 (r3h, r3l loaded at 0x203B0/0x203B6) and is not changed inside the loop. On a
+  match 0x203DA sets busy (bit 6 of 0xFF202E) and calls 0x2044E, which loads r3l from
+  0xFF9030, clears bit 0 of 0xFF202E and jumps through 0x2C38E to the handler. 0x203EC
+  clears busy and 0x203F4 returns to the main loop.
+- **Port 2.** Same shape: loop 0x25482–0x25497, `dec.b r0h; bne 0x25482; bra 0x254CA` at
+  0x25494–0x25499 (`1a 00 46 ea 40 30`). On a match it sets busy and bit 1 of 0xFF202D (the
+  port selector, §4) and calls 0x25512, which loads r3l from 0xFF3063 and jumps through
+  0x2C38E. Then it clears both bits and returns.
+- **0x2C38E** pops its return address as the table base and ends with `jmp @er1`, so the
+  handler runs with the caller's return address on the stack. A handler ends in 0x203FA or
+  0x2040C, which return with `rts`.
+- No branch targets 0x203D4–0x203D9 or 0x25494–0x25499, and no 32-bit literal in the image
+  equals any of those addresses.
+- The match index (0xFF3778 for port 1, 0xFF2DA6 for port 2) is written at 0x203DA and
+  0x2549A and never read through an absolute address anywhere in the image. The vendor path
+  leaves it unchanged [verified for absolute addressing; register-indirect reads not ruled
+  out, and they would only see the last stock index].
+- A received code of 0xFFFF is rejected before the scan (0x203BC, 0x2547C), so an erased
+  vendor slot (0xFFFF) can never match.
 
 ## 7. Open questions
 

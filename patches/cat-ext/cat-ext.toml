@@ -1,0 +1,58 @@
+# Vendor CAT command table (WS7 D7.3): lets new vendor commands go into a table of their own,
+# without stub slots. The stub slots run out after BG (YI), FK (YX) and KC (ADR 0006).
+#
+# Both CAT dispatchers first scan the 113 stock codes as before. Only when that scan has
+# failed (the stock `?;` path) do they search the vendor table: 8 slots of 8 bytes at
+# 0x407C0-0x407FF, each the two code letters, a 0x0000 word and the handler address. An
+# erased slot (0xFFFF) never matches, because the dispatchers reject a received 0xFFFF
+# before they scan. A match runs the handler exactly as the stock dispatcher would:
+# busy bit set, r3l = parameter length, and for port 2 the port bit, so the handler
+# contract of analysis/main/cat_dispatch.md section 3 holds. Otherwise the answer is the stock `?;`.
+#
+# Alone this set changes no answer: the table is empty, every stock code is found first, and
+# every unknown code still answers `?;`. Vendor commands fill slots from their own patch
+# sets (region "cat-ext-slot-<n>"). Slot registry: patches/cat-ext/README.md.
+
+format = 1
+name = "cat-ext"
+description = "Vendor CAT command table: both dispatchers search 8 vendor slots at 0x407C0 after the stock scan fails; empty, it changes no answer."
+target = "main"
+base = "17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd"  # AH067_V0207.SFL V02.07
+
+[[region]]
+name = "port1-scan-end"
+start = 0x203D4
+size = 6
+evidence = "analysis/main/cat_dispatch.md#61-vendor-table-hook-sites-verified"
+
+[[region]]
+name = "port2-scan-end"
+start = 0x25494
+size = 6
+evidence = "analysis/main/cat_dispatch.md#61-vendor-table-hook-sites-verified"
+
+[[region]]
+name = "cat-ext-code"
+start = 0x40700
+size = 0xC0
+evidence = "analysis/main/code_placement.md#1-free-flash-verified-unless-tagged"
+
+[[patch]]
+address = 0x203D4
+expected = { arch = "h8300-sx", asm = "\tdec.b\tr0h\n\tbne\tloop\n\tbra\tmiss\n", symbols = { loop = 0x203C2, miss = 0x203FA }, bytes = "1a0046ea4020", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+replacement = { arch = "h8300-sx", asm = "\tjmp\t@scan1:24\n\tnop\n", symbols = { scan1 = 0x40700 }, bytes = "5a0407000000", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Port 1: end of the stock code scan. The loop step and the miss path move to cat-ext, which searches the vendor table before answering `?;`"
+evidence = "analysis/main/cat_dispatch.md#61-vendor-table-hook-sites-verified"
+
+[[patch]]
+address = 0x25494
+expected = { arch = "h8300-sx", asm = "\tdec.b\tr0h\n\tbne\tloop\n\tbra\tmiss\n", symbols = { loop = 0x25482, miss = 0x254CA }, bytes = "1a0046ea4030", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+replacement = { arch = "h8300-sx", asm = "\tjmp\t@scan2:24\n\tnop\n", symbols = { scan2 = 0x40734 }, bytes = "5a0407340000", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Port 2: end of the stock code scan, as for port 1"
+evidence = "analysis/main/cat_dispatch.md#61-vendor-table-hook-sites-verified"
+
+[[section]]
+address = 0x40700
+data = { arch = "h8300-sx", asm = "scan1:\n\tdec.b\tr0h\n\tbeq\t1f\n\tjmp\t@loop1:24\n1:\tjsr\t@lookup:24\n\tbeq\t2f\n\tbset\t#6,@busy:32\n\tmov.b\t@len1:32,r3l\n\tbclr\t#0,@busy:32\n\tjsr\t@er1\n\tbclr\t#6,@busy:32\n\trts\n2:\tjmp\t@miss1:24\nscan2:\n\tdec.b\tr0h\n\tbeq\t3f\n\tjmp\t@loop2:24\n3:\tjsr\t@lookup:24\n\tbeq\t4f\n\tbset\t#6,@busy:32\n\tbset\t#1,@port:32\n\tmov.b\t@len2:32,r3l\n\tjsr\t@er1\n\tbclr\t#6,@busy:32\n\tbclr\t#1,@port:32\n\trts\n4:\tjmp\t@miss2:24\nlookup:\n\tmov.l\t#table,er2\n\tmov.b\t#8,r0h\n5:\tmov.w\t@er2,r1\n\tcmp.w\tr1,r3\n\tbeq\t6f\n\tadd.l\t#8:32,er2\n\tdec.b\tr0h\n\tbne\t5b\n\tmov.l\t#0:32,er1\n\trts\n6:\tmov.l\t@(4:16,er2),er1\n\trts\n", symbols = { busy = 0xFF202E, len1 = 0xFF9030, len2 = 0xFF3063, loop1 = 0x203C2, loop2 = 0x25482, miss1 = 0x203FA, miss2 = 0x254CA, port = 0xFF202D, table = 0x407C0 }, bytes = "1a0047045a0203c25e04077047226a3800ff202e70606a2b00ff90306a3800ff202e72005d106a3800ff202e726054705a0203fa1a0047045a0254825e040770472a6a3800ff202e70606a3800ff202d70106a2b00ff30635d106a3800ff202e72606a3800ff202d721054705a0254ca7a02000407c0f00869211d1347127a12000000081a0046f07a0100000000547001006f2100045470", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Loop step for each port (dec.b r0h; bne back into the stock loop), then the vendor-table lookup; on a match the stock dispatch sequence (busy bit, r3l = length, port bit for port 2), else the stock `?;`"
+evidence = "analysis/main/cat_dispatch.md#61-vendor-table-hook-sites-verified"
