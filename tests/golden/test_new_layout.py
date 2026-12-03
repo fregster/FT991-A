@@ -12,6 +12,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
+import combined_pins
 import pytest
 
 from ft991a import fonts, known_files, preflight, tft_images
@@ -27,11 +28,8 @@ NEW_LAYOUT = REPO_ROOT / "patches" / "scope-layout" / "new-layout.toml"
 WATERFALL = REPO_ROOT / "patches" / "tft-waterfall" / "tft-waterfall.toml"
 TABLE_825 = tft_images.TABLE + 4 * 825
 
-#: patch-set files built together -> output SHA-256
-PINS = {
-    (NEW_LAYOUT,): "91e8bc8f47106d3e39df35b36e65fcf9a220736946858d8282030879f18f05d6",
-    (NEW_LAYOUT, WATERFALL): "fa01fdee14f4fd98b7c940144a9837df07ee578698b5ddf6d09623213bd39352",
-}
+#: patch-set files built together -> output SHA-256 (tests/golden/combined_pins.toml)
+PINS = combined_pins.section("new-layout")
 
 
 def _sets(paths: tuple[Path, ...]) -> list[PatchSet]:
