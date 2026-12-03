@@ -8,6 +8,7 @@ flashes (the hash appears in the procedure's section 2).
 from collections.abc import Callable
 from pathlib import Path
 
+import combined_pins
 import pytest
 
 from ft991a import build, known_files, release
@@ -46,21 +47,14 @@ def test_product_builds_to_its_pin_from_a_bundle(
 
 
 #: New-layout's pins (``patches/scope-layout/new-layout.md``), which draw with pinned fonts.
-NEW_LAYOUT = {
-    ("new-layout",): "91e8bc8f47106d3e39df35b36e65fcf9a220736946858d8282030879f18f05d6",
-    ("new-layout", "tft-waterfall"): (
-        "fa01fdee14f4fd98b7c940144a9837df07ee578698b5ddf6d09623213bd39352"
-    ),
-}
-_SET_PATHS = {
-    "new-layout": "patches/scope-layout/new-layout.toml",
-    "tft-waterfall": "patches/tft-waterfall/tft-waterfall.toml",
-}
+NEW_LAYOUT = combined_pins.section("new-layout")
 
 
-@pytest.mark.parametrize("names", list(NEW_LAYOUT), ids="+".join)
+@pytest.mark.parametrize(
+    "paths", list(NEW_LAYOUT), ids=lambda paths: "+".join(p.stem for p in paths)
+)
 def test_generated_images_build_from_the_bundle_alone(
-    firmware_file: Loader, names: tuple[str, ...]
+    firmware_file: Loader, paths: tuple[Path, ...]
 ) -> None:
     """ADR 0010: the bundle carries the pinned fonts, so it needs no repository checkout."""
     product = release.Product(
@@ -68,15 +62,15 @@ def test_generated_images_build_from_the_bundle_alone(
         "0.0.0",
         "d",
         known_files.Kind.DISPLAY,
-        tuple(_SET_PATHS[n] for n in names),
-        NEW_LAYOUT[names],
+        tuple(p.relative_to(ROOT).as_posix() for p in paths),
+        NEW_LAYOUT[paths],
         (),
         (),
     )
     bundle = _bundle(product)
     stock = firmware_file("TFT_AH067M_V02-00.bin", "V02.00")
     result = release.build_product(bundle, "probe", stock)
-    assert known_files.sha256(result.image) == NEW_LAYOUT[names]
+    assert known_files.sha256(result.image) == NEW_LAYOUT[paths]
 
 
 BUNDLES = [p for p in PRODUCTS if p.name.endswith("-bundle")]

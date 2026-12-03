@@ -8,6 +8,7 @@ stock only inside the declared bytes. The pins are in ``patches/tft-waterfall/RE
 from collections.abc import Callable
 from pathlib import Path
 
+import combined_pins
 import pytest
 
 from ft991a import evidence, known_files
@@ -20,16 +21,8 @@ REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "patches").
 SETS = REPO_ROOT / "patches" / "tft-waterfall"
 SIZE = 0x2A0010
 
-#: patch-set files built together -> output SHA-256
-PINS = {
-    ("tft-waterfall.toml",): "363789e987ddcd6997ac68ff9a61712b1f096a4f726a1b79e4fc7ca5ff734c06",
-    ("tft-waterfall.toml", "bench-averaged.toml"): (
-        "2d3c1b656bd15353a49abd10ab2a15f617dd2043d4bb8961263c59e301b315b6"
-    ),
-    ("tft-waterfall.toml", "bench-window.toml"): (
-        "18531014755de3e0361e88a3c3d478fec0d8b51e25b78ec196f4b04dec438573"
-    ),
-}
+#: patch-set files built together -> output SHA-256 (tests/golden/combined_pins.toml)
+PINS = {tuple(p.name for p in k): v for k, v in combined_pins.section("tft-waterfall").items()}
 
 
 def test_every_set_is_pinned() -> None:
