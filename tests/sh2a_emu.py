@@ -215,10 +215,14 @@ class Cpu:
             if low == 0xF:  # muls.w Rm,Rn
                 self.macl = (_s16(r[n] & 0xFFFF) * _s16(r[m] & 0xFFFF)) & MASK
                 return None
-        if top == 3 and low == 1:  # mov.x with a 12-bit displacement (4 bytes)
-            self._disp12(pc, n, m)
-            return None
         if top == 3:
+            if low == 1:  # the 32-bit @(disp12,Rn) moves
+                if in_slot:
+                    msg = f"32-bit instruction in a delay slot at 0x{pc:08X}"
+                    raise ModelError(msg)
+                self._disp12(n, m, self.read(pc + 2, 2), pc)
+                self.pc = pc + 4
+                return None
             a, b = _s32(r[n]), _s32(r[m])
             if low == 0:  # cmp/eq
                 self.t = int(r[n] == r[m])
@@ -350,6 +354,17 @@ class Cpu:
             if sub == 0x80:  # mulr r0,Rn
                 r[n] = (r[0] * r[n]) & MASK
                 return None
+            if sub in {0x84, 0x94}:  # divu / divs r0,Rn (SH-2A): Rn = Rn / r0, toward 0
+                if r[0] == 0:
+                    msg = f"division by zero at 0x{pc:08X}"
+                    raise ModelError(msg)
+                if sub == 0x84:
+                    r[n] = r[n] // r[0]
+                else:
+                    a_, b_ = _s32(r[n]), _s32(r[0])
+                    q = abs(a_) // abs(b_)
+                    r[n] = (-q if (a_ < 0) != (b_ < 0) else q) & MASK
+                return None
             if low in (0xC, 0xD):  # shad / shld Rm,Rn
                 shift = _s32(r[m])
                 if shift >= 0:
@@ -463,21 +478,26 @@ class Cpu:
         msg = f"0x{op:04X} at 0x{pc:08X} is outside the model"
         raise ModelError(msg)
 
-    def _disp12(self, pc: int, n: int, m: int) -> None:
-        """``mov.{b,w,l}`` to or from ``@(disp12,Rn)``: the 32-bit SH-2A forms."""
-        second = self.read(pc + 2, 2)
+    def _disp12(self, n: int, m: int, second: int, pc: int) -> None:
+        """SH-2A ``0011nnnnmmmm0001 kkkkdddddddddddd``: k = 0-2 ``mov.b/w/l Rm,@(disp,Rn)``,
+        4-6 ``mov.b/w/l @(disp,Rm),Rn`` (sign-extended), 8-9 ``movu.b/w @(disp,Rm),Rn``
+        (zero-extended); the 12-bit disp is unsigned and scaled by the size."""
         kind, disp = second >> 12, second & 0xFFF
-        self.pc = pc + 4
-        sizes = {0: 1, 1: 2, 2: 4, 4: 1, 5: 2, 6: 4}
-        if kind not in sizes:
-            msg = f"0x3{n:X}{m:X}1 0x{second:04X} at 0x{pc:08X} is outside the model"
+        r = self.r
+        if kind in {0, 1, 2}:
+            size = 1 << kind
+            self.write((r[n] + disp * size) & MASK, r[m], size)
+        elif kind in {4, 5, 6}:
+            size = 1 << (kind - 4)
+            r[n] = self._extend(self.read((r[m] + disp * size) & MASK, size), size)
+        elif kind in {8, 9}:
+            size = 1 << (kind - 8)
+            r[n] = self.read((r[m] + disp * size) & MASK, size)
+        else:
+            msg = (
+                f"0x{0x3001 | n << 8 | m << 4:04X} {second:04X} at 0x{pc:08X} is outside the model"
+            )
             raise ModelError(msg)
-        size = sizes[kind]
-        if kind < 4:  # mov.x Rm,@(disp12,Rn)
-            self.write((self.r[n] + size * disp) & MASK, self.r[m], size)
-        else:  # mov.x @(disp12,Rm),Rn
-            address = (self.r[m] + size * disp) & MASK
-            self.r[n] = self._extend(self.read(address, size), size)
 
     @staticmethod
     def _extend(value: int, size: int) -> int:

@@ -174,12 +174,12 @@ def test_painter_constants_are_the_stock_literals(images: tuple[bytes, bytes]) -
     assert (word(0x0C015D70), word(0x0C015D74)) == (waterfall.column, waterfall.level)
 
 
-@pytest.mark.parametrize("state", [1, 2, 255])
+@pytest.mark.parametrize("state", [2, 3, 4, 255])
 @pytest.mark.parametrize("painter", lm.PAINTERS, ids=lambda p: p.name)
 def test_any_state_byte_still_paints_as_stock(
     images: tuple[bytes, bytes], painter: PainterLike, state: int
 ) -> None:
-    """With one state, every state byte value selects state 1 (S1 cycles 0-3)."""
+    """With two states, every state byte value from 2 up (state 5 included) is state 1."""
     stock, ours = images
     for case in ((0, 0, 0, None), (128, 1, 150, 3), (255, 7, 298, 6)):
         assert run(ours, painter, *case, state=state) == run(stock, painter, *case), case
@@ -191,7 +191,8 @@ def patched(image: bytes, address: int, data: bytes) -> bytes:
 
 
 def block_address(painter: PainterLike) -> int:
-    return int(lm.BLOCKS + lm.PARAMS_SIZE * lm.PAINTERS.index(painter))
+    """The painter's state-1 block (its state-2 block follows)."""
+    return int(lm.BLOCKS_C2 + lm.BLOCKS_SIZE * lm.PAINTERS.index(painter))
 
 
 @pytest.mark.parametrize("painter", lm.PAINTERS, ids=lambda p: p.name)
@@ -219,11 +220,11 @@ def word(cpu: Cpu, address: int) -> int:
     return int.from_bytes(bytes(cpu.read8(address + k) for k in range(4)), "big")
 
 
-def test_a_twenty_row_block_paints_from_the_derived_sprite(
+def test_state_2_waterfall_block_paints_from_the_derived_sprite(
     images: tuple[bytes, bytes], firmware_file: Loader
 ) -> None:
-    """A test-only WATER FALL block with N = 20, stride 29, the derived 20 x 29 sprites and
-    the column map paints row r of column X with derived sprite pixel (r, map[L]), the key
+    """State 2's WATER FALL block (N = 20 into C, stride 29, the derived 20 x 29 sprites and
+    the column map) paints row r of column X with derived sprite pixel (r, map[L]), the key
     0xF81F as 0, where L = clamp(floor(20 v / 255) - 1, 0, 19): the host model."""
     stock = firmware_file("TFT_AH067M_V02-00.bin", "V02.00")
     _, ours = images
@@ -234,23 +235,22 @@ def test_a_twenty_row_block_paints_from_the_derived_sprite(
     for index in waterfall.images:
         cell = int.from_bytes(ours[derived[index].address - lm.BASE :][:4], "big")
         data.append(t.read_image(ours, cell).header.data)
-    colmap = 0x0C3E2000
     block = lm.params_block(
-        lm.ALWAYS,
+        lm.WATERFALL_ONLY,
         20,
         29,
-        (waterfall.buffer, waterfall.column, waterfall.level, *data),
-        colmap,
+        (lm.BUFFER_C, waterfall.column, waterfall.level, *data),
+        lm.COLUMN_MAP,
     )
-    image = patched(ours, block_address(waterfall), block)
+    two = block_address(waterfall) + lm.PARAMS_SIZE
+    assert ours[two - lm.BASE :][: lm.PARAMS_SIZE] == block
     columns = lm.column_map(20, 29)
+    assert ours[lm.COLUMN_MAP - lm.BASE :][:20] == columns
     rows = lm.sprite_rows(29, 20)
-    for style, sprite in ((None, 833), (1, 841), (6, 846), (9, 833)):
+    for style, sprite in ((0, 833), (1, 841), (6, 846), (9, 833)):
         source = t.stock_image(stock, sprite).pixmap()
         for value in (0, 12, 13, 100, 254, 255):
-            cpu = setup(image, waterfall, value, 2, 40, style, mode_byte=0x4A)
-            for k, byte in enumerate(columns):
-                cpu.write(colmap + k, byte, 1)
+            cpu = setup(ours, waterfall, value, 2, 40, style, state=1, mode_byte=0x4A)
             cpu.call(waterfall.entry)
             assert cpu.pc == RETURN
             level = min(max(20 * value // 255 - 1, 0), 19)
@@ -258,9 +258,34 @@ def test_a_twenty_row_block_paints_from_the_derived_sprite(
             assert word(cpu, waterfall.column) == 41
             for r in range(20):
                 pixel = source.rows[rows[r]][columns[level]]
-                address = waterfall.buffer + r * lm.ROW_BYTES + 2 * 40
+                address = lm.BUFFER_C + r * lm.ROW_BYTES + 2 * 40
                 got = cpu.read8(address) << 8 | cpu.read8(address + 1)
                 assert got == (0 if pixel == 0xF81F else pixel), (style, value, r)
+            assert not any(
+                lm.BUFFER_C + 20 * lm.ROW_BYTES <= a < lm.BUFFER_C + 59 * lm.ROW_BYTES
+                for a in cpu.ram
+            )
+
+
+@pytest.mark.parametrize("painter", lm.PAINTERS, ids=lambda p: p.name)
+def test_state_2_paints_each_buffer_only_in_its_mode(
+    images: tuple[bytes, bytes], painter: PainterLike
+) -> None:
+    """State 2: the SPECTRUM painter paints exactly as stock in SPECTRUM mode, and neither
+    painter writes anything in the other mode, so C serves both spectra (§12.2, §13.1)."""
+    stock, ours = images
+    spectrum = painter is lm.PAINTERS[0]
+    shown, hidden = (0x0A, 0x4A) if spectrum else (0x4A, 0x0A)
+    for case in ((200, 1, 20, 2), (9, 0, 298, 0), (255, 7, 0, 5), (100, -1, 400, 6)):
+        if spectrum:
+            want = run(stock, painter, *case, mode_byte=shown)
+            assert run(ours, painter, *case, state=1, mode_byte=shown) == want, case
+        before = written(setup(ours, painter, *case, state=1, mode_byte=hidden))
+        got, _ = run(ours, painter, *case, state=1, mode_byte=hidden)
+        assert got == before, case
+        # without a frame record a gated block paints nothing (c1)
+        before = written(setup(ours, painter, *case[:3], None, state=1, mode_byte=shown))
+        assert run(ours, painter, *case[:3], None, state=1, mode_byte=shown)[0] == before
 
 
 def test_painter_sprites_are_image_table_images(images: tuple[bytes, bytes]) -> None:

@@ -13,6 +13,7 @@ import tomllib
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -71,6 +72,20 @@ PATCH_C = {
     0x0C014FD0: 30,
     0x0C0150DC: 30,
 }
+#: Our state 2 departs from Patch C in SPECTRUM mode only (option (b), layout_state2.md
+#: §13.1): the stock 59-row buffer, painter and centre lines, bottom-aligned at y 142.
+SPECTRUM_MODE_SITES = {
+    **dict.fromkeys(
+        (0x0C015AFE, 0x0C015B44, 0x0C015B4E, 0x0C015BB2, 0x0C015BD0, 0x0C015BDA, 0x0C015C3A), 59
+    ),
+    0x0C015B2A: 58,
+    0x0C0159B4: 59,
+    0x0C0159C8: 142,
+    0x0C0155F0: 59,
+    0x0C015600: 142,
+    0x0C015636: 59,
+    0x0C015646: 142,
+}
 #: Patch C's meter row maps (rows dropped from the label column and from the scale area).
 PATCH_C_LABEL_DROP = frozenset({0, 1, 2, 17, 20, 35, 36, 37})
 PATCH_C_SCALE_DROP = frozenset({0, 11, 13, 17, 20, 26, 28, 37})
@@ -112,7 +127,7 @@ def test_record_is_20_bytes_one_per_field_then_a_pad() -> None:
 def test_the_four_records_encode_to_pinned_bytes() -> None:
     assert [lm.encode(s).hex() for s in lm.STATES] == [
         "005a26577381893d8a1da81d8a3bbb893c000000",
-        "015a1e5776798149821497328247bf8148010000",
+        "015a1e5776798149821497328e3bbf8148010000",
         "020000577658606a613395346168bf6069000000",
         "020000577658606a611d7f4a6168bf6069010000",
     ]
@@ -147,8 +162,9 @@ def test_every_state_keeps_the_section_6_invariants(index: int) -> None:
 def test_invariants_spelled_out(index: int) -> None:
     s = lm.STATES[index]
     assert s.frame_h == s.spec_h + s.wf_h + 3
-    assert s.full_h == s.frame_h - 2
-    assert s.spec_y == s.full_y == s.frame_y + 1
+    assert s.full_h <= s.frame_h - 2
+    assert s.full_y + s.full_h == s.frame_y + s.frame_h - 1
+    assert s.spec_y == s.frame_y + 1
     assert s.wf_y == s.spec_y + s.spec_h + 1
     assert s.label_y == s.frame_y + s.frame_h - 11
     assert (s.touch_y, s.touch_h) == (s.frame_y, s.frame_h - 1)
@@ -171,7 +187,7 @@ def test_transmit_shows_the_matching_meter_state() -> None:
 
 def test_states_1_and_2_are_stock_and_patch_c_split() -> None:
     assert (STATE_1.meter_h, STATE_1.spec_h, STATE_1.wf_h, STATE_1.full_h) == (38, 29, 29, 59)
-    assert (STATE_2.meter_h, STATE_2.spec_h, STATE_2.wf_h, STATE_2.full_h) == (30, 20, 50, 71)
+    assert (STATE_2.meter_h, STATE_2.spec_h, STATE_2.wf_h, STATE_2.full_h) == (30, 20, 50, 59)
     assert (STATE_3.spec_h, STATE_3.wf_h) == (51, 52)  # 1 : 1, as stock
     assert (STATE_4.spec_h, STATE_4.wf_h) == (29, 74)  # compact proportions, 29 spectrum rows
 
@@ -180,9 +196,10 @@ def test_states_1_and_2_are_stock_and_patch_c_split() -> None:
     ("change", "message"),
     [
         ({"wf_h": 30}, "WATER FALL mode: H != S + W + 3"),
-        ({"full_h": 58}, "SPECTRUM mode: N != H - 2"),
+        ({"full_h": 60, "full_y": 137}, "SPECTRUM mode: N > H - 2"),
+        ({"full_h": 58}, "SPECTRUM mode: y + N != frame y + H - 1"),
         ({"spec_y": 139}, "spectrum y != frame y + 1"),
-        ({"full_y": 139}, "spectrum y != frame y + 1"),
+        ({"full_y": 139}, "SPECTRUM mode: y + N != frame y + H - 1"),
         ({"wf_y": 169}, "waterfall y != spectrum y + S + 1"),
         ({"label_y": 186}, "label y != frame y + H - 11"),
         ({"touch_y": 136}, "touch rectangle != frame"),
@@ -227,8 +244,10 @@ def test_state_1_gives_every_stock_value() -> None:
     assert values == stock
 
 
-def test_state_2_gives_patch_c_published_values() -> None:
-    assert lm.site_values(STATE_2) == PATCH_C
+def test_state_2_gives_patch_c_published_values_outside_spectrum_mode() -> None:
+    assert lm.site_values(STATE_2) == PATCH_C | SPECTRUM_MODE_SITES
+    stock = lm.site_values(STATE_1)
+    assert all(stock[a] == v for a, v in SPECTRUM_MODE_SITES.items() if v != 142)
 
 
 def test_meter_row_maps_give_the_overlay_and_bar_sites() -> None:
@@ -309,8 +328,7 @@ def test_state_2_image_row_maps_follow_from_the_record() -> None:
     for name in frames:
         assert list(rows(name)[0].rows) == lm.waterfall_frame_rows(STATE_2)
     assert list(rows("frame-159-73")[0].rows) == lm.spectrum_frame_rows(STATE_2)
-    for name in ("centre-line-152-71", "centre-line-167-71"):
-        assert list(rows(name)[0].rows) == lm.centre_line_rows(STATE_2)
+    assert not [n for n in images if n.startswith("centre-line-")]  # stock lines, §13.1
     assert len(rows("box-124-118")[0].rows) == STATE_2.box_h
     assert len(rows("box-145-36")[0].rows) == lm.BOX_145_ROWS
 
@@ -332,24 +350,81 @@ def test_hook_calls_cover_every_blit_site_once() -> None:
 
 
 def test_hook_table_layout() -> None:
-    table = lm.hook_table(lm.STATES[:2])
+    table = lm.hook_table(lm.STATES[:2], lm.CELL_MAP)
     entry = lm.hook_entry_size(2)
-    assert entry == 20
-    assert len(table) == 21 * entry + 4
+    assert entry == 28
+    assert len(table) == 21 * entry + 4 == lm.HOOK_TABLE_SIZE
     assert table[-4:] == bytes(4)
     values = [lm.all_site_values(s) for s in lm.STATES[:2]]
     for k, (ret, params) in enumerate(lm.BLIT_CALLS):
         raw = table[k * entry : (k + 1) * entry]
         assert int.from_bytes(raw[:4], "big") == ret
         for state in range(2):
-            fields = raw[4 + 8 * state : 12 + 8 * state]
+            fields = raw[4 + 12 * state : 16 + 12 * state]
             got = [int.from_bytes(fields[2 * i : 2 * i + 2], "big") for i in range(4)]
             want = [values[state][params[p]] if p in params else lm.KEEP for p in lm.PARAMS]
-            assert got == [*want, 0]
-    one = lm.hook_table(lm.STATES[:1])
+            kind, word = lm.call_word(ret, state, lm.CELL_MAP)
+            assert got == [*want, kind]
+            assert int.from_bytes(fields[8:], "big") == word
+    one = lm.hook_table(lm.STATES[:1], 0)
     assert one[:4] == table[:4]
     assert int.from_bytes(one[4:6], "big") == lm.STATES[0].frame_y
     assert int.from_bytes(one[8:10], "big") == lm.STATES[0].frame_h
+
+
+def test_call_words_keep_state_1_stock() -> None:
+    """State 1 swaps no cell; its buffer words are the descriptors' stock buffers."""
+    kinds = {ret: lm.call_word(ret, 0, lm.CELL_MAP) for ret, _ in lm.BLIT_CALLS}
+    assert {ret for ret, (kind, _) in kinds.items() if kind} == set(lm.BUFFER_CALLS)
+    assert {kinds[r][1] for r in lm.BUFFER_CALLS} == {lm.BUFFER_A, lm.BUFFER_B, lm.BUFFER_C}
+    two = {ret: lm.call_word(ret, 1, lm.CELL_MAP) for ret, _ in lm.BLIT_CALLS}
+    assert {r for r, (k, _) in two.items() if k == lm.KIND_CELLS} == lm.IMAGE_CALLS
+    assert {r: w for r, (k, w) in two.items() if k == lm.KIND_BUFFER} == {
+        0x0C01594C: lm.BUFFER_C,
+        0x0C015974: lm.BUFFER_A,
+        0x0C0159D8: lm.BUFFER_C,
+    }
+    assert lm.IMAGE_CALLS | set(lm.BUFFER_CALLS) <= {ret for ret, _ in lm.BLIT_CALLS}
+    assert lm.BUFFER_B == lm.BUFFER_A + 29 * lm.ROW_BYTES
+
+
+def test_state_2_buffers_fit_the_stock_buffers() -> None:
+    """§15: state 2's waterfall fits A + B (58 rows) and either spectrum fits C (59 rows)."""
+    assert STATE_2.wf_h <= 58
+    assert max(STATE_2.spec_h, STATE_2.full_h) <= 59
+
+
+def test_cell_map_layout() -> None:
+    raw = lm.cell_map({825: 0x0C0A7F8C, 124: 0x0C0A6FB4})
+    assert raw == bytes.fromhex("0c0f36e80c0a6fb40c0f41dc0c0a7f8c00000000")
+    assert len(lm.cell_map(lm.DERIVED_CELLS)) == lm.CELL_MAP_SIZE == 24 * 8 + 4
+
+
+def test_derived_cells_are_the_s2_images() -> None:
+    path = REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml"
+    with path.open("rb") as handle:
+        images = tomllib.load(handle)["image"]
+    drawn = {
+        i["source"]: i["address"] for i in images if not i["name"].startswith(("wf-", "box-145"))
+    }
+    assert drawn == lm.DERIVED_CELLS
+    sprites = [i["address"] for i in images if i["name"].startswith("wf-sprite-")]
+    assert sprites == list(lm.WF_SPRITE_CELLS)
+
+
+def test_tail_layout() -> None:
+    tail = lm.engine_tail()
+    assert lm.HOOK_TABLE + len(tail) == lm.RECT_TABLE + 4 * lm.ENGINE_STATES
+    assert all(a % 4 == 0 for a in (lm.HOOK_TABLE, lm.CELL_MAP, lm.BLOCKS_C2, lm.SCROLL_ROWS))
+    k = lm.CELL_MAP - lm.HOOK_TABLE
+    assert tail[:k] == lm.hook_table(lm.STATES[:2], lm.CELL_MAP)
+    assert tail[k : k + lm.CELL_MAP_SIZE] == lm.cell_map(lm.DERIVED_CELLS)
+    blocks = tail[lm.BLOCKS_C2 - lm.HOOK_TABLE : lm.COLUMN_MAP - lm.HOOK_TABLE]
+    assert blocks == b"".join(lm.params_table(p, lm.STATES[:2], lm.COLUMN_MAP) for p in lm.PAINTERS)
+    assert tail[lm.COLUMN_MAP - lm.HOOK_TABLE :][:20] == lm.column_map(20, 29)
+    assert tail[lm.SCROLL_ROWS - lm.HOOK_TABLE :][:8] == bytes.fromhex("0000001d00000032")
+    # bar-zone rows per state: stock 106-112, compact 103-107 (meter_style_sites)
+    assert tail[lm.RECT_TABLE - lm.HOOK_TABLE :] == bytes.fromhex("006a00700067006b")
 
 
 def test_all_site_values_needs_meter_row_maps() -> None:
@@ -360,13 +435,19 @@ def test_all_site_values_needs_meter_row_maps() -> None:
 
 
 def test_hook_asm_names_its_table_and_state_count() -> None:
-    text = lm.hook_asm(0x0C001C90, 2)
-    assert "\tadd #20,r1" in text
-    assert "\tadd #-16,r1" in text
+    text = lm.hook_asm(lm.HOOK_TABLE, 2)
+    assert "\tadd #28,r1" in text
+    assert "\tadd #-24,r1" in text
     assert "\tmov #2,r3" in text
-    assert "7:\t.long 0x0C001C90" in text
-    assert "8:\t.long 0x0C001B80" in text
-    assert text.endswith("9:\t.long 0x0C025A00\n")
+    assert "\tadd #-32,r3" in text
+    assert f"91:\t.long 0x{lm.HOOK_TABLE:08X}" in text
+    assert "92:\t.long 0x0C001B80" in text
+    assert "93:\t.long 0x0C37D30C" in text
+    assert text.endswith("94:\t.long 0x0C025A00\n")
+    rect = lm.rect_asm(lm.RECT_TABLE, 2)
+    assert "91:\t.long 0x0C01514C" in rect
+    assert "94:\t.long 0x0C03740C" in rect
+    assert rect.endswith(f"95:\t.long 0x{lm.RECT_TABLE:08X}\n")
 
 
 def code(*halfwords: int) -> bytes:
@@ -437,32 +518,54 @@ def test_hook_calls_and_literals_on_firmware(
             assert half(a + 2) == 0x400B | register << 8 | 0x40, hex(a)
 
 
+def tabbed(text: str) -> str:
+    """``text`` as the assembler snippet stores it: every line starts with a tab."""
+    lines = text.splitlines()
+    return "".join(f"{x if x.startswith(chr(9)) else chr(9) + x}\n" for x in lines)
+
+
+def s2_raw() -> dict[str, Any]:
+    with (REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml").open("rb") as handle:
+        return tomllib.load(handle)
+
+
 def test_engine_patches_match_the_model() -> None:
     from ft991a.patchset import PatchSet  # noqa: PLC0415 - the model itself needs no package
 
     path = REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml"
-    entries = {e.address: e for e in PatchSet.from_bytes(path.read_bytes()).entries}
-    table = lm.HOOK + 0x50
-    assert entries[table].replacement == lm.hook_table(lm.STATES[:1])
+    patch_set = PatchSet.from_bytes(path.read_bytes())
+    entries = {e.address: e for e in patch_set.entries}
     hook = entries[lm.HOOK]
-    assert len(hook.replacement) == 0x50
-    assert hook.replacement[-12:] == bytes.fromhex("0c001c900c001b800c025a00")
+    assert lm.HOOK + len(hook.replacement) <= lm.PAINT
+    assert hook.replacement[-16:] == (
+        lm.HOOK_TABLE.to_bytes(4, "big") + bytes.fromhex("0c001b800c37d30c0c025a00")
+    )
     for word in lm.HOOK_LITERALS:
         assert entries[word].expected == lm.BLIT.to_bytes(4, "big")
         assert entries[word].replacement == lm.HOOK.to_bytes(4, "big")
-    with path.open("rb") as handle:
-        raw = tomllib.load(handle)
+    rect = entries[lm.RECT_LITERAL]
+    assert (rect.expected, rect.replacement) == (
+        lm.RECT.to_bytes(4, "big"),
+        lm.RECT_HOOK.to_bytes(4, "big"),
+    )
+    raw = s2_raw()
     (asm,) = [p["replacement"]["asm"] for p in raw["patch"] if p["address"] == lm.HOOK]
-    lines = lm.hook_asm(table, 1).splitlines()
-    assert asm == "".join(f"{x if x.startswith(chr(9)) else chr(9) + x}\n" for x in lines)
+    assert asm == tabbed(lm.hook_asm(lm.HOOK_TABLE, lm.ENGINE_STATES))
+    sections = {s["address"]: s["data"] for s in raw["section"]}
+    assert set(sections) == {lm.RECT_HOOK, lm.HOOK_TABLE}
+    assert sections[lm.RECT_HOOK]["asm"] == tabbed(lm.rect_asm(lm.RECT_TABLE, lm.ENGINE_STATES))
+    data = {s.address: s.data for s in patch_set.sections}
+    assert len(data[lm.RECT_HOOK]) <= lm.HOOK_TABLE - lm.RECT_HOOK
+    assert data[lm.HOOK_TABLE] == lm.engine_tail()
 
 
 def test_hook_never_moves_the_stack() -> None:
     """The hook only rewrites @r15 and @(4,r15); it never pushes, pops or adjusts r15."""
-    lines = [line.split("\t")[-1] for line in lm.hook_asm(0x0C001C90, 2).splitlines()]
-    stores = [line for line in lines if "r15" in line]
-    assert stores == ["mov.l r2,@r15", "mov.l r2,@(4,r15)"]
-    assert not any(line.endswith((",r15", "@-r15", "@r15+")) for line in lines)
+    for text in (lm.hook_asm(lm.HOOK_TABLE, 2), lm.rect_asm(lm.RECT_TABLE, 2)):
+        lines = [line.split("\t")[-1] for line in text.splitlines()]
+        stores = [line for line in lines if "r15" in line and not line.startswith("mov.l @(4")]
+        assert stores in (["mov.l r2,@r15", "mov.l r2,@(4,r15)"], ["mov.l r2,@r15"])
+        assert not any(line.endswith((",r15", "@-r15", "@r15+")) for line in lines)
 
 
 def test_stack_writes_only_hit_slots_the_caller_pushed() -> None:
@@ -472,11 +575,11 @@ def test_stack_writes_only_hit_slots_the_caller_pushed() -> None:
     change to r15 before ``jsr/n`` (any other r15 instruction stops the model), so @r15 and
     @(4,r15) at the hook are exactly those two argument words.
     """
-    table = lm.hook_table(lm.STATES[:2])
+    table = lm.hook_table(lm.STATES[:2], lm.CELL_MAP)
     entry = lm.hook_entry_size(2)
     for k, (_, params) in enumerate(lm.BLIT_CALLS):
         for state in range(2):
-            base = k * entry + 4 + 8 * state
+            base = k * entry + 4 + 12 * state
             w, h = (int.from_bytes(table[base + i : base + i + 2], "big") for i in (2, 4))
             assert (w != lm.KEEP) == ("w" in params)
             assert (h != lm.KEEP) == ("h" in params)
@@ -514,7 +617,7 @@ def test_only_the_seven_words_reach_the_hook_and_return_addresses_are_exact(
         if int.from_bytes(image[offset : offset + 4], "big") == lm.HOOK
     ]
     assert sorted(pointing) == sorted(lm.HOOK_LITERALS)
-    hook_end = lm.HOOK + 0x50
+    hook_end = lm.PAINT
     returns = set()
     for a in range(BASE, 0x0C070000, 2):
         op = half(a)
@@ -540,6 +643,7 @@ def test_painter_params_hold_the_stock_constants() -> None:
     assert len(block) == lm.PARAMS_SIZE
     assert block[:4] == bytes.fromhex("003b003b")
     words = [int.from_bytes(block[k : k + 4], "big") for k in range(4, 48, 4)]
+    assert block[48:] == bytes((0, 0)) + (59).to_bytes(2, "big") + bytes(8)
     assert words == [
         spectrum.buffer,
         spectrum.column,
@@ -550,19 +654,43 @@ def test_painter_params_hold_the_stock_constants() -> None:
     ]
     assert lm.painter_params(waterfall, lm.STATES[0])[:4] == bytes.fromhex("001d001d")
     assert lm.params_table(waterfall, lm.STATES[:1]) == lm.painter_params(waterfall, lm.STATES[0])
-    with pytest.raises(ValueError, match="only state 1 has painter parameters"):
-        lm.painter_params(spectrum, STATE_2)
+    with pytest.raises(ValueError, match="only states 1 and 2 have painter parameters"):
+        lm.painter_params(spectrum, STATE_3)
+
+
+def test_state_2_painter_params() -> None:
+    """SPECTRUM: stock constants, SPECTRUM mode only. WATER FALL: 20 rows into C from the
+    derived sprites (data after the 4-byte cell) through the column map, WATER FALL only."""
+    spectrum, waterfall = lm.PAINTERS
+    stock = lm.painter_params(spectrum, STATE_1)
+    two = lm.painter_params(spectrum, STATE_2, lm.COLUMN_MAP)
+    assert two == bytes((lm.SPECTRUM_ONLY,)) + stock[1:]
+    block = lm.painter_params(waterfall, STATE_2, lm.COLUMN_MAP)
+    assert block[:4] == bytes((lm.WATERFALL_ONLY, 20, 0, 29))
+    words = [int.from_bytes(block[k : k + 4], "big") for k in range(4, 48, 4)]
+    assert words == [
+        lm.BUFFER_C,
+        waterfall.column,
+        waterfall.level,
+        *(c + 4 for c in lm.WF_SPRITE_CELLS),
+        lm.COLUMN_MAP,
+    ]
+    assert block[48:] == bytes((0, 0, 0, 20)) + bytes(8)
 
 
 def test_params_block_layout_and_limits() -> None:
     words = tuple(range(1, 11))
     block = lm.params_block(lm.WATERFALL_ONLY, 20, 29, words, 0x0C0B0000)
-    assert len(block) == lm.PARAMS_SIZE
+    assert len(block) == lm.PARAMS_SIZE == 60
     assert block[:4] == bytes((1, 20, 0, 29))
-    assert int.from_bytes(block[44:], "big") == 0x0C0B0000
+    assert int.from_bytes(block[44:48], "big") == 0x0C0B0000
+    assert lm.params_block(lm.NEVER, 20, 29, words, 0)[0] == 3  # mode 3: never paints
+    for extra in ({"split": 1}, {"fill": 1}):
+        with pytest.raises(ValueError, match="split 0 and fill 0 only"):
+            lm.params_block(lm.ALWAYS, 20, 29, words, 0, **extra)
     with pytest.raises(ValueError, match="six sprites"):
         lm.params_block(lm.ALWAYS, 20, 29, words[:9], 0)
-    for mode, rows, stride in ((3, 20, 29), (-1, 20, 29), (0, 0, 29), (0, 256, 29), (0, 20, 0)):
+    for mode, rows, stride in ((4, 20, 29), (-1, 20, 29), (0, 0, 29), (0, 256, 29), (0, 20, 0)):
         with pytest.raises(ValueError, match="out of range"):
             lm.params_block(mode, rows, stride, words, 0)
     assert [p.mode for p in lm.PAINTERS] == [lm.SPECTRUM_ONLY, lm.WATERFALL_ONLY]
@@ -609,27 +737,18 @@ def test_painter_patches_match_the_model() -> None:
 
     path = REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml"
     entries = {e.address: e for e in PatchSet.from_bytes(path.read_bytes()).entries}
-    with path.open("rb") as handle:
-        raw = tomllib.load(handle)
-    asm = {p["address"]: p["replacement"]["asm"] for p in raw["patch"] if "asm" in str(p)}
-
-    def tabbed(text: str) -> str:
-        lines = text.splitlines()
-        return "".join(f"{x if x.startswith(chr(9)) else chr(9) + x}\n" for x in lines)
-
-    assert asm[lm.PAINT] == tabbed(lm.paint_asm(1))
+    asm = {p["address"]: p["replacement"]["asm"] for p in s2_raw()["patch"] if "asm" in str(p)}
+    assert asm[lm.PAINT] == tabbed(lm.paint_asm(lm.ENGINE_STATES))
     assert lm.PAINT + len(entries[lm.PAINT].replacement) <= lm.SCROLL
-    scroll_end = lm.SCROLL + len(entries[lm.SCROLL].replacement) + 4  # + the rows table
-    assert scroll_end <= lm.BLOCKS
-    blocks = lm.BLOCKS
+    blocks = lm.BLOCKS_C2
     for painter in lm.PAINTERS:
-        table = lm.params_table(painter, lm.STATES[:1])
-        assert entries[blocks].replacement == table
         start = painter.entry + painter.entry % 4
         assert asm[start] == tabbed(lm.entry_asm(blocks))
         if start != painter.entry:
             assert entries[painter.entry].replacement == bytes.fromhex("0009")
-        blocks += len(table)
+        blocks += lm.BLOCKS_SIZE
+    assert blocks == lm.COLUMN_MAP
+    assert not {0x0C001F80, 0x0C001F84, 0x0C001FB4, lm.HOOK + 0x50} & set(entries)
 
 
 def test_scroll_hook_model_and_patches() -> None:
@@ -642,13 +761,8 @@ def test_scroll_hook_model_and_patches() -> None:
     assert text.endswith("95:\t.long 0x0C015F78\n")
     path = REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml"
     entries = {e.address: e for e in PatchSet.from_bytes(path.read_bytes()).entries}
-    with path.open("rb") as handle:
-        raw = tomllib.load(handle)
-    (asm,) = [p["replacement"]["asm"] for p in raw["patch"] if p["address"] == lm.SCROLL]
-    table = lm.SCROLL + len(entries[lm.SCROLL].replacement)
-    lines = lm.scroll_asm(1, table).splitlines()
-    assert asm == "".join(f"{x if x.startswith(chr(9)) else chr(9) + x}\n" for x in lines)
-    assert entries[table].replacement == lm.scroll_rows(lm.STATES[:1])
+    (asm,) = [p["replacement"]["asm"] for p in s2_raw()["patch"] if p["address"] == lm.SCROLL]
+    assert asm == tabbed(lm.scroll_asm(lm.ENGINE_STATES, lm.SCROLL_ROWS))
     literal = entries[lm.COPY_LITERAL]
     assert (literal.expected, literal.replacement) == (
         lm.COPY.to_bytes(4, "big"),
@@ -675,10 +789,6 @@ def test_wrap_and_path_tables() -> None:
 def test_path_patches_match_the_model() -> None:
     from ft991a.patchset import PatchSet  # noqa: PLC0415 - the model itself needs no package
 
-    def tabbed(text: str) -> str:
-        lines = text.splitlines()
-        return "".join(f"{x if x.startswith(chr(9)) else chr(9) + x}\n" for x in lines)
-
     s2 = REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml"
     s1 = REPO_ROOT / "patches" / "scope-layout" / "scope-layout.toml"
     with s2.open("rb") as handle:
@@ -688,9 +798,11 @@ def test_path_patches_match_the_model() -> None:
     assert asm[lm.PATH_CODE] == tabbed(lm.path_asm())
     entries = {e.address: e for e in PatchSet.from_bytes(s2.read_bytes()).entries}
     assert len(entries[lm.FORCE].replacement) == len(lm.FORCE_STOCK)
-    assert entries[lm.PATH_TABLE].replacement == lm.path_table((0, 0, 0, 0, 2))
+    assert entries[lm.PATH_TABLE].replacement == lm.path_table(lm.PATHS)
+    assert lm.PATHS == (0, 0, 0, 0, 2)
     s1_entries = {e.address: e for e in PatchSet.from_bytes(s1.read_bytes()).entries}
-    assert s1_entries[lm.WRAP_TABLE].replacement == lm.wrap_table((0, 4))
+    assert s1_entries[lm.WRAP_TABLE].replacement == lm.wrap_table(lm.CYCLE)
+    assert lm.CYCLE == (0, 1, 4)
     with s1.open("rb") as handle:
         (filt,) = [p for p in tomllib.load(handle)["patch"] if p["address"] == lm.HOOK - 0x40]
     assert "\tadd #1,r0\n\tmov.b @(r0,r1),r0\n\tmov.b r0,@r1\n" in filt["replacement"]["asm"]
