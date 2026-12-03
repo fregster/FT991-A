@@ -20,10 +20,10 @@ assembled code, with:
 - per-cycle checks: two instructions on one functional unit, two writes to one register in
   one cycle, two loads or stores on one data path (T1/T2), two registers read over one
   side's cross path (SPRUFE8B 2.4: one source per side per cycle, which several units may
-  share), a loop-buffer instruction that
-  reads a register over the cross path one cycle after it was written (SPRUFE8B 7.16), a
-  and anything still in flight at return. A branch that lands during a multicycle NOP ends
-  the NOP there (SPRUFE8B, NOP).
+  share), more than four reads of one register in one cycle, a loop-buffer instruction
+  that reads a register over the cross path one cycle after it was written (SPRUFE8B
+  7.16), and anything still in flight at return. A branch that lands during a multicycle
+  NOP ends the NOP there (SPRUFE8B, NOP).
 
 Values are 32-bit integers or hash-consed :class:`Node` objects from a shared
 :class:`Pool`, so two runs from the same symbolic inputs can be compared by identity:
@@ -54,6 +54,7 @@ BRANCH_DELAY: Final = 5
 LOAD_DELAY: Final = 4
 FLOAT_DELAY: Final = 3
 ILC_LATENCY: Final = 4
+MAX_READS: Final = 4  # reads of one register in one cycle (SPRUFE8B)
 PROT_STALL: Final = 4
 CALLEE_SAVED: Final = tuple(f"a{n}" for n in range(10, 16)) + tuple(f"b{n}" for n in range(10, 16))
 REGISTERS: Final = tuple(f"{side}{n}" for side in "ab" for n in range(32))
@@ -427,9 +428,10 @@ class Machine:
         units: set[str] = set()
         paths: set[str] = set()
         crossings: dict[str, str] = {}
+        reads: dict[str, int] = {}
         for packet, _ in work:
             for insn in packet.insns:
-                _check_cross_path(insn, crossings)
+                _count_reads(insn, crossings, reads)
                 if insn.unit:
                     unit = insn.unit[:2]
                     if unit in units:
@@ -536,13 +538,13 @@ class Machine:
         elif op == "mpy32":  # MPY32: the low 32 bits of a 32 x 32 product; 3 delay slots
             value = (self.integer(ops[0]) * self.integer(ops[1])) & MASK32
             self.schedule(insn, ops[2], value, FLOAT_DELAY)
-        elif op == "lddw":  # LDDW *addr,hi:lo: lo from addr, hi from addr + 4
-            address = self._doubleword(insn, ops[0])
+        elif op in {"lddw", "ldndw"}:  # LD(N)DW *addr,hi:lo: lo from addr, hi from addr + 4
+            address = self._doubleword(insn, ops[0], aligned=op == "lddw")
             high, pair_low = ops[1].split(":")
             self.schedule(insn, pair_low, self.load(address), LOAD_DELAY)
             self.schedule(insn, high, self.load(address + 4), LOAD_DELAY)
-        elif op == "stdw":  # STDW hi:lo,*addr
-            address = self._doubleword(insn, ops[1])
+        elif op in {"stdw", "stndw"}:  # ST(N)DW hi:lo,*addr
+            address = self._doubleword(insn, ops[1], aligned=op == "stdw")
             high, pair_low = ops[0].split(":")
             self.store(address, self.operand(pair_low))
             self.store(address + 4, self.operand(high))
@@ -606,10 +608,11 @@ class Machine:
         value = (word & ~(mask << shift)) | ((self.integer(source) & mask) << shift)
         self.store(address & ~3, value & MASK32)
 
-    def _doubleword(self, insn: Insn, text: str) -> int:
-        """A doubleword address: the hardware ignores its low 3 bits, so it must be aligned."""
+    def _doubleword(self, insn: Insn, text: str, *, aligned: bool = True) -> int:
+        """A doubleword address. LDDW/STDW ignore its low 3 bits, so it must be 8-byte
+        aligned; LDNDW/STNDW take any byte address, modelled for whole words only."""
         address = self._address(insn, text, scale=8)
-        if address % 8:
+        if address % (8 if aligned else 4):
             msg = f"0x{insn.address:08X}: doubleword access at 0x{address:08X} is not aligned"
             raise ModelError(msg)
         return address
@@ -709,19 +712,36 @@ class Machine:
         return address
 
 
-def _check_cross_path(insn: Insn, crossings: dict[str, str]) -> None:
-    """SPRUFE8B 2.4: each side reads at most one register from the other side per cycle;
-    several of its units may read that same register."""
-    if not insn.cross:
-        return
-    for text in insn.operands[:-1]:
-        for reg in re.findall(r"\b([ab]\d+)\b", text):
+def _count_reads(insn: Insn, crossings: dict[str, str], reads: dict[str, int]) -> None:
+    """Per-cycle read limits. SPRUFE8B 2.4: each side reads at most one register from the
+    other side per cycle; several of its units may read that same register. SPRUFE8B: one
+    register is read at most MAX_READS times in a cycle, not counting reads as a condition
+    (stock lms() predicates seven instructions of one packet on a0)."""
+    if insn.cross:
+        for reg in _sources(insn):
             if reg[0] != insn.side and crossings.setdefault(insn.side, reg) != reg:
                 msg = (
                     f"0x{insn.address:08X}: two cross-path reads on side {insn.side} "
                     f"({crossings[insn.side]} and {reg})"
                 )
                 raise ModelError(msg)
+    for reg in _sources(insn):
+        reads[reg] = reads.get(reg, 0) + 1
+        if reads[reg] > MAX_READS:
+            msg = f"0x{insn.address:08X}: {reg} read more than {MAX_READS} times"
+            raise ModelError(msg)
+
+
+def _sources(insn: Insn) -> list[str]:
+    """Registers an instruction reads as operands: every operand but the destination (a store
+    reads all of its operands; a register pair counts as both registers). The condition
+    register is not included."""
+    found: list[str] = []
+    whole = insn.op.startswith("st") or insn.op in {"addk", "mvkh"}
+    operands = insn.operands if whole else insn.operands[:-1]
+    for text in operands:
+        found.extend(re.findall(r"\b([ab]\d+)\b", text))
+    return found
 
 
 _INTEGER_OPS: Final[dict[str, Callable[[int, int], int]]] = {
