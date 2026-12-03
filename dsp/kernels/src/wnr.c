@@ -20,6 +20,9 @@
  * of negative size fails the build. */
 typedef char wnr_state_fits_its_budget[sizeof(wnr_state) <= WNR_STATE_BUDGET ? 1 : -1];
 typedef char wnr_buffers_fit_their_budget[sizeof(wnr_buffers) <= WNR_BUFFERS_BUDGET ? 1 : -1];
+/* On the DSP the FFT moves work[] with LDDW/STDW (wnr_fft.c), so work must be 8-byte
+ * aligned: at a multiple of 8 in the state, which the link scripts place at ALIGN(8). */
+typedef char wnr_work_is_doubleword_aligned[offsetof(wnr_state, work) % 8U == 0U ? 1 : -1];
 
 /* Layout of each mode, from lab/ft991a_lab/wiener.py layout() (checked by the lab
  * harness): frame length and the pre-filled output queue. */
