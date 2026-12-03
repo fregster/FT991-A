@@ -12,14 +12,41 @@ layout engine (PR #141) has merged.
   pixels. This frees about 284 KB of the frame block 0x0C098A20–0x0C0E3F80
   (`analysis/tft/images.md` §5, verified). It is the same record as the S2 art's
   (`scope-layout-s2.toml`, PR #134).
-- **13 `[[generated]]` images**, drawn at build time from our own parameters and the vendored
-  Saira fonts (SIL OFL 1.1, ADR 0009). They are packed down from the top of the freed block,
-  0x0C0DB838–0x0C0E3F80 (34 632 bytes), so its bottom stays free for the S2/S3 art and code.
-  No table slot is used: code draws each image through its cell (`images.md` §1, verified).
+- **23 `[[generated]]` images**, drawn at build time from our own parameters and the vendored
+  Saira fonts (SIL OFL 1.1, ADR 0009). No table slot is used: code draws each image through
+  its cell (`images.md` §1, verified).
+  - The strips and arcs are packed down from the top of the freed block,
+    0x0C0DC150–0x0C0E3F80 (32 304 bytes), so its bottom stays free for the S2/S3 art and code.
+  - The 11 VFO-A glyphs (`nl-a-0` … `nl-a-9`, `nl-a-dot`) are packed up from the floor of the
+    New layout's share, 0x0C0CC000–0x0C0CCD20 (3 360 bytes).
+- **5 `[[section]]`s and 2 `[[patch]]`es, the meter (§7.8),** inside the New layout's share
+  of the freed tail, 0x0C0CC000–0x0C0E3F7F (`layout_state2.md` §20; Classic owns everything
+  below it), and below the art:
+  - the meter hook at 0x0C0D9200 (388 bytes, 0x200 reserved);
+  - the needle routine at 0x0C0D9400 (132 bytes, 0x100 reserved);
+  - the outer band's span block (S and TX scales, 5384 bytes) at 0x0C0D9500, as two
+    sections (0x0C0D9500, 0x0C0DA500) because the firmware guard exempts assembly records
+    only up to 4096 bytes, and the inner (PO) band's (3728 bytes) at 0x0C0DAA08, ending at
+    0x0C0DB898;
+  - the literal-pool words 0x0C00A704 and 0x0C00AF2C, each read by one `jsr/n` call to the
+    stock meter routine 0x0C014EBE, now hold the hook. With 159 = NEW it draws the arcs and
+    split needles; otherwise it jumps to the stock routine unchanged.
+  - `tests/test_new_layout_needle.py` checks that the sections are the model's and runs them
+    in the emulator.
+- **1 `[[section]]` and 1 `[[patch]]`, the VFO-A digits (§7.5):**
+  - the digits hook at 0x0C0D8E00 (480 bytes, 0x400 reserved), with its slot and glyph
+    tables and the one-step block that clears the box;
+  - the literal-pool word 0x0C009C24, read by the one `jsr/n` call (at 0x0C009B3C) to the
+    stock digit routine 0x0C0136AC, now holds the hook. With 159 = NEW it fills x 172–318,
+    y 4–28 black and blits the glyph of each non-blank slot of `MMM.kkk.hh`, right-aligned
+    to x 318; otherwise it jumps to the stock routine unchanged. With frame byte 2 bit 4
+    (DG-ID text) the caller draws 0x0C013B86 instead, so the hook is not called; the New
+    DG-ID tag comes with the memory tag.
+  - `tests/test_new_layout_digits.py` runs the hook in the emulator against the model.
 
 | image | what | size |
 |---|---|---|
-| `nl-digits-a` | VFO-A digits, Saira italic 24 px/em, `0-9 . -` | 204 × 18 |
+| `nl-a-0` … `nl-a-9`, `nl-a-dot` | VFO-A characters, one image each: Saira Semi Condensed Italic 30 px/em (#169) | 8–17 × 21–22 (point 4 × 3) |
 | `nl-digits-b` | VFO-B digits and the clarifier offset, Saira italic 22 px/em, `0-9 . - +` | 195 × 17 |
 | `nl-text-9` | badges, status line, meter names: Saira medium 9 px/em, printable ASCII (95) | 950 × 9 |
 | `nl-text-11` | tile labels and values (same size, §7.5 v3), channel badge, long-tag fallback: 11 px/em, 95 characters | 1140 × 12 |
@@ -41,6 +68,13 @@ layout engine (PR #141) has merged.
   has its own needle (§7.8), drawn by code between the `needle` radii, which the generator
   checks at both ends of the sweep. The S scale drops `+40`, as §7.5 allows, because `+20`,
   `+40` and `+60` overlap at this size.
+- **Every scale sits at the stock positions.** Each tick and label is at the fraction
+  (column − 46) / 216 of where the stock bar meter prints the same value (images 136–141).
+  So the needle rule at = (T[v] − 1) / 72, with T the stock meter table, reads the same
+  value as the stock bar (`analysis/tft/scope_layouts.md` §7.8, calibration). PO reads
+  0/10/50/100/150, SWR 1/1.5/2/3/5, COMP 0–20, ID 0–20 and VDD 0/10/13.8, as stock. ALC
+  has only the stock ALC-zone end tick. The inner PO band labels only 0 and 100, so its
+  labels do not overlap.
 
 ## Host model and previews
 
@@ -81,8 +115,8 @@ seven accent colours. The soft keys show as placeholders: the stock routine draw
 
 | build | SHA-256 |
 |---|---|
-| `new-layout.toml` | `91e8bc8f47106d3e39df35b36e65fcf9a220736946858d8282030879f18f05d6` |
-| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `fa01fdee14f4fd98b7c940144a9837df07ee578698b5ddf6d09623213bd39352` |
+| `new-layout.toml` | `79d03579b7a5eed2056be39393b465b5a30c4af08fd3ddab635c75a926b3bc3e` |
+| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `6b22fefda6e13103db3fe09cdafb2c62af32afaaff7e8764a9baeac175bb0345` |
 
 Preflight T6 warns on about 20 `mov.l`-shaped halfwords inside the generated pixel data
 (T6 skips the pixel data of images in the table, and these images have no table slot).
@@ -98,11 +132,12 @@ They are image data, not code; #157 asks WS1 to skip `[[generated]]` ranges.
     `PLAY` fits.
   - The memory-state VFO-B text on the status line is right-aligned to end at x 205, clear
     of the badges.
-- **VFO-A digit height: placeholder face.** `saira-italic` fits eight digits and two points
-  into x 172–318 only at 24 px/em, about 18 rows in the 25-row box (y 4–28). The approved
-  look is about 22–24 rows. That needs Saira Semi Condensed or Condensed Italic, requested
-  from WS1 in #156; if needed, the 10 Hz pair drops to the VFO-B size. Until #156 lands, the
-  current face stays as a placeholder.
+- **VFO-A digit face:** Saira Semi Condensed Italic at 30 px/em (#169): 22 ink rows in the
+  25-row box (y 4–28), and eight tabular digits with two points in 140 px of the 147.
+  - Each character is its own image, because the stock blit 0x0C025A00 draws a whole image
+    from its cell and has no source offset.
+  - They are white as stored. The blit does not recolour, so "1-bit masks painted in any
+    colour" holds only for code that paints the mask itself (none yet).
 - **VFO-A digits shown:** the eight stock digits (100 MHz to 10 Hz), as `MMM.kkk.hh`
   (accepted; the maintainer may tweak it, the GPS mark and the knob label at the bench).
 - **Not in PR 1:** the WIRES-X/GM badge (its fb35 meanings are open with WS7), the centre

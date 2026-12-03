@@ -256,9 +256,11 @@ A_BODY = """
 5. `ext-tx` 5.2: the stock transmit reference at each of its test points (5 W, at most
    2 s each, dummy load). **Record:** transmits or refused, per point.
 6. `tx-status-bit` 5.1 and `po-in-tx` 5.1: the reference video of the display through a
-   10 s CW carrier into the dummy load, stepping the meter selection while it runs, then
+   10 s CW carrier into the dummy load, stepping the meter selection (PO, ALC, SWR, VDD)
+   while it runs, then
    10 s SSB with PTT and no audio while the output power is turned up and down, then a
-   10 s carrier at about 20 W. Note the VFO-A digits throughout.
+   10 s carrier at about 20 W. Note the VFO-A digits throughout. Then a short video of
+   the meter on a steady received signal (the `new-layout` 4.4 reference).
 7. AGC, NB and DNR reference (receive only; `rx-state-bits` 5.1): video of the display
    while AGC steps through every setting, NB and DNR go off and on (also from the SWAP soft
    keys), and the mode goes to CW, AM and FM and back to USB. Note the soft keys, the
@@ -479,7 +481,7 @@ and levels as round A 5.2, so each compares with its `S-` file.
         "TFT",
         TF,
         "`round-b-tft`",
-        "`scope-layout` (5.2–5.4, 5.6, 5.7), `tft-waterfall` (5.5, 5.6), `ext-tx-label` (5.1, under the release-1 MAIN), the scope-layout S2/S3 and New-layout procedures (when they land)",
+        "`scope-layout` (5.2–5.4, 5.6, 5.7), `tft-waterfall` (5.5, 5.6), `ext-tx-label` (5.1, under the release-1 MAIN), `new-layout` (5.1, 5.2 in receive), the scope-layout S2/S3 and New-layout procedures (when they land)",
         "C (final)",
         "session C-T, first of round C",
         RECEIVE_ONLY,
@@ -518,19 +520,28 @@ and levels as round A 5.2, so each compares with its `S-` file.
    **Expect:** the clock, exactly as round A's photos. MB has no extended TX, so `EXT TX`
    never appears.
 
-### 5.5 Stability
+### 5.5 New-layout image, CLASSIC stays stock (`new-layout` 5.1, 5.2 in receive) *(when `new-layout` is in TF)*
+
+MB has no menu 159, so the display style is CLASSIC throughout this session.
+
+1. The whole screen, then a steady received signal with METER at PO, ALC, SWR and VDD
+   in turn. **Expect:** identical to round A's photos and meter video: the bar, the peak
+   hold and the scale labels behave exactly as stock.
+
+### 5.6 Stability
 
 1. 30 minutes of normal use, cycling the layout now and then. **Expect:** no freeze,
    reset or artefact.
 """,
-        "- a tap changes frequency, mode or a setting;\n- `EXT TX` appears, or the clock is missing, under MB;\n- any layout state shows corruption, or the screen does not return to stock in state 1.",
+        "- a tap changes frequency, mode or a setting;\n- `EXT TX` appears, or the clock is missing, under MB;\n- with `new-layout` in TF, anything in CLASSIC differs from stock;\n- any layout state shows corruption, or the screen does not return to stock in state 1.",
         [
             "maintainer's go-ahead for TF",
             "5.1 boot, `smoke-test`, SHA-256",
             "5.2 photos; sweeps",
             "5.3 taps; states seen; parts not in image",
             "5.4 clock on every page, no label",
-            "5.5 30 min",
+            "5.5 New-layout image: CLASSIC as stock (or not in TF)",
+            "5.6 30 min",
         ],
         "MAIN holds MB and DSP holds DV.",
         PENDING_C,
@@ -606,7 +617,7 @@ as round A 5.2.
         "MAIN",
         MF,
         "`round-c-dsp`",
-        "`menu-dsp`, `dnr-v2b` (5.7), `scope-frame` (with 5.5, menu items 155–157), `ext-tx`, `ext-tx-label` (5.2–5.5), `tx-status-bit`, `po-in-tx` (5.3–5.5), `tile-keys` (5.4–5.7, when TF sends tile codes 5–9), `rx-state-bits` (5.3), `cat-build-id`, `scope-spans`, `cat-conformance` (5.2–5.3), `tx-sanity`, `scope-layout` (5.9, when it lands), the display-menu and layout procedures (when they land)",
+        "`menu-dsp`, `dnr-v2b` (5.7), `scope-frame` (with 5.5, menu items 155–157), `ext-tx`, `ext-tx-label` (5.2–5.5), `tx-status-bit`, `po-in-tx` (5.3–5.5), `new-layout` (5.2 in transmit, 5.3, 5.4), `tile-keys` (5.4–5.7, when TF sends tile codes 5–9), `rx-state-bits` (5.3), `cat-build-id`, `scope-spans`, `cat-conformance` (5.2–5.3), `tx-sanity`, `scope-layout` (5.9, when it lands), the display-menu and layout procedures (when they land)",
         "C (final)",
         "session C-M, last of the round",
         TRANSMIT,
@@ -711,6 +722,9 @@ Dummy load connected, generator disconnected.
 - item 154 turns on without the two-step confirmation, or by CAT;
 - extended TX is ON and the TFT shows no `EXT TX` label on any page where it can transmit;
 - a hold or slide on the TUNER tile starts a tune, or the VFO-A digits change in transmit;
+- in NEW, a needle points outside its arc, or the meter area flickers or tears;
+- after 159 goes from NEW back to CLASSIC, the stock bar or peak hold stays wrong for more
+  than a few seconds (`new-layout` 5.4: record it, it disproves the inferred redraw);
 - Wiener or any menu change gives silence, howl or a reset;
 - a stock CAT answer or menu item changes.""",
         [
@@ -722,12 +736,13 @@ Dummy load connected, generator disconnected.
             "5.6 extended TX: confirmation, indicator, points ON/OFF, reset (or skipped: no indicator)",
             "`tx-sanity` tables (item 154 OFF)",
             "5.7 Classic states 1–5 in transmit (or not in TF yet)",
+            "5.8 New-layout meter: CLASSIC in TX; NEW needles in RX and TX; PO needle and wattmeter; back to CLASSIC within 1 s (or not in TF)",
         ],
         "DSP holds DF and TFT holds TF: after this session the radio is final.",
         PENDING_C,
         """### 5.7 Scope layout in transmit (`scope-layout` 5.9) *(when S2 states 2–5 land in TF)*
 
-The last transmit check of the round. It is a TFT check, but it needs MAIN to send the
+This is a TFT check, but it needs MAIN to send the
 transmit flag (`tx-status-bit`, in MF), so it runs here and not in session C-T. Run it
 only after 5.5 has shown frame 0x20 still flowing in transmit and the transmit sanity
 above has passed, with item 154 **OFF**. Dummy load connected, generator disconnected,
@@ -739,6 +754,28 @@ above has passed, with item 154 **OFF**. Dummy load connected, generator disconn
 2. If TF does not hold states 1–5 yet, write "not in TF" in the log row and skip this
    step. It then runs in the session that flashes the TFT image that holds them, again
    after an MF session.
+
+### 5.8 New-layout meter (`new-layout` 5.2 in transmit, 5.3, 5.4) *(when `new-layout` is in TF)*
+
+The last transmit check of the round. It is a TFT check, but menu 159 (`menu-display`)
+and the PO needle in SWR (`po-in-tx`) need MF, so it runs here. Item 154 **OFF**, dummy
+load connected, generator disconnected, 10 W, CW on 14.050 MHz.
+
+1. 159 = CLASSIC: transmit 5 s with METER = PO, ALC, SWR and VDD in turn. **Expect:** the
+   bar, the peak hold and the scale labels exactly as round A's transmit video.
+2. 159 = NEW, receive a steady signal. **Expect:** the outer arc shows the S scale and its
+   needle follows the signal; the PO arc shows no needle in receive. **Record:** a video.
+3. Transmit 5 s with METER = PO, then 5 s with METER = SWR. **Expect:** the outer arc
+   changes to the selected meter's scale, and its needle points where the stock bar would
+   end on the same printed scale (compare with round A's video). The PO needle shows and
+   follows the output power in both, because MF carries `po-in-tx`. **Record:** the
+   wattmeter reading and a photo.
+4. Back to CLASSIC (`new-layout` 5.4; the redraw is inferred, this checks it). In NEW,
+   receive a strong signal for 10 s, remove it, then set 159 = CLASSIC. **Expect:** within
+   one second the stock bar shows the present level (not the level from before NEW), the
+   peak hold settles as on stock, and the meter background and labels are complete.
+   **Record:** a video of the switch and the next 5 s. Repeat after a 5 s transmission
+   with METER = SWR in NEW.
 """,
     ),
 )

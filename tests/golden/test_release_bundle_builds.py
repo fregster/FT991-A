@@ -11,7 +11,7 @@ from pathlib import Path
 import combined_pins
 import pytest
 
-from ft991a import build, known_files, release
+from ft991a import build, fonts, known_files, release, tft_generated
 from ft991a.patchset import PatchSet
 
 pytestmark = pytest.mark.firmware
@@ -86,5 +86,12 @@ def test_bundle_builds_to_its_pin_in_any_order(
     known = next(k for k in known_files.KNOWN_FILES if k.sha256 == base)
     stock = firmware_file(known.name, known.version)
     sets = [PatchSet.from_bytes(_read(p), source=p) for p in reversed(product.patch_sets)]
-    image = build.apply_patch_sets(stock, sets).image
+    used = {
+        name
+        for patch_set in sets
+        for image in patch_set.images
+        if image.generator is not None
+        for name in tft_generated.fonts_used(image.generator)
+    }
+    image = build.apply_patch_sets(stock, sets, fonts.load(ROOT, sorted(used))).image
     assert known_files.sha256(image) == product.output_sha256

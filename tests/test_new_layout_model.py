@@ -9,7 +9,9 @@ is needed: the art is drawn from the patch set's parameters and the vendored fon
 
 import functools
 import importlib.util
+import itertools
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
 
@@ -199,6 +201,8 @@ def test_every_element_is_inside_its_box(sample: str) -> None:
         "tx-cue:po": "arc-art",
         "tx-cue:tx": "arc-art",
         "spectrum": "spectrum",
+        "spectrum:full": "spectrum-only",
+        "dsp-badge": "dsp-badges",
         "waterfall": "waterfall",
         "stock": "soft-keys",
     }
@@ -227,7 +231,8 @@ def test_every_element_is_inside_its_box(sample: str) -> None:
 def test_status_line_items_sit_in_rows_77_to_86() -> None:
     for sample in nl.SAMPLES:
         for role, box in rendered(sample, 0).ink.items():
-            if nl.kind(role) in ("rfp", "rfp-red", "hi-swr", "gps", "clock", "status-text"):
+            kinds = ("rfp", "rfp-red", "hi-swr", "gps", "clock", "status-text", "dsp-badge")
+            if nl.kind(role) in kinds:
                 assert box[1] >= 77, role
                 assert box[3] <= 86, role
 
@@ -248,18 +253,122 @@ def test_arc_rules_and_needles_at_every_value(name: str) -> None:
     spec = ART.specs[name]
     arc = tft_generated.arc_scale(spec, fonts.load(REPO_ROOT, ["saira-medium"])["saira-medium"])
     assert tft_generated.arc_problems(arc, spec.width, spec.height) == []
-    for value in range(256):
-        for x, y in nl.needle(spec, value):
-            assert 0 <= x < spec.width, (value, x)
-            assert 0 <= y < spec.height, (value, y)
+    for step in range(nl.NEEDLE_STEPS):
+        for x, y in nl.needle(spec, step):
+            assert 0 <= x < spec.width, (step, x)
+            assert 0 <= y < spec.height, (step, y)
 
 
-def test_needle_follows_the_value() -> None:
+def test_needle_follows_the_step() -> None:
     spec = ART.specs["nl-arc-s"]
-    xs = [nl.needle(spec, v)[1][0] for v in range(256)]
+    xs = [nl.needle(spec, step)[1][0] for step in range(nl.NEEDLE_STEPS)]
     assert xs == sorted(xs)
     assert nl.needle(spec, -5) == nl.needle(spec, 0)
-    assert nl.needle(spec, 300) == nl.needle(spec, 255)
+    assert nl.needle(spec, 300) == nl.needle(spec, nl.NEEDLE_STEPS - 1)
+
+
+# ------------------------------------------------------------------- AGC / NB / DNR (#99)
+
+
+def test_dsp_state_is_hidden_when_agc_is_0() -> None:
+    assert nl.dsp_state(frame_with(f35=0xF8, f38=0x30)) is None  # AGC 0: no data
+    state = nl.dsp_state(frame_with(f35=0xF9, f38=0x20))  # bits 7-3 are stock's
+    assert state == nl.DspState("FAST", nb=True, dnr=False)
+    assert nl.dsp_badges(state) == ("AGC-F", "NB")
+    assert nl.dsp_badges(nl.dsp_state(frame_with(f35=7, f38=0x10))) == ("AGC-AS", "DNR")
+    assert nl.dsp_badges(nl.dsp_state(frame_with(f35=4, f38=0))) == ("AGC-OFF",)
+    assert nl.dsp_badges(None) == ()
+    # WS7 rx-state-bits: 1 FAST, 2 MID, 3 SLOW, 4 OFF, 5-7 AUTO-FAST/MID/SLOW.
+    texts = [nl.AGC_TEXT[name] for name in nl.AGC_CODES]
+    assert texts == ["AGC-F", "AGC-M", "AGC-S", "AGC-OFF", "AGC-AF", "AGC-AM", "AGC-AS"]
+
+
+def test_ext_tx_badge_replaces_the_clock_in_rx_and_tx() -> None:
+    strip = ART.strips["nl-text-9"]
+    box = nl.BOXES["clock"]
+    assert strip.width("EXT TX") <= box[2] - box[0] + 1
+    assert not nl.is_red(tft_images.rgb565(nl.EXT_TX_RGB))
+    for sample in ("rx", "tx"):
+        screen = nl.with_accent(nl.SAMPLES[sample], 0)
+        frame = bytearray(screen.frame)
+        frame[37] |= nl.EXT_TX_BIT
+        canvas = nl.render(replace(screen, frame=bytes(frame)), ART)
+        assert inside(canvas.ink["ext-tx"], box)
+        assert "clock" not in canvas.ink
+
+
+def test_dsp_badges_fit_and_give_way_to_vfo_b_in_memory_states() -> None:
+    strip = ART.strips["nl-text-9"]
+    box = nl.BOXES["dsp-badges"]
+    widest = max(strip.width(t) for t in nl.AGC_TEXT.values())
+    assert widest + 4 + strip.width("NB") + 4 + strip.width("DNR") <= box[2] - box[0] + 1
+    assert "dsp-badge" in rendered("rx", 0).ink
+    memory = nl.with_accent(nl.SAMPLES["memory"], 0)
+    frame = bytearray(memory.frame)
+    frame[35] |= 0x01
+    canvas = nl.render(replace(memory, frame=bytes(frame)), ART)
+    assert "dsp-badge" not in canvas.ink
+
+
+# ------------------------------------------------------------------- calibration (§7.8)
+
+
+def test_needle_steps_follow_the_stock_bar() -> None:
+    assert nl.NEEDLE_STEPS == 73
+    assert [nl.needle_step(n) for n in (0, 1, 2, 73, 74, 75)] == [0, 0, 1, 72, 72, 72]
+    assert nl.STAND_IN_TABLE[0] == 1
+    assert nl.STAND_IN_TABLE[255] == nl.METER_SEGMENTS
+    assert list(nl.STAND_IN_TABLE) == sorted(nl.STAND_IN_TABLE)
+
+
+@pytest.mark.parametrize("name", ["nl-arc-s", *nl.ARC_IMAGES.values(), "nl-arc-po-inner"])
+def test_every_arc_tick_sits_at_a_stock_column(name: str) -> None:
+    scale = next((k for k, v in nl.ARC_IMAGES.items() if v == name), "PO")
+    # Every stock scale starts at column 46 (S0, 0 W, SWR 1.0, ...): the bar's first segment.
+    columns = [nl.METER_X0, *(c for _, c in nl.STOCK_SCALES[scale])]
+    stock = {round(nl.fraction(c), 4) for c in columns}
+    ticks = {round(t.at, 4) for t in ART.specs[name].ticks}
+    labels = {round(lab.at, 4) for lab in ART.specs[name].labels}
+    assert ticks <= stock | {1.0}, (name, ticks - stock)
+    assert labels <= stock, (name, labels - stock)
+    assert nl.fraction(nl.METER_X0 + nl.SCALE_COLUMNS) == 1.0
+
+
+def test_needle_spans_cover_the_line_once_per_row() -> None:
+    spec = ART.specs["nl-arc-s"]
+    for step in range(nl.NEEDLE_STEPS):
+        ends = nl.needle(spec, step)
+        spans = nl.needle_spans(ends)
+        pixels = set(nl.line_pixels(ends))
+        assert {(x, y) for y, a, b in spans for x in range(a, b + 1)} == pixels
+        assert [y for y, *_ in spans] == sorted({y for _, y in pixels})
+    assert nl.line_pixels(((3, 3), (3, 3))) == ((3, 3),)
+
+
+def test_po_accessor_stage_n2() -> None:
+    rx, tx = nl.SAMPLES["rx"], nl.SAMPLES["tx-po"]
+    assert nl.po_step(rx) is None
+    assert nl.po_step(tx) == nl.needle_step(nl.STAND_IN_TABLE[tx.meter])
+    assert nl.po_step(nl.SAMPLES["tx"]) is None  # METER = SWR: no PO value in N2
+    table = tuple(range(1, 257))
+    assert nl.po_step(replace(tx, table=table)) == nl.needle_step(table[tx.meter])
+
+
+def test_po_in_tx_source_and_its_masking() -> None:
+    tx = nl.SAMPLES["tx"]  # METER = SWR, so stage N2 has no PO
+    frame = bytearray(tx.frame)
+    frame[10] = (frame[10] & 0x0F) | (5 << 5) | nl.PO_MARKER
+    frame[14] = (frame[14] & 0xF0) | 0x9
+    marked = replace(tx, frame=bytes(frame))
+    assert nl.po7(marked.frame) == (5 << 4) | 9
+    assert nl.po_step(marked) == nl.needle_step(nl.STAND_IN_TABLE[((5 << 4) | 9) << 1])
+    assert nl.vfo_a_bytes(marked.frame) == nl.vfo_a_bytes(tx.frame)  # nibbles masked in TX
+    assert nl.vfo_a_text(nl.vfo_a_bytes(marked.frame)) == nl.vfo_a_text(tx.frame[10:15])
+    assert nl.render(marked, ART).ink["needle:inner"]
+    frame[2] &= ~2 & 0xFF  # receive: the marker is ignored and nothing is masked
+    rx = bytes(frame)
+    assert nl.po7(rx) is None
+    assert nl.vfo_a_bytes(rx) == rx[10:15]
 
 
 def _ink(strip: object, text: str) -> tuple[int, int, int, int] | None:
@@ -318,13 +427,30 @@ def test_every_tile_text_fits_its_tile() -> None:
 
 
 def test_digits_fit_their_boxes_at_the_widest() -> None:
-    a, b = ART.strips["nl-digits-a"], ART.strips["nl-digits-b"]
-    for strip, box in ((a, nl.BOXES["vfo-a"]), (b, nl.BOXES["vfo-b"])):
-        canvas = nl.Canvas()
-        canvas.text_right(strip, "888.888.88", (box[2], box[1] + strip.baseline_row), 1, "t")
-        assert inside(canvas.ink["t"], box)
-    assert a.pixmap.height <= 25  # y 4-28
+    b, box_b = ART.strips["nl-digits-b"], nl.BOXES["vfo-b"]
+    canvas = nl.Canvas()
+    canvas.text_right(b, "888.888.88", (box_b[2], box_b[1] + b.baseline_row), 1, "t")
+    assert inside(canvas.ink["t"], box_b)
     assert b.pixmap.height == 17  # y 33-49
+    box_a, baseline = nl.BOXES["vfo-a"], nl.vfo_a_baseline(ART)
+    for digit in "0123456789":
+        canvas = nl.Canvas()
+        for char, pen in zip(
+            f"{digit * 3}.{digit * 3}.{digit * 2}", nl.vfo_a_pens(ART), strict=True
+        ):
+            canvas.text(ART.strips[nl.vfo_a_glyph(char)], char, (pen, baseline), 1, "t")
+        assert inside(canvas.ink["t"], box_a), digit
+    assert max(ART.strips[nl.vfo_a_glyph(c)].pixmap.height for c in nl.VFO_A_CHARS) <= 25
+
+
+def test_vfo_a_glyphs_are_semi_condensed_at_30_px() -> None:
+    """#169: Saira Semi Condensed Italic at 30 px/em, one image per character."""
+    for char in nl.VFO_A_CHARS:
+        image = next(i for i in PATCH_SET.images if i.name == nl.vfo_a_glyph(char))
+        assert isinstance(image.generator, tft_generated.GlyphStrip)
+        assert (image.generator.font, image.generator.size) == ("saira-semicondensed-italic", 30)
+        assert image.generator.chars == char
+    assert nl.vfo_a_pens(ART)[0] >= nl.BOXES["vfo-a"][0]
 
 
 def test_tags_fit_the_tag_box() -> None:
@@ -343,7 +469,6 @@ def test_text_strips_cover_printable_ascii() -> None:
         assert ART.strips[name].chars == printable
         for char in printable[1:]:  # every glyph but the space draws ink
             assert _ink(ART.strips[name], char) is not None, (name, char)
-    assert ART.strips["nl-digits-a"].chars == "0123456789.-"
     assert ART.strips["nl-digits-b"].chars == "0123456789.-+"
 
 
@@ -543,6 +668,15 @@ def test_level_matches_the_stock_painter_rule() -> None:
     assert [nl.level(v, 59) for v in (0, 3, 4, 255)] == [0, 0, 0, 58]
     assert nl.level(255, 40) == 39
     assert nl.level(128, 40) == 19
+    assert nl.level(10, 40) == 0  # floor(400 / 255) - 1; rounding would give 1
+
+
+def test_row_h_is_lit_from_its_own_sample_up() -> None:
+    for height in (nl.SPECTRUM_ROWS, nl.SPECTRUM_ONLY_ROWS):
+        for h in range(height):
+            sample = ((h + 1) * 255 + height - 1) // height
+            assert nl.level(sample, height) >= h
+            assert sample == 0 or nl.level(sample - 1, height) < h or h == 0
 
 
 @pytest.mark.parametrize(("ref", "k"), [(0, 0), (40, 48), (100, 240)])
@@ -579,10 +713,11 @@ def test_below_the_window_is_the_stock_floor_colour() -> None:
 
 
 def test_every_generated_image_matches_its_pin() -> None:
-    loaded = fonts.load(REPO_ROOT, ["saira-italic", "saira-medium"])
+    loaded = fonts.load(REPO_ROOT, ["saira-italic", "saira-medium", "saira-semicondensed-italic"])
     images = [i for i in PATCH_SET.images if i.generator is not None]
     assert [i.name for i in images] == [
-        "nl-digits-a", "nl-digits-b", "nl-text-9", "nl-text-11", "nl-tag", "nl-arc-s",
+        *(nl.vfo_a_glyph(c) for c in nl.VFO_A_CHARS), "nl-digits-b", "nl-text-9", "nl-text-11",
+        "nl-tag", "nl-arc-s",
         "nl-arc-po", "nl-arc-alc", "nl-arc-swr", "nl-arc-comp", "nl-arc-id", "nl-arc-vdd",
         "nl-arc-po-inner",
     ]  # fmt: skip
@@ -591,9 +726,15 @@ def test_every_generated_image_matches_its_pin() -> None:
 
 
 def test_art_is_packed_down_from_the_top_of_the_block() -> None:
-    loaded = fonts.load(REPO_ROOT, ["saira-italic", "saira-medium"])
+    loaded = fonts.load(REPO_ROOT, ["saira-italic", "saira-medium", "saira-semicondensed-italic"])
+    glyphs = {nl.vfo_a_glyph(c) for c in nl.VFO_A_CHARS}
+    cursor = nl.GLYPHS_AT  # the VFO-A glyphs: packed up from the New layout's floor
+    for image in (i for i in PATCH_SET.images if i.name in glyphs):
+        assert image.address == cursor, image.name
+        cursor += tft_images.block_size(build.derive(b"", image, loaded))
+    assert cursor <= nl.DIGITS_AT
     cursor = BLOCK_END
-    for image in PATCH_SET.images:
+    for image in (i for i in PATCH_SET.images if i.name not in glyphs):
         size = tft_images.block_size(build.derive(b"", image, loaded))
         cursor = (cursor - size) & ~3
         assert image.address == cursor, image.name
@@ -610,6 +751,80 @@ def test_keyed_strips_use_the_default_key() -> None:
             assert image.key is None
             assert image.generator.background is None
             assert image.generator.foreground == nl.WHITE
+
+
+# ------------------------------------------------------------------- scope sub-states (§7.13)
+
+
+def test_power_on_sub_state_comes_from_menu_158_only() -> None:
+    assert nl.power_on_scope(5) == nl.SPECTRUM_ONLY
+    assert [nl.power_on_scope(v) for v in (1, 2, 3, 4)] == [nl.SPLIT] * 4
+
+
+def test_a_scope_tap_toggles_in_receive_and_is_a_no_op_in_transmit() -> None:
+    assert nl.after_scope_tap(nl.SPLIT, transmitting=False) == nl.SPECTRUM_ONLY
+    assert nl.after_scope_tap(nl.SPECTRUM_ONLY, transmitting=False) == nl.SPLIT
+    for scope in (nl.SPLIT, nl.SPECTRUM_ONLY):
+        assert nl.after_scope_tap(scope, transmitting=True) == scope
+
+
+def test_unknown_sub_state_is_refused() -> None:
+    with pytest.raises(ValueError, match="sub-state"):
+        nl.Screen(nl.RX, scope="full")
+
+
+@pytest.mark.parametrize("scope", [nl.SPLIT, nl.SPECTRUM_ONLY])
+def test_buffer_map_uses_only_the_verified_buffers(scope: str) -> None:
+    buffers = {
+        nl.BUFFER_A: nl.BUFFER_A + nl.BUFFER_A_ROWS * nl.ROW_BYTES,
+        nl.BUFFER_C: nl.BUFFER_C + nl.BUFFER_C_ROWS * nl.ROW_BYTES,
+    }
+    assert buffers == {0x0C3146B8: 0x0C31CE34, 0x0C374888: 0x0C37D25A}  # §12.2-§12.3
+    segments = nl.buffer_map(scope)
+    for seg in segments:
+        assert seg.start >= nl.BUFFER_A or seg.start >= nl.BUFFER_C
+        assert seg.end <= buffers[seg.base], seg
+    spans = sorted((s.start, s.end) for s in segments)
+    assert all(a[1] <= b[0] for a, b in itertools.pairwise(spans))  # no overlap
+    for what in ("spectrum", "waterfall"):
+        parts = [s for s in segments if s.what == what]
+        for a, b in itertools.pairwise(parts):
+            assert b.screen_y == a.screen_y + a.rows  # one picture, top to bottom
+    rows = {s.what: sum(t.rows for t in segments if t.what == s.what) for s in segments}
+    if scope == nl.SPLIT:
+        assert rows == {"spectrum": 40, "waterfall": 71}
+        fall = [s for s in segments if s.what == "waterfall"]
+        assert (fall[0].base, fall[0].first) == (nl.BUFFER_A, 0)  # the stock line is row 0
+        spare = nl.BUFFER_A_ROWS + nl.BUFFER_C_ROWS - 111
+    else:
+        assert rows == {"spectrum": nl.SPECTRUM_ONLY_ROWS}
+        assert all(s.start != nl.BUFFER_A for s in segments)  # the stock line painter's row
+        spare = nl.BUFFER_A_ROWS - 1 + nl.BUFFER_C_ROWS - nl.SPECTRUM_ONLY_ROWS
+    # The per-row colour tables (2 bytes per row, both heights) fit in the spare rows.
+    assert spare * nl.ROW_BYTES >= 2 * (nl.SPECTRUM_ROWS + nl.SPECTRUM_ONLY_ROWS)
+    assert spare == (6 if scope == nl.SPLIT else 3)
+
+
+@pytest.mark.parametrize("height", [nl.SPECTRUM_ROWS, nl.SPECTRUM_ONLY_ROWS])
+def test_the_row_table_painter_matches_the_sprite(height: int) -> None:
+    palette = nl.palettes()["blue"]
+    sprite = nl.level_sprite(height, 40, 8, palette)
+    colours = nl.row_colours(height, 40, 8, palette)
+    key = tft_images.rgb565(tft_images.DEFAULT_KEY)
+    for lvl in range(height):
+        for h in range(height):
+            word = sprite[h][lvl]
+            assert (colours[h] if h <= lvl else 0) == (0 if word == key else word)
+
+
+def test_spectrum_only_fills_the_scope_and_drops_the_waterfall() -> None:
+    canvas = rendered("rx-spectrum", 0)
+    kinds = {nl.kind(r) for row in canvas.roles for r in row}
+    assert "waterfall" not in kinds
+    assert "divider" not in kinds
+    assert canvas.ink["spectrum:full"][3] == nl.BOXES["scope-frame"][3] - 1
+    split = rendered("rx", 0)
+    assert split.ink["spectrum"][3] == nl.BOXES["spectrum"][3]
 
 
 # ------------------------------------------------------------------- output
@@ -629,3 +844,63 @@ def test_png_and_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None
     assert not nl.is_red(tft_images.rgb565(0xFF8C28))
     assert nl.main(["preview", str(tmp_path)]) == 0
     assert len(list(tmp_path.glob("*.png"))) == len(nl.SAMPLES) * len(nl.ACCENTS)
+
+
+@pytest.mark.parametrize("scope", [nl.SPLIT, nl.SPECTRUM_ONLY])
+def test_engine_data_keeps_the_engine_rules(scope: str) -> None:
+    """The S3a rules (layout_state2.md §18): the painter, scroll and blits agree."""
+    data = nl.engine_data(scope)
+    assert 0 <= data.split < data.rows
+    assert (data.split == 0) == (data.second == 0)
+    rows, split, tail = data.scroll
+    assert 0 <= split < rows or rows == split == 0  # W = 0: no scroll
+    assert (split == 0) == (tail == 0)
+    assert (split or rows) <= nl.SPLIT_HEAD_MAX
+    assert not (split and rows == nl.STOCK_WATERFALL_ROWS)
+    for blit in data.blits:
+        assert blit.main.rows > 0
+        assert blit.extra is None or blit.extra.screen_y == blit.main.screen_y + blit.main.rows
+
+
+def test_engine_data_split() -> None:
+    data = nl.engine_data(nl.SPLIT)
+    c_row = nl.BUFFER_C + nl.SPECTRUM_ROWS * nl.ROW_BYTES
+    assert (data.path, data.rows, data.buffer, data.split, data.second) == (
+        nl.PATH_WATERFALL,
+        nl.SPECTRUM_ROWS,
+        nl.BUFFER_C,
+        0,
+        0,
+    )
+    assert data.scroll == (nl.WATERFALL_ROWS, nl.BUFFER_A_ROWS, c_row) == (71, 58, c_row)
+    spectrum, fall = data.blits
+    assert (spectrum.call, spectrum.main.start, spectrum.extra) == ("spectrum", nl.BUFFER_C, None)
+    assert fall.call == "waterfall"
+    assert (fall.main.start, fall.main.rows) == (nl.BUFFER_A, 58)
+    assert fall.extra is not None
+    assert (fall.extra.start, fall.extra.rows, fall.extra.screen_y) == (c_row, 13, 189)
+
+
+def test_engine_data_spectrum_only() -> None:
+    data = nl.engine_data(nl.SPECTRUM_ONLY)
+    assert (data.path, data.rows, data.split) == (nl.PATH_SPECTRUM, 113, 57)
+    assert (data.buffer, data.second) == (nl.BUFFER_A + nl.ROW_BYTES, nl.BUFFER_C)
+    assert data.scroll == (nl.NO_SCROLL_ROWS, 0, 0)
+    (only,) = data.blits
+    assert only.call == "spectrum"
+    assert only.extra is not None
+    assert (only.main.rows, only.extra.rows, only.extra.screen_y) == (57, 56, 147)
+
+
+def test_row_tables_sit_in_rows_no_state_uses() -> None:
+    end = nl.BUFFER_C + nl.BUFFER_C_ROWS * nl.ROW_BYTES
+    tables = [
+        (nl.table_address(scope), nl.table_address(scope) + 2 * nl.engine_data(scope).rows)
+        for scope in (nl.SPLIT, nl.SPECTRUM_ONLY)
+    ]
+    assert tables[0][0] >= tables[1][1]  # SPLIT's table follows SPECTRUM ONLY's
+    for start, stop in tables:
+        assert nl.TABLES_AT <= start < stop <= end
+        for scope in (nl.SPLIT, nl.SPECTRUM_ONLY):
+            for segment in nl.buffer_map(scope):
+                assert stop <= segment.start or start >= segment.end
