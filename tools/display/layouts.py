@@ -25,7 +25,7 @@ from dataclasses import astuple, dataclass, fields
 from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
 #: Record size in bytes: 19 one-byte fields and one pad byte, a multiple of 4.
 RECORD_SIZE: Final = 20
@@ -218,7 +218,7 @@ def site_values(layout: Layout) -> dict[int, int]:
 OVERLAY_SITES: Final = (0x0C014EF8, 0x0C014EFC, 0x0C014F08, 0x0C014F4C, 0x0C014F50, 0x0C014F5C)
 BAR_CLEAR_SITES: Final = (0x0C015144, 0x0C01513C)
 #: Stock meter art: 38 rows at y 90; overlays 36 x 14 from source rows 4 and 20; the bar
-#: zone is rows 16-21 (cleared as y 106 up to 112).
+#: zone is rows 16-21; the clear (106, 112) covers y 106-112, both edges inclusive (§18).
 METER_ROWS, METER_Y = 38, 90
 OVERLAY_SOURCES: Final = (4, 20)
 OVERLAY_H, OVERLAY_W = 14, 36
@@ -470,6 +470,77 @@ def state_asm(states: int) -> tuple[str, ...]:
     )
 
 
+def extra_asm() -> tuple[str, ...]:
+    """Kind 3 (S3a, §15.2): the main call's descriptor from the record, then one more blit.
+
+    Entered at label 30 with r1 = the record (:func:`extra_record`). It writes the main
+    buffer and h into r5's descriptor, saves PR, r0 and r4-r7, pushes the flag, the extra
+    h and w, points the extra cell's descriptor at the extra buffer and h, calls the blit
+    with r5 = the extra cell and r7 = the extra y (r4 and r6 as the caller set them), then
+    pops all of it and falls through to the main call's jump at label 9.
+    """
+    return (
+        "30:\tmov.l @r5,r3",
+        "\tmov.l @r1,r2",
+        "\tmov.l r2,@(16,r3)",
+        "\tmov.l @(4,r15),r2",
+        "\tadd #4,r3",
+        "\tmov.w r2,@r3",
+        "\tsts.l pr,@-r15",
+        "\tmov.l r0,@-r15",
+        "\tmov.l r4,@-r15",
+        "\tmov.l r5,@-r15",
+        "\tmov.l r6,@-r15",
+        "\tmov.l r7,@-r15",
+        "\tmov.l @(32,r15),r2",
+        "\tmov.l r2,@-r15",
+        "\tmov r1,r3",
+        "\tadd #10,r3",
+        "\tmov.w @r3,r2",
+        "\tmov.l r2,@-r15",
+        "\tmov.l @(32,r15),r2",
+        "\tmov.l r2,@-r15",
+        "\tmov.l @(4,r1),r5",
+        "\tmov r1,r3",
+        "\tadd #8,r3",
+        "\tmov.w @r3,r7",
+        "\tmov.l @r5,r3",
+        "\tmov.l @(12,r1),r2",
+        "\tmov.l r2,@(16,r3)",
+        "\tmov.l @(4,r15),r2",
+        "\tadd #4,r3",
+        "\tmov.w r2,@r3",
+        "\tmov.l 94f,r3",
+        "\tjsr/n @r3",
+        "\tadd #12,r15",
+        "\tmov.l @r15+,r7",
+        "\tmov.l @r15+,r6",
+        "\tmov.l @r15+,r5",
+        "\tmov.l @r15+,r4",
+        "\tmov.l @r15+,r0",
+        "\tlds.l @r15+,pr",
+    )
+
+
+#: Kind 3: a buffer call with one more blit (S3a): its word points at an extra record.
+KIND_EXTRA: Final = 3
+
+
+def extra_record(main: int, cell: int, y: int, h: int, buffer: int) -> bytes:
+    """Kind 3's record: the main buffer, then the extra blit's cell, y, h and buffer.
+
+    The main call's buffer (u32), the extra cell (u32), y and h (u16) and buffer (u32). The
+    extra blit uses the main call's x, w and flag.
+    """
+    return (
+        b"".join(
+            (main.to_bytes(4, "big"), cell.to_bytes(4, "big"), y.to_bytes(2, "big")),
+        )
+        + h.to_bytes(2, "big")
+        + buffer.to_bytes(4, "big")
+    )
+
+
 def hook_asm(table: int, states: int) -> str:
     """SH-2A source of the hook (our own code), linked at :data:`HOOK`.
 
@@ -526,11 +597,16 @@ def hook_asm(table: int, states: int) -> str:
             "\tmov.l @r1+,r2",
             "\tbra 9f",
             "\tmov r2,r5",
-            "7:\tmov.l @r5,r3",
+            "7:\ttst r2,r2",
+            "\tbf 30f",
+            "\tmov.l @r5,r3",
             "\tmov.l r1,@(16,r3)",
             "\tmov.l @(4,r15),r2",
             "\tadd #4,r3",
             "\tmov.w r2,@r3",
+            "\tbra 9f",
+            "\tnop",
+            *extra_asm(),
             "9:\tmov.l 94f,r3",
             "\tjmp @r3",
             "\tnop",
@@ -614,8 +690,9 @@ def trace_call(image: bytes, start: int, sites: Sequence[int]) -> tuple[int, dic
 # to it with r1 = that painter's block for state 1, so every caller, including
 # tft-waterfall's ISR hook, reaches it unchanged.
 
-#: Our painter and its two parameter tables, in the pad after the hook table.
-PAINT: Final = 0x0C001D90
+#: Our painter: in the pad up to c2; from S3a (412 bytes, with the split and fill path) in
+#: the frame block's freed tail, read only, at a fixed address after the engine's tables.
+PAINT: Final = 0x0C0B3000
 #: The parameter blocks, moved in piece c1 to the end of the pad so the painter can grow:
 #: the SPECTRUM painter's blocks, then the WATER FALL painter's (state 1: 48 bytes each).
 BLOCKS: Final = 0x0C001F84
@@ -625,6 +702,8 @@ BLOCKS: Final = 0x0C001F84
 PARAMS_SIZE: Final = 60
 #: The column limit both painters wrap at.
 COLUMNS: Final = 299
+#: The sprites' colour key: the painters write it as 0 (black).
+KEY: Final = 0xF81F
 #: Painter modes, the high byte of a block's row count (piece c1): paint always (state 1),
 #: only while the scope shows WATER FALL mode (frame-0x21 record byte 0 bit 6 set), or only
 #: in SPECTRUM mode (bit 6 clear). A gated block paints nothing without a frame record.
@@ -716,6 +795,10 @@ def painter_params(painter: Painter, layout: Layout, column_map_at: int = 0) -> 
     return params_block(WATERFALL_ONLY, layout.spec_h, painter.rows, derived, column_map_at)
 
 
+#: Fill modes (§15.2): sprite (as c1), or the row table (level-coloured fill).
+FILL_SPRITE, FILL_TABLE = 0, 1
+
+
 def params_block(  # noqa: PLR0913 - one argument per block field
     mode: int,
     rows: int,
@@ -724,18 +807,21 @@ def params_block(  # noqa: PLR0913 - one argument per block field
     column_map: int,
     *,
     split: int = 0,
-    fill: int = 0,
+    fill: int = FILL_SPRITE,
+    source_rows: int = 0,
+    second: int = 0,
+    row_map: int = 0,
 ) -> bytes:
     """One 60-byte parameter block.
 
-    ``mode`` (u8) and the row count (u8), the sprite stride (u16), then ``words``: buffer,
+    ``mode`` (u8) and the row count N (u8), the sprite stride (u16), then ``words``: buffer,
     column and level variables, default sprite and six sprites (u32 each), then the column
-    map's address (0 = none), then split and fill (u8), the sprites' rows (u16, = rows: no
-    row map), the second part and the row map (u32, 0).
+    map's address (0 = none), then the split k and the fill mode (u8), the sprites' rows
+    (u16; 0 means N, no row map), the second part's address and the row map's (u32).
 
     Raises:
-        ValueError: a field does not fit, ``words`` is not 10 words, or a split or fill
-            other than 0 (the split painter comes with S3).
+        ValueError: a field does not fit, ``words`` is not 10 words, or the split, fill,
+            second part and row map do not agree (§15.2).
     """
     if len(words) != len(("buffer", "X", "L", "default")) + 6:
         msg = "a block holds buffer, X, L, the default and six sprites"
@@ -744,12 +830,48 @@ def params_block(  # noqa: PLR0913 - one argument per block field
     if not (0 <= mode <= NEVER and 0 < rows <= byte and 0 < stride <= byte):
         msg = f"mode {mode}, rows {rows} or stride {stride} out of range"
         raise ValueError(msg)
-    if split or fill:
-        msg = "piece c2 builds split 0 and fill 0 only"
+    source_rows = source_rows or rows
+    if not (0 <= split < rows and (split == 0) == (second == 0)):
+        msg = f"split {split} needs 0 < k < N and a second part, or k = 0 and none"
+        raise ValueError(msg)
+    if fill not in {FILL_SPRITE, FILL_TABLE} or (fill == FILL_TABLE and row_map):
+        msg = f"fill {fill}: 0 (sprite) or 1 (row table, no row map)"
+        raise ValueError(msg)
+    if (source_rows != rows) != bool(row_map) and fill == FILL_SPRITE:
+        msg = f"{source_rows} sprite rows for N = {rows} need a row map, and only then"
         raise ValueError(msg)
     out = bytes((mode, rows)) + stride.to_bytes(2, "big")
     out += b"".join(w.to_bytes(4, "big") for w in (*words, column_map))
-    return out + bytes((split, fill)) + rows.to_bytes(2, "big") + bytes(8)
+    out += bytes((split, fill)) + source_rows.to_bytes(2, "big")
+    return out + second.to_bytes(4, "big") + row_map.to_bytes(4, "big")
+
+
+def paint_column(  # noqa: PLR0913 - the block's fields
+    rows: int,
+    level: int,
+    pixel: Callable[[int], int],
+    *,
+    split: int = 0,
+    fill: int = FILL_SPRITE,
+    row_map: Sequence[int] | None = None,
+    table: Sequence[int] = (),
+) -> list[tuple[int, int, int]]:
+    """Host model of one painted column: ``(part, row in part, value)`` for r = 0..N-1.
+
+    ``pixel(s)`` is the sprite's pixel in sprite row s at the level's column; part 0 is the
+    buffer, part 1 the second part (rows from k on).
+    """
+    out = []
+    for r in range(rows):
+        part, row = (0, r) if not split or r < split else (1, r - split)
+        if fill == FILL_TABLE:
+            h = rows - 1 - r
+            value = table[h] if h <= level else 0
+        else:
+            value = pixel(row_map[r] if row_map else r)
+            value = 0 if value == KEY else value
+        out.append((part, row, value))
+    return out
 
 
 def nearest(index: int, source: int, target: int) -> int:
@@ -926,6 +1048,14 @@ def paint_asm(states: int) -> str:
             "8:\tmov.l @r9,r1",
             "\tshll r1",
             "\tadd r8,r1",
+            "\tmov r14,r7",
+            "\tadd #48,r7",
+            "\tmov.w @r7,r7",
+            "\ttst r7,r7",
+            "\tbf 20f",
+            "\tmov.l @(56,r14),r7",
+            "\ttst r7,r7",
+            "\tbf 20f",
             "\tmov r12,r2",
             "\tmov r10,r3",
             "\tmovi20 #0xF81F,r4",
@@ -940,10 +1070,11 @@ def paint_asm(states: int) -> str:
             "\tdt r3",
             "\tbf/s 10b",
             "\tadd r5,r1",
-            "\tmov.l @r9,r1",
+            "19:\tmov.l @r9,r1",
             "\tadd #1,r1",
             "\trts",
             "\tmov.l r1,@r9",
+            *split_asm(),
             "\t.align 2",
             f"91:\t.long 0x{STATE_BYTE:08X}",
             "92:\t.long 0x0C019D02",
@@ -951,6 +1082,75 @@ def paint_asm(states: int) -> str:
             "94:\t.long 0x80808081",
             "",
         )
+    )
+
+
+def split_asm() -> tuple[str, ...]:
+    """The painter's general column (S3a, §15.2): split, row map and fill mode.
+
+    Entered from the column subroutine with r1 = buffer + 2X, r12 = the sprite at its
+    column, r11 = 2 x stride, r10 = N, r9 = &X, r14 = the block; ends at label 19 (the
+    column advance). Logical row r (0 = top) goes to buffer + 598 r below the split k and
+    to second + 2X + 598 (r - k) from it. Fill 0 reads sprite row ``row_map[r]`` (r without
+    a map), the colour key 0xF81F as 0; fill 1 writes table[h] with h = N - 1 - r when
+    h <= the level, else 0 (the table is the default-sprite word). Uses r0-r7.
+    """
+    return (
+        "20:\tmov #0,r3",
+        "\tmov r1,r6",
+        "21:\tmov r14,r7",
+        "\tadd #48,r7",
+        "\tmov.b @r7,r7",
+        "\textu.b r7,r7",
+        "\ttst r7,r7",
+        "\tbt 22f",
+        "\tcmp/eq r3,r7",
+        "\tbf 22f",
+        "\tmov.l @(52,r14),r6",
+        "\tmov.l @r9,r0",
+        "\tshll r0",
+        "\tadd r0,r6",
+        "22:\tmov r14,r7",
+        "\tadd #49,r7",
+        "\tmov.b @r7,r7",
+        "\ttst r7,r7",
+        "\tbf 25f",
+        "\tmov.l @(56,r14),r7",
+        "\tmov r3,r0",
+        "\ttst r7,r7",
+        "\tbt 23f",
+        "\tmov.b @(r0,r7),r0",
+        "\textu.b r0,r0",
+        "23:\tmov r11,r7",
+        "\tmulr r0,r7",
+        "\tadd r12,r7",
+        "\tmov.w @r7,r0",
+        "\textu.w r0,r0",
+        "\tmovi20 #0xF81F,r7",
+        "\tcmp/eq r7,r0",
+        "\tbf 26f",
+        "\tbra 26f",
+        "\tmov #0,r0",
+        "25:\tmov r10,r7",
+        "\tadd #-1,r7",
+        "\tsub r3,r7",
+        "\tmov.l @(12,r14),r0",
+        "\tmov.l @r0,r0",
+        "\tcmp/gt r0,r7",
+        "\tbt/s 26f",
+        "\tmov #0,r0",
+        "\tmov.l @(16,r14),r0",
+        "\tshll r7",
+        "\tadd r7,r0",
+        "\tmov.w @r0,r0",
+        "26:\tmov.w r0,@r6",
+        f"\tmovi20 #{ROW_BYTES},r7",
+        "\tadd r7,r6",
+        "\tadd #1,r3",
+        "\tcmp/ge r10,r3",
+        "\tbf 21b",
+        "\tbra 19b",
+        "\tnop",
     )
 
 
@@ -973,11 +1173,51 @@ COPY_RETURN: Final = 0x0C015F78
 WATERFALL_BUFFER: Final = 0x0C3146B8
 ROW_BYTES: Final = 598
 STOCK_WATERFALL_ROWS: Final = 29
+#: Rows of A + B together (A = 29 rows, then B): the most a waterfall's top part can use.
+AB_ROWS: Final = 58
+
+
+def scroll_record(rows: int, split: int = 0, tail: int = 0) -> bytes:
+    """One state's scroll record (§15.2): W (u16), the split k (u16) and the tail Q (u32).
+
+    Logical waterfall row j is A + 598 j below k and Q + 598 (j - k) from k (k = 0: all in
+    A). The stock height with no split passes every copy through. W = 0 and W = 1 move no
+    row (:func:`scroll_moves`).
+
+    Raises:
+        ValueError: k is not below W, the split and the tail disagree, the top part does
+            not fit A + B (58 rows), or a split waterfall has the stock height.
+    """
+    if not (
+        0 <= split < max(rows, 1) and (split == 0) == (tail == 0) and (split or rows) <= AB_ROWS
+    ):
+        msg = f"waterfall {rows} rows split at {split}: need k < W, k <= 58, a tail iff k > 0"
+        raise ValueError(msg)
+    if split and rows == STOCK_WATERFALL_ROWS:
+        msg = "a split waterfall cannot have the stock height (it would pass through)"
+        raise ValueError(msg)
+    return rows.to_bytes(2, "big") + split.to_bytes(2, "big") + tail.to_bytes(4, "big")
+
+
+def scroll_moves(rows: int, split: int = 0, tail: int = 0) -> list[tuple[int, int]]:
+    """Host model of one scroll: the (dst, src) row copies, in order, for W rows.
+
+    Logical rows W - 2 down to 0 move one row down; W <= 1 moves nothing.
+    """
+
+    def row(j: int) -> int:
+        return (
+            WATERFALL_BUFFER + ROW_BYTES * j
+            if not split or j < split
+            else tail + ROW_BYTES * (j - split)
+        )
+
+    return [(row(j + 1), row(j)) for j in range(rows - 2, -1, -1)]
 
 
 def scroll_rows(layouts: Sequence[Layout]) -> bytes:
-    """The scroll hook's table: each state's waterfall rows, as u32, in state order."""
-    return b"".join(layout.wf_h.to_bytes(4, "big") for layout in layouts)
+    """The scroll hook's table: each state's record (no split), in state order."""
+    return b"".join(scroll_record(layout.wf_h) for layout in layouts)
 
 
 def scroll_asm(states: int, rows_table: int) -> str:
@@ -987,9 +1227,11 @@ def scroll_asm(states: int, rows_table: int) -> str:
     stock height it uses only r3 and r7 (r3 = the copy routine, as the caller left it; the
     copy routine writes r7 before reading it) and jumps to the copy routine. For another
     height it recognises the line painter's call (PR, length 598, src = dst - 598, dst a
-    row of the buffer): on the first, bottom call (dst = row 28) it copies rows N-2 down to
-    0 one row down, bottom-up like stock; later calls return at once. Anything else goes to
-    the copy routine.
+    row of the buffer): on the first, bottom call (dst = row 28) it moves logical rows
+    W-2 down to 0 one row down, bottom-up like stock, each row in A below the split k and
+    in the tail Q from k (S3a), so the join loses nothing; later calls return at once.
+    W <= 1 (no row to move) moves nothing: the count is tested before the loop. Anything
+    else goes to the copy routine.
     """
     first = (STOCK_WATERFALL_ROWS - 1) * ROW_BYTES
     return "\n".join(
@@ -1002,11 +1244,12 @@ def scroll_asm(states: int, rows_table: int) -> str:
             "\tbf 1f",
             "\tmov #0,r3",
             "1:\tshll2 r3",
+            "\tshll r3",
             "\tmov.l 92f,r7",
             "\tadd r7,r3",
-            "\tmov.l @r3,r3",
-            f"\tmov #{STOCK_WATERFALL_ROWS},r7",
-            "\tcmp/eq r7,r3",
+            "\tmov.w @r3,r7",
+            f"\tadd #-{STOCK_WATERFALL_ROWS},r7",
+            "\ttst r7,r7",
             "\tbf 2f",
             "9:\tmov.l 94f,r3",
             "\tjmp @r3",
@@ -1034,25 +1277,45 @@ def scroll_asm(states: int, rows_table: int) -> str:
             "\tbt 9b",
             "\trts",
             "\tnop",
-            "3:\tmovmu.l r12,@-r15",
-            "\tmov r3,r14",
+            "3:\tmovmu.l r10,@-r15",
+            "\tmov.w @r3,r14",
             "\tadd #-2,r14",
+            "\tcmp/pz r14",
+            "\tbf 28f",
+            "\tmov.w @(2,r3),r0",
+            "\tmov r0,r11",
+            "\tmov.l @(4,r3),r12",
             "\tmov r1,r13",
-            f"4:\tmovi20 #{ROW_BYTES},r0",
-            "\tmov r14,r12",
-            "\tmulr r0,r12",
-            "\tadd r13,r12",
-            "\tmov r12,r5",
-            "\tmov r12,r4",
-            "\tadd r0,r4",
-            "\tmov r0,r6",
+            "4:\tmov r14,r0",
+            "\tbsr 5f",
+            "\tnop",
+            "\tmov r10,r5",
+            "\tmov r14,r0",
+            "\tadd #1,r0",
+            "\tbsr 5f",
+            "\tnop",
+            "\tmov r10,r4",
+            f"\tmovi20 #{ROW_BYTES},r6",
             "\tmov.l 94f,r3",
             "\tjsr/n @r3",
             "\tadd #-1,r14",
             "\tcmp/pz r14",
             "\tbt 4b",
-            "\tmovmu.l @r15+,r12",
+            "28:\tmovmu.l @r15+,r10",
             "\trts/n",
+            "5:\ttst r11,r11",
+            "\tbt 6f",
+            "\tcmp/hs r11,r0",
+            "\tbf 6f",
+            "\tsub r11,r0",
+            f"\tmovi20 #{ROW_BYTES},r10",
+            "\tmulr r0,r10",
+            "\trts",
+            "\tadd r12,r10",
+            f"6:\tmovi20 #{ROW_BYTES},r10",
+            "\tmulr r0,r10",
+            "\trts",
+            "\tadd r13,r10",
             "\t.align 2",
             f"91:\t.long 0x{STATE_BYTE:08X}",
             f"92:\t.long 0x{rows_table:08X}",
@@ -1210,7 +1473,7 @@ BLOCKS_C2: Final = CELL_MAP + CELL_MAP_SIZE
 BLOCKS_SIZE: Final = PARAMS_SIZE * ENGINE_STATES
 COLUMN_MAP: Final = BLOCKS_C2 + len(PAINTERS) * BLOCKS_SIZE
 SCROLL_ROWS: Final = COLUMN_MAP + STATES[1].spec_h
-RECT_TABLE: Final = SCROLL_ROWS + 4 * ENGINE_STATES
+RECT_TABLE: Final = SCROLL_ROWS + 8 * ENGINE_STATES
 
 
 def rect_table(layouts: Sequence[Layout]) -> bytes:

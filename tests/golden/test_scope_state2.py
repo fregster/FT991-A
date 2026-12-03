@@ -311,6 +311,84 @@ def test_descriptors_and_cells_are_written_by_no_stock_code(images: tuple[bytes,
     assert RETURN not in hits
 
 
+EXTRA = 0x0C3E8000  # a test-only extra record (S3a)
+TAIL = 0x0C3E9000  # a test-only tail buffer
+
+
+def test_kind_3_issues_one_more_blit_through_the_idle_cell(images: tuple[bytes, bytes]) -> None:
+    """S3a: a test-only state-2 entry of kind 3 on the waterfall call draws the tail part
+    first through the idle SPECTRUM cell (its descriptor pointed at the tail with the extra
+    h), then the main part as before; registers and stack are as the caller left them."""
+    _, ours = images
+    entry = lm.hook_entry_size(lm.ENGINE_STATES)
+    k = next(i for i, (ret, _) in enumerate(lm.BLIT_CALLS) if ret == 0x0C015974)
+    at = lm.HOOK_TABLE + k * entry + 4 + 12 * 1 + 6  # state 2: kind and word
+    patched = bytearray(ours)
+    patched[at - lm.BASE : at - lm.BASE + 6] = lm.KIND_EXTRA.to_bytes(2, "big") + EXTRA.to_bytes(
+        4, "big"
+    )
+    image = bytes(patched)
+    record = lm.extra_record(lm.BUFFER_A, 0x0C37D2A4, 180, 16, TAIL)
+    cpu = _cpu(image, images[0], 1, 0x21)
+    for i, byte in enumerate(record):
+        cpu.write(EXTRA + i, byte, 1)
+    cpu.write(RECORD, 0x4A, 1)
+    calls = _record_calls(cpu)
+    cpu.r[4] = RECORD
+    cpu.r[15] = STACK
+    cpu.call(SCOPE_BLITS)
+    assert cpu.r[15] == STACK
+    plain = scope_calls(images, ours, 1, 0x4A)
+    assert len(calls) == len(plain) + 1
+    assert calls[:2] == plain[:2]
+    extra, main = calls[2], calls[3]
+    assert main == plain[2]
+    ret, r4, cell, x, y, w, h, flag, desc = extra
+    assert isinstance(ret, int)
+    assert lm.HOOK < ret < lm.HOOK + 0x150  # called from the hook itself
+    assert (r4, x, w, flag) == (main[1], main[3], main[5], main[7])
+    assert (cell, y, h, desc) == (0x0C37D2A4, 180, 16, (16, 59 * lm.ROW_BYTES, TAIL))
+
+
+CTX = 0x0C3E2000  # a test-only drawing context
+TARGET = 0x0C3E3000  # its target record (context +72)
+DRAW = 0x0C3E4000  # the target's draw callback (+92), a recording stub
+RECT_AT = 0x0C3EF000
+
+
+@pytest.mark.parametrize(("top", "bottom"), [(106, 112), (103, 107), (205, 205)])
+def test_the_stock_fill_includes_the_far_edges(
+    images: tuple[bytes, bytes], top: int, bottom: int
+) -> None:
+    """The bar-zone clear's stock chain, emulated: the rectangle routine 0x0C03740C stores
+    (x0, top, x1, bottom) as given, the fill 0x0C025B1C clips it and calls 0x0C053AC8, which
+    hands the target's draw callback w = x1 - x0 + 1 and h = bottom - top + 1. So both far
+    edges are inclusive: stock's (106, 112) clears 7 rows, y 106-112."""
+    stock, _ = images
+    cpu = Cpu(stock)
+    cpu.r[15] = STACK - 4
+    cpu.write(cpu.r[15], bottom, 4)
+    cpu.r[4], cpu.r[5], cpu.r[6], cpu.r[7] = RECT_AT, 20, top, 60
+    cpu.call(lm.RECT)
+    assert [cpu.read(RECT_AT + 2 * k, 2) for k in range(4)] == [20, top, 60, bottom]
+    for k, v in enumerate((0, 0, 320, 240)):  # the context's clip: the screen
+        cpu.write(CTX + 24 + 2 * k, v, 2)
+    cpu.write(CTX + 54, 0xFFFD, 2)  # -3: the path that calls 0x0C053AC8
+    cpu.write(CTX + 72, TARGET, 4)
+    cpu.write(TARGET, 0xFFFF, 2)
+    cpu.write(TARGET + 92, DRAW, 4)
+    drawn: list[tuple[int, int, int, int]] = []
+
+    def draw(c: Cpu) -> None:
+        drawn.append((c.r[6], c.r[7], c.read(c.r[15], 4), c.read(c.r[15] + 4, 4)))
+
+    cpu.stubs[DRAW] = draw
+    cpu.r[15] = STACK
+    cpu.r[4], cpu.r[5] = CTX, RECT_AT
+    cpu.call(0x0C025B1C)
+    assert drawn == [(20, top, 60 - 20 + 1, bottom - top + 1)]
+
+
 MAIN_SCREEN = 0x0C00AC28
 #: A frame-0x21 record with a span (bytes 1-2, kHz) and frequencies, so the R/T marker
 #: arithmetic in 0x0C015588 onwards does not divide by zero.

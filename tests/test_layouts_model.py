@@ -422,7 +422,9 @@ def test_tail_layout() -> None:
     blocks = tail[lm.BLOCKS_C2 - lm.HOOK_TABLE : lm.COLUMN_MAP - lm.HOOK_TABLE]
     assert blocks == b"".join(lm.params_table(p, lm.STATES[:2], lm.COLUMN_MAP) for p in lm.PAINTERS)
     assert tail[lm.COLUMN_MAP - lm.HOOK_TABLE :][:20] == lm.column_map(20, 29)
-    assert tail[lm.SCROLL_ROWS - lm.HOOK_TABLE :][:8] == bytes.fromhex("0000001d00000032")
+    assert tail[lm.SCROLL_ROWS - lm.HOOK_TABLE :][:16] == bytes.fromhex(
+        "001d0000000000000032000000000000"
+    )
     # bar-zone rows per state: stock 106-112, compact 103-107 (meter_style_sites)
     assert tail[lm.RECT_TABLE - lm.HOOK_TABLE :] == bytes.fromhex("006a00700067006b")
 
@@ -536,7 +538,7 @@ def test_engine_patches_match_the_model() -> None:
     patch_set = PatchSet.from_bytes(path.read_bytes())
     entries = {e.address: e for e in patch_set.entries}
     hook = entries[lm.HOOK]
-    assert lm.HOOK + len(hook.replacement) <= lm.PAINT
+    assert lm.HOOK + len(hook.replacement) <= lm.HOOK + 0x150  # its pad region
     assert hook.replacement[-16:] == (
         lm.HOOK_TABLE.to_bytes(4, "big") + bytes.fromhex("0c001b800c37d30c0c025a00")
     )
@@ -552,7 +554,7 @@ def test_engine_patches_match_the_model() -> None:
     (asm,) = [p["replacement"]["asm"] for p in raw["patch"] if p["address"] == lm.HOOK]
     assert asm == tabbed(lm.hook_asm(lm.HOOK_TABLE, lm.ENGINE_STATES))
     sections = {s["address"]: s["data"] for s in raw["section"]}
-    assert set(sections) == {lm.RECT_HOOK, lm.HOOK_TABLE}
+    assert set(sections) == {lm.RECT_HOOK, lm.HOOK_TABLE, lm.PAINT}
     assert sections[lm.RECT_HOOK]["asm"] == tabbed(lm.rect_asm(lm.RECT_TABLE, lm.ENGINE_STATES))
     data = {s.address: s.data for s in patch_set.sections}
     assert len(data[lm.RECT_HOOK]) <= lm.HOOK_TABLE - lm.RECT_HOOK
@@ -560,12 +562,20 @@ def test_engine_patches_match_the_model() -> None:
 
 
 def test_hook_never_moves_the_stack() -> None:
-    """The hook only rewrites @r15 and @(4,r15); it never pushes, pops or adjusts r15."""
+    """Outside kind 3, the hook only rewrites @r15 and @(4,r15); it never pushes, pops or
+    adjusts r15. Kind 3's extra blit pushes nine words and pops all nine before the jump."""
+    extra = {line.split("\t")[-1] for line in lm.extra_asm()}
     for text in (lm.hook_asm(lm.HOOK_TABLE, 2), lm.rect_asm(lm.RECT_TABLE, 2)):
         lines = [line.split("\t")[-1] for line in text.splitlines()]
+        lines = [line for line in lines if line not in extra]
         stores = [line for line in lines if "r15" in line and not line.startswith("mov.l @(4")]
         assert stores in (["mov.l r2,@r15", "mov.l r2,@(4,r15)"], ["mov.l r2,@r15"])
         assert not any(line.endswith((",r15", "@-r15", "@r15+")) for line in lines)
+    body = [line.split("\t")[-1] for line in lm.extra_asm()]
+    pushes = sum(line.endswith("@-r15") for line in body)
+    pops = sum(line.endswith("@r15+,pr") or "@r15+," in line for line in body)
+    assert (pushes, pops, body.count("add #12,r15")) == (9, 6, 1)
+    assert body.index("jsr/n @r3") < body.index("add #12,r15") < body.index("lds.l @r15+,pr")
 
 
 def test_stack_writes_only_hit_slots_the_caller_pushed() -> None:
@@ -617,7 +627,7 @@ def test_only_the_seven_words_reach_the_hook_and_return_addresses_are_exact(
         if int.from_bytes(image[offset : offset + 4], "big") == lm.HOOK
     ]
     assert sorted(pointing) == sorted(lm.HOOK_LITERALS)
-    hook_end = lm.PAINT
+    hook_end = lm.HOOK + 0x150
     returns = set()
     for a in range(BASE, 0x0C070000, 2):
         op = half(a)
@@ -684,9 +694,24 @@ def test_params_block_layout_and_limits() -> None:
     assert len(block) == lm.PARAMS_SIZE == 60
     assert block[:4] == bytes((1, 20, 0, 29))
     assert int.from_bytes(block[44:48], "big") == 0x0C0B0000
+    assert block[48:] == bytes((0, 0, 0, 20)) + bytes(8)
     assert lm.params_block(lm.NEVER, 20, 29, words, 0)[0] == 3  # mode 3: never paints
-    for extra in ({"split": 1}, {"fill": 1}):
-        with pytest.raises(ValueError, match="split 0 and fill 0 only"):
+    split = lm.params_block(
+        lm.ALWAYS, 104, 59, words, 0, split=45, second=0x0C374888, source_rows=59, row_map=0x10
+    )
+    assert split[48:] == bytes((45, 0, 0, 59)) + bytes.fromhex("0c37488800000010")
+    table = lm.params_block(lm.ALWAYS, 113, 1, words, 0, fill=lm.FILL_TABLE, source_rows=1)
+    assert table[48:52] == bytes((0, 1, 0, 1))
+    for extra, message in (
+        ({"split": 20, "second": 1}, "split 20 needs"),
+        ({"split": 3}, "split 3 needs"),
+        ({"second": 4}, "split 0 needs"),
+        ({"fill": 2}, "fill 2"),
+        ({"fill": 1, "row_map": 4}, "fill 1"),
+        ({"source_rows": 59}, "59 sprite rows for N = 20"),
+        ({"row_map": 4}, "20 sprite rows for N = 20"),
+    ):
+        with pytest.raises(ValueError, match=message):
             lm.params_block(lm.ALWAYS, 20, 29, words, 0, **extra)
     with pytest.raises(ValueError, match="six sprites"):
         lm.params_block(lm.ALWAYS, 20, 29, words[:9], 0)
@@ -694,6 +719,18 @@ def test_params_block_layout_and_limits() -> None:
         with pytest.raises(ValueError, match="out of range"):
             lm.params_block(mode, rows, stride, words, 0)
     assert [p.mode for p in lm.PAINTERS] == [lm.SPECTRUM_ONLY, lm.WATERFALL_ONLY]
+
+
+def test_paint_column_model() -> None:
+    """Rows below the split go to part 0, the rest to part 1 from its row 0; the key is 0;
+    a row map picks sprite rows; the row table fills heights up to the level."""
+    sprite = {r: 100 + r for r in range(10)} | {3: lm.KEY}
+    plain = lm.paint_column(5, 2, sprite.__getitem__)
+    assert plain == [(0, 0, 100), (0, 1, 101), (0, 2, 102), (0, 3, 0), (0, 4, 104)]
+    split = lm.paint_column(5, 2, sprite.__getitem__, split=2, row_map=[9, 8, 7, 6, 5])
+    assert split == [(0, 0, 109), (0, 1, 108), (1, 0, 107), (1, 1, 106), (1, 2, 105)]
+    table = lm.paint_column(4, 1, sprite.__getitem__, fill=lm.FILL_TABLE, table=[7, 8, 9, 10])
+    assert table == [(0, 0, 0), (0, 1, 0), (0, 2, 8), (0, 3, 7)]
 
 
 def test_sprite_row_and_column_maps() -> None:
@@ -736,10 +773,16 @@ def test_painter_patches_match_the_model() -> None:
     from ft991a.patchset import PatchSet  # noqa: PLC0415 - the model itself needs no package
 
     path = REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml"
-    entries = {e.address: e for e in PatchSet.from_bytes(path.read_bytes()).entries}
-    asm = {p["address"]: p["replacement"]["asm"] for p in s2_raw()["patch"] if "asm" in str(p)}
-    assert asm[lm.PAINT] == tabbed(lm.paint_asm(lm.ENGINE_STATES))
-    assert lm.PAINT + len(entries[lm.PAINT].replacement) <= lm.SCROLL
+    patch_set = PatchSet.from_bytes(path.read_bytes())
+    entries = {e.address: e for e in patch_set.entries}
+    raw = s2_raw()
+    asm = {p["address"]: p["replacement"]["asm"] for p in raw["patch"] if "asm" in str(p)}
+    (paint,) = [s["data"]["asm"] for s in raw["section"] if s["address"] == lm.PAINT]
+    assert paint == tabbed(lm.paint_asm(lm.ENGINE_STATES))
+    (code,) = [s.data for s in patch_set.sections if s.address == lm.PAINT]
+    assert lm.RECT_TABLE + 4 * lm.ENGINE_STATES <= lm.PAINT
+    assert lm.PAINT + len(code) <= lm.PAINT + 0x1000
+    assert 0x0C001D90 not in entries  # the pad painter is gone (S3a)
     blocks = lm.BLOCKS_C2
     for painter in lm.PAINTERS:
         start = painter.entry + painter.entry % 4
@@ -754,7 +797,21 @@ def test_painter_patches_match_the_model() -> None:
 def test_scroll_hook_model_and_patches() -> None:
     from ft991a.patchset import PatchSet  # noqa: PLC0415 - the model itself needs no package
 
-    assert lm.scroll_rows(lm.STATES[:2]) == bytes.fromhex("0000001d00000032")
+    assert lm.scroll_rows(lm.STATES[:2]) == bytes.fromhex("001d0000000000000032000000000000")
+    assert lm.scroll_record(74, 58, 0x0C37927E) == bytes.fromhex("004a003a0c37927e")
+    assert lm.scroll_record(0) == bytes(8)
+    assert lm.scroll_record(1) == bytes.fromhex("0001000000000000")
+    assert "\tbf 28f" in lm.scroll_asm(2, 0x0C001F80)  # the count is tested before the loop
+    for bad, message in (
+        ((50, 50, 4), "split at 50"),
+        ((50, 10, 0), "split at 10"),
+        ((50, 0, 4), "split at 0"),
+        ((60, 0, 0), "60 rows split at 0"),
+        ((74, 59, 4), "split at 59"),
+        ((29, 10, 4), "stock height"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            lm.scroll_record(*bad)
     text = lm.scroll_asm(2, 0x0C001F80)
     assert "\tmov #2,r7" in text
     assert f"\tmovi20 #{28 * 598},r0" in text
