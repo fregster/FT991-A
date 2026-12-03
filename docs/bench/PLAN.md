@@ -71,6 +71,29 @@ stock                   release 1               final (TFT first, MAIN last)
 Round C waits until the final images are complete ([Final products](#final-products)).
 Release 1 does not wait for it: it can ship once A and B have passed.
 
+## Performance sessions (outside the round)
+
+WS10's performance sets are measured on their own images, not in the round. Each session
+uses the round's drill and rollback, with the other two chips stock, and neither changes
+a round image.
+
+| Session | Chip | Procedures | After | Decides | Estimate |
+|---|---|---|---|---|---|
+| P1 | DSP | `flash-dsp`, `smoke-test`, `perf-dsp` | A-D | WS10: the DSP performance sets (L `perf-lms`, I `perf-idle`, IL, D `perf-lms-dnroff`, ID) sound like stock, lose no link bytes, and I/IL lower supply current; then `tx-sanity` once per passing image, in a later DSP sitting | 6 h |
+| P2 | MAIN | `flash-main`, `smoke-test`, `perf-main-pass-time` | none | WS10: the MAIN super-loop pass time on stock, measured passively on the DSP and TFT links; whether MAIN or TFT pass-time work is worth doing | 2.5 h |
+
+- **P1 (DSP).** It needs A-D passed and logged, so the DSP rollback path is proven. MAIN
+  and TFT are stock. None of these images adds or grows a `.dat` record: each is the stock
+  size. The build commands and pins are in `perf-dsp` section 2.
+  - Order: drill with stock S, `smoke-test`, then `perf-dsp` with images L, I, IL, D and
+    ID. D and ID are nearly identical, so the DNR OFF→ON toggles of `perf-dsp` step 5.3
+    matter most there.
+  - Rollback: `perf-dsp` section 7.
+  - It waits for #181 (D and ID) and #182 (I with the IER.NMIE check) to merge.
+- **P2 (MAIN).** Nothing is flashed except the drill. `perf-main-pass-time` is passive:
+  a logic analyser on the links, no CAT, on the stock radio. It can run in any MAIN
+  sitting with stock MAIN, for example straight after A-M's drill.
+
 ## Before the round
 
 At the desk, no radio. Install the tools (`uv sync`), put the official stock files and
@@ -121,7 +144,7 @@ with what has landed (the checklists mark the steps of a missing part "not in im
 | part | chip | PR |
 |---|---|---|
 | scope-layout S2 states beyond state 1 and S3 (the Classic layout cycle); its TX step 5.9 runs in C-M | TFT | none yet |
-| spectrum-only layout (menu 158 value 5) | MAIN, TFT | #164 |
+| spectrum-only layout, TFT side (draws menu 158 value 5; the MAIN side is in MF) | TFT | none yet |
 | `new-layout` art and its drawing (PR 2); release bundles must first carry the fonts its `[[generated]]` images are drawn with (WS9 tooling) | TFT | none yet |
 | waterfall settings, menu items 155–157 | MAIN | none yet |
 | extended-TX indicator | TFT | #53 |
@@ -142,6 +165,7 @@ radio by accident. These are the combinations the parts depend on:
 | `scope-layout/bench-trace.toml` with `scope-layout.toml` | bench-trace is built *instead of* `scope-layout.toml` |
 | `scope-layout/bench-trace.toml` with `tft-waterfall/bench-window.toml` or `bench-averaged.toml` | all three write the `tft-waterfall` settings block |
 | `tft-waterfall/bench-window.toml` with `bench-averaged.toml` | one bench overlay at a time |
+| `perf-lms/perf-lms.toml` with `perf-lms-dnroff.toml` | both replace `lms()`; D is built *instead of* L |
 
 Not in the round, and not for release: the no-op hook N (`dsp-noop-hook`; D1's sign-off
 is smoke evidence), the canary image C and the borrow layout of `dnr-v2b`, the third-party

@@ -48,6 +48,8 @@ covered by a round checklist ("Covers") too (`tests/test_bench_plan.py`).
 | [`ext-tx`](ext-tx.md) | WS7 D7.5 | Whether the MAIN side of opt-in extended TX (menu item 154) behaves as `SAFETY.md` requires |
 | [`tile-keys`](tile-keys.md) | WS8 D8.3 | Whether touch codes 5–9 toggle ATT, IPO, TUNER, SPLIT and VOX on a tap, and a hold on the TUNER tile never tunes (waits for a TFT that sends the codes) |
 | [`menu-dsp`](menu-dsp.md) | WS9, for WS7 #84 | Whether WS7's MAIN image M (menu items 160–162) is safe with the stock DSP: the MAIN half of DNR v2b phase 2 |
+| [`perf-dsp`](perf-dsp.md) | WS10 D10.5 | Whether the DSP performance sets (perf-lms, perf-idle, perf-lms-dnroff) sound like stock, lose no link bytes, and lower supply current |
+| [`perf-main-pass-time`](perf-main-pass-time.md) | WS10 D10.5 | How long a MAIN super-loop pass takes (passive link timing, no flash, no CAT), and whether MAIN or TFT pass-time work is worth doing |
 
 ## How a bench session runs
 

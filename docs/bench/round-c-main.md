@@ -69,7 +69,7 @@ official file of the chip.
 | label | CPU | what | how to get it | expected SHA-256 |
 |---|---|---|---|---|
 | **S-MAIN** | MAIN | stock `AH067_V0207.SFL` | official download | `17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd` |
-| **MF** | MAIN | final: release 1 plus DNR menus 160–162, scope settings to the TFT, display menus 158–159, extended TX (item 154), TX flag, New-layout tile keys, PO in TX | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/scope-spans/scope-spans.toml patches/cat-build-id/cat-build-id.toml patches/menu-dsp/menu-dsp.toml patches/scope-frame/scope-frame.toml patches/menu-display/menu-display.toml patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml patches/tx-status-bit/tx-status-bit.toml patches/tile-keys/tile-keys.toml patches/po-in-tx/po-in-tx.toml -o build-MF` | `105829dfdc49071b272c6b07940f78f7386529e28641cb59b3d3494522f2f3a8` |
+| **MF** | MAIN | final: release 1 plus DNR menus 160–162, scope settings to the TFT, display menus 158–159, extended TX (item 154), TX flag, New-layout tile keys, PO in TX | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/scope-spans/scope-spans.toml patches/cat-build-id/cat-build-id.toml patches/menu-dsp/menu-dsp.toml patches/scope-frame/scope-frame.toml patches/menu-display/menu-display.toml patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml patches/tx-status-bit/tx-status-bit.toml patches/tile-keys/tile-keys.toml patches/po-in-tx/po-in-tx.toml -o build-MF` | `7589a5904728f6eaceaf850c3020e11b18b152199f0e294c02877050d0f6c378` |
 
 Updater, MAIN: the official `YFSW024.exe`, SHA-256
 `039f6b51e2ea71465a0e6be5346b867fa057450fed440a85110bc4b1075bbb24`, on your own Windows PC.
@@ -137,9 +137,10 @@ Signal generator on the antenna socket. Recordings `MF-<what>.wav`.
 
 ### 5.4 Display menus, layouts and waterfall settings (`scope-frame`, display procedures)
 
-1. Menu 158 through ORIGINAL, COMPACT, FULL SCREEN, FULL COMPACT *(and SPECTRUM ONLY, when
-   #164 lands)*. **Expect:** the TFT changes layout at once and keeps it over a power
-   cycle; scope taps still cycle it at run time.
+1. Menu 158 through ORIGINAL, COMPACT, FULL SCREEN, FULL COMPACT and SPECTRUM ONLY.
+   **Expect:** the TFT changes layout at once and keeps it over a power cycle; scope taps
+   still cycle it at run time. SPECTRUM ONLY shows the spectrum-only layout *(when TF
+   reads frame 0x52 bit 4)*; until then it must look exactly like ORIGINAL.
 2. Menu 159 NEW *(when the New-layout drawing lands)*. **Expect:** the New layout with its
    tiles; a tap on a tile toggles its function as the tile shows (`tile-keys` 5.4: ATT,
    IPO → AMP1 → AMP2 → IPO, TUNER on/off, SPLIT, VOX, each as its panel key). Holds do

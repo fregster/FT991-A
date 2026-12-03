@@ -60,7 +60,7 @@ official file of the chip.
 | label | CPU | what | how to get it | expected SHA-256 |
 |---|---|---|---|---|
 | **S-TFT** | TFT | stock `TFT_AH067M_V02-00.bin` | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
-| **TF** | TFT | final: release 1 plus the scope-tap layout engine (S1) and the layout engine S2 (state 1 so far) | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml -o build-TF` | `ff7a19fcb43a9e52b8215df90c52bb58e4d30bc9efeab337cbfe6bfbfa310b0c` |
+| **TF** | TFT | final: release 1 plus the scope-tap layout engine (S1) and the layout engine S2 (state 1 so far) | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml -o build-TF` | `9bb698c6764dd817a75f3a182040be89ab8b3b2a0cf5daac5aa22b7850047c3a` |
 
 Updater, TFT: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a` (needs .NET Framework 3.5), on your own Windows PC.

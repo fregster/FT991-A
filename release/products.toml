@@ -70,7 +70,7 @@ patch_sets = [
   "patches/tile-keys/tile-keys.toml",
   "patches/po-in-tx/po-in-tx.toml",
 ]
-output_sha256 = "105829dfdc49071b272c6b07940f78f7386529e28641cb59b3d3494522f2f3a8"
+output_sha256 = "7589a5904728f6eaceaf850c3020e11b18b152199f0e294c02877050d0f6c378"
 bench = ["round-a-stock", "round-c-main"]
 requires = ["dsp-final", "tft-final"]
 
@@ -94,5 +94,5 @@ patch_sets = [
   "patches/scope-layout/scope-layout.toml",
   "patches/scope-layout/scope-layout-s2.toml",
 ]
-output_sha256 = "ff7a19fcb43a9e52b8215df90c52bb58e4d30bc9efeab337cbfe6bfbfa310b0c"
+output_sha256 = "9bb698c6764dd817a75f3a182040be89ab8b3b2a0cf5daac5aa22b7850047c3a"
 bench = ["round-a-stock", "round-c-tft"]

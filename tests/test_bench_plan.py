@@ -37,15 +37,21 @@ def _ids(cell: str) -> tuple[str, ...]:
     return tuple(re.findall(r"`([a-z0-9-]+)`", cell))
 
 
-SESSIONS = [
-    Session(
-        row[0],
-        row[1],
-        _ids(row[2]),
-        () if row[3] == "none" else tuple(s.strip() for s in row[3].split(",")),
-    )
-    for row in _table(PLAN, "## Sessions")
-]
+def _sessions(heading: str) -> list[Session]:
+    return [
+        Session(
+            row[0],
+            row[1],
+            _ids(row[2]),
+            () if row[3] == "none" else tuple(s.strip() for s in row[3].split(",")),
+        )
+        for row in _table(PLAN, heading)
+    ]
+
+
+SESSIONS = _sessions("## Sessions")
+#: Sessions outside the round (WS10 performance): own images, after a round session.
+OUTSIDE = _sessions("## Performance sessions (outside the round)")
 PENDING = {row[0]: row[2] for row in _table(PLAN, "## Parts still to land")}
 CONFIGS = ("A", "B", "C")
 
@@ -86,7 +92,7 @@ def test_each_session_runs_one_checklist_of_its_configuration() -> None:
 
 
 def test_every_procedure_is_scheduled_or_covered_by_a_checklist() -> None:
-    scheduled = {p for s in SESSIONS for p in s.procedures}
+    scheduled = {p for s in SESSIONS + OUTSIDE for p in s.procedures}
     covered = _covered()
     assert covered <= EXISTING
     assert _readme_procedures() <= scheduled | covered
@@ -94,7 +100,7 @@ def test_every_procedure_is_scheduled_or_covered_by_a_checklist() -> None:
 
 
 def test_every_scheduled_procedure_exists() -> None:
-    for session in SESSIONS:
+    for session in SESSIONS + OUTSIDE:
         assert set(session.procedures) <= EXISTING, session.name
 
 
@@ -105,7 +111,7 @@ def test_parts_still_to_land_name_a_pull_request_or_none_yet() -> None:
 
 
 def test_each_session_changes_one_chip_that_its_procedures_target() -> None:
-    for session in SESSIONS:
+    for session in SESSIONS + OUTSIDE:
         assert session.chip in CHIPS, session.name
         assert f"flash-{session.chip.lower()}" in session.procedures, session.name
         assert "smoke-test" in session.procedures, session.name
@@ -119,6 +125,15 @@ def test_sessions_come_after_the_sessions_they_need() -> None:
     for session in SESSIONS:
         assert set(session.after) <= seen, session.name
         seen.add(session.name)
+
+
+def test_sessions_outside_the_round_run_no_checklist_and_follow_round_sessions() -> None:
+    assert OUTSIDE
+    names = {s.name for s in SESSIONS}
+    for session in OUTSIDE:
+        assert session.name not in names, session.name
+        assert not any(p.startswith("round-") for p in session.procedures), session.name
+        assert set(session.after) <= names, session.name
 
 
 def test_checklists_come_after_what_they_need_first() -> None:
