@@ -104,9 +104,16 @@ on this account]. The workflow attests **before** it uploads. In this repository
 the job's annotations then show the failed step. Record whether attestation worked, and
 the message if it did not. In the public repository that variable is never set, so a
 failed attestation stops the job and nothing unattested is published. Attestations are
-available for public repositories on every plan. The maintainer decides whether to repeat
-the attestation check by making the dry-run repository public for one run; it holds only
-this repository's public code.
+available for public repositories on every plan.
+
+**Maintainer decision (2026-12-03): attestation is accepted as unproven.** The dry run
+could not prove it, because a private user-owned repository cannot store attestations
+(`logs/dry-run-2026-12-02-2.md`). Releases may be enabled without a proven attestation
+run; **the first real release is where attestation is checked**. `ALLOW_UNATTESTED`
+stays unset in the public repository, so if attestation fails there, the job stops
+before the upload and nothing unattested is published. After that first release, run
+the two `gh attestation verify` checks from step 5 against `fregster/FT991-A` and record
+the result.
 
 ## Known limits to note in the log
 
@@ -127,7 +134,8 @@ this repository's public code.
 - Write the log (below) and commit it in this repository through a pull request into
   `integration`.
 - **Only after the log says PASS**, the maintainer sets `RELEASES_ENABLED=true` in the
-  public repository, and never `ALLOW_UNATTESTED` there.
+  public repository, and never `ALLOW_UNATTESTED` there. A PASS with attestation unproven
+  counts (maintainer decision, 2026-12-03); the first real release checks attestation.
 
 ## Log
 
