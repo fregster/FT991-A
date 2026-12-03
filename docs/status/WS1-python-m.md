@@ -1,0 +1,2 @@
+- Done: `python -m ft991a` runs the CLI (`src/ft991a/__main__.py`), for Windows users whose Scripts directory is not on `PATH` (from the user guide, #197). Exit codes pass through; 100 % coverage kept (runpy test).
+- Next: anything WS8 or the user guide asks for.
