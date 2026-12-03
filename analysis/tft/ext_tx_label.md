@@ -25,7 +25,8 @@ gives the evidence for the label.
   the scope-frame bit 0x52 bit 0 from #74 is no longer needed by the TFT.
 - **Where:** top right, where the clock is. While the bit is set, `EXT TX` is drawn in
   magenta at (264, 1) in the stock 8-pixel font **instead of** the clock; with the bit clear
-  the header is drawn exactly as stock.
+  the header is drawn exactly as stock. Approved as designed (EXT TX in magenta in place
+  of the clock while ext-TX is on): maintainer, 2026-12-03.
 - **Transmit:** the header is not part of the meter or the scope, so the TX meter swap and the
   frame-0x21 pause in TX do not touch it. Every frame that redraws the screen carries the
   current bit.
@@ -133,8 +134,8 @@ and tag text (font 4, colour 0xFFFFFF, spacing 1).
 - **0x0C001FE4–0x0C001FF5 (18 bytes):** the literals 0x0C014192, 0x0C018F08, 0x00FF00FF and
   the six characters `EXT TX`.
 - **Pad.** Both ranges are zero in stock and in every merged TFT set, and are outside every
-  range a TFT set or #168 (scope-layout S2c) writes (`layout_state2.md` §13 on
-  `ws8-scope-layout-s2c`). 0x0C001EE0–0x0C001EEF and 0x0C001FF6–0x0C001FFF stay free.
+  range a TFT set writes, including scope-layout S2 since #168 (`layout_state2.md` §13); the
+  build with S1 + S2 + `tft-waterfall` is pinned (**verified**). 0x0C001EE0–0x0C001EEF and 0x0C001FF6–0x0C001FFF stay free.
 - **Proof.** `tests/golden/test_ext_tx_label.py` runs the stock header and the patched one
   in our interpreter, with every callee stubbed, on many common records. With bit 5 clear
   the two runs make the same calls with the same arguments and return the same registers;

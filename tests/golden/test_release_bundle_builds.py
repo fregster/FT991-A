@@ -23,6 +23,17 @@ def _read(path: str) -> bytes:
     return (ROOT / path).read_bytes()
 
 
+def _maybe(path: str) -> bytes | None:
+    return _read(path) if (ROOT / path).is_file() else None
+
+
+def _bundle(product: release.Product) -> bytes:
+    """The bundle a release of ``product`` ships: the same files, fonts included."""
+    files = {path: _read(path) for path in release.bundle_paths([product], _maybe)}
+    files[release.MANIFEST_NAME] = release.manifest([product], _read, "0.0.0")
+    return release.bundle(files)
+
+
 @pytest.mark.parametrize("product", PRODUCTS, ids=lambda p: p.name)
 def test_product_builds_to_its_pin_from_a_bundle(
     firmware_file: Loader, product: release.Product
@@ -30,10 +41,42 @@ def test_product_builds_to_its_pin_from_a_bundle(
     base = PatchSet.from_bytes(_read(product.patch_sets[0])).base
     known = next(k for k in known_files.KNOWN_FILES if k.sha256 == base)
     stock = firmware_file(known.name, known.version)
-    files = {path: _read(path) for path in product.patch_sets}
-    files[release.MANIFEST_NAME] = release.manifest([product], _read, "0.0.0")
-    result = release.build_product(release.bundle(files), product.name, stock)
+    result = release.build_product(_bundle(product), product.name, stock)
     assert known_files.sha256(result.image) == product.output_sha256
+
+
+#: New-layout's pins (``patches/scope-layout/new-layout.md``), which draw with pinned fonts.
+NEW_LAYOUT = {
+    ("new-layout",): "91e8bc8f47106d3e39df35b36e65fcf9a220736946858d8282030879f18f05d6",
+    ("new-layout", "tft-waterfall"): (
+        "fa01fdee14f4fd98b7c940144a9837df07ee578698b5ddf6d09623213bd39352"
+    ),
+}
+_SET_PATHS = {
+    "new-layout": "patches/scope-layout/new-layout.toml",
+    "tft-waterfall": "patches/tft-waterfall/tft-waterfall.toml",
+}
+
+
+@pytest.mark.parametrize("names", list(NEW_LAYOUT), ids="+".join)
+def test_generated_images_build_from_the_bundle_alone(
+    firmware_file: Loader, names: tuple[str, ...]
+) -> None:
+    """ADR 0010: the bundle carries the pinned fonts, so it needs no repository checkout."""
+    product = release.Product(
+        "probe",
+        "0.0.0",
+        "d",
+        known_files.Kind.DISPLAY,
+        tuple(_SET_PATHS[n] for n in names),
+        NEW_LAYOUT[names],
+        (),
+        (),
+    )
+    bundle = _bundle(product)
+    stock = firmware_file("TFT_AH067M_V02-00.bin", "V02.00")
+    result = release.build_product(bundle, "probe", stock)
+    assert known_files.sha256(result.image) == NEW_LAYOUT[names]
 
 
 BUNDLES = [p for p in PRODUCTS if p.name.endswith("-bundle")]

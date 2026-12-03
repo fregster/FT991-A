@@ -1,7 +1,7 @@
 """Golden test for WS8's extended-TX label (``patches/ext-tx-label/``, issue #53).
 
 The set builds on stock TFT V02-00 into a pinned image, alone and together with
-``tft-waterfall``, scope-layout S1 and the New-layout art (no overlap, order
+``tft-waterfall``, scope-layout S1, S1 + S2 and the New-layout art (no overlap, order
 independent), and changes only its declared bytes.
 
 Differential emulation (``tests/sh2a_emu.py``, the phase 3d gate): the stock header routine
@@ -32,6 +32,7 @@ LABEL = REPO_ROOT / "patches" / "ext-tx-label" / "ext-tx-label.toml"
 WATERFALL = REPO_ROOT / "patches" / "tft-waterfall" / "tft-waterfall.toml"
 S1 = REPO_ROOT / "patches" / "scope-layout" / "scope-layout.toml"
 NEW_LAYOUT = REPO_ROOT / "patches" / "scope-layout" / "new-layout.toml"
+S2 = REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml"
 
 #: patch-set files built together -> output SHA-256 (also in the README)
 PINS = {
@@ -39,6 +40,7 @@ PINS = {
     (LABEL, WATERFALL): "9515ad5d937db43c5ef270ae3aef960dac849b7a791b9de5993a31bbaf85ecad",
     (LABEL, S1, WATERFALL): "1a8e691f291b7eaebfb68d44bba79aced1512be7632baab4560ca09aebc2fe40",
     (LABEL, NEW_LAYOUT): "9fd7e8a5fa45c3203752a243c737c1ae301e9a5c3cb423baa0185fb396e5182e",
+    (LABEL, S1, S2, WATERFALL): "2a6af9b7e7726df52bdb3509447ece40007344df181d90386974852838b4246c",
 }
 #: bytes the set may change: (address, length)
 DECLARED = ((0x0C009C1C, 4), (0x0C001EB0, 48), (0x0C001FE4, 18))
