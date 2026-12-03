@@ -1,14 +1,14 @@
-"""Golden test for WS8's scope-layout stage S2: the state-2 images and the engine's hook.
+"""Golden test for WS8's scope-layout stage S2: the state-2 images and the engine.
 
 ``scope-layout-s2.toml`` repacks the WATER FALL frame images 825-832 as row-RLE and places
-27 state-2 images and seven 20-row WATER FALL fill sprites (piece c1), all derived from
-stock (row maps, ``analysis/tft/layout_state2.md`` §4-§5, §13), in the freed space. It
-builds on stock TFT V02-00 into a pinned image, alone, with the S1 set and with
-``tft-waterfall`` (no overlap, order-independent). The image differs from stock only
-inside the declared regions, every repacked image keeps its stock pixels and every derived
-image decodes to its row map of the stock image. No code uses the images yet; the blit
-hook (piece b1) has state 1 only and is checked by ``tests/test_layouts_model.py``. The
-pins are in the README.
+25 state-2 images and seven 20-row WATER FALL fill sprites (piece c1), all derived from
+stock (row maps, ``analysis/tft/layout_state2.md`` §4-§5, §13), in the freed space, then
+the engine's tables and bar-zone hook after them (piece c2, §17). It builds on stock TFT
+V02-00 into a pinned image, alone, with the S1 set and with ``tft-waterfall`` (no overlap,
+order-independent). The image differs from stock only inside the declared regions, every
+repacked image keeps its stock pixels and every derived image decodes to its row map of
+the stock image. The engine itself is checked by ``tests/golden/test_scope_state2.py`` and
+``tests/test_layouts_model.py``. The pins are in the README.
 """
 
 from collections.abc import Callable
@@ -32,9 +32,9 @@ WATERFALL = REPO_ROOT / "patches" / "tft-waterfall" / "tft-waterfall.toml"
 
 #: patch-set files built together -> output SHA-256
 PINS = {
-    (S2,): "66337903f469d745b7ca133a0e821c03bc5280c04a469df55f7b87f43df96d28",
-    (S1, S2): "efc68cb5458cfc3fa698e2d417e4c5c47b74fe17a866babc5f10ebec3f2253d3",
-    (S1, S2, WATERFALL): "f21d2f398ad61d4ecba4612e289baaf0feaccccb769d9ea704a11a291c4f727c",
+    (S2,): "6bc71c44c8a5b0f5e5a60e7c3a1abb646a510dadfac1654527624026540c1439",
+    (S1, S2): "d5bc5531fdbd1ebe88c552bb7e4620503edf89b9890aacf8f03ef0f9bac7934d",
+    (S1, S2, WATERFALL): "9fa904d495691c778862f9b7be5cda43cab00881cb38be92448b11081e5033e4",
 }
 
 
@@ -76,7 +76,7 @@ def test_images_keep_or_derive_their_pixels(firmware_file: Loader) -> None:
     assert repack.images == tuple(range(825, 833))
     for index in repack.images:
         assert t.stock_image(image, index).pixmap() == t.stock_image(stock, index).pixmap()
-    assert len(s2.images) == 34
+    assert len(s2.images) == 32
     for item in s2.images:
         header = int.from_bytes(image[item.address - t.LOAD_ADDRESS :][:4], "big")
         built = t.read_image(image, header)
@@ -97,8 +97,10 @@ def test_images_keep_or_derive_their_pixels(firmware_file: Loader) -> None:
     assert heights["box-124-118"] == 118
     assert heights["box-145-36"] == 36
     assert {heights[n] for n in heights if n.startswith("frame-")} == {73}
-    assert {heights[n] for n in heights if n.startswith("centre-line-")} == {71}
+    assert not [n for n in heights if n.startswith("centre-line-")]  # stock lines (§13.1)
     assert {heights[n] for n in heights if n.startswith("wf-sprite-")} == {20}
+    for item in s2.images:  # the painter blocks take a sprite's data as its cell + 4
+        assert t.read_image(image, _cell(image, item.address)).header.data == item.address + 4
 
 
 def _cell(image: bytes, address: int) -> int:

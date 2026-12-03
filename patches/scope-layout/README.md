@@ -180,15 +180,54 @@ State 5 is the stock SPECTRUM display, whatever menu 115 says: stock code drawin
 - `bench-trace.toml` is unchanged. It keeps `and #3`, because its counter is the trace mode.
 - Menu 158 value 5 is WS7's (#159). Until it lands, state 5 is reachable only by tap.
 
+## What c2 adds (state 2, Compact, is live)
+
+A tap on the scope now cycles **state 1 (stock) → state 2 (Compact) → state 5 (SPECTRUM
+ONLY) → state 1**. State 2 is M0OAI's Patch C layout drawn by our engine: a 30-row meter,
+a 73-row frame, in WATER FALL mode a 20-row spectrum over a 50-row waterfall, and in
+SPECTRUM mode the stock 59-row spectrum at the frame bottom (y 142). Details are in
+`analysis/tft/layout_state2.md` §17.
+
+- **S1:** the tap-cycle table becomes 01 04 00 00 00.
+- **S2, engine:** every generator counts two states. State byte 4 (state 5) is state 1 to
+  the engine; only its path byte differs.
+  - The blit hook (rewritten in place, 144 bytes) also writes the buffer calls' RAM
+    descriptors (h and buffer; the size word stays stock) and swaps r5 for the derived art
+    (frames, meter, box, overlays) through a cell map. Rule P0: on any screen but frame IDs
+    0x20 and 0x21 it uses state 1.
+  - The painter blocks grow to 60 bytes (split and fill fields, both 0 here). State 2's
+    SPECTRUM block paints only in SPECTRUM mode; its WATER FALL block paints 20 rows into C
+    only in WATER FALL mode, from the derived sprites through the column map.
+  - The scroll hook moves 49 rows in state 2.
+  - The bar-zone clear (the rectangle routine 0x0C03740C, its literal at 0x0C015348) goes
+    through a small hook that writes the compact meter's rows (103-107) in state 2.
+  - Buffers stay in RAM the stock code writes: the waterfall in A rows 0-49, both spectra in
+    C (§15).
+- **Freed tail:** the hook table, the cell map, the painter blocks, the column map, the
+  scroll rows, the bar-zone rows and the bar-zone hook are `[[section]]` records at
+  0x0C0B2000-0x0C0B2468, after the derived images. The pad tables at 0x0C001C90,
+  0x0C001F80 and 0x0C001F84 are gone.
+- **Art:** the two 71-row centre lines leave the set; SPECTRUM mode uses the stock lines.
+- **Proof:** `tests/golden/test_scope_state2.py` (differential emulation of the scope blit
+  routine and the meter routine against stock: state 1, every state byte the engine counts
+  as state 1, and state 2 off the scope screens are stock; state 2 is the host model), and
+  the painter and scroll tests run state 2's real blocks.
+- **Pins change.** The previous pins (5-lite) were:
+  - `scope-layout.toml`: `a3a876397fbd941213b9b6530b22ac59359d2fa60d65a6c4419e46470d8218bf`;
+  - with `tft-waterfall`: `37d3eff596c70b6470db1c83afa30f942d24e969e1d2b23fd076076215349e14`;
+  - `scope-layout-s2.toml`: `66337903f469d745b7ca133a0e821c03bc5280c04a469df55f7b87f43df96d28`;
+  - S1 + S2: `efc68cb5458cfc3fa698e2d417e4c5c47b74fe17a866babc5f10ebec3f2253d3`;
+  - S1 + S2 + `tft-waterfall`: `f21d2f398ad61d4ecba4612e289baaf0feaccccb769d9ea704a11a291c4f727c`.
+
 ## Pins (TFT V02-00)
 
 | build | SHA-256 |
 |---|---|
-| `scope-layout.toml` | `a3a876397fbd941213b9b6530b22ac59359d2fa60d65a6c4419e46470d8218bf` |
-| `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `37d3eff596c70b6470db1c83afa30f942d24e969e1d2b23fd076076215349e14` |
-| `scope-layout-s2.toml` | `66337903f469d745b7ca133a0e821c03bc5280c04a469df55f7b87f43df96d28` |
-| `scope-layout.toml` + `scope-layout-s2.toml` | `efc68cb5458cfc3fa698e2d417e4c5c47b74fe17a866babc5f10ebec3f2253d3` |
-| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `f21d2f398ad61d4ecba4612e289baaf0feaccccb769d9ea704a11a291c4f727c` |
+| `scope-layout.toml` | `a012af96e07f4400515c4147717165eac3e6a9f1b1b89643be78d8aef8c58451` |
+| `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `7a200702466cc8f2c6961cdb69821f2f453ac6ee2a2badef5cef0bbd483b3f10` |
+| `scope-layout-s2.toml` | `6bc71c44c8a5b0f5e5a60e7c3a1abb646a510dadfac1654527624026540c1439` |
+| `scope-layout.toml` + `scope-layout-s2.toml` | `d5bc5531fdbd1ebe88c552bb7e4620503edf89b9890aacf8f03ef0f9bac7934d` |
+| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `9fa904d495691c778862f9b7be5cda43cab00881cb38be92448b11081e5033e4` |
 | `bench-trace.toml` + `../tft-waterfall/tft-waterfall.toml` (bench only) | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 The golden test `tests/golden/test_scope_layout.py` checks these pins, and checks the
