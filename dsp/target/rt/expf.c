@@ -29,7 +29,16 @@ static float pow2(int k) /* 2^k for -126 <= k <= 127 */
     return b.f;
 }
 
-float expf(float x)
+/*
+ * RT_EXPF is the function's name: expf on the DSP. A host test build that links this file
+ * next to the host C library names it differently (-DRT_EXPF=wnr_rt_expf in
+ * lab/ft991a_lab/wnr_c.py), so it never has to redefine a libc name.
+ */
+#ifndef RT_EXPF
+#define RT_EXPF expf
+#endif
+
+float RT_EXPF(float x)
 {
     float kf;
     float r;
