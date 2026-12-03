@@ -1,9 +1,10 @@
-# Scope layouts, stage S2 (WS8), images: on stock TFT V02-00, built with scope-layout.toml.
+# Scope layouts, stage S2 (WS8): on stock TFT V02-00, built with scope-layout.toml.
 #
-# Piece S2a-images. It frees the frame-image block and derives the state-2 (Compact) artwork
-# from the user's own stock file at build time. Nothing draws the derived images yet: the
-# layout engine (next pieces) draws them through their cells. The visible screen is stock,
-# because the repacked frames 825-832 decode to their stock pixels.
+# The state-2 (Compact) artwork and the layout engine that draws it. The set frees the
+# frame-image block and derives the state-2 art from the user's own stock file at build
+# time; the engine (pieces b1-c2, below) draws it through its cells in state 2. In state 1
+# the screen is stock: the repacked frames 825-832 decode to their stock pixels and every
+# engine call passes the stock arguments.
 #
 # - [[repack]]: frames 825-832 (raw, 308 576 bytes) re-encoded as opaque row-RLE, same
 #   pixels; about 284 KB of the block becomes free space.
@@ -19,7 +20,7 @@
 
 format = 1
 name = "scope-layout-s2"
-description = "Scope layouts S2 images: frees the frame-image block and derives the state-2 (Compact) meter, box, centre-line and frame art from the stock file; nothing draws it yet."
+description = "Scope layouts S2: the state-2 (Compact) meter, box and frame art derived from the stock file, and the layout engine that draws state 2 (and forces SPECTRUM in state 5) on a scope tap."
 target = "display"
 base = "7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4"
 
@@ -218,28 +219,6 @@ transforms = [
 address = 0x0C0A7928
 sha256 = "6e82b680c580b28b8deb8460f23ed7114cab679630df59e534f417d79227ae54"
 reason = "Meter-strip box at 36 rows (interior rows 4..39 are identical); for a compact meter strip, unused while other pages stay stock."
-evidence = "analysis/tft/layout_state2.md#4-state-2-geometry-derived-from-6-and-checked"
-
-[[image]]
-name = "centre-line-152-71"
-source = 152
-transforms = [
-  { op = "row-map", rows = [0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 58] },
-]
-address = 0x0C0A7BFC
-sha256 = "d3e1e30c984a6e0c151d54c7c957179187de9389fccfb3a77165b92ccb3d2694"
-reason = "State 2 centre marker line at 71 rows: the period-6 dash pattern continued, then the solid end row."
-evidence = "analysis/tft/layout_state2.md#4-state-2-geometry-derived-from-6-and-checked"
-
-[[image]]
-name = "centre-line-167-71"
-source = 167
-transforms = [
-  { op = "row-map", rows = [0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 58] },
-]
-address = 0x0C0A7DC4
-sha256 = "c3c889afd4faa048b6c9587f5869cb12621a6e3c7c1ded37e5d5279d42b66cc3"
-reason = "State 2 centre marker line at 71 rows: the period-6 dash pattern continued, then the solid end row."
 evidence = "analysis/tft/layout_state2.md#4-state-2-geometry-derived-from-6-and-checked"
 
 [[image]]
@@ -477,16 +456,9 @@ evidence = "analysis/tft/layout_state2.md#7-the-engines-blit-hook-s2b-piece-b1-v
 
 [[patch]]
 address = 0x0C001C40
-expected_sha256 = "5b6fb58e61fa475939767d68a446f97f1bff02c0e5935a3ea8bb51e6515783d8"  # the 80 stock bytes this replaces
-replacement = { arch = "sh2a", asm = "\tsts pr,r3\n\tmov.l 7f,r1\n\t1:\tmov.l @r1,r2\n\ttst r2,r2\n\tbt 6f\n\tcmp/eq r2,r3\n\tbf/s 1b\n\tadd #12,r1\n\tmov.l 8f,r2\n\tmov.b @r2,r2\n\textu.b r2,r2\n\tmov #1,r3\n\tcmp/hs r3,r2\n\tbf 2f\n\tmov #0,r2\n\t2:\tshll2 r2\n\tshll r2\n\tadd r2,r1\n\tadd #-8,r1\n\tmov.w @r1+,r2\n\tcmp/pz r2\n\tbf 3f\n\tmov r2,r7\n\t3:\tmov.w @r1+,r2\n\tcmp/pz r2\n\tbf 4f\n\tmov.l r2,@r15\n\t4:\tmov.w @r1,r2\n\tcmp/pz r2\n\tbf 6f\n\tmov.l r2,@(4,r15)\n\t6:\tmov.l 9f,r3\n\tjmp @r3\n\tnop\n\t.align 2\n\t7:\t.long 0x0C001C90\n\t8:\t.long 0x0C001B80\n\t9:\t.long 0x0C025A00\n", bytes = "032ad11062122228891933208ffa710cd20d6220622ce30132328b00e20042084200312c71f8621542118b006723621542118b002f22621142118b001f21d303432b00090c001c900c001b800c025a00", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
-reason = "Blit hook (our code): find the call by PR in the table, write the state's y (r7), w (@r15) and h (@(4,r15)) unless 0xFFFF, then jump to 0x0C025A00 with r3 = 0x0C025A00. Uses only r1-r3; r0, PR, MACL and r4-r6 are untouched."
-evidence = "analysis/tft/layout_state2.md#7-the-engines-blit-hook-s2b-piece-b1-verified"
-
-[[patch]]
-address = 0x0C001C90
-expected_sha256 = "5341e6b2646979a70e57653007a1f310169421ec9bdd9f1a5648f75ade005af1"  # the 256 stock bytes this replaces
-replacement = "0c0159240089ffff003d00000c01594c008affff001d00000c01597400a8ffff001d00000c0159ae0089ffff003d00000c0159d8008affff003b00000c0153b200bbffffffff00000c0153ea00bbffffffff00000c015530008cffffffff00000c01556e008cffffffff00000c01560e008affff003b00000c015654008affff003b00000c0157500081ffffffff00000c01578c0081ffffffff00000c0157ce0081ffffffff00000c0158140081ffffffff00000c00ada0ffffffff002600000c00acb2ffffffff007300000c014fecffffffff002600000c0150f8ffffffff002600000c014f14005e0024000e00000c014f68006e0024000e000000000000"
-reason = "Hook table (tools/display/layouts.py hook_table, state 1): 21 entries of return address, then y, w, h (0xFFFF = keep) and a pad, then a zero word. State 1's values are the stock immediates."
+expected_sha256 = "81c611f35bff79491538b2f7cf201c7597a661a5c549633541c62bdc8af1613f"  # the 144 stock bytes this replaces
+replacement = { arch = "sh2a", asm = "\tsts pr,r3\n\tmov.l 91f,r1\n\t1:\tmov.l @r1,r2\n\ttst r2,r2\n\tbt 9f\n\tcmp/eq r2,r3\n\tbf/s 1b\n\tadd #28,r1\n\tmov.l 92f,r2\n\tmov.b @r2,r2\n\textu.b r2,r2\n\tmov #2,r3\n\tcmp/hs r3,r2\n\tbf 81f\n\tmov #0,r2\n\t81:\tmov.l 93f,r3\n\tmov.b @r3,r3\n\textu.b r3,r3\n\tadd #-32,r3\n\tshlr r3\n\ttst r3,r3\n\tbt 82f\n\tmov #0,r2\n\t82:\n\tmov r2,r3\n\tshll r3\n\tadd r2,r3\n\tshll2 r3\n\tadd r3,r1\n\tadd #-24,r1\n\tmov.w @r1+,r2\n\tcmp/pz r2\n\tbf 3f\n\tmov r2,r7\n\t3:\tmov.w @r1+,r2\n\tcmp/pz r2\n\tbf 4f\n\tmov.l r2,@r15\n\t4:\tmov.w @r1+,r2\n\tcmp/pz r2\n\tbf 5f\n\tmov.l r2,@(4,r15)\n\t5:\tmov.w @r1+,r2\n\tmov.l @r1,r1\n\tshlr r2\n\tbt 7f\n\ttst r2,r2\n\tbt 9f\n\t6:\tmov.l @r1+,r2\n\ttst r2,r2\n\tbt 9f\n\tcmp/eq r2,r5\n\tbf/s 6b\n\tmov.l @r1+,r2\n\tbra 9f\n\tmov r2,r5\n\t7:\tmov.l @r5,r3\n\tmov.l r1,@(16,r3)\n\tmov.l @(4,r15),r2\n\tadd #4,r3\n\tmov.w r2,@r3\n\t9:\tmov.l 94f,r3\n\tjmp @r3\n\tnop\n\t.align 2\n\t91:\t.long 0x0C0B2060\n\t92:\t.long 0x0C001B80\n\t93:\t.long 0x0C37D30C\n\t94:\t.long 0x0C025A00\n", bytes = "032ad11f62122228893633208ffa711cd21c6220622ce30232328b00e200d31a6330633c73e0430123388900e20063234300332c4308313c71e8621542118b006723621542118b002f22621542118b001f2162156112420189092228890c62162228890935208ffa6216a00565236352131452f173042321d304432b000900090c0b20600c001b800c37d30c0c025a00", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Blit hook (our code, tools/display/layouts.py hook_asm): find the call by PR in the table in the freed tail; take the state (rule P0: state 1 unless the screen frame ID is 0x20 or 0x21); write y (r7), w (@r15) and h (@(4,r15)) unless 0xFFFF; a buffer call writes its buffer and h into the RAM descriptor its cell points at; an image call swaps r5 through the cell map. Then jump to 0x0C025A00 with r3 = 0x0C025A00. Uses r1-r3 and r5 only as described; never moves r15."
 evidence = "analysis/tft/layout_state2.md#7-the-engines-blit-hook-s2b-piece-b1-verified"
 
 [[patch]]
@@ -550,14 +522,8 @@ evidence = "analysis/tft/layout_state2.md#7-the-engines-blit-hook-s2b-piece-b1-v
 [[region]]
 name = "pad-scope-layout-painters"
 start = 0x0C001D90
-size = 0x160
+size = 0x120
 evidence = "analysis/tft/layout_state2.md#8-the-engines-painters-s2b-piece-b2a-verified"
-
-[[region]]
-name = "pad-scope-layout-painter-blocks"
-start = 0x0C001F84
-size = 0x60
-evidence = "analysis/tft/layout_state2.md#13-piece-c1-what-it-adds-verified"
 
 [[region]]
 name = "painter-entry-0C015A12"
@@ -574,22 +540,8 @@ evidence = "analysis/tft/layout_state2.md#8-the-engines-painters-s2b-piece-b2a-v
 [[patch]]
 address = 0x0C001D90
 expected_sha256 = "2d5565fb483d8ea4525a7a9229677d1038ad34b6e22c8d5152e1d7f7b9817597"  # the 288 stock bytes this replaces
-replacement = { arch = "sh2a", asm = "\tmovmu.l r8,@-r15\n\tsts.l macl,@-r15\n\tsts.l mach,@-r15\n\tmov r1,r14\n\tmov r5,r13\n\tmov r5,r0\n\tmov.b @(r0,r4),r8\n\textu.b r8,r8\n\tmov.l 91f,r1\n\tmov.b @r1,r1\n\textu.b r1,r1\n\tmov #1,r2\n\tcmp/hs r2,r1\n\tbf 1f\n\tmov #0,r1\n\t1:\tmov #48,r0\n\tmulr r0,r1\n\tadd r1,r14\n\tmov #33,r4\n\tmov.l 92f,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 93f,r1\n\tand r1,r2\n\tlds r2,fpscr\n\tmov.b @r14,r1\n\ttst r1,r1\n\tbt 12f\n\ttst r0,r0\n\tbt 9f\n\tmov.b @r0,r2\n\tshlr2 r2\n\tshlr2 r2\n\tshlr2 r2\n\tmov #1,r3\n\tand r3,r2\n\tmov #2,r3\n\tsub r1,r3\n\tcmp/eq r3,r2\n\tbf 9f\n\t12:\tmov.l @(16,r14),r12\n\ttst r0,r0\n\tbt 2f\n\tmov.b @(15,r0),r0\n\textu.b r0,r0\n\tshlr2 r0\n\tshlr2 r0\n\tadd #-1,r0\n\tmov #6,r1\n\tcmp/hs r1,r0\n\tbt 2f\n\tshll2 r0\n\tadd #20,r0\n\tmov.l @(r0,r14),r12\n\t2:\tmov.l @(8,r14),r9\n\tcmp/pl r13\n\tbf 3f\n\tmov.l @r9,r1\n\tmovi20 #299,r2\n\tcmp/ge r2,r1\n\tbf 4f\n\t3:\tmov #0,r1\n\tmov.l r1,@r9\n\t4:\tmov.b @(1,r14),r0\n\textu.b r0,r0\n\tmov r0,r10\n\tmov r8,r2\n\tmulr r0,r2\n\tmov.l 94f,r6\n\tdmuls.l r2,r6\n\tsts mach,r6\n\tadd r2,r6\n\tmov #-7,r7\n\tshad r7,r6\n\tadd #-1,r6\n\tcmp/ge r10,r6\n\tbf 5f\n\tmov r10,r6\n\tadd #-1,r6\n\t5:\tcmp/pz r6\n\tbt 6f\n\tmov #0,r6\n\t6:\tmov.l @(12,r14),r1\n\tmov.l r6,@r1\n\tmov.l @(44,r14),r0\n\ttst r0,r0\n\tbt 7f\n\tmov.b @(r0,r6),r6\n\textu.b r6,r6\n\t7:\tshll r6\n\tadd r6,r12\n\tmov.w @(2,r14),r0\n\tshll r0\n\tmov r0,r11\n\tmov.l @(4,r14),r8\n\tbsr 8f\n\tnop\n\tmov.l @r9,r1\n\tmovi20 #299,r2\n\tcmp/ge r2,r1\n\tbt 9f\n\tmov r13,r0\n\ttst #1,r0\n\tbt 9f\n\tbsr 8f\n\tnop\n\t9:\tlds.l @r15+,mach\n\tlds.l @r15+,macl\n\tmovmu.l @r15+,r8\n\trts/n\n\t8:\tmov.l @r9,r1\n\tshll r1\n\tadd r8,r1\n\tmov r12,r2\n\tmov r10,r3\n\tmovi20 #0xF81F,r4\n\tmovi20 #598,r5\n\t10:\tmov.w @r2,r0\n\textu.w r0,r0\n\tcmp/eq r4,r0\n\tbf 11f\n\tmov #0,r0\n\t11:\tmov.w r0,@r1\n\tadd r11,r2\n\tdt r3\n\tbf/s 10b\n\tadd r5,r1\n\tmov.l @r9,r1\n\tadd #1,r1\n\trts\n\tmov.l r1,@r9\n\t.align 2\n\t91:\t.long 0x0C001B80\n\t92:\t.long 0x0C019D02\n\t93:\t.long 0xFFE7FFFF\n\t94:\t.long 0x80808081\n", bytes = "48f04f124f026e136d536053084c688cd13f6110611ce20131228b00e100e03041803e1ce421d33b434b026ad13a2219426a61e02118890b2008894d6200420942094209e3012239e302331832308b435ce42008890a840f600c4009400970ffe10630128902400870140cee59e24d158b0461920200012b31238b01e100291284e1600c6a0362834280d624362d060a362ce7f9467c76ff36a38b0166a376ff46118900e60051e3216250eb20088901066c666c46003c6c85e140006b0358e1b00e000961920200012b3123890460d3c8018901b00400094f064f1648f4006b61924100318c62c363a30400f81f050002566021600d30408b00e000210132bc43108ff6315c61927101000b291200090c001b800c019d02ffe7ffff80808081", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+replacement = { arch = "sh2a", asm = "\tmovmu.l r8,@-r15\n\tsts.l macl,@-r15\n\tsts.l mach,@-r15\n\tmov r1,r14\n\tmov r5,r13\n\tmov r5,r0\n\tmov.b @(r0,r4),r8\n\textu.b r8,r8\n\tmov.l 91f,r1\n\tmov.b @r1,r1\n\textu.b r1,r1\n\tmov #2,r2\n\tcmp/hs r2,r1\n\tbf 1f\n\tmov #0,r1\n\t1:\tmov #60,r0\n\tmulr r0,r1\n\tadd r1,r14\n\tmov #33,r4\n\tmov.l 92f,r3\n\tjsr/n @r3\n\tsts fpscr,r2\n\tmov.l 93f,r1\n\tand r1,r2\n\tlds r2,fpscr\n\tmov.b @r14,r1\n\ttst r1,r1\n\tbt 12f\n\ttst r0,r0\n\tbt 9f\n\tmov.b @r0,r2\n\tshlr2 r2\n\tshlr2 r2\n\tshlr2 r2\n\tmov #1,r3\n\tand r3,r2\n\tmov #2,r3\n\tsub r1,r3\n\tcmp/eq r3,r2\n\tbf 9f\n\t12:\tmov.l @(16,r14),r12\n\ttst r0,r0\n\tbt 2f\n\tmov.b @(15,r0),r0\n\textu.b r0,r0\n\tshlr2 r0\n\tshlr2 r0\n\tadd #-1,r0\n\tmov #6,r1\n\tcmp/hs r1,r0\n\tbt 2f\n\tshll2 r0\n\tadd #20,r0\n\tmov.l @(r0,r14),r12\n\t2:\tmov.l @(8,r14),r9\n\tcmp/pl r13\n\tbf 3f\n\tmov.l @r9,r1\n\tmovi20 #299,r2\n\tcmp/ge r2,r1\n\tbf 4f\n\t3:\tmov #0,r1\n\tmov.l r1,@r9\n\t4:\tmov.b @(1,r14),r0\n\textu.b r0,r0\n\tmov r0,r10\n\tmov r8,r2\n\tmulr r0,r2\n\tmov.l 94f,r6\n\tdmuls.l r2,r6\n\tsts mach,r6\n\tadd r2,r6\n\tmov #-7,r7\n\tshad r7,r6\n\tadd #-1,r6\n\tcmp/ge r10,r6\n\tbf 5f\n\tmov r10,r6\n\tadd #-1,r6\n\t5:\tcmp/pz r6\n\tbt 6f\n\tmov #0,r6\n\t6:\tmov.l @(12,r14),r1\n\tmov.l r6,@r1\n\tmov.l @(44,r14),r0\n\ttst r0,r0\n\tbt 7f\n\tmov.b @(r0,r6),r6\n\textu.b r6,r6\n\t7:\tshll r6\n\tadd r6,r12\n\tmov.w @(2,r14),r0\n\tshll r0\n\tmov r0,r11\n\tmov.l @(4,r14),r8\n\tbsr 8f\n\tnop\n\tmov.l @r9,r1\n\tmovi20 #299,r2\n\tcmp/ge r2,r1\n\tbt 9f\n\tmov r13,r0\n\ttst #1,r0\n\tbt 9f\n\tbsr 8f\n\tnop\n\t9:\tlds.l @r15+,mach\n\tlds.l @r15+,macl\n\tmovmu.l @r15+,r8\n\trts/n\n\t8:\tmov.l @r9,r1\n\tshll r1\n\tadd r8,r1\n\tmov r12,r2\n\tmov r10,r3\n\tmovi20 #0xF81F,r4\n\tmovi20 #598,r5\n\t10:\tmov.w @r2,r0\n\textu.w r0,r0\n\tcmp/eq r4,r0\n\tbf 11f\n\tmov #0,r0\n\t11:\tmov.w r0,@r1\n\tadd r11,r2\n\tdt r3\n\tbf/s 10b\n\tadd r5,r1\n\tmov.l @r9,r1\n\tadd #1,r1\n\trts\n\tmov.l r1,@r9\n\t.align 2\n\t91:\t.long 0x0C001B80\n\t92:\t.long 0x0C019D02\n\t93:\t.long 0xFFE7FFFF\n\t94:\t.long 0x80808081\n", bytes = "48f04f124f026e136d536053084c688cd13f6110611ce20231228b00e100e03c41803e1ce421d33b434b026ad13a2219426a61e02118890b2008894d6200420942094209e3012239e302331832308b435ce42008890a840f600c4009400970ffe10630128902400870140cee59e24d158b0461920200012b31238b01e100291284e1600c6a0362834280d624362d060a362ce7f9467c76ff36a38b0166a376ff46118900e60051e3216250eb20088901066c666c46003c6c85e140006b0358e1b00e000961920200012b3123890460d3c8018901b00400094f064f1648f4006b61924100318c62c363a30400f81f050002566021600d30408b00e000210132bc43108ff6315c61927101000b291200090c001b800c019d02ffe7ffff80808081", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
 reason = "Our painter (tools/display/layouts.py paint_asm): one routine for both scope painters, every constant from the state's parameter block; r1 = the painter's state-1 block, r4 = levels, r5 = column index. A block's mode byte (piece c1) can limit it to one scope mode; state 1's mode is 0 (always)."
-evidence = "analysis/tft/layout_state2.md#8-the-engines-painters-s2b-piece-b2a-verified"
-
-[[patch]]
-address = 0x0C001F84
-expected_sha256 = "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1"  # the 48 stock bytes this replaces
-replacement = "003b003b0c3748880c31ce6c0c31ce680c08b4b40c08d0000c08eb4c0c0906980c0921e40c093d300c09587c00000000"
-reason = "SPECTRUM painter parameter blocks (painter_params, state 1; at the end of the pad since c1): mode 0 (always), rows 59, sprite stride 59, buffer 0x0C374888, column 0x0C31CE6C, level 0x0C31CE68, default and six sprites as stock, no column map."
-evidence = "analysis/tft/layout_state2.md#8-the-engines-painters-s2b-piece-b2a-verified"
-
-[[patch]]
-address = 0x0C001FB4
-expected_sha256 = "17b0761f87b081d5cf10757ccc89f12be355c70e2e29df288b65b30710dcbcd1"  # the 48 stock bytes this replaces
-replacement = "001d001d0c318a760c31ce740c31ce700c0e3f800c0e48740c0e4f1c0c0e55c40c0e5c6c0c0e63140c0e69bc00000000"
-reason = "WATER FALL painter parameter blocks (painter_params, state 1; at the end of the pad since c1): mode 0 (always), rows 29, sprite stride 29, buffer 0x0C318A76, column 0x0C31CE74, level 0x0C31CE70, default and six sprites as stock, no column map."
 evidence = "analysis/tft/layout_state2.md#8-the-engines-painters-s2b-piece-b2a-verified"
 
 [[patch]]
@@ -602,14 +554,14 @@ evidence = "analysis/tft/layout_state2.md#8-the-engines-painters-s2b-piece-b2a-v
 [[patch]]
 address = 0x0C015A14
 expected = "4f124f027fec6d5360d3024c662c6063"
-replacement = { arch = "sh2a", asm = "\tmov.l 1f,r1\n\tmov.l 2f,r0\n\tjmp @r0\n\tnop\n\t1:\t.long 0x0C001F84\n\t2:\t.long 0x0C001D90\n", bytes = "d101d002402b00090c001f840c001d90", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+replacement = { arch = "sh2a", asm = "\tmov.l 1f,r1\n\tmov.l 2f,r0\n\tjmp @r0\n\tnop\n\t1:\t.long 0x0C0B2374\n\t2:\t.long 0x0C001D90\n", bytes = "d101d002402b00090c0b23740c001d90", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
 reason = "SPECTRUM painter entry: r1 = its parameter blocks, then jump to our painter. The stock body after it is no longer reached."
 evidence = "analysis/tft/layout_state2.md#8-the-engines-painters-s2b-piece-b2a-verified"
 
 [[patch]]
 address = 0x0C015C54
 expected = "4cf04f124f027fec6d5360d3024c662c"
-replacement = { arch = "sh2a", asm = "\tmov.l 1f,r1\n\tmov.l 2f,r0\n\tjmp @r0\n\tnop\n\t1:\t.long 0x0C001FB4\n\t2:\t.long 0x0C001D90\n", bytes = "d101d002402b00090c001fb40c001d90", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+replacement = { arch = "sh2a", asm = "\tmov.l 1f,r1\n\tmov.l 2f,r0\n\tjmp @r0\n\tnop\n\t1:\t.long 0x0C0B23EC\n\t2:\t.long 0x0C001D90\n", bytes = "d101d002402b00090c0b23ec0c001d90", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
 reason = "WATER FALL painter entry: r1 = its parameter blocks, then jump to our painter. The stock body after it is no longer reached."
 evidence = "analysis/tft/layout_state2.md#8-the-engines-painters-s2b-piece-b2a-verified"
 
@@ -636,15 +588,8 @@ evidence = "analysis/tft/layout_state2.md#9-the-waterfall-line-painter-and-the-e
 [[patch]]
 address = 0x0C001EF0
 expected_sha256 = "81c611f35bff79491538b2f7cf201c7597a661a5c549633541c62bdc8af1613f"  # the 144 stock bytes this replaces
-replacement = { arch = "sh2a", asm = "\tmov.l 91f,r3\n\tmov.b @r3,r3\n\textu.b r3,r3\n\tmov #1,r7\n\tcmp/hs r7,r3\n\tbf 1f\n\tmov #0,r3\n\t1:\tshll2 r3\n\tmov.l 92f,r7\n\tadd r7,r3\n\tmov.l @r3,r3\n\tmov #29,r7\n\tcmp/eq r7,r3\n\tbf 2f\n\t9:\tmov.l 94f,r3\n\tjmp @r3\n\tnop\n\t2:\tsts pr,r7\n\tmov.l 95f,r0\n\tcmp/eq r0,r7\n\tbf 9b\n\tmovi20 #598,r0\n\tcmp/eq r0,r6\n\tbf 9b\n\tmov r4,r7\n\tsub r5,r7\n\tcmp/eq r0,r7\n\tbf 9b\n\tmov.l 93f,r1\n\tmov r4,r2\n\tsub r1,r2\n\tmovi20 #16744,r0\n\tcmp/eq r0,r2\n\tbt 3f\n\tcmp/hs r0,r2\n\tbt 9b\n\ttst r2,r2\n\tbt 9b\n\trts\n\tnop\n\t3:\tmovmu.l r12,@-r15\n\tmov r3,r14\n\tadd #-2,r14\n\tmov r1,r13\n\t4:\tmovi20 #598,r0\n\tmov r14,r12\n\tmulr r0,r12\n\tadd r13,r12\n\tmov r12,r5\n\tmov r12,r4\n\tadd r0,r4\n\tmov r0,r6\n\tmov.l 94f,r3\n\tjsr/n @r3\n\tadd #-1,r14\n\tcmp/pz r14\n\tbt 4b\n\tmovmu.l @r15+,r12\n\trts/n\n\t.align 2\n\t91:\t.long 0x0C001B80\n\t92:\t.long 0x0C001F80\n\t93:\t.long 0x0C3146B8\n\t94:\t.long 0x0C01DEFC\n\t95:\t.long 0x0C015F78\n", bytes = "d31e6330633ce70133728b00e3004308d71b337c6332e71d33708b02d31a432b0009072ad01937008bf80000025636008bf46743375837008bf0d112624332180000416832008905320289e7222889e5000b00094cf06e337efe6d13000002566ce34c803cdc65c364c3340c6603d306434b7eff4e1189f14cf4006b0c001b800c001f800c3146b80c01defc0c015f78", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+replacement = { arch = "sh2a", asm = "\tmov.l 91f,r3\n\tmov.b @r3,r3\n\textu.b r3,r3\n\tmov #2,r7\n\tcmp/hs r7,r3\n\tbf 1f\n\tmov #0,r3\n\t1:\tshll2 r3\n\tmov.l 92f,r7\n\tadd r7,r3\n\tmov.l @r3,r3\n\tmov #29,r7\n\tcmp/eq r7,r3\n\tbf 2f\n\t9:\tmov.l 94f,r3\n\tjmp @r3\n\tnop\n\t2:\tsts pr,r7\n\tmov.l 95f,r0\n\tcmp/eq r0,r7\n\tbf 9b\n\tmovi20 #598,r0\n\tcmp/eq r0,r6\n\tbf 9b\n\tmov r4,r7\n\tsub r5,r7\n\tcmp/eq r0,r7\n\tbf 9b\n\tmov.l 93f,r1\n\tmov r4,r2\n\tsub r1,r2\n\tmovi20 #16744,r0\n\tcmp/eq r0,r2\n\tbt 3f\n\tcmp/hs r0,r2\n\tbt 9b\n\ttst r2,r2\n\tbt 9b\n\trts\n\tnop\n\t3:\tmovmu.l r12,@-r15\n\tmov r3,r14\n\tadd #-2,r14\n\tmov r1,r13\n\t4:\tmovi20 #598,r0\n\tmov r14,r12\n\tmulr r0,r12\n\tadd r13,r12\n\tmov r12,r5\n\tmov r12,r4\n\tadd r0,r4\n\tmov r0,r6\n\tmov.l 94f,r3\n\tjsr/n @r3\n\tadd #-1,r14\n\tcmp/pz r14\n\tbt 4b\n\tmovmu.l @r15+,r12\n\trts/n\n\t.align 2\n\t91:\t.long 0x0C001B80\n\t92:\t.long 0x0C0B2478\n\t93:\t.long 0x0C3146B8\n\t94:\t.long 0x0C01DEFC\n\t95:\t.long 0x0C015F78\n", bytes = "d31e6330633ce70233728b00e3004308d71b337c6332e71d33708b02d31a432b0009072ad01937008bf80000025636008bf46743375837008bf0d112624332180000416832008905320289e7222889e5000b00094cf06e337efe6d13000002566ce34c803cdc65c364c3340c6603d306434b7eff4e1189f14cf4006b0c001b800c0b24780c3146b80c01defc0c015f78", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
 reason = "Scroll hook (tools/display/layouts.py scroll_asm): stock height -> the copy routine, using only r3 and r7; another height -> the whole scroll on the line painter's first copy call, later calls return."
-evidence = "analysis/tft/layout_state2.md#9-the-waterfall-line-painter-and-the-engines-scroll-s2b-piece-b2b-verified"
-
-[[patch]]
-address = 0x0C001F80
-expected = "00000000"
-replacement = "0000001d"
-reason = "Scroll hook table (scroll_rows, state 1): waterfall rows per state; 29 is the stock height."
 evidence = "analysis/tft/layout_state2.md#9-the-waterfall-line-painter-and-the-engines-scroll-s2b-piece-b2b-verified"
 
 [[patch]]
@@ -696,3 +641,38 @@ expected = "0000000000"
 replacement = "0000000002"
 reason = "Path per state byte 0-4 (path_table): states 1-4 auto (stock), state 5 forces SPECTRUM (5-lite)."
 evidence = "analysis/tft/layout_state2.md#16-5-lite-what-it-adds-verified"
+
+# --- S2b piece (c2): state 2 (Compact) is live -----------------------------------------
+#
+# The tap cycles states 1 -> 2 -> 5 (S1's next-state table). The blit hook, painter and
+# scroll hook count two states; state byte 4 (state 5) is state 1 to them and only its path
+# byte differs. The engine's tables and the bar-zone clear hook are our own bytes in the
+# frame block's freed tail (read only): the hook table, the cell map (stock image cell ->
+# derived cell), the painters' 60-byte blocks, the column map, the scroll rows and the
+# bar-zone rows. The scope buffers stay in RAM the stock code writes: state 2's waterfall
+# is A rows 0-49 and both spectra use C (layout_state2.md §15).
+
+[[region]]
+name = "rect-literal-0C015348"
+start = 0x0C015348
+size = 4
+evidence = "analysis/tft/layout_state2.md#17-piece-c2-what-it-adds-verified"
+
+[[patch]]
+address = 0x0C015348
+expected = "0c03740c"
+replacement = { u32_be = 0x0C0B2000 }
+reason = "Literal-pool word of the rectangle routine 0x0C03740C, read only by two jsr/n calls in the meter routine: route them through the bar-zone clear hook."
+evidence = "analysis/tft/layout_state2.md#17-piece-c2-what-it-adds-verified"
+
+[[section]]
+address = 0x0C0B2000
+data = { arch = "sh2a", asm = "\tsts pr,r1\n\tmov.l 91f,r2\n\tcmp/eq r1,r2\n\tbf 9f\n\tmov.l 92f,r2\n\tmov.b @r2,r2\n\textu.b r2,r2\n\tmov #2,r3\n\tcmp/hs r3,r2\n\tbf 81f\n\tmov #0,r2\n\t81:\tmov.l 93f,r3\n\tmov.b @r3,r3\n\textu.b r3,r3\n\tadd #-32,r3\n\tshlr r3\n\ttst r3,r3\n\tbt 82f\n\tmov #0,r2\n\t82:\n\ttst r2,r2\n\tbt 9f\n\tshll2 r2\n\tmov.l 95f,r1\n\tadd r2,r1\n\tmov.w @r1+,r6\n\tmov.w @r1,r2\n\tmov.l r2,@r15\n\t9:\tmov.l 94f,r3\n\tjmp @r3\n\tnop\n\t.align 2\n\t91:\t.long 0x0C01514C\n\t92:\t.long 0x0C001B80\n\t93:\t.long 0x0C37D30C\n\t94:\t.long 0x0C03740C\n\t95:\t.long 0x0C0B2480\n", bytes = "012ad20e32108b16d20d6220622ce30232328b00e200d30b6330633c73e0430123388900e200222889054208d107312c661562112f22d304432b00090c01514c0c001b800c37d30c0c03740c0c0b2480", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Bar-zone clear hook (our code, tools/display/layouts.py rect_asm): for the meter's bar-zone clear (PR 0x0C01514C) in state 2 write the compact meter's top (r6) and bottom (@r15); every call then goes to 0x0C03740C. Uses r1-r3 and r6; never moves r15."
+evidence = "analysis/tft/layout_state2.md#17-piece-c2-what-it-adds-verified"
+
+[[section]]
+address = 0x0C0B2060
+data = { arch = "sh2a", asm = "\t.long 0x0C015924\n\t.long 0x0089FFFF\n\t.long 0x003D0000\n\t.long 0x00000000\n\t.long 0x0081FFFF\n\t.long 0x00490002\n\t.long 0x0C0B22B0\n\t.long 0x0C01594C\n\t.long 0x008AFFFF\n\t.long 0x001D0001\n\t.long 0x0C318A76\n\t.long 0x0082FFFF\n\t.long 0x00140001\n\t.long 0x0C374888\n\t.long 0x0C015974\n\t.long 0x00A8FFFF\n\t.long 0x001D0001\n\t.long 0x0C3146B8\n\t.long 0x0097FFFF\n\t.long 0x00320001\n\t.long 0x0C3146B8\n\t.long 0x0C0159AE\n\t.long 0x0089FFFF\n\t.long 0x003D0000\n\t.long 0x00000000\n\t.long 0x0081FFFF\n\t.long 0x00490002\n\t.long 0x0C0B22B0\n\t.long 0x0C0159D8\n\t.long 0x008AFFFF\n\t.long 0x003B0001\n\t.long 0x0C374888\n\t.long 0x008EFFFF\n\t.long 0x003B0001\n\t.long 0x0C374888\n\t.long 0x0C0153B2\n\t.long 0x00BBFFFF\n\t.long 0xFFFF0000\n\t.long 0x00000000\n\t.long 0x00BFFFFF\n\t.long 0xFFFF0000\n\t.long 0x00000000\n\t.long 0x0C0153EA\n\t.long 0x00BBFFFF\n\t.long 0xFFFF0000\n\t.long 0x00000000\n\t.long 0x00BFFFFF\n\t.long 0xFFFF0000\n\t.long 0x00000000\n\t.long 0x0C015530\n\t.long 0x008CFFFF\n\t.long 0xFFFF0000\n\t.long 0x00000000\n\t.long 0x0084FFFF\n\t.long 0xFFFF0000\n\t.long 0x00000000\n\t.long 0x0C01556E\n\t.long 0x008CFFFF\n\t.long 0xFFFF0000\n\t.long 0x00000000\n\t.long 0x0084FFFF\n\t.long 0xFFFF0000\n\t.long 0x00000000\n\t.long 0x0C01560E\n\t.long 0x008AFFFF\n\t.long 0x003B0000\n\t.long 0x00000000\n\t.long 0x008EFFFF\n\t.long 0x003B0000\n\t.long 0x00000000\n\t.long 0x0C015654\n\t.long 0x008AFFFF\n\t.long 0x003B0000\n\t.long 0x00000000\n\t.long 0x008EFFFF\n\t.long 0x003B0000\n\t.long 0x00000000\n\t.long 0x0C015750\n\t.long 0x0081FFFF\n\t.long 0xFFFF0000\n\t.long 0x00000000\n\t.long 0x0079FFFF\n\t.long 0xFFFF0000\n\t.long 0x00000000\n\t.long 0x0C01578C\n\t.long 0x0081FFFF\n\t.long 0xFFFF0000\n\t.long 0x00000000\n\t.long 0x0079FFFF\n\t.long 0xFFFF0000\n\t.long 0x00000000\n\t.long 0x0C0157CE\n\t.long 0x0081FFFF\n\t.long 0xFFFF0000\n\t.long 0x00000000\n\t.long 0x0079FFFF\n\t.long 0xFFFF0000\n\t.long 0x00000000\n\t.long 0x0C015814\n\t.long 0x0081FFFF\n\t.long 0xFFFF0000\n\t.long 0x00000000\n\t.long 0x0079FFFF\n\t.long 0xFFFF0000\n\t.long 0x00000000\n\t.long 0x0C00ADA0\n\t.long 0xFFFFFFFF\n\t.long 0x00260000\n\t.long 0x00000000\n\t.long 0xFFFFFFFF\n\t.long 0x001E0002\n\t.long 0x0C0B22B0\n\t.long 0x0C00ACB2\n\t.long 0xFFFFFFFF\n\t.long 0x00730000\n\t.long 0x00000000\n\t.long 0xFFFFFFFF\n\t.long 0x00760002\n\t.long 0x0C0B22B0\n\t.long 0x0C014FEC\n\t.long 0xFFFFFFFF\n\t.long 0x00260000\n\t.long 0x00000000\n\t.long 0xFFFFFFFF\n\t.long 0x001E0002\n\t.long 0x0C0B22B0\n\t.long 0x0C0150F8\n\t.long 0xFFFFFFFF\n\t.long 0x00260000\n\t.long 0x00000000\n\t.long 0xFFFFFFFF\n\t.long 0x001E0002\n\t.long 0x0C0B22B0\n\t.long 0x0C014F14\n\t.long 0x005E0024\n\t.long 0x000E0000\n\t.long 0x00000000\n\t.long 0x005B0023\n\t.long 0x000D0002\n\t.long 0x0C0B22B0\n\t.long 0x0C014F68\n\t.long 0x006E0024\n\t.long 0x000E0000\n\t.long 0x00000000\n\t.long 0x006A0023\n\t.long 0x000D0002\n\t.long 0x0C0B22B0\n\t.long 0x00000000\n\t.long 0x0C0F36E8\n\t.long 0x0C0A6FB4\n\t.long 0x0C0F36F0\n\t.long 0x0C0A4790\n\t.long 0x0C0F36FC\n\t.long 0x0C0A4934\n\t.long 0x0C0F3704\n\t.long 0x0C0A6E08\n\t.long 0x0C0F3710\n\t.long 0x0C0A5400\n\t.long 0x0C0F3714\n\t.long 0x0C0A55A4\n\t.long 0x0C0F3718\n\t.long 0x0C09E9DC\n\t.long 0x0C0F371C\n\t.long 0x0C09F528\n\t.long 0x0C0F3720\n\t.long 0x0C0A05DC\n\t.long 0x0C0F3724\n\t.long 0x0C0A15D4\n\t.long 0x0C0F3728\n\t.long 0x0C0A2724\n\t.long 0x0C0F372C\n\t.long 0x0C0A3924\n\t.long 0x0C0F3730\n\t.long 0x0C0A6070\n\t.long 0x0C0F3734\n\t.long 0x0C0A6214\n\t.long 0x0C0F3738\n\t.long 0x0C0A6CE0\n\t.long 0x0C0F3774\n\t.long 0x0C0ADEC8\n\t.long 0x0C0F41DC\n\t.long 0x0C0A7F8C\n\t.long 0x0C0F41E0\n\t.long 0x0C0A8B74\n\t.long 0x0C0F41E4\n\t.long 0x0C0A975C\n\t.long 0x0C0F41E8\n\t.long 0x0C0AA340\n\t.long 0x0C0F41EC\n\t.long 0x0C0AAF28\n\t.long 0x0C0F41F0\n\t.long 0x0C0ABB10\n\t.long 0x0C0F41F4\n\t.long 0x0C0AC6F8\n\t.long 0x0C0F41F8\n\t.long 0x0C0AD2E0\n\t.long 0x00000000\n\t.long 0x003B003B\n\t.long 0x0C374888\n\t.long 0x0C31CE6C\n\t.long 0x0C31CE68\n\t.long 0x0C08B4B4\n\t.long 0x0C08D000\n\t.long 0x0C08EB4C\n\t.long 0x0C090698\n\t.long 0x0C0921E4\n\t.long 0x0C093D30\n\t.long 0x0C09587C\n\t.long 0x00000000\n\t.long 0x0000003B\n\t.long 0x00000000\n\t.long 0x00000000\n\t.long 0x023B003B\n\t.long 0x0C374888\n\t.long 0x0C31CE6C\n\t.long 0x0C31CE68\n\t.long 0x0C08B4B4\n\t.long 0x0C08D000\n\t.long 0x0C08EB4C\n\t.long 0x0C090698\n\t.long 0x0C0921E4\n\t.long 0x0C093D30\n\t.long 0x0C09587C\n\t.long 0x00000000\n\t.long 0x0000003B\n\t.long 0x00000000\n\t.long 0x00000000\n\t.long 0x001D001D\n\t.long 0x0C318A76\n\t.long 0x0C31CE74\n\t.long 0x0C31CE70\n\t.long 0x0C0E3F80\n\t.long 0x0C0E4874\n\t.long 0x0C0E4F1C\n\t.long 0x0C0E55C4\n\t.long 0x0C0E5C6C\n\t.long 0x0C0E6314\n\t.long 0x0C0E69BC\n\t.long 0x00000000\n\t.long 0x0000001D\n\t.long 0x00000000\n\t.long 0x00000000\n\t.long 0x0114001D\n\t.long 0x0C374888\n\t.long 0x0C31CE74\n\t.long 0x0C31CE70\n\t.long 0x0C0AF330\n\t.long 0x0C0AF7D0\n\t.long 0x0C0AFC70\n\t.long 0x0C0B0110\n\t.long 0x0C0B05B0\n\t.long 0x0C0B0A50\n\t.long 0x0C0B0EF0\n\t.long 0x0C0B2464\n\t.long 0x00000014\n\t.long 0x00000000\n\t.long 0x00000000\n\t.long 0x00010304\n\t.long 0x0607090A\n\t.long 0x0C0D0F10\n\t.long 0x12131516\n\t.long 0x18191B1C\n\t.long 0x0000001D\n\t.long 0x00000032\n\t.long 0x006A0070\n\t.long 0x0067006B\n", bytes = "0c0159240089ffff003d0000000000000081ffff004900020c0b22b00c01594c008affff001d00010c318a760082ffff001400010c3748880c01597400a8ffff001d00010c3146b80097ffff003200010c3146b80c0159ae0089ffff003d0000000000000081ffff004900020c0b22b00c0159d8008affff003b00010c374888008effff003b00010c3748880c0153b200bbffffffff00000000000000bfffffffff0000000000000c0153ea00bbffffffff00000000000000bfffffffff0000000000000c015530008cffffffff0000000000000084ffffffff0000000000000c01556e008cffffffff0000000000000084ffffffff0000000000000c01560e008affff003b000000000000008effff003b0000000000000c015654008affff003b000000000000008effff003b0000000000000c0157500081ffffffff0000000000000079ffffffff0000000000000c01578c0081ffffffff0000000000000079ffffffff0000000000000c0157ce0081ffffffff0000000000000079ffffffff0000000000000c0158140081ffffffff0000000000000079ffffffff0000000000000c00ada0ffffffff0026000000000000ffffffff001e00020c0b22b00c00acb2ffffffff0073000000000000ffffffff007600020c0b22b00c014fecffffffff0026000000000000ffffffff001e00020c0b22b00c0150f8ffffffff0026000000000000ffffffff001e00020c0b22b00c014f14005e0024000e000000000000005b0023000d00020c0b22b00c014f68006e0024000e000000000000006a0023000d00020c0b22b0000000000c0f36e80c0a6fb40c0f36f00c0a47900c0f36fc0c0a49340c0f37040c0a6e080c0f37100c0a54000c0f37140c0a55a40c0f37180c09e9dc0c0f371c0c09f5280c0f37200c0a05dc0c0f37240c0a15d40c0f37280c0a27240c0f372c0c0a39240c0f37300c0a60700c0f37340c0a62140c0f37380c0a6ce00c0f37740c0adec80c0f41dc0c0a7f8c0c0f41e00c0a8b740c0f41e40c0a975c0c0f41e80c0aa3400c0f41ec0c0aaf280c0f41f00c0abb100c0f41f40c0ac6f80c0f41f80c0ad2e000000000003b003b0c3748880c31ce6c0c31ce680c08b4b40c08d0000c08eb4c0c0906980c0921e40c093d300c09587c000000000000003b0000000000000000023b003b0c3748880c31ce6c0c31ce680c08b4b40c08d0000c08eb4c0c0906980c0921e40c093d300c09587c000000000000003b0000000000000000001d001d0c318a760c31ce740c31ce700c0e3f800c0e48740c0e4f1c0c0e55c40c0e5c6c0c0e63140c0e69bc000000000000001d00000000000000000114001d0c3748880c31ce740c31ce700c0af3300c0af7d00c0afc700c0b01100c0b05b00c0b0a500c0b0ef00c0b2464000000140000000000000000000103040607090a0c0d0f101213151618191b1c0000001d00000032006a00700067006b", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Engine tables (tools/display/layouts.py engine_tail, states 1 and 2): hook table at 0x0C0B2060 (21 entries: return address, per state y, w, h, kind, word), cell map at 0x0C0B22B0 (24 stock -> derived cells), SPECTRUM blocks at 0x0C0B2374 and WATER FALL blocks at 0x0C0B23EC (60 bytes each), column map at 0x0C0B2464 (20 levels -> 29 columns), scroll rows at 0x0C0B2478 (29, 50), bar-zone rows at 0x0C0B2480 (106-112, 103-107)."
+evidence = "analysis/tft/layout_state2.md#17-piece-c2-what-it-adds-verified"

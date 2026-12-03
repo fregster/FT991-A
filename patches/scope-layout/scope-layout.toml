@@ -2,7 +2,7 @@
 #
 # A tap on the scope is caught inside the TFT and advances a layout state byte at 0x0C001B80
 # to the next state in a table (0x0C001B81, one byte per state byte 0-4). The table is the
-# tap cycle: today 0 <-> 4 (state 1 <-> state 5, SPECTRUM ONLY); c2 and S3 widen it as data.
+# tap cycle: today 0 -> 1 -> 4 (state 1 -> 2 Compact -> 5 SPECTRUM ONLY); S3 widens it as data.
 # S1 alone never reads the byte; S2 draws from it. The tap is
 # reported to the stock code as a miss, so the TFT does exactly what it does today for a
 # scope tap and nothing new reaches MAIN.
@@ -39,9 +39,15 @@ size = 16
 evidence = "analysis/tft/scope_layouts.md#2-touch-input-on-the-main-screen-verified"
 
 [[region]]
-name = "pad-scope-layout"
+name = "pad-scope-layout-state"
 start = 0x0C001B80
-size = 0x480
+size = 6
+evidence = "analysis/tft/scope_layouts.md#5-s1-catch-scope-taps-inside-the-tft-verified"
+
+[[region]]
+name = "pad-scope-layout-filter"
+start = 0x0C001C00
+size = 0x40
 evidence = "analysis/tft/scope_layouts.md#5-s1-catch-scope-taps-inside-the-tft-verified"
 
 [[patch]]
@@ -75,6 +81,6 @@ evidence = "analysis/tft/scope_layouts.md#5-s1-catch-scope-taps-inside-the-tft-v
 [[patch]]
 address = 0x0C001B81
 expected = "0000000000"
-replacement = "0400000000"
-reason = "Tap cycle (next state per state byte 0-4): 0 -> 4 -> 0, i.e. state 1 <-> state 5 (SPECTRUM ONLY, 5-lite). States 2-4 are not reachable yet; a state byte outside the cycle goes back to 0. tools/display/layouts.py wrap_table((0, 4))."
-evidence = "analysis/tft/layout_state2.md#16-5-lite-what-it-adds-verified"
+replacement = "0104000000"
+reason = "Tap cycle (next state per state byte 0-4): 0 -> 1 -> 4 -> 0, i.e. state 1 -> state 2 (Compact, c2) -> state 5 (SPECTRUM ONLY, 5-lite) -> state 1. States 3 and 4 are not reachable yet; a state byte outside the cycle goes back to 0. tools/display/layouts.py wrap_table(CYCLE)."
+evidence = "analysis/tft/layout_state2.md#17-piece-c2-what-it-adds-verified"

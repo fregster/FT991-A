@@ -45,8 +45,9 @@ our own disassembly and against our derivation from §6.
   descriptor fields. The difference is in their prose, not their code. [verified: counted in
   their script]
 - **Every state-2 value derived from the §6 geometry equals Patch C's published value.**
-  `tests/test_layouts_model.py::test_state_2_gives_patch_c_published_values` asserts this for
-  all 46 record-driven sites, and `test_meter_row_maps_give_the_overlay_and_bar_sites` asserts
+  `tests/test_layouts_model.py::test_state_2_gives_patch_c_published_values_outside_spectrum_mode`
+  asserts this for all 46 record-driven sites (since c2, the 12 SPECTRUM-mode sites take
+  option (b)'s stock 59 rows at y 142 instead, §13.1, §17), and `test_meter_row_maps_give_the_overlay_and_bar_sites` asserts
   it for the 8 meter-art sites.
 
 ## 2. The record-driven sites (46)
@@ -1047,8 +1048,8 @@ Both Classic and the New layout extend it.
 |---|---|---|---|---|
 | Classic 1, WATER FALL | A 0-28 waterfall, B 29-57 spectrum | 0-58 (painted, not shown) | stock | stock |
 | Classic 1, SPECTRUM | 0-57 (painted, not shown) | 0-58 spectrum | stock | stock |
-| Classic 2, WATER FALL | 0-49 waterfall | 0-19 spectrum | B → C cell | c2 (§12.2) |
-| Classic 2, SPECTRUM | 0-49 waterfall (not shown) | 0-58 spectrum at y 142 | stock C | c2, option (b) |
+| Classic 2, WATER FALL | 0-49 waterfall | 0-19 spectrum | B → C cell | built (§17) |
+| Classic 2, SPECTRUM | 0-49 waterfall (not shown) | 0-58 spectrum at y 142 | stock C | built (§17), option (b) |
 | Classic 3, WATER FALL | 0-51 waterfall | 0-50 spectrum | B → C cell | S3, fits (§14.3) |
 | Classic 4, WATER FALL | 0-57 waterfall (top of a split) | 0-28 spectrum; 29-44 waterfall tail | spectrum, top, tail (cell 0x0C37D2A4) | S3, split (§15.2) |
 | Classic 3/4/5-full, SPECTRUM | 1-45 spectrum top (45 rows), scroll off | 0-58 spectrum bottom (59 rows) | top, bottom | S3, split (§15.2) |
@@ -1241,3 +1242,89 @@ All facts below come from static reading of stock TFT V02-00. The proofs are in
 - **In transmit,** state 5 keeps the meter (state 1 geometry), so it needs no special case.
 - **Menu 158 value 5** comes from WS7 (#159). Until it lands, state 5 is reachable only by
   tap.
+
+## 17. Piece (c2): what it adds [verified]
+
+State 2 (Compact) is selectable. A tap cycles state 1 → state 2 → state 5 → state 1
+(`wrap_table(CYCLE)` = 01 04 00 00 00 at 0x0C001B81). Every fact below is from static
+reading of stock TFT V02-00, and every behaviour is proven by differential emulation
+against the hash-pinned stock image (`tests/golden/test_scope_state2.py`,
+`test_scope_painters.py`, `test_scope_scroll.py`, `test_scope_path.py`).
+
+- **The record.** State 2's SPECTRUM fields become y 142, N 59 (option (b), §13.1). The
+  model's invariants are N ≤ H − 2 and SPECTRUM y + N = frame y + H − 1. The 71-row centre
+  lines leave the S2 set; SPECTRUM mode draws the stock lines at y 142.
+- **State count 2.** The blit hook, the painter and the scroll hook count two states. A
+  state byte of 2 or more (state 5 included) is state 1 to them; only state 5's path byte
+  differs (§16).
+- **The blit hook** is rewritten in place (144 bytes at 0x0C001C40) and its table moves to
+  the freed tail. An entry is the return address, then per state y, w, h, a kind and a word
+  (28 bytes for two states).
+  - **Rule P0.** The hook uses state 1 unless the screen frame ID (the byte at 0x0C37D30C,
+    read by 0x0C01A66C) is 0x20 or 0x21, the two IDs for which the 0x1234 redraw calls
+    0x0C008A04 (§6). So other screens that share the meter and box routines stay stock.
+  - **Kind 1, buffer calls** (returns 0x0C01594C, 0x0C015974, 0x0C0159D8). The hook writes
+    the word (the buffer) at +16 and the h it passes at +4 of the descriptor that r5's cell
+    points at. State 1's words are the descriptors' stock buffers (B, A, C) and its h the
+    stock 29, 29 and 59, which is what the ROM `.data` image holds. The size word at +12 is
+    not written: stock holds 0x89D2 (59 × 598) in all three descriptors, also for h = 29,
+    so the blit works with a size larger than h × 598 [verified: ROM image]. No literal in
+    stock code points into the descriptors, only at the three cells, from the scope blit
+    routine's pool [verified: literal census]; computed writes are inferred absent. So
+    state 1's writes leave the descriptors as stock has them.
+  - **Kind 2, image calls** (the two frame blits, the meter background, box 124, the two
+    meter-bar blits and the two overlays). In state 2 the hook looks r5 up in the cell map
+    (24 pairs: `&table[index]` → derived cell) and replaces it when listed. Every one of
+    these calls gets r5 from the lookup 0x0C037354, which returns `&table[index]`
+    [verified, `images.md` §1, and the calls at 0x0C0158F8, 0x0C015982, 0x0C00AC8E,
+    0x0C00AD7A, 0x0C014EF0, 0x0C014FC2, 0x0C0150CE]. r5 is an argument register the
+    caller does not keep past the call (SH calling convention) [inferred]; in the
+    emulation of both routines every later call is still the host model's.
+  - The hook uses r1-r3, r5 (kind 2 only) and the two stacked words, as b1 did, and never
+    moves r15.
+- **The bar-zone clear** (§3.1, item 8 of §10). The rectangle routine 0x0C03740C takes
+  r4 = the rectangle, r5 = x0, r6 = top, r7 = x1, @r15 = bottom, and writes r1 and r2
+  before reading them [verified]. Its literal-pool word 0x0C015348 is loaded twice, both
+  times followed by `jsr/n` (0x0C015148, 0x0C0151AE) [verified]. The word now points at an
+  80-byte hook in the freed tail. For PR = 0x0C01514C in state 2 (rule P0 applies) it
+  writes top 103 and bottom 107 (`meter_style_sites`); every call then goes to 0x0C03740C.
+- **The painters.** The parameter block grows to 60 bytes with §15.2's split, fill,
+  source rows, second and row-map fields; c2 builds split 0 and fill 0 only, so the
+  painter code is unchanged apart from the block size. Mode 3 (never) is allowed in the
+  model.
+  - State 2, SPECTRUM painter: the stock constants with mode 2 (SPECTRUM mode only).
+  - State 2, WATER FALL painter: mode 1 (WATER FALL mode only), 20 rows into C, stride 29,
+    the derived 20 × 29 sprites (data = cell + 4, checked on the built image) and the
+    column map.
+  - So C holds the 20-row spectrum in WATER FALL mode and the 59-row one in SPECTRUM mode,
+    never both (§12.2). In the other mode the block writes nothing.
+- **The scroll hook** reads 29 or 50 rows from the tail and scrolls rows 0-48 in state 2.
+  The waterfall stays in A rows 0-49 (§15).
+- **The freed tail.** `[[section]]` records (#151) at 0x0C0B2000 (the bar-zone hook) and
+  0x0C0B2060-0x0C0B2468 (hook table, cell map, painter blocks, column map, scroll rows,
+  bar-zone rows). They are read only. Every buffer the engine writes is stock-written RAM
+  (A and C).
+- **The pad.** The b1 table (0x0C001C90), the scroll rows (0x0C001F80) and the c1 painter
+  blocks (0x0C001F84) are gone; the pad keeps the state byte, the two 5-byte tables, the
+  path routine, the filter, the hook, the painter and the scroll hook.
+- **Proofs.**
+  - The scope blit routine 0x0C01584C and the meter routine 0x0C014EBE, emulated with
+    recording stubs for the blit and the rectangle routine, make exactly the stock calls
+    (cell, x, y, w, h, flag, descriptor) in state 1, in state bytes 2, 3 and 255, and in
+    state 2 on another screen. In state 2 they make the host model's calls.
+  - The hook swaps every mapped cell for image calls only, and keeps r0, r4, r6, MACH,
+    MACL, PR and the flag word.
+  - The painters paint state 2 as the host model says, and nothing in the other mode.
+  - The scroll hook moves rows 0-48 once, bottom-up, in state 2.
+  - The whole main-screen routine 0x0C00AC28 (box 124, the meter, the scope frame, labels
+    and R/T markers), emulated with only the blit stubbed, now that the interpreter models
+    the SH-2A `@(disp12,Rn)` moves and `divu`/`divs`: in state 1, with state byte 255, and
+    with state 2's byte on another screen (rule P0), our image makes exactly stock's 11
+    blits and changes exactly the RAM stock changes, and returns with r8-r15 as stock
+    (`test_the_whole_main_screen_in_state_1_is_stock`). The input is one frame-0x21 record
+    with a 100 kHz span; other spans and records are not covered [verified for that input].
+- **Not yet checked.**
+  - How state 2 looks on the panel, and the switch delay [bench: `docs/bench/scope-layout.md`
+    5.6, 5.7].
+  - Box 145 (other screens) stays stock; where the main screen draws it is still
+    unverified (§10 item 2).
