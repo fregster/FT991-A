@@ -47,9 +47,9 @@ def test_product_builds_to_its_pin_from_a_bundle(
 
 #: New-layout's pins (``patches/scope-layout/new-layout.md``), which draw with pinned fonts.
 NEW_LAYOUT = {
-    ("new-layout",): "91e8bc8f47106d3e39df35b36e65fcf9a220736946858d8282030879f18f05d6",
+    ("new-layout",): "c3c259b4968ad22bea5da586dba3602a2b1c7eaee116ae77e6fdb8b6559d3b3f",
     ("new-layout", "tft-waterfall"): (
-        "fa01fdee14f4fd98b7c940144a9837df07ee578698b5ddf6d09623213bd39352"
+        "8d2e26883a429610486a2d9ebcd9b582498b1ea013cce3c32342535ebe3037e9"
     ),
 }
 _SET_PATHS = {

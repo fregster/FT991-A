@@ -54,6 +54,7 @@ sitting then starts with the drill again.
 | D3 | DSP | `flash-dsp`, `smoke-test`, `dnr-v2b` | D1, D2 | DNR v2 stage B phase 1 (MAIN stock) is safe and correct | 5 h |
 | M3 | MAIN | `flash-main`, `smoke-test`, `menu-dsp`, then the MAIN-only check of dnr-v2b step 5.7 | D3, M1 | Phase 2 session 1: WS7's MAIN image with the stock DSP changes nothing | 2.5 h |
 | D4 | DSP | `flash-dsp`, `smoke-test`, `dnr-v2b` | M3 | Phase 2 session 2: Wiener NR, the menu override and the new menus work under WS7's MAIN | 3.5 h |
+| N1 | TFT | `flash-tft`, `smoke-test`, `new-layout` | T1, M2 | The New-layout meter: CLASSIC stays stock, NEW draws the arcs and split needles, and CLASSIC takes the stock meter back cleanly (step 5.4, inferred). Draft: PR 2 extends it | 2 h |
 | K1 | MAIN | `flash-main`, `smoke-test`, `tile-keys` | M1, M2 | The New-layout tiles can toggle ATT, IPO, TUNER, SPLIT and VOX, and a TUNER hold never tunes. **Blocked** until a TFT image that sends touch codes 5–9 exists and has passed its own TFT session | 3 h |
 | BM | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `bundle-main` | M1 | Release 1: the MAIN bundle can be released | 3 h |
 | BD | DSP | `flash-dsp`, `smoke-test`, `tx-sanity`, `bundle-dsp` | BM, D2 | Release 1: the DSP bundle (DNR v2a) can be released under the MAIN bundle | 2.5 h |
