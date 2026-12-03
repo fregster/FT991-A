@@ -242,6 +242,29 @@ What then differs from stock:
 
 Saving: about 174k cycles per OFF block on stock code, about 27k after D10.1 [inferred].
 
+### 3.4 D10.4 result: `patches/perf-lms/perf-lms-dnroff.toml`
+
+- **Placement** [verified]. A wrapper on the `callp` at 0x1180DC90 would need code space. The
+  gap is usable only by growing the 0x1181EAC4 record from 0x1181EB24, which `dnr-v2a` and
+  `dsp-noop-hook` already do. Two sets that both grow it cannot be built together, and
+  adding a new record is unverified (`analysis/dsp/NOTES.md` §7.3). The skip therefore sits
+  inside the D10.1 routine: `ldhu *A11,A2` plus `[!A2] b ret` in place of the `nop 1`
+  before `SPLOOP`, exactly 256 bytes. It replaces `perf-lms.toml` rather than adding to it.
+- **A11 at the call** [verified]. `dnr_process` sets A11 = 0x1182F5C4 at 0x1180DA10/14.
+  Nothing between there and 0x1180DC90 writes A11, and the only callee, the biquad
+  0x11811AA8, never names A11 and calls nothing (test
+  `test_a11_holds_the_latch_address_at_the_call`).
+- **Branch around the loop** [verified: SPRUFE8B §7.14, example 7-16]. A taken branch while
+  the buffer is active idles it, and execution continues at the target. The model executes
+  the loop's first 4 cycles (one `ldw`, no store) before the branch lands.
+- **Bound** [verified on the host model]. `lab/tests/test_lab_dnr_skip_while_off.py` checks,
+  block by block, that only the OFF→ON block differs, by at most `(k·fade_step)·20`
+  (×3.1622777 for stage A's output scaling). This holds for the stock, third-party,
+  FTDX10-table and stage-A variants. The bound is reached: at level 0 the stock step
+  B[0] = 0.5 drives |w| to about 15–60 while off, so stock's own evolved y is on a clip
+  rail in that block.
+- Cycles while off: under 40 per block, against 26,795 for perf-lms and about 180k for stock.
+
 ## 4. DSP main loop, block flag and IDLE
 
 ### 4.1 Structure [verified]
@@ -280,8 +303,9 @@ transmit), INT4, INT7 and INT8.
 - **Lost wake-up.** If an interrupt lands between the test and the IDLE, the next INT5
   wakes the CPU at most 333 µs later. The chain has more than 2 ms of slack, and a UART
   byte would wait at most 333 µs, so this can be tolerated [inferred].
-- **Unknown.** Whether IDLE with GIE = 0 is left on an IER-enabled interrupt (which would
-  allow a strictly race-free test) is from TI's CPU guide and **unverified** here.
+- **Resolved (D10.2).** IDLE "terminates upon servicing an interrupt" (SPRUFE8B, IDLE).
+  With GIE = 0 no interrupt is serviced, so IDLE never ends and a strictly race-free form
+  does not exist [verified: SPRUFE8B]. The lost-wake-up bound above therefore stands.
 
 ### 4.3 Passes per block [inferred]
 
@@ -289,6 +313,39 @@ The chain itself takes about 370k cycles of main-loop time (575k minus ~204k in 
 D2.3), roughly 1.0–1.2 ms of wall time with interrupts, and up to about 2 ms in CW worst
 case. During that time no byte is taken. For the rest of the 4 ms the handler is polled
 continuously.
+
+### 4.4 D10.2 result: `patches/perf-idle/`
+
+- **Hook point** [verified]. This is the receive task's flag-0 exit
+  (`[!a0] bnop 0x11804cc0,5` at 0x11804A98), retargeted, not the main-loop call. Only
+  that branch's displacement changes.
+- **Code space** [verified: `tests/golden/test_perf_idle.py`]. The code sits in two 28-byte
+  compiler-alignment pads after tail calls to the restore helper 0x11817240, at
+  0x11804CC4 and 0x1180FC24. They are dead in stock: the helper returns through the
+  reloaded B3, never A3, and the NOTES §7.4 reference scan finds nothing reaching them
+  (positive controls included).
+  - Every pad in `.text` is at most 7 words, and the check is 11 instructions, hence two pads.
+  - No `.dat` record is added or grown.
+- **Condition** [verified: model]. IDLE only when the UART receive count is 0, CSR.GIE = 1,
+  IER bit 1 (NMIE) = 1 and IER bit 5 (INT5) = 1. Otherwise it takes the stock restore tail.
+  The model checks all 96 combinations (4 counts × GIE × NMIE × INT5 × 3 block flags) from
+  the built image.
+  - **NMIE** (coordinator review of #119). With IER.NMIE = 0 no maskable interrupt is
+    serviced (TI SPRUFE8B, interrupt chapter), so IDLE would never end, exactly as with
+    GIE = 0. Stock never clears NMIE on this path as far as read, but the check costs one
+    instruction and only adds a reason not to sleep, so it cannot make the set less safe.
+  - It is done with predicated EXTUs: `and 1,b0,b1` (GIE), `[b1] extu b2,26,31,b1`
+    (INT5), `[b1] extu b2,30,31,b1` (NMIE), then `[!b1] mvk 1,a1`. That is one word fewer
+    per condition than two predicated MVKs, so PAD2 still fits in one fetch packet.
+- **UART** [verified: §5.1–5.3]. The read routine 0x1180F3F4 reads only the RAM ring and
+  count, and the FIFO trigger is 1 byte, so every byte raises INT6.
+- **SPRUFE8B rules used** [verified]: IDLE ends when an interrupt is serviced; it returns to
+  the next packet unless the interrupt hits IDLE's first cycle; BNOP's NOPs are inserted
+  whatever its predicate; branch delay slots cannot be interrupted.
+- **Lost wake-up** [inferred]: at most one INT5 period (about 333 µs) of extra latency,
+  for the chain or for a command byte. No byte is lost.
+- **Cost** [inferred]: about 13 cycles more per idle pass, against sleeping for the rest
+  of the 4 ms block.
 
 ## 5. DSP UART link
 
@@ -448,3 +505,263 @@ time matters. Neither is selected.
 - How the waterfall buffer 0x0C3146B8 is drawn to the screen. A ring buffer (D10.6) also
   needs that consumer changed to a two-part blit, and the consumer is not yet located
   [unverified].
+
+## 9. Wiener stage B (`dsp/target/dnr_v2b`): where the cycles go (D10.9 input)
+
+Static study, 2026-12-02. Our own GCC-built code, not firmware. Rebuilt from `integration`
+cb5a187; the build reproduces the pinned SHA-256 [verified]. Method: one cycle per execute
+packet, `nop n` counts as n cycles, branch delay slots counted, trip counts from the C, and the bit-reversal
+and twiddle paths simulated. Every word is 32-bit, so there are no compact headers or PROT stalls
+[verified, objdump]. Cache misses are not counted.
+
+### 9.1 Frame block, NORMAL (512) [verified listing counts; totals inferred]
+
+| part | cycles | per item |
+|---|---:|---|
+| 2 × `cfft` butterflies | 103.4k | 48 cycles (q ≤ 128) or 56 (q > 128) × 1024 per FFT |
+| 2 × `cfft` bit reversal | 17.8k | about 35 per index |
+| 2 × `cfft` overhead, `__c6xabi_divu` | 6.7k | the divu cost is estimated |
+| rfft split and irfft merge | 8.8k | 34 × 127 each |
+| irfft 1/N scaling | 5.2k | 10 × 512 |
+| `update_noise` | 62.2k | 242 per bin (`expf` body 121, call and spills about 36) |
+| `apply_gain` | 26.2k | 102 per bin |
+| window, ring copy, synthesis and overlap-add | 17.4k | 29 / 7 / 32 per sample |
+| I/O and glue | about 2k | |
+| **total** | **about 250k** | FAST (256): about 120k |
+
+This is 1.5× below the `patches/dnr-v2b` README's 371k (gcov attribution, pre-#95 kernel; cause
+not established) and 3× above WS5's 84k model. WS5 charged about 20k for both FFTs, assumed
+pipelining, and did not model bit reversal.
+
+### 9.2 Why GCC is slow [verified]
+
+- **GCC 16.2 c6x never software-pipelines a loop with float multiplies.** In
+  `config/c6x/c6x.cc`, `split_delayed_nonbranch` says "We don't handle floating point
+  multiplies yet". The `mach` dump marks every FFT loop as bad, and the Wiener and FFT
+  objects contain no `sploop`. No flag helps: `-O3` and `-funroll-loops` leave the
+  butterfly at 47–56 cycles.
+- **The divides are already inlined.** The c6x port enables `-freciprocal-math` at every
+  level, so `a/b` compiles to RCPSP plus two Newton steps, and there is no `__c6xabi_divf`.
+  **The target build is therefore not bit-identical to the host build** that `test_wnr.c`
+  checks; §9.4 bounds the target's output against the model (D10.9 (a)).
+- **`expf` is called out of line.** Each call costs 8 stack stores and 8 loads per bin, plus a
+  latency-bound 7-term Horner chain.
+
+### 9.3 Options (cycles saved per worst block; output class)
+
+| | option | saved | class | effort |
+|---|---|---:|---|---|
+| A | hand-scheduled SPLOOP radix-2 FFT, same twiddles and per-butterfly op order; BITR bit reversal | 120–128k | identical | high |
+| B | hand-scheduled `update_noise`/`apply_gain`, as 2 SPLOOPs over about 32-bin chunks (about 46 MPYSP per bin exceeds ii 14) with a 128 B temporary | about 75k | identical | highest |
+| C | C-level FFT restructure: load before store, split the twiddle branch, shifts for divides. Butterfly 26 cycles; 20,000 host rfft/irfft calls bit-identical; +288 B | about 50k | identical | low |
+| D | spread one frame's work over 2–3 blocks. **Refuted as identical (§9.5):** the queue has no whole block of slack, so this adds 4–8 ms of latency; dropped by maintainer decision 2026-12-02 | worst block 250k → 90–125k | not identical (latency) | low–medium |
+| E | SPLOOP the window, copy and overlap-add loops | about 15k | identical | medium |
+| G | one Newton step and a shorter `exp`: about 1.5e-5 relative error in the gain, which the lab metrics could detect | 10–12k | near-identical | low |
+
+C is superseded by A. Inlining `expf` and branch-free C were tried: dead ends.
+Realistic target with A + B + E: **about 40k worst block (+20k / −10k)** [inferred].
+Not settled by static analysis: L1P/L1D misses and L2 bank conflicts (perhaps 2–15k), the clock,
+and the reason for the 371k figure. A D10.5 bench variant that logs TSCL around
+`wnr_process` would settle them.
+
+### 9.4 The accuracy rule, and D10.9 (a): the target's output against the model
+
+**Accuracy rule for an optimised Wiener build** (set by the WS10 director under the
+maintainer's delegation, 2026-12-02). Output need not be bit-identical, but:
+
+1. against the lab model, on the D5.4 agreement set (the 8 signals of
+   `wnr_report.agreement_signals`, levels 1, 8 and 15, every mode): max |target − model|
+   ≤ 1e-4 of the model's peak and RMS(target − model) ≤ −90 dB;
+2. the D5.3 quality metrics move by no more than measurement noise: |Δ SNR gain| ≤ 0.02 dB,
+   |Δ segmental SNR| ≤ 0.02 dB, |Δ LSD| ≤ 0.04 dB, |Δ kurtosis ratio| ≤ 0.02, on the six
+   D5.3 scenarios at −30 dBFS, the same levels, every mode. Justification: these are the
+   smallest standard deviations of each metric over 8 noise realisations (voice + white
+   5 dB, 10 s, frame 512, levels 1, 8, 15), rounded down: SNR gain 0.019–0.12 dB,
+   segmental SNR 0.025–0.10 dB, LSD 0.041–0.056 dB, kurtosis ratio 0.023–0.11. They are
+   tighter than the brief's examples (±0.2 dB, ±0.02);
+3. every change that is not bit-identical is listed for a bench listening check (§9.6);
+4. where a bit-identical version costs the same, it is used.
+
+Code: `lab/ft991a_lab/wnr_target.py` (`QUALITY_TOLERANCE`; the agreement limits are D5.4's
+`wnr_report.TOLERANCE_PEAK` and `TOLERANCE_RMS_DB`).
+
+**RCPSP is not specified bit for bit** [verified, SPRUFE8B "RCPSP": "provides the correct
+exponent, and the mantissa is accurate to the eighth binary position (therefore, mantissa
+error is less than 2^-8)"; RCPDP, RSQRSP and RSQRDP are specified the same way]. The only
+exact values in the text are its examples, RCPSP(4.0) = 0.25 (0x40800000 → 0x3E800000) and
+RCPDP(4.0) = 0.25. MPYSP, ADDSP and SUBSP round to nearest under FADCR/FMCR RMODE 0, read
+denormal sources as signed zero and flush underflow to zero [verified, SPRUFE8B; RMODE left
+at its reset value 0 by the stock image: inferred]. So the target's output cannot be
+reproduced exactly on the host, and (a) took the "bound it" branch.
+
+**What the DSP build computes** [verified, `dnr_v2b` GCC listing and GCC 16.2
+`config/c6x/c6x.md` "divsf3"; `-freciprocal-math` is forced in
+`common/config/c6x/c6x-common.cc`]: each runtime `a / b` is
+`x0 = RCPSP(b); x1 = x0·(2 − b·x0); x2 = x1·(2 − b·x1); a·x2` (each a rounded MPYSP or
+SUBSP; `2 / frame` ends `x2 + x2`, which is the same). Five sites in `wnr.c` (noise
+average, `snr`, presence, `gamma`, gain) and one in `wnr_fft.c` (`2 / frame`) compile this
+way (5 + 2 RCPSP in the listing, `irfft` inlined twice). The two constant divisions by 49
+in the fades become a multiply by RN(1/49) = 0x3CA72F05; constant expressions such as
+`WNR_XI_H1 / (1 + WNR_XI_H1)` fold to the correctly rounded value (0x3F782719 on both
+builds). `expf` is our `dsp/target/rt/expf.c`, not the host's.
+
+**Host model.** `dsp/kernels/src/wnr_div.h` marks the divisions (`WNR_DIV`,
+`WNR_DIV_CONST`); by default they are the plain division, and all four images that compile
+the kernel (`dnr_v2b`, `dnr_v2b_canary`, `dnr_v2b_noborrow`, `placement`) rebuild to their
+pinned SHA-256 unchanged. With `-DWNR_C674X_DIV`, `dsp/kernels/tests/c674x_div.c` runs the
+sequence above with one of seven RCPSP seed models, each inside the specification: exact;
+mantissa 2^-8 high; 2^-8 low; truncated to 8 bits; pseudo-random per divisor; and the
+adversarial MAX and MIN, which per divisor pick, from 127 estimates spread over the allowed
+window, the one whose refined reciprocal is largest or smallest. Powers of two stay exact
+under every model (the RCPSP(4.0) example, and the estimate depending only on the mantissa
+because the exponent is "correct": inferred). Across all mantissas, x2 lands within ±2 ulp
+of RN(1/b) (MAX: +1 ulp in 82 %, MIN: −1 ulp in 82 %), and a·x2 differs from the correctly
+rounded a/b in 28 % (exact seed) to 87 % (MAX) of divisions, within 3 ulp
+(`test_wnr.c`). The lab builds this as `wnr_c.TargetKernel`, with the DSP's `expf`.
+Denormal flushing is not modelled: every divisor is ≥ `TINY` = 1e-30 or ≥ 1 by
+construction, and flushing a value below 1.2e-38 moves the output by far less than the
+1e-4 limit [inferred].
+
+**Result** (`lab/reports/d10.9a-wiener-target-results.md`, 10 s; gated by
+`lab/tests/test_lab_wnr_target.py` at 3 s and 6 s in the pre-commit lab session):
+
+| | worst max error / peak | worst RMS error | worst metric change |
+|---|---:|---:|---:|
+| all 7 in-spec seed models, 512 | 3.9e-6 | −101 dB | 7.1e-6 (kurtosis ratio) |
+| all 7 in-spec seed models, 256 | 4.5e-5 | −95 dB | 7.0e-6 dB (SNR gain) |
+| pseudo-random seed, x2 moved a further ±1, ±2 ulp | 4.5e-5 | −94 dB | 1.6e-5 dB |
+| (not gated) ±4 ulp | 4.5e-5 | **−89 dB** (+4, 512, impulsive noise at full scale) | 2.8e-5 dB |
+
+The rule holds for every RCPSP that meets TI's specification, with a margin of ±2 ulp on
+the refined reciprocal beyond it; at ±4 ulp the RMS limit is reached [verified on the host
+model; that the DSP's RCPSP is one of these: inferred]. The 256-mode peak figure, 4.5e-5,
+is the same as the host build's (D5.4 §4: voice + impulsive noise after a click) and does
+not depend on the division.
+
+**Why powers of two matter.** Without the exact power-of-two assumption, the MIN model
+fails the rule: −89 dB on full-scale impulsive noise (512), and 3e-2 of peak on voice +
+impulsive noise (256). At a click `expf(−snr·ratio)` underflows to 0, so the presence
+probability is `1 / 1`; a table biased low gives 1 − 2^-24, and `(1 − presence)·p` then
+leaks 6e-8 of a power about 1e4 times the noise into the noise estimate. A per-site
+diagnostic (only the presence division modelled) reproduces the whole failure. So the
+conclusion rests on RCPSP(1.0) = 1.0, which the RCPSP(4.0) example implies only if the
+estimate depends on the mantissa alone. Hardening, if the bench step below cannot be run
+or fails: write the presence as `1 / (1 + t)` only when `t != 0` (return 1.0 otherwise), an
+exact and branch-cheap change that removes the dependence; it is bit-identical on the host.
+
+**D10.9 (a2): the assumption removed in the code** (2026-12-02, at the WS10 director's
+request). No runtime division now has to produce an exact power of two:
+
+- the presence probability is 1.0 when its denominator is exactly 1 (`expf` underflowed),
+  and `1 / denominator` otherwise;
+- the start-up average divides by n + 1 only when that is not a power of two, and multiplies
+  by 1, 1/2, 1/4 or 1/8 when it is (x·2^-k equals x/2^k bit for bit);
+- `wnr_irfft`'s `2 / frame` is a compile-time constant for each of the two frame sizes.
+
+The host output is bit-identical (`test_wnr.c`, the `wnr_ref` test and the lab bit-identity
+tests all pass unchanged). With the power-of-two exception dropped from the model
+(`c674x_div_pow2_exact(0)`, now the lab's default), every in-spec seed model, including MIN,
+and the ±1, ±2 ulp margins give exactly the figures in the table above (MIN: 3.9e-6 and
+−101 dB at 512, 4.5e-5 and −95 dB at 256); before the change the same model failed
+(−89 dB; 3e-2 of peak) [verified on the host model]. The rule now holds for **every RCPSP
+inside TI's specification**, with no assumption about its table [inferred only in that the
+DSP's RCPSP meets its own data sheet]. The DSP image changes: 64 B less code (11,204 →
+11,140 B; one fewer RCPSP sequence, the `irfft` scale folded), new pins. The bench
+self-check below is now optional: it would confirm the specification, not an assumption.
+
+**Closing the gap on the bench** (a D10.5 step; procedure to be written with WS9). A
+bench-only image runs, once at start-up, the target's own `divsf3` sequence for every
+float mantissa (2^23 values, about 20 cycles each, about 0.4 s) and checks that
+RCPSP(2^k) = 2^-k exactly and that x2 lies within ±2 ulp of the correctly rounded
+reciprocal (the reference is computed on the DSP in double precision, RCPDP plus three
+Newton steps, then rounded to float). A failure pulses GPIO 0x01E26018 bit 17 and mutes, as in the D10.1
+shadow run. This settles the two assumptions above without a data path off the DSP.
+D5.4's "next step 3" (dump the target's output for the same input files) would also do it
+but needs a capture path the project does not have.
+
+### 9.5 D10.9 (b): spreading a frame over 2–3 blocks is not possible at the same latency
+
+The study's premise was that the 240-sample output queue leaves about 5 blocks of slack
+before a frame's samples are needed. **Refuted** [verified, `wnr_process` and the lab's
+`wiener.min_queue`]: 240 is the *least* pre-fill for which the queue never runs dry when
+each frame is processed in the block that completes it. With a 256-sample hop and
+48-sample blocks, the samples queued before a frame cover the block that completes it in
+the worst case by 0 samples: at the first frame (samples 0–255, completed in block 5) the
+queue holds 240 − 5·48 = 0 samples before the frame, and block 5 reads output samples
+240–287, the first 48 of that frame's hop. The pattern repeats every 16 blocks (lcm of 256
+and 48) with 0, 16 or 32 samples spare, never a whole block. A frame that finishes d blocks
+later needs the queue to grow by 48·d samples, which is exactly `min_queue(hop, d)`:
+
+| frame | d = 0 (today) | d = 1 (2 blocks) | d = 2 (3 blocks) |
+|---|---|---|---|
+| 512 (NORMAL) | 240 → 41.3 ms | 288 → 45.3 ms | 336 → 49.3 ms |
+| 256 (FAST) | 112 → 20.0 ms | 160 → 24.0 ms | 208 → 28.0 ms |
+
+Nor can a frame start before it is complete: every FFT output depends on the frame's last
+sample, and the iFFT's first outputs are needed in the completing block. So (b) cannot be
+output-identical at today's latency: the existing `wnr_ref` bit-identity test would fail on
+the first frame. This is the trade-off issue #95 already settled when it dropped the
+spread mode (432-sample queue, +16 ms) to save 768 B of RAM.
+
+**Refuted as identical; dropped by maintainer decision 2026-12-02 (latency).** The
+options were: (1) accept +4 ms (2 blocks: worst block about 125k) or +8 ms (3 blocks:
+about 90k) of Wiener latency in both modes, plus about 192–384 B for the larger ring and
+192–384 B to collect input while the work area is busy; or (2) skip (b) and cut the worst
+block at today's latency with (c)–(f). The maintainer chose (2). (b) was not built.
+
+### 9.6 Bench listening list (rule item 3)
+
+Changes whose output is not bit-identical to the host build that `test_wnr.c` checks:
+
+| change | where | status | bounded by |
+|---|---|---|---|
+| C674x division (RCPSP + 2 Newton steps; constant divisors as a multiply by RN(1/C)) | every `dnr-v2b` image since D6.2 | shipped to the bench as is | §9.4 (rule holds for every in-spec RCPSP) |
+| (a2) exact presence at a click, power-of-two start-up averages, constant `irfft` scale | `dnr-v2b` images from D10.9 (a2) | identical on the host; on the DSP removes the dependence on RCPSP(2^k) | §9.4 (a2) |
+
+Listen on the bench as part of `docs/bench/dnr-v2b.md` (voice in band noise, NORMAL and
+FAST, levels 1, 8, 15, and a burst of impulsive noise in FAST); nothing new is needed
+beyond that procedure. D10.9 (a2) is the first D10.9 change to alter the DSP image.
+
+### 9.7 Cycles measured in the interpreter; D10.9 (c): the FFT restructured in C
+
+**Method [verified].** `tests/golden/test_wnr_cycles.py` disassembles the code section of the
+committed `dnr-v2b-noborrow` set and runs it in `tests/c674x_emu.py` with concrete data:
+`wnr_init`, then 64 blocks (NORMAL) or 40 blocks (FAST) of a tone in noise at level 15, and
+single `wnr_rfft`/`wnr_irfft` calls. It pins the worst block, the blocks that complete no
+frame, the transforms and a digest of the output. The interpreter models delay slots,
+SPLOOP, PROT stalls and cross-path stalls, not cache or memory stalls; RCPSP is modelled as the
+correctly rounded reciprocal (one table SPRUFE8B allows). For D10.9 it gained the integer,
+doubleword, byte/halfword and conversion instructions GCC's kernel uses, register address
+offsets, a CALLP that shares its execute packet, a branch that ends a multicycle NOP, and a
+check that doubleword accesses are aligned. One fix changes earlier counts: the cross-path
+stall check looked at the wrong register file for side-1 units (`.M1X`, `.L1X`, ...). That
+added 1,005 phantom stall cycles to the baseline's worst block and made a D10.1 test pass for the
+wrong reason. The test now mutates the loop so a value really crosses in its landing cycle.
+
+**Cross-check [verified, scratch run].** Over 80 blocks of each mode, the a2 image run in the
+interpreter gives exactly the output of the host target-semantics build
+(`lab/ft991a_lab/wnr_c.py`, `TargetKernel`, exact seed). The interpreter and the host model of
+the DSP's arithmetic therefore agree on the whole kernel, and the static study's total holds:
+249.7k measured against its estimate of about 250k (§9.1).
+
+| image | worst block, 512 | worst block, 256 | `wnr_rfft` 512 | `wnr_irfft` 512 | other blocks | code |
+|---|---:|---:|---:|---:|---:|---:|
+| (a2), baseline | 249,725 | 119,705 | 68,362 | 73,239 | 1,636 | 11,140 B |
+| (c) | 213,028 | 103,646 | 49,949 | 54,955 | 1,636 | 11,268 B |
+
+**(c) [verified: host bit identity, interpreter digest].** `cfft` is restructured with the same
+float operations in the same order:
+
+- bit reversal by shifts and masks (`reverse8(i) >> shift`), with no inner loop;
+- each butterfly loads its four operands before it stores;
+- the twiddle branch is split into a loop with direct twiddles and a loop past the quarter turn;
+- table steps and the stride are computed without divisions, so `__c6xabi_divu` is gone.
+
+`test_wnr.c` checks 20,000 transforms against a frozen copy of the old FFT
+(`tests/wnr_fft_ref.c`). They are bit-identical, and the interpreter's output digest is
+unchanged.
+
+Saved: 36.7k cycles (−14.7 %) in the NORMAL worst block and 16.1k in FAST, for +128 B of code.
+Option C estimated about 50k with a 26-cycle butterfly. GCC's loop is 31 cycles: the
+MPYSP→SUBSP→ADDSP chain of one butterfly sets it, because GCC does not overlap butterflies.
+Bit reversal fell from about 35 to 9 cycles per index. (d) removes the latency bound.

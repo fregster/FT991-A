@@ -145,6 +145,8 @@ class Cpu:
                 self.pc = pc + 4
                 return None
             sub = op & 0xFF
+            if sub == 0x23:  # braf Rm
+                return (pc + 4 + r[n]) & MASK, True
             if op == 0x0008:  # clrt
                 self.t = 0
                 return None
@@ -452,6 +454,9 @@ class Cpu:
                 self.pr = pc + 4
             return pc + 4 + 2 * displacement, True
         if top == 0xC:
+            if n == 7:  # mova @(disp,PC),r0
+                r[0] = (pc & ~3) + 4 + 4 * (op & 0xFF)
+                return None
             if n == 8:  # tst #imm,r0
                 self.t = int(r[0] & (op & 0xFF) == 0)
                 return None

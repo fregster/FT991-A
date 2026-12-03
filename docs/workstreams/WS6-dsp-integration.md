@@ -87,7 +87,7 @@ will use.
     0x11814FC0, wrapped so the **gates of IDs 0x7A–0x7D open right after start-up**
     (WS2 #8, NOTES §12 in #103).
   - **Two layouts, both built and pinned** with WS5's split state (#95, PR #105):
-    `dnr-v2b-noborrow` (WS2's two cleared regions only; 952 B spare in A, 792 B in B;
+    `dnr-v2b-noborrow` (WS2's two cleared regions only; 888 B spare in A, 792 B in B;
     **recommended for the bench**) and `dnr-v2b` (Wiener core in the stock DNF's RAM;
     safe to borrow per #60). Plus `dnr-v2b-canary` (bench only): the no-borrow image with
     WS2's canary over the stock DNF's RAM, run in phase 2 session 2.
