@@ -53,7 +53,7 @@ checklist; and every `ft991a build` command below matches a checklist's section 
 
 | Session | Chip | Procedures | After | Decides | Estimate |
 |---|---|---|---|---|---|
-| A-M | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `round-a-stock` | none | MAIN rollback path; stock CAT, menu and transmit references | 2.5 h |
+| A-M | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `rx-state-bits`, `round-a-stock` | none | MAIN rollback path; stock CAT, menu and transmit references | 2.5 h |
 | A-D | DSP | `flash-dsp`, `smoke-test`, `round-a-stock` | A-M | DSP rollback path; stock audio recordings | 2.5 h |
 | A-T | TFT | `flash-tft`, `smoke-test`, `round-a-stock` | A-D | TFT rollback path; stock display photos and sweep counts | 1.5 h |
 | B-M | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `round-b-main` | A-T | `main-bundle` can be released | 3 h |
@@ -61,7 +61,7 @@ checklist; and every `ft991a build` command below matches a checklist's section 
 | B-T | TFT | `flash-tft`, `smoke-test`, `round-b-tft` | B-D | `tft-bundle` can be released; release 1 works as a whole | 2 h |
 | C-T | TFT | `flash-tft`, `smoke-test`, `round-c-tft` | B-T | `tft-final` is safe under the release-1 MAIN and DSP | 2 h |
 | C-D | DSP | `flash-dsp`, `smoke-test`, `tx-sanity`, `round-c-dsp` | C-T | `dsp-final` is safe and correct on the LMS path | 3.5 h |
-| C-M | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `round-c-main` | C-D | `main-final` can be released, and the three final images work together, including the TFT in transmit (`scope-layout` 5.9) | 5 h |
+| C-M | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `rx-state-bits`, `round-c-main` | C-D | `main-final` can be released, and the three final images work together, including the TFT in transmit (`scope-layout` 5.9) | 5 h |
 
 ```
 A-M ──► A-D ──► A-T ──► B-M ──► B-D ──► B-T ──► C-T ──► C-D ──► C-M

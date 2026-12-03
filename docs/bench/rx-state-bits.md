@@ -1,10 +1,4 @@
-# Bench procedure (draft): AGC, NB and DNR bits in the status frames (WS7, issue #99)
-
-> **Draft, kept with the patch set.** New procedures in `docs/bench/` need rows in
-> `docs/bench/README.md` and `PLAN.md`, which PRs do not edit (`CONTRIBUTING.md`). The
-> coordinator moves this file to `docs/bench/rx-state-bits.md` when it folds the status note
-> `docs/status/WS7-rx-state-bits.md`. Before that move, the Safety section must be replaced
-> with the standard blocks from `docs/bench/TEMPLATE.md`.
+# Bench procedure: AGC, NB and DNR bits in the status frames (WS7, issue #99)
 
 | field | value |
 |---|---|
@@ -28,12 +22,22 @@ allowed. Keep the official stock files and updaters, with their hashes checked, 
 before you start.
 
 **Receive only.** Do not transmit at any point in this procedure. Turn VOX off, set TX
-power to minimum and close every PC program that can key the radio.
+power to minimum, and close every PC program that can key the radio (logging, digital
+modes, CAT tools) except the one the procedure names.
+
+**Signal generator protection.** An accidental transmit (PTT, VOX, a CAT `TX` or `MX`
+command, or a data program keying the radio) puts up to 100 W into whatever is on the
+antenna socket, which destroys most signal generators. Before connecting the generator:
+set TX power to minimum (menu), turn VOX off, close any PC software that can key the radio,
+and put a power attenuator or a TX-protected sampler rated for at least 100 W between the
+radio and the generator's step attenuator.
 
 **Flashing.** Flash one CPU at a time, with the official Yaesu updater, on a Windows PC
 with the FT-991A USB driver installed. Check the image and updater hashes first (section
-2). A MAIN reset after a MAIN update clears all memories and settings: save them before you
-start.
+2). Disable PC sleep and USB selective suspend, and do not touch the cable or the supply
+while a write is running. If a write fails or stops part way, do not power-cycle in a
+hurry: follow the procedure's stop conditions and section 7. A MAIN reset after a MAIN
+update clears all memories and settings: save them before you start.
 
 ## 1. Purpose
 
