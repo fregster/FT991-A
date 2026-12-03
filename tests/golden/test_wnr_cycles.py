@@ -6,14 +6,16 @@ GCC's output for ``dsp/target/dnr_v2b_noborrow``) is disassembled and run by
 ``wnr_process`` blocks in each mode, and single ``wnr_rfft`` / ``wnr_irfft`` calls. The
 test pins:
 
-- the cycles of the worst block (a frame block: analysis, gain and synthesis) and of every
-  other block, and of each transform: the measurements WS10 D10.9 (c) to (f) report
+- the cycles of the worst block (a frame block: analysis, gain and synthesis) and of the
+  costliest other block, and of each transform: the measurements WS10 D10.9 (c) to (f) report
   (``analysis/perf/NOTES.md`` section 9.7);
 - a digest of each mode's output, which an optimisation step that is bit-identical on the
   host must keep;
 - D10.9 (d): the hand-scheduled butterfly kernel ``wnr_bfly`` (``dsp/kernels/src/wnr_fft.c``)
   run on symbolic data, whose stores must be the very operation graphs of the C
-  definition (translation validation, as for D10.1), for every run shape the FFT uses.
+  definition (translation validation, as for D10.1), for every run shape the FFT uses;
+- D10.9 (e): likewise the windowed multiply-add ``wnr_wmac`` and the word copy ``wnr_copy``
+  (``dsp/kernels/src/wnr.c``) that window, overlap-add, copy and queue the samples.
 
 The interpreter models RCPSP as the correctly rounded reciprocal (TI specifies 8 bits), and
 no memory or cache stalls. Needs tic6x binutils (skipped otherwise); no firmware.
@@ -46,6 +48,7 @@ STATE, BUFFERS, INPUT, OUTPUT = 0x11A00000, 0x11A08000, 0x11A30000, 0x11A31000
 STACK = 0x11A3FFF0
 RETURN = 0x0BADF00C  # a return address no code occupies
 SIGN_BIT = 0x80000000
+WMAC_CYCLES, COPY_CYCLES, EMPTY_CALL = 28, 18, 7  # kernel cycles: 2 n + these, or none to do
 IMAGES = ("dnr_v2b", "dnr_v2b_canary", "dnr_v2b_noborrow", "placement")
 
 
@@ -73,15 +76,15 @@ class Pin:
     frame: int
     blocks: int  # enough for the start-up frames and some steady-state ones
     frame_block: int  # cycles of the worst block: one that processes a steady-state frame
-    other_block: int  # cycles of every block that processes no frame
+    other_block: int  # cycles of the costliest block that processes no frame
     rfft: int
     irfft: int
     output: str  # SHA-256 of the output samples' bits, first 16 hex digits
 
 
 PINS = (
-    Pin(0, 512, 64, 153_584, 1_636, 20_227, 25_233, "9fdd1e248dbd77a9"),
-    Pin(1, 256, 40, 78_570, 1_636, 10_465, 12_973, "60131da9814102bf"),
+    Pin(0, 512, 64, 137_638, 303, 20_227, 25_233, "9fdd1e248dbd77a9"),
+    Pin(1, 256, 40, 70_048, 303, 10_465, 12_973, "60131da9814102bf"),
 )
 
 
@@ -190,8 +193,9 @@ def test_wnr_process_cycles_and_output(pin: Pin) -> None:
         cycles.append(spent)
         for i in range(BLOCK):
             digest.update(dsp.word(OUTPUT + 4 * i).to_bytes(4, "little"))
-    frames = [c for c in cycles if c != pin.other_block]
+    frames = [c for c in cycles if c > pin.other_block]
     assert max(cycles) == pin.frame_block, sorted(set(cycles))
+    assert max(c for c in cycles if c <= pin.other_block) == pin.other_block, sorted(set(cycles))
     assert min(frames) > 10 * pin.other_block  # every other block only queues samples
     assert len(frames) >= pin.blocks * BLOCK // (pin.frame // 2) - 1
     assert digest.hexdigest()[:16] == pin.output
@@ -261,6 +265,101 @@ def test_butterfly_kernel_is_the_c_definition(
     assert cycles == 4 * count + 31
     # it uses only A16-A31 and B16-B29: A0-A15 and B0-B15 (arguments included) are kept
     assert all(machine.regs[r] == regs[r] for r in REGISTERS if int(r[1:]) < 16)
+
+
+CALLEE_SAVED = (
+    "a10",
+    "a11",
+    "a12",
+    "a13",
+    "a14",
+    "a15",
+    "b3",
+    "b10",
+    "b11",
+    "b12",
+    "b13",
+    "b14",
+    "b15",
+)
+
+
+def run_kernel(
+    name: str, pool: Pool, memory: dict[int, Value], args: tuple[int, ...], writable: range
+) -> tuple[Machine, int]:
+    """Run the image's kernel ``name`` on ``memory`` (reads outside it fail) with ``args`` in
+    A4, B4, A6, ...; check it keeps the callee-saved registers; return it and its cycles."""
+    dsp = Dsp()
+    regs: dict[str, Value] = dict.fromkeys(REGISTERS, 0)
+    regs.update(
+        zip(("a4", "b4", "a6", "b6", "a8", "b8", "a10"), (a & MASK32 for a in args), strict=False)
+    )
+    regs.update(b15=STACK, b3=RETURN)
+    machine = Machine(dsp.packets, pool, dict(regs), memory.__getitem__, writable.__contains__)
+    cycles = machine.call(dsp.symbols[name], RETURN)
+    assert all(machine.regs[r] == regs[r] for r in CALLEE_SAVED)
+    return machine, cycles
+
+
+def multiply_adds(
+    pool: Pool, memory: dict[int, Value], run: tuple[int, int, int, int, int, int, int]
+) -> dict[int, Value]:
+    """The stores of ``wnr_wmac(add, dst, astep, src, tab, tstep, count)`` by its C definition
+    (wnr.c): dst[n] = src[n] * tab[n tstep] + add[n astep]."""
+    add, dst, astep, src, tab, tstep, count = run
+    out: dict[int, Value] = {}
+    for n in range(count):
+        product = pool.fop("mpysp", memory[src + 4 * n], memory[tab + 4 * n * tstep])
+        out[dst + 4 * n] = pool.fop("addsp", product, memory[add + 4 * n * astep])
+    return out
+
+
+# (count, astep, tstep, where dst is): none; one; the window products (add -0.0, astep 0)
+# rising and falling, in place; the output block (tab 1.0, tstep 0); overlap-adds into the
+# ring (dst = add); and the largest of each
+WMAC_RUNS = (
+    (0, 1, 1, "apart"),
+    (1, 1, 1, "apart"),
+    (3, 0, -1, "src"),
+    (5, 1, 2, "add"),
+    (48, 0, 0, "apart"),
+    (128, 0, -2, "src"),
+    (256, 1, 1, "add"),
+)
+
+
+@pytest.mark.parametrize(
+    "shape", WMAC_RUNS, ids=[f"count{r[0]}-astep{r[1]}-tstep{r[2]}-{r[3]}" for r in WMAC_RUNS]
+)
+def test_multiply_add_kernel_is_the_c_definition(shape: tuple[int, int, int, str]) -> None:
+    """D10.9 (e): ``wnr_wmac`` (wnr.c) on symbolic data stores the C definition's operation
+    graphs, one element every 2 cycles."""
+    count, astep, tstep, where = shape
+    pool = Pool()
+    src, add, table = STATE, STATE + 0x1000, BUFFERS
+    memory: dict[int, Value] = {src + 4 * i: pool.symbol("src", i) for i in range(260)}
+    memory.update({add + 4 * i: pool.symbol("add", i) for i in range(260)})
+    # distinct concrete table bits, so a wrong table address changes the graph
+    memory.update({table + 4 * i: 0x3F000000 + 977 * i for i in range(520)})
+    dst = {"apart": STATE + 0x2000, "add": add, "src": src}[where]
+    tab = table + 4 * (256 if tstep < 0 else 0)
+    run = (add, dst, astep, src, tab, tstep, count)
+    machine, cycles = run_kernel("wnr_wmac", pool, memory, run, range(dst, dst + 4 * 260))
+    assert machine.stores == multiply_adds(pool, memory, run)
+    assert cycles == (2 * count + WMAC_CYCLES if count else EMPTY_CALL)
+
+
+@pytest.mark.parametrize("pairs", [0, 1, 3, 24, 128])
+def test_copy_kernel_copies(pairs: int) -> None:
+    """D10.9 (e): ``wnr_copy`` stores each word it loads, two every 2 cycles."""
+    pool = Pool()
+    src, dst = STATE, STATE + 0x1000
+    memory: dict[int, Value] = {src + 4 * i: pool.symbol("src", i) for i in range(260)}
+    machine, cycles = run_kernel(
+        "wnr_copy", pool, memory, (dst, src, pairs), range(dst, dst + 1040)
+    )
+    assert machine.stores == {dst + 4 * i: memory[src + 4 * i] for i in range(2 * pairs)}
+    assert cycles == (2 * pairs + COPY_CYCLES if pairs else EMPTY_CALL)
 
 
 @pytest.mark.parametrize("image", IMAGES)

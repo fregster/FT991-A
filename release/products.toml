@@ -82,7 +82,7 @@ version = "1.0.0"
 description = "Final DSP: DNR v2 stage B, Wiener NR for voice and stage-A LMS for CW and data, and the new DNF (DSP). Needs main-final for the menus."
 target = "dsp"
 patch_sets = ["patches/dnr-v2b/dnr-v2b-noborrow.toml", "patches/dnr-v2a/dnr-v2a-params.toml"]
-output_sha256 = "97a55e27fe1a2dc41e0a1712c5311b99c8313e8a5037d2c01cf3563781a78ee5"
+output_sha256 = "3d0a3370f3bfd4af6ebfcd3055ed613021e73cc20abb17da44b88fe87609648e"
 bench = ["round-a-stock", "round-c-dsp"]
 requires = ["main-final"]
 
