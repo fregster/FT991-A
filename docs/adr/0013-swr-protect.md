@@ -1,4 +1,4 @@
-# ADR 0012: SWR PROTECT: a reflected-power cap in MAIN, on by default
+# ADR 0013: SWR PROTECT: a reflected-power cap in MAIN, on by default
 
 - Status: proposed
 - Date: 2026-12-04
@@ -105,7 +105,7 @@ a different curve is a data change.
 - **CAT:** a read-only vendor command reports ON or OFF, the current cap and the last trip
   (registered by WS7 under ADR 0006). CAT cannot turn SWR PROTECT off.
 - **Extended TX:** SWR PROTECT stays active, and caps the same way.
-- **SWR sweep (ADR 0011):** the sweep's 10 W ceiling is also limited by this curve.
+- **SWR sweep (ADR 0012):** the sweep's 10 W ceiling is also limited by this curve.
 
 ## Tests and release
 
