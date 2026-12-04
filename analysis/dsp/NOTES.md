@@ -611,6 +611,12 @@ function, 0x1180DF48 (just after the DNR's epilogue at 0x1180DE70), used with
 0x1180E0D0 (FTDX10 0x11810734, 0.49). The FTDX10 "bass/treble designers" are the AF
 low-cut and high-cut filters. [inferred]
 
+Stage 1 in detail (WS2 D2.6, `cw_dsp_facts.md` §1–§2) [verified]: field 0x22 (0x11832050)
+is the peak tone minus the pitch, in 10 Hz units (s16, −99…+99, clamped at ±990 Hz,
+updated every 128 ms), forced to 0 when a count from the spectrum pass exceeds 10 ("no
+distinct peak" [inferred]); the zero-in reads only
+bits 0–11 of +0x090, so the 0x80 high byte MAIN always sends has no effect.
+
 ### 10.3 Other functions
 
 | address | FTDX10 | role | param | tag |
@@ -833,6 +839,24 @@ recorder status reports.
   that window. Writing gates from a patch also makes 0xFA–0xFD read back the stored values,
   which MAIN can use to detect a patched DSP.
 
+### 12.6 Parameter ID registry (allocated IDs)
+
+New MAIN→DSP IDs are allocated here, from the free block of §12.5. A patched DSP opens the
+gates of its write IDs itself (§12.5).
+
+| ID | owner | use | status |
+|---|---|---|---|
+| 0x73 | CW decoder (plan C3/C4) | `C` control write; query 0xF3 reads it back | allocated by WS2 D2.6 (`cw_dsp_facts.md` §4) |
+| 0x74 | CW decoder | `Q` text out: query 0xF4, lo = ASCII, hi = sequence; **gate stays closed** | allocated by WS2 D2.6 |
+| 0x75 | CW decoder | `A` acknowledge write | allocated by WS2 D2.6 |
+| 0x76, 0x77 | — | free | |
+| 0x78, 0x79 | — | free; suggested for WS7 `YP` (issue #195), not allocated | |
+| 0x7A–0x7D | DNR v2b (#84) | mode class, algorithm, response, DNF speed (`patches/dnr-v2b/README.md`) | agreed, in use |
+| 0x7E, 0x7F | — | free | |
+
+`scripts/param_link_check.py` checks that 0x73–0x75 and 0x7A–0x7D are neither gated nor
+addressed by the stock image [verified].
+
 ## 13. Facts from WS5's models (issues #31, #72, #76, #78)
 
 WS5 found these facts while modelling the stock stages (lab reports `d5.5-*.md` and the
@@ -905,6 +929,9 @@ Xtensa listing; WS2 has not re-checked them yet.
 - `scripts/parse_cinit.py`, `scripts/classify_cinit.py`: decode the .cinit records.
 - `scripts/dump_words.py`: word/float dump of the flat image.
 - `scripts/param_link_check.py`: gate table, defaults and link facts of §12 (issue #8).
+- `scripts/cw_zeroin_check.py`: the CW zero-in and ID 0x42 facts of `cw_dsp_facts.md` (WS2 D2.6).
+- `cw_dsp_facts.md`: WS2 D2.6 (plan F0.8): field 0x22 (0x11832050), the 0x80 high byte of
+  ID 0x42, space left after NLMS, and the CW decoder's IDs.
 - `scripts/dnr_tables.py`: DNR tables, stock vs custom, with derived τ and μβ.
 - `scripts/README_build_disassembler.txt`: how the tic6x objdump was built and used.
 - `out/`: section dumps (`stock/`, `custom/`), full disassembly, excerpts, and table dumps.
