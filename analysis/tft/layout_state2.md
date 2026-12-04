@@ -1509,8 +1509,12 @@ engine and its art, `scope-layout-s2.toml`) grows **up** from the bottom; the Ne
 | 0x0C09E9DC-0x0C0B1FFF | state-2 art and WATER FALL sprites (32 images, up to 0x0C0B0EEC + its size) | Classic c1/c2 |
 | 0x0C0B2000-0x0C0B207F | bar-zone clear hook (`rect_asm`, 128 bytes) | engine (Classic c2, 3b) |
 | 0x0C0B20A0-0x0C0B20E7 | tap rule (`tap_asm`, 72 bytes; sets the clear flag on a New toggle) | engine PR 3b |
-| 0x0C0B20E8-0x0C0B2B7F | free (the engine tables moved to the reserve in PR 3b) | engine |
-| 0x0C0B2B80-0x0C0B2C1B | tap-area routine (`touch_asm`, 156 bytes) | engine (Classic S3b, 3b) |
+| 0x0C0B20E8-0x0C0B20FF | free | engine |
+| 0x0C0B2100-0x0C0B216F | tile routine (`tiles_asm`, 112 bytes; table 0's New entries 5-8) | engine PR 3c |
+| 0x0C0B2170-0x0C0B217F | free | engine |
+| 0x0C0B2180-0x0C0B21A7 | tile entries (`tile_entries`, 40 bytes, kind "bytes") | engine PR 3c |
+| 0x0C0B21A8-0x0C0B2B7F | free | engine |
+| 0x0C0B2B80-0x0C0B2C2B | tap-area routine (`touch_asm`, 172 bytes; calls the tile routine) | engine (Classic S3b, 3b, 3c) |
 | 0x0C0B2C40-0x0C0B2C87 | start-state routine (`start_asm`, 72 bytes, §22) | engine (Classic, 3b) |
 | 0x0C0B3000-0x0C0B31E3 | painter (`paint_asm`, 484 bytes; calls the sweep routine at column 0 of a fill-1 block) | engine (Classic S3a, 3b) |
 | 0x0C0B3200-0x0C0B3317 | scroll hook (`scroll_asm`, 280 bytes) | engine (Classic S3b, 3b) |
@@ -1523,11 +1527,15 @@ engine and its art, `scope-layout-s2.toml`) grows **up** from the bottom; the Ne
 | 0x0C0C9D00-0x0C0CA49F | New frequency marker lines (`centre-line-152-40`, `-167-40`, `-152-113`, `-167-113`, 4 images) | engine PR 3b |
 | 0x0C0CA4A0-0x0C0CBFFF | free, reserved for the engine | engine |
 | 0x0C0CC000-0x0C0CCD1F | VFO-A glyphs (`nl-a-*`, 11 images) | New layout PR 2 |
-| 0x0C0CCD20-0x0C0D59FF | free, reserved for the New layout (tiles, tag) | New layout |
+| 0x0C0CCD20-0x0C0CCFFF | free, reserved for the New layout | New layout |
+| 0x0C0CD000-0x0C0CDFFF | tile and channel-badge mask font (`mask_font` of `nl-text-11`, 2325 bytes, kind "bytes"; 0x1000 reserved) | New layout PR 3c |
+| 0x0C0CE000-0x0C0CEFFF | tag and DG-ID mask font (`mask_font` of `nl-tag`, 3433 bytes, kind "bytes"; 0x1000 reserved) | New layout PR 3c |
+| 0x0C0CF000-0x0C0D59FF | free, reserved for the New layout | New layout |
 | 0x0C0D5A00-0x0C0D5CAB | frame routine's drawing-context save area (684 zero bytes, written at run time, §21) | engine PR 3b |
 | 0x0C0D5D00-0x0C0D5FAB | drawing-context save area (`ctx_save_asm`, 684 zero bytes, written at run time, §21) | New layout PR 3a |
 | 0x0C0D6000-0x0C0D7BFF | status-line mask font (`mask_font`, 1994 bytes; 0x1C00 reserved) | New layout PR 3a |
-| 0x0C0D7C00-0x0C0D8DFF | status-line hook and its tables (`status_asm`, 2332 bytes; 0x1200 reserved) | New layout PR 3a |
+| 0x0C0D7C00-0x0C0D89FF | status-line hook and its text tables (`status_asm`, 3392 bytes; 0xE00 reserved): entries +0 status line and tiles, +4 DG-ID text, +8 / +12 the meter hook's context save and labels | New layout PR 3a, 3c |
+| 0x0C0D8A00-0x0C0D8DFF | status-line colours and bar tables (`status_tables`, 672 bytes, kind "bytes": colours, accent outline and label colours, bar tables; 0x400 reserved) | New layout PR 3c |
 | 0x0C0D8E00-0x0C0DBADB | digits hook, meter hook, needle routine and span blocks | New layout PR 2 |
 | 0x0C0DBADC-0x0C0E3F7F | generated images (13, packed down from the top) | New layout |
 

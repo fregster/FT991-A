@@ -690,6 +690,8 @@ def test_engine_patches_match_the_model() -> None:
         lm.SCROLL,
         lm.TOUCH,
         lm.TOUCH_AREAS,
+        lm.TILES,
+        lm.TILE_TABLE,
         lm.START,
         lm.TAP,
         lm.NEW_CODE,
@@ -717,7 +719,12 @@ def test_engine_patches_match_the_model() -> None:
     assert data[lm.HOOK_TABLE] == lm.engine_tail()
     assert data[lm.COLUMN_MAP] == lm.byte_tables()
     kinds = {s.address: s.kind for s in patch_set.sections}
-    assert {a for a, k in kinds.items() if k == "bytes"} == {lm.COLUMN_MAP}
+    assert {a for a, k in kinds.items() if k == "bytes"} == {lm.COLUMN_MAP, lm.TILE_TABLE}
+    assert sections[lm.TILES]["asm"] == tabbed(lm.tiles_asm())
+    assert data[lm.TILE_TABLE] == lm.tile_entries()
+    assert lm.TAP + len(data[lm.TAP]) <= lm.TILES
+    assert lm.TILES + len(data[lm.TILES]) <= lm.TILE_TABLE
+    assert lm.TILE_TABLE + len(data[lm.TILE_TABLE]) <= lm.TOUCH
     assert data[lm.TOUCH_AREAS] == lm.touch_areas()
     assert lm.ENGINE_DATA <= lm.HOOK_TABLE
     assert lm.TOUCH_AREAS + len(data[lm.TOUCH_AREAS]) <= lm.ENGINE_DATA_END

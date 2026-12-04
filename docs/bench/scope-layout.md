@@ -79,7 +79,7 @@ TFT only. Build locally and check the SHA-256 before flashing. Never commit imag
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
 | **L** | S1 scope layout alone | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml -o build-L` | `11e805f1ef14fa152eb7178999e6873a83b948d5ee098c800041120c99adc46f` |
 | **LW** | S1 with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/tft-waterfall/tft-waterfall.toml -o build-LW` | `652f8b9f358bbe449ec2e3dbd302895b24b324b748289ca936fb4a6a90e30dd0` |
-| **L2W** | S1, S2 (engine: states 1 to 5 by tap) and `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/tft-waterfall/tft-waterfall.toml -o build-L2W` | `3fe879124abd8d301bb4d0bce40fac83ad0f56a1a4a6b434949a4d61e77b9c57` |
+| **L2W** | S1, S2 (engine: states 1 to 5 by tap) and `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/tft-waterfall/tft-waterfall.toml -o build-L2W` | `9e037e8200b773339b3ae54b84243ad9ef5ff8844a0206251ccfa22a2e2a9d56` |
 | **LT** | bench only, never released: S1 counter on the trace mode, with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/bench-trace.toml patches/tft-waterfall/tft-waterfall.toml -o build-LT` | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
@@ -381,9 +381,33 @@ and colours the spectrum fill by row; nothing in this step changes Classic.
 9. Set 159 = CLASSIC.
    - **Expect:** Classic, the state of the current menu 158 value, drawn as in step 1,
      with its marker lines as stock.
-10. **Record:** photos of each sub-state with two accent colours and with the RX and TX
+10. **Tiles (New, receive), with a MAIN that has `tile-keys` (round C MAIN).** With
+    159 = NEW, tap each tile once, then again.
+    - **Expect:** the four tiles at y 55-74 read ATT, IPO, TUNER and SPLIT (or RPT / VOX),
+      each value white when on and grey when off, in the accent colours; a tap on ATT
+      or IPO steps that function, a short tap on TUNER switches the tuner on or off (a
+      hold never tunes), and the tile follows. Tile 4 toggles SPLIT; with VOX on and no split or repeater shift it reads
+      VOX and toggles VOX. Nothing above y 54 changes, and the arc meter is untouched.
+11. **Tiles under Classic.** Set 159 = CLASSIC and tap where the tiles were.
+    - **Expect:** exactly the Classic touch behaviour of 5.6-5.8 (no tile codes).
+12. **Memory tag (New).** Recall a memory with a 12-character tag that uses `-` and `/`,
+    then one without a tag, then a PMS channel and a 5 MHz channel, and QMB / HOME.
+    - **Expect:** a blue channel badge at x 134-168, y 31-47 (`M-12`, `P-1L`, `5M-01`,
+      `QMB`, `HOME`); with a tag, the tag large and light blue, right-aligned to the right
+      edge in the VFO-B row, every character drawn; a long tag in the smaller font.
+13. **DG-ID (New, C4FM).** With a DG-ID memory set, wait for the 3 s alternation.
+    - **Expect:** the VFO-A digit box shows the DG-ID text in light blue, right-aligned,
+      and nothing of the stock DG-ID images at x 45-276; the digits return on the next
+      phase. With 159 = CLASSIC the stock DG-ID display is unchanged.
+14. **Meter labels (New).** Receive, then key into the dummy load (as 5.9) with METER on PO,
+    then SWR, ALC, COMP, ID and VDD.
+    - **Expect:** in receive `S` top left of the arc and `PO` in grey at its lower left; in
+      transmit the selected meter's name top left and `PO TX` in red. After unkeying,
+      grey `PO` and `S` again.
+15. **Record:** photos of each sub-state with two accent colours and with the RX and TX
     markers, the tap results, the rapid-toggle result (video), and any flicker of the
-    frame, the divider or the markers.
+    frame, the divider or the markers; photos of the tiles on and off, the memory badge
+    and tag, the DG-ID text and the meter labels in RX and TX.
 
 ## 6. Stop conditions
 
@@ -408,6 +432,9 @@ Stop and go to section 7 (rollback) if any of these happens:
   outside the scope changes on a tap;
 - 5.11 step 6: a marker line missing, at the wrong frequency, or drawn outside the
   spectrum rows;
+- 5.11 steps 10-14: a tile tap that toggles the wrong function or none, a Classic tap that
+  differs from 5.6-5.8, or a tile, badge, tag, DG-ID text or meter label drawn outside its
+  box;
 - 5.11 step 8: a freeze, a lost or doubled tap, the dial lagging or skipping, or display
   tearing during the rapid toggles.
 

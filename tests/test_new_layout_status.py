@@ -42,9 +42,8 @@ CTX, COMMON, RECORD_AT = 0x0C3F1000, 0x0C3F3000, 0x0C3F3400
 SAVED = range(8, 15)
 STOCK_CTX = 0x13570000
 JUNK = 0x5A5A5A5A
-#: The rows the model's status line owns, and the rows above it the hook clears.
-STATUS_ROWS = range(nl.STATUS_RULE_Y, nl.SUB_BAND[3] + 1)
-CLEARED_ROWS = range(nl.SUB_BAND[1], nl.STATUS_RULE_Y)
+#: The band the hook clears and owns: the tiles (y 55-74) and the status line below them.
+BAND_ROWS = range(nl.SUB_BAND[1], nl.SUB_BAND[3] + 1)
 
 
 # --------------------------------------------------------------------------- host checks
@@ -99,7 +98,7 @@ def test_bar_tables_give_the_model_colours(*, vhf: bool, am: bool, value: int) -
         })  # fmt: skip
         index = 2 * vhf + am if function == nl.RF_PWR else nl.OTHER_FUNCTION
         red, yellow, ticks, t0, t1, t2, table, _ = tables[8 * index : 8 * index + 8]
-        lit = lit_tables[256 * table + value] - nl.LIT_BIAS
+        lit = lit_tables[256 * table + value]
         colours = tuple(
             nl.BAR_OFF if k >= lit else nl.BAR_RED if k >= red
             else nl.BAR_YELLOW if k >= yellow else nl.BAR_ON
@@ -133,6 +132,31 @@ def test_status_source_names_the_stock_calls() -> None:
     assert "mov.l a_" not in source  # every pool word is read through r13
 
 
+NEW_LAYOUT_TOML = REPO_ROOT / "patches" / "scope-layout" / "new-layout.toml"
+
+
+def test_write_sections_reproduces_the_committed_file() -> None:
+    text = NEW_LAYOUT_TOML.read_text(encoding="utf-8")
+    raw = tomllib.loads(text)
+    committed = {s["address"]: bytes.fromhex(s["data"]["bytes"]) for s in raw["section"]}
+    (version,) = {s["data"]["assembler"] for s in raw["section"]}
+    sections = nl.status_sections(ART)
+    assert nl.write_sections(text, sections, lambda _src, at: committed[at], version) == text
+
+
+def test_write_sections_refuses_a_missing_or_retyped_section() -> None:
+    text = NEW_LAYOUT_TOML.read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="no single section"):
+        nl.write_sections(text, {0x0C0D8A04: ("", "bytes")}, lambda _s, _a: b"", "v")
+    with pytest.raises(ValueError, match="not of kind"):
+        nl.write_sections(text, {nl.STATUS_AT: ("", "bytes")}, lambda _s, _a: b"", "v")
+
+
+def test_toml_string_round_trips() -> None:
+    text = 'a\tb "c" \\d\n'
+    assert tomllib.loads(f"x = {nl.toml_string(text)}")["x"] == text
+
+
 # --------------------------------------------------------------------------- emulation
 
 
@@ -140,9 +164,19 @@ def _image() -> bytes:
     code = asm.assemble("sh2a", nl.status_asm(ART), nl.STATUS_AT)
     assert len(code) <= nl.STATUS_CODE_MAX
     font = nl.mask_font(STRIP)
-    image = bytearray(nl.STATUS_AT + len(code) - LOAD)
+    fonts = {
+        nl.FONT11_AT: nl.mask_font(ART.strips["nl-text-11"]),
+        nl.FONT_TAG_AT: nl.mask_font(ART.strips["nl-tag"]),
+    }
+    tables = nl.status_tables()
+    assert len(tables) <= nl.STATUS_TABLES_MAX
+    image = bytearray(nl.STATUS_TABLES_AT + len(tables) - LOAD)
     image[nl.FONT9_AT - LOAD : nl.FONT9_AT - LOAD + len(font)] = font
-    image[nl.STATUS_AT - LOAD :] = code
+    for at, data in fonts.items():
+        assert len(data) <= nl.FONT_MAX
+        image[at - LOAD : at - LOAD + len(data)] = data
+    image[nl.STATUS_AT - LOAD : nl.STATUS_AT - LOAD + len(code)] = code
+    image[nl.STATUS_TABLES_AT - LOAD :] = tables
     return bytes(image)
 
 
@@ -334,9 +368,7 @@ def test_hook_draws_the_model_status_line(name: str, frame: bytes, frame_id: int
                                 ("clip", band), ("fill", band)]  # fmt: skip
     assert ("clip", None) not in screen.calls
     canvas = nl.render(nl.Screen(frame), ART)
-    for y in CLEARED_ROWS:
-        assert [screen.pixels[x, y] for x in range(nl.SCREEN_W)] == [0] * nl.SCREEN_W, (name, y)
-    for y in STATUS_ROWS:
+    for y in BAND_ROWS:
         got = [screen.pixels[x, y] for x in range(nl.SCREEN_W)]
         assert got == canvas.pixels[y], (name, y)
 
@@ -348,6 +380,7 @@ def test_first_fill_covers_every_stock_pixel_of_the_band() -> None:
     x0, y0, x1, y1 = nl.SUB_BAND
     assert (x0, x1) == (0, nl.SCREEN_W - 1)
     assert y0 <= 59  # the first stock sub-display / icon-band row (§1)
+    assert y0 == 54  # and no higher: y 53 is the arc box's bottom edge
     assert y1 >= 86  # the last one
     assert screen.calls[1:4] == [("stock", COMMON), ("clip", nl.SUB_BAND), ("fill", nl.SUB_BAND)]
 
@@ -371,17 +404,336 @@ def test_patch_set_places_the_model_status_hook() -> None:
     with (REPO_ROOT / "patches" / "scope-layout" / "new-layout.toml").open("rb") as handle:
         raw = tomllib.load(handle)
     sections = {s["address"]: s["data"] for s in raw["section"]}
+    kinds = {s["address"]: s.get("kind") for s in raw["section"]}
+    for address, (source, kind) in nl.status_sections(ART).items():
+        assert sections[address]["asm"] == source, hex(address)
+        assert kinds[address] == kind, hex(address)
     assert sections[nl.STATUS_AT]["asm"] == nl.status_asm(ART)
     assert sections[nl.FONT9_AT]["asm"] == nl.font_words(STRIP)
     assert sections[nl.CTX_SAVE_AT]["asm"] == nl.ctx_save_asm()
+    assert bytes.fromhex(sections[nl.STATUS_TABLES_AT]["bytes"]) == nl.status_tables()
     assert bytes.fromhex(sections[nl.CTX_SAVE_AT]["bytes"]) == bytes(nl.CTX_BYTES)
     assert nl.CTX_SAVE_AT + nl.CTX_BYTES <= nl.FONT9_AT
     assert len(bytes.fromhex(sections[nl.STATUS_AT]["bytes"])) <= nl.STATUS_CODE_MAX
     assert len(bytes.fromhex(sections[nl.FONT9_AT]["bytes"])) <= nl.FONT9_MAX
     assert nl.FONT9_AT + nl.FONT9_MAX == nl.STATUS_AT
-    assert nl.STATUS_AT + nl.STATUS_CODE_MAX == nl.DIGITS_AT
+    assert nl.STATUS_AT + nl.STATUS_CODE_MAX == nl.STATUS_TABLES_AT
+    assert len(nl.status_tables()) <= nl.STATUS_TABLES_MAX
+    assert nl.STATUS_TABLES_AT + nl.STATUS_TABLES_MAX == nl.DIGITS_AT
     glyph_end = max(d["address"] for d in raw["generated"] if d["name"].startswith("nl-a-"))
     assert glyph_end < nl.FONT9_AT
     (patch,) = [p for p in raw["patch"] if p["address"] == nl.SUB_LITERAL]
     assert patch["expected"] == f"{nl.STOCK_SUB:08x}"
     assert patch["replacement"] == {"u32_be": nl.STATUS_AT}
+
+
+# --------------------------------------------------------------------------- PR 3c
+
+
+def _tile_frames() -> list[tuple[str, bytes]]:
+    base = dict(enumerate(nl.RX))
+    out = [
+        (f"tiles-{c:02x}", nl.make_frame({**base, 36: c, 37: 0}))
+        for c in (
+            att << 4 | pre << 2 | tun << 5 for att in (0, 1) for pre in range(4) for tun in range(4)
+        )
+    ]
+    out += [
+        (f"tile4-{vox}-{shift}", nl.make_frame({**base, 36: vox, 37: shift}))
+        for vox in range(4)
+        for shift in range(8)
+    ]
+    return out
+
+
+TILE_FRAMES = _tile_frames()
+
+
+@needs_sh2a
+@pytest.mark.parametrize(("name", "frame"), TILE_FRAMES, ids=[n for n, _ in TILE_FRAMES])
+def test_hook_draws_the_model_tiles(name: str, frame: bytes) -> None:
+    """Every tile label, value and colour, pixel for pixel in y 54-86 (the whole band)."""
+    _, screen = _run(frame)
+    canvas = nl.render(nl.Screen(frame), ART)
+    for y in BAND_ROWS:
+        got = [screen.pixels[x, y] for x in range(nl.SCREEN_W)]
+        assert got == canvas.pixels[y], (name, y)
+
+
+def _memory_frames() -> list[tuple[str, bytes]]:
+    memory = dict(enumerate(nl.MEMORY))
+    channels = (b"12 ", b"1L ", b"9U ", b"\x00\x00\x00", b"01\x07", b"   ")
+    tags = (b"GB3XX RPT   ", b" " * 12, b"\x00" * 12, b"W" * 12, b"\x01AB\x7f\x80CD/-  x",
+            b"  lead  2   ", b"abcdefghijkl", b'~}|{zyx  !"#')  # fmt: skip
+    out = [
+        (f"mem-s{state}-c{i}", nl.make_frame({**memory, 5: state, 41: channel}))
+        for state in range(11)
+        for i, channel in enumerate(channels)
+    ]
+    out += [(f"mem-tag{i}", nl.make_frame({**memory, 44: tag})) for i, tag in enumerate(tags)]
+    out += [  # not a memory state: neither the badge nor the tag
+        (f"vfo-tag{sub}", nl.make_frame({**memory, 8: sub}))
+        for sub in (0, 0x10, 0x15, 0xF4)
+        if sub & 0xF not in (nl.SUB_CLAR, nl.SUB_C4FM)
+    ]
+    return out
+
+
+MEMORY_FRAMES = _memory_frames()
+
+
+@needs_sh2a
+@pytest.mark.parametrize(("name", "frame"), MEMORY_FRAMES, ids=[n for n, _ in MEMORY_FRAMES])
+def test_hook_draws_the_model_channel_badge_and_tag(name: str, frame: bytes) -> None:
+    """§7.10: the blue channel badge and the large tag, as ``render``; nothing outside them
+    and the band. Without a tag the VFO-B row is left alone (its digits are not drawn yet)."""
+    _, screen = _run(frame)
+    canvas = nl.render(nl.Screen(frame), ART)
+    memory = frame[8] & 0xF == nl.SUB_MEMORY
+    badge = nl.channel_badge(frame) if memory else None
+    tagged = badge is not None and bool(nl.tag(frame))
+    boxes = [b for b, on in ((nl.CHANNEL_BOX, badge), (nl.TAG_CLEAR, tagged)) if on]
+    for x0, y0, x1, y1 in boxes:
+        for y in range(y0, y1 + 1):
+            got = [screen.pixels[x, y] for x in range(x0, x1 + 1)]
+            assert got == canvas.pixels[y][x0 : x1 + 1], (name, y)
+    band = nl.SUB_BAND
+    for x, y in screen.pixels:
+        inside = any(b[0] <= x <= b[2] and b[1] <= y <= b[3] for b in boxes)
+        assert inside or band[1] <= y <= band[3], (name, x, y)
+
+
+def _channels() -> list[tuple[int, bytes]]:
+    """Every channel text stock sends (§7.10): memory 01-99 and PMS 1L-9U, 5 MHz 01-10."""
+    memory = [f"{n:02d} ".encode() for n in range(1, 100)]
+    memory += [f"{n}{s} ".encode() for n in range(1, 10) for s in "LU"]
+    five = [f"{n:02d} ".encode() for n in range(1, 11)]
+    return (
+        [(2, c) for c in memory]
+        + [(8, c) for c in five]
+        + [(s, b"   ") for s in (3, 4, 5, 6, 7, 9)]
+    )
+
+
+def test_channel_texts_ink_inside_the_badge() -> None:
+    """§7.10: every channel text the hook can draw has its ink inside x 134-168, y 31-47."""
+    x0, y0, x1, y1 = nl.CHANNEL_BOX
+    for state, channel in _channels():
+        frame = nl.make_frame({**dict(enumerate(nl.MEMORY)), 5: state})
+        frame = frame[:41] + channel + frame[44:]
+        canvas = nl.render(nl.Screen(frame), ART)
+        ink = [
+            (x, y)
+            for y, row in enumerate(canvas.roles)
+            for x, role in enumerate(row)
+            if role == "channel-badge:text"
+        ]
+        assert ink, (state, channel)
+        assert all(x0 <= x <= x1 and y0 <= y <= y1 for x, y in ink), (state, channel)
+
+
+def test_hook_texts_are_the_models() -> None:
+    assert nl.CHANNEL_TEXTS[0] == ""
+    for state, index in enumerate(nl.CHANNEL_STRING):
+        frame = nl.make_frame({5: state, 8: nl.SUB_MEMORY, 41: b"12 "})
+        text = nl.channel_badge(frame)
+        if state < 2:
+            assert text is None
+            continue
+        prefix = nl.CHANNEL_TEXTS[index]
+        assert text == (prefix + "12" if state in (2, 8) else prefix)
+    records = nl.tile_records()
+    for b36 in range(128):
+        for b37 in range(8):
+            tiles = nl.tiles(nl.make_frame({36: b36, 37: b37}))
+            assert all((t.label, t.value) in records for t in tiles)
+    assert ("S", *nl.METERS) == nl.METER_NAMES
+
+
+def test_printable_maps_every_other_byte_to_a_space() -> None:
+    assert nl.printable(bytes(range(256))) == "".join(
+        chr(b) if 32 <= b <= 126 else " " for b in range(256)
+    )
+    frame = nl.make_frame({72: b"AB\x00D    ", 80: b"\x0012"})
+    assert nl.dgid_text(frame) == "AB D"
+    assert nl.dgid_text(nl.make_frame({72: b"\x00BCDEFGH", 80: b"12"})) == "        12"
+    assert nl.dgid_text(nl.make_frame({})) == ""
+
+
+# --------------------------------------------------------------------------- DG-ID entry
+
+
+def _dgid_frames() -> list[tuple[str, bytes]]:
+    base = dict(enumerate(nl.RX))
+    texts = ((b"DGROOM01", b"12"), (b"\x00BCDEFGH", b"34"), (b"ABCD    ", b"\x009"),
+             (bytes(8), bytes(2)), (b"WWWWWWWW", b"88"), (b"a\x01b\x7f\x80c  ", b"7 "),
+             (b"  x     ", b"  "))  # fmt: skip
+    return [
+        (f"dgid{i}", nl.make_frame({**base, 2: 0x10, 72: head, 80: tail}))
+        for i, (head, tail) in enumerate(texts)
+    ]
+
+
+DGID_FRAMES = _dgid_frames()
+
+
+def _run_dgid(frame: bytes, frame_id: int = 0x20, record: int | None = 0x08) -> _Screen:
+    cpu = Cpu(_cached_image())
+    cpu.write(nl.CTX_CELL, CTX, 4)
+    for k in range(0, nl.CTX_BYTES, 4):
+        cpu.write(CTX + k, STOCK_CTX + k, 4)
+    cpu.write(nl.FRAME_ID_ADDRESS, frame_id, 1)
+    for i, byte in enumerate(frame[1:]):
+        cpu.write(COMMON + i, byte, 1)
+    if record is not None:
+        cpu.write(RECORD_AT, record, 1)
+    screen = _Screen(record)
+    cpu.stubs = {
+        nl.RECORD: screen.lookup,
+        nl.STOCK_DGID: screen.stock,
+        nl.SET_CLIP: screen.set_clip,
+        nl.SET_COLOUR: screen.set_colour,
+        nl.FILL_RECT: screen.fill,
+    }
+    for n in SAVED:
+        cpu.r[n] = 0x1000 + n
+    cpu.r[4] = COMMON
+    cpu.call(nl.DGID_AT)
+    assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
+    assert cpu.r[15] == Cpu(b"").r[15]
+    for k in range(0, nl.CTX_BYTES, 4):
+        assert cpu.read(CTX + k, 4) == STOCK_CTX + k
+    return screen
+
+
+@needs_sh2a
+@pytest.mark.parametrize(("name", "frame"), DGID_FRAMES, ids=[n for n, _ in DGID_FRAMES])
+def test_dgid_entry_draws_the_model_text(name: str, frame: bytes) -> None:
+    """With 159 = NEW the stock DG-ID routine is not called: the VFO-A box is cleared and
+    the text drawn as ``render`` does, light blue, right-aligned, in the fitted font."""
+    screen = _run_dgid(frame)
+    assert screen.calls[0] == ("record", nl.FRAME_21)
+    assert ("stock", COMMON) not in screen.calls
+    canvas = nl.render(nl.Screen(frame), ART)
+    x0, y0, x1, y1 = nl.VFO_A_BOX
+    for y in range(y0, y1 + 1):
+        assert [screen.pixels[x, y] for x in range(x0, x1 + 1)] == canvas.pixels[y][x0 : x1 + 1]
+    assert all(x0 <= x <= x1 and y0 <= y <= y1 for x, y in screen.pixels), name
+
+
+@needs_sh2a
+@pytest.mark.parametrize(("frame_id", "record"), [
+    (0x20, None), (0x20, 0x00), (0x21, 0xF7), (0x40, 0x08), (0x30, 0x08), (0x22, 0x08),
+])  # fmt: skip
+def test_dgid_entry_leaves_other_pages_and_classic_to_stock(
+    frame_id: int, record: int | None
+) -> None:
+    screen = _run_dgid(DGID_FRAMES[0][1], frame_id, record)
+    tail = [("stock", COMMON)]
+    if frame_id in nl.FRAME_IDS:
+        assert screen.calls == [("record", nl.FRAME_21), *tail]
+    else:
+        assert screen.calls == tail
+    assert not screen.pixels
+
+
+@needs_sh2a
+def test_dgid_entry_falls_back_to_stock_when_the_save_area_does_not_keep_a_word() -> None:
+    cpu = _ReadOnlySave(_cached_image())
+    cpu.write(nl.CTX_CELL, CTX, 4)
+    for k in range(0, nl.CTX_BYTES, 4):
+        cpu.write(CTX + k, STOCK_CTX + k, 4)
+    cpu.write(nl.FRAME_ID_ADDRESS, 0x20, 1)
+    cpu.write(RECORD_AT, 0x08, 1)
+    screen = _Screen(0x08)
+    cpu.stubs = {nl.RECORD: screen.lookup, nl.STOCK_DGID: screen.stock}
+    for n in SAVED:
+        cpu.r[n] = 0x1000 + n
+    cpu.r[4] = COMMON
+    cpu.call(nl.DGID_AT)
+    assert screen.calls == [("record", nl.FRAME_21), ("stock", COMMON)]
+    assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
+    assert cpu.r[15] == Cpu(b"").r[15]
+
+
+# --------------------------------------------------------------------------- meter entries
+
+
+def _run_meter_text(outer: int, tx: int) -> tuple[Cpu, _Screen]:
+    cpu = Cpu(_cached_image())
+    cpu.write(nl.CTX_CELL, CTX, 4)
+    for k in range(0, nl.CTX_BYTES, 4):
+        cpu.write(CTX + k, STOCK_CTX + k, 4)
+    screen = _Screen(0x08)
+    cpu.stubs = {nl.SET_CLIP: screen.set_clip, nl.SET_COLOUR: screen.set_colour,
+                 nl.FILL_RECT: screen.fill}  # fmt: skip
+    for n in SAVED:
+        cpu.r[n] = 0x1000 + n
+    cpu.call(nl.METER_BEGIN_AT)
+    assert cpu.r[0] == 1
+    assert not screen.calls
+    for k in range(0, nl.CTX_BYTES, 4):  # what a needle would leave
+        cpu.write(CTX + k, k ^ 0x3C3C3C3C, 4)
+    cpu.r[4], cpu.r[5] = outer, tx
+    cpu.call(nl.METER_TEXT_AT)
+    assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
+    assert cpu.r[15] == Cpu(b"").r[15]
+    for k in range(0, nl.CTX_BYTES, 4):  # back as e_mbegin saved it
+        assert cpu.read(CTX + k, 4) == STOCK_CTX + k
+    return cpu, screen
+
+
+@needs_sh2a
+@pytest.mark.parametrize("selector", [*range(len(nl.METERS)), 9])
+@pytest.mark.parametrize("mode", ["rx", "tx"])
+def test_meter_text_draws_the_model_labels(mode: str, selector: int) -> None:
+    """The outer scale's name and PO, or PO TX in red (§7.8, §7.11 TX rows), pixel for pixel."""
+    tx = mode == "tx"
+    frame = nl.make_frame({2: 2 if tx else 0, 3: selector << 4})
+    outer = (selector + 1 if selector < len(nl.METERS) else 1) if tx else 0
+    _, screen = _run_meter_text(outer, 2 if tx else 0)
+    assert screen.calls[0] == ("clip", nl.BOXES["arc-art"])
+    canvas = nl.render(nl.Screen(frame), ART)
+    want = {
+        (x, y): canvas.pixels[y][x]
+        for y, row in enumerate(canvas.roles)
+        for x, role in enumerate(row)
+        if role.startswith(("scale-name", "tx-cue"))
+    }
+    assert screen.pixels == want
+
+
+@needs_sh2a
+def test_meter_begin_reports_a_save_area_that_does_not_keep_a_word() -> None:
+    cpu = _ReadOnlySave(_cached_image())
+    cpu.write(nl.CTX_CELL, CTX, 4)
+    for k in range(0, nl.CTX_BYTES, 4):
+        cpu.write(CTX + k, STOCK_CTX + k, 4)
+    for n in SAVED:
+        cpu.r[n] = 0x1000 + n
+    cpu.call(nl.METER_BEGIN_AT)
+    assert cpu.r[0] == 0
+    assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
+    assert cpu.r[15] == Cpu(b"").r[15]
+
+
+def test_patch_set_places_the_fonts_and_the_dgid_entry() -> None:
+    with NEW_LAYOUT_TOML.open("rb") as handle:
+        raw = tomllib.load(handle)
+    sections = {s["address"]: s for s in raw["section"]}
+    for at, name in ((nl.FONT11_AT, "nl-text-11"), (nl.FONT_TAG_AT, "nl-tag")):
+        font = bytes.fromhex(sections[at]["data"]["bytes"])
+        assert font == nl.mask_font(ART.strips[name]), name
+        assert sections[at]["kind"] == "bytes"
+        assert len(font) <= nl.FONT_MAX
+    # in the free part of the frame block (layout_state2.md §20): after the last VFO-A
+    # glyph, before the context save area
+    glyph_end = max(d["address"] for d in raw["generated"] if d["name"].startswith("nl-a-"))
+    assert glyph_end < 0x0C0CCD20 <= nl.FONT11_AT
+    assert nl.FONT11_AT + nl.FONT_MAX == nl.FONT_TAG_AT
+    assert nl.FONT_TAG_AT + nl.FONT_MAX <= nl.CTX_SAVE_AT
+    (patch,) = [p for p in raw["patch"] if p["address"] == nl.DGID_LITERAL]
+    assert patch["expected"] == f"{nl.STOCK_DGID:08x}"
+    assert patch["replacement"] == {"u32_be": nl.DGID_AT}
+    tag = nl.TAG_BOX
+    assert tag[2] - tag[0] + 1 == nl.TAG_FIT
