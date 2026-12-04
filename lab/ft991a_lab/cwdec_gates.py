@@ -1,4 +1,7 @@
-"""CW decoder lab gates (WS5 D5.6): **PROPOSED**, for the maintainer to set.
+"""CW decoder lab gates (WS5 D5.6): **SET** by the maintainer on 2026-12-04.
+
+The maintainer approved the proposal with one change: G15 is at most 10,000 cycles on
+the serial (pessimistic) pricing basis, in place of 6,000 on an unstated basis.
 
 These values were written and committed before any decoder model existed, and before any
 signal was decoded (the commit order on the D5.6 branch is the record). The reasoning is
@@ -23,7 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final
 
-STATUS: Final[str] = "PROPOSED"
+STATUS: Final[str] = "SET"
 """``"PROPOSED"`` until the maintainer sets the gates; then ``"SET"``."""
 
 
@@ -59,7 +62,7 @@ _LIMIT_TEXT: Final = {
     "wpm_abs_error": "WPM estimate within ±{:.0%} at the end of every run",
     "latency_excess_ms": "median latency ≤ 3 dots + {:.0f} ms",
     "cer_spread": "CER spread across levels ≤ {:.0%} (absolute)",
-    "worst_block_cycles": "≤ {:,.0f} cycles in the worst 48-sample block (estimate)",
+    "worst_block_cycles": "≤ {:,.0f} cycles in the worst 48-sample block (serial estimate)",
     "state_bytes": "≤ {:,.0f} B of state",
 }
 
@@ -90,10 +93,11 @@ GATES: Final = (
          ("machine",), 6.0),
     Gate("G14", "20 WPM at +6 dB, whole input scaled by -30, 0 and +20 dB", "cer_spread",
          0.01, ("level",)),
-    Gate("G15", "cost model, any setting", "worst_block_cycles", 6000.0, ()),
+    Gate("G15", "cost model, any setting, serial (pessimistic) pricing", "worst_block_cycles",
+         10_000.0, ()),
     Gate("G16", "state layout of the model", "state_bytes", 1536.0, ()),
 )  # fmt: skip
-"""The proposed gates. G15 and G16 are lab estimates; C2 measures the C kernel against
+"""The gates, as set. G15 and G16 are lab estimates; C2 measures the C kernel against
 the same budget and adds the 3 KB code limit."""
 
 

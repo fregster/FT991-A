@@ -1,7 +1,8 @@
-# CW decoder lab gates (WS5 D5.6, plan C1): PROPOSED
+# CW decoder lab gates (WS5 D5.6, plan C1): SET
 
-- Status: **PROPOSED** (WS5, 2026-12-04). The maintainer sets the values before any
-  tuning they judge (plan `docs/plans/swr-and-cw-decode.md`, decision 6).
+- Status: **SET**: set by the maintainer, 2026-12-04; G15 changed to ≤ 10,000
+  serial-basis cycles. Proposed by WS5 on 2026-12-04 (plan
+  `docs/plans/swr-and-cw-decode.md`, decision 6); every other gate is as proposed.
 - Source of truth: `lab/ft991a_lab/cwdec_gates.py` (`STATUS`, `GATES`). The table below
   is generated from it and a test keeps the two identical.
 - Signals: `lab/ft991a_lab/cw_signals.py`. Metrics: `lab/ft991a_lab/cw_metrics.py`.
@@ -42,7 +43,7 @@
 | G12 | machine CW 15-40 WPM and Farnsworth (character speed), SNR ≥ +3 dB | WPM estimate within ±10% at the end of every run |
 | G13 | machine CW 15-40 WPM, SNR ≥ +6 dB | median latency ≤ 3 dots + 50 ms |
 | G14 | 20 WPM at +6 dB, whole input scaled by -30, 0 and +20 dB | CER spread across levels ≤ 1% (absolute) |
-| G15 | cost model, any setting | ≤ 6,000 cycles in the worst 48-sample block (estimate) |
+| G15 | cost model, any setting, serial (pessimistic) pricing | ≤ 10,000 cycles in the worst 48-sample block (serial estimate) |
 | G16 | state layout of the model | ≤ 1,536 B of state |
 <!-- end generated -->
 
@@ -134,6 +135,9 @@ by 50 dB must not change the CER by more than one point.
 **G15 and G16, cost.** From the plan (C1/C2): at most 6k cycles per 4 ms block (0.4 % of
 the 1,474,560-cycle budget) and about 1.5 KB of state; C2 adds 3 KB of code. G15 and G16
 are the lab's estimates (operation counts and a state layout); C2 measures the C kernel.
+As set, G15 allows 10,000 cycles priced on the serial basis (WS10 D10.1: every dependent
+float operation pays the full latency), in place of the proposed 6,000 on an unstated
+basis.
 
 ## Open for the maintainer
 

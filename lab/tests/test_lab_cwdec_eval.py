@@ -62,7 +62,7 @@ def test_decoder_config_follows_the_cell() -> None:
 
 
 def test_held_out_is_locked_while_proposed(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert cwdec_gates.STATUS == "PROPOSED"
+    monkeypatch.setattr(cwdec_gates, "STATUS", "PROPOSED")
     with pytest.raises(e.HeldOutLockedError, match="locked"):
         e.evaluate_set("held-out")
     monkeypatch.setattr(cwdec_gates, "STATUS", "SET")

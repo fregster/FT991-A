@@ -5,8 +5,8 @@ from ft991a_lab import cwdec_gates as g
 REPORT = Path(__file__).resolve().parents[1] / "reports" / "cwdec-gates.md"
 
 
-def test_gates_are_proposed_and_unique() -> None:
-    assert g.STATUS == "PROPOSED"
+def test_gates_are_set_and_unique() -> None:
+    assert g.STATUS == "SET"
     ids = [gate.gate_id for gate in g.GATES]
     assert len(set(ids)) == len(ids)
 

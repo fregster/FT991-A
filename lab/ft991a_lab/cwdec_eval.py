@@ -209,7 +209,7 @@ def _flat(cells: dict[str, list[Run]]) -> list[Run]:
 def gate_value(gate: cwdec_gates.Gate, runs: Sequence[Run]) -> tuple[float, str]:
     """The gate's metric on ``runs`` and where it is worst (``"-"`` if not a cell)."""
     if gate.metric == "worst_block_cycles":
-        return float(cwdec_cost.block_cycles(cwdec_cost.NOMINAL)[1]), "-"
+        return float(cwdec_cost.block_cycles(cwdec_cost.SERIAL)[1]), "-"
     if gate.metric == "state_bytes":
         return float(cwdec_cost.state_bytes()), "-"
     if gate.metric not in _CELL_METRICS:
