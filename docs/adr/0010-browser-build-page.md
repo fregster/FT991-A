@@ -88,9 +88,23 @@ logic is written in JavaScript.
   (bench-passed) products only, exactly as ADR 0008.
 - **From a clone:** `ft991a web serve` (or a short documented script) builds the wheel and
   a bundle from the working tree, stages them with the page and serves them on
-  `127.0.0.1`. WebAssembly does not load from `file://`, so a local server is needed. When
-  the bundle holds products without a passing bench log, the page shows a
-  "not bench-tested" banner on them.
+  `127.0.0.1`. WebAssembly does not load from `file://`, so a local server is needed.
+  Products without a passing bench log appear only in an **advanced mode** view (see
+  below).
+
+### Advanced mode (untested products)
+
+- Off by default, and offered only in clone mode. The hosted page never carries
+  untested products.
+- Turning it on lists products without a passing bench log, each marked
+  "not bench-tested".
+- Building one needs an explicit acknowledgment: the user ticks a box stating that the
+  image has not been bench-tested, that they flash it at their own risk, and that the way
+  back is the official Yaesu file through Yaesu's updater. The tick applies to that one
+  build, and is not remembered.
+- The image is still checked against its `output_sha256`, so the user gets the image the
+  repository describes, just not one the maintainer has flashed. The download's file name
+  carries an `UNTESTED` marker.
 
 ### Why the output can be trusted
 
@@ -123,9 +137,7 @@ different image that the page accepts: the user sees the refusal, not a bad imag
 
 1. Accept option 1 (Pyodide), or prefer option 3 (precomputed deltas, no runtime, released
    products only)?
-2. Clone mode: may the page build products that have no passing bench log, behind a
-   banner, or released products only?
-3. Is Playwright acceptable as a dev dependency for the browser byte-identity test?
+2. Is Playwright acceptable as a dev dependency for the browser byte-identity test?
 
 ## Decisions taken with this ADR (maintainer, 2026-12-04)
 
@@ -133,3 +145,5 @@ different image that the page accepts: the user sees the refusal, not a bad imag
   GitHub's documented limits are 1 GB per published site and a soft 100 GB per month of
   bandwidth. The deploy carries only Pyodide's core runtime and our files, not the full
   Pyodide package distribution.
+- **Untested products:** allowed in clone mode only, behind the advanced mode view and a
+  per-build acknowledgment (see "Advanced mode").
