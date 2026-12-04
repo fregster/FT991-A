@@ -8,6 +8,7 @@ import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -86,17 +87,28 @@ def test_schema_matches_the_parser() -> None:
     assert set(SCHEMA["$defs"]["typed"]["properties"]) == set(values.TYPES)
 
 
-def _scope_layout_byte_tables() -> bytes:
-    """S2's row and column maps (``tools/display/layouts.py`` ``byte_tables``)."""
+def _display_tool(name: str) -> ModuleType:
+    """``tools/display/<name>.py`` (the tools are scripts, not a package)."""
     spec = importlib.util.spec_from_file_location(
-        "ft991a_layouts", REPO_ROOT / "tools" / "display" / "layouts.py"
+        f"ft991a_{name}", REPO_ROOT / "tools" / "display" / f"{name}.py"
     )
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
-    tables: bytes = module.byte_tables()
+    return module
+
+
+def _scope_layout_byte_tables() -> bytes:
+    """S2's row and column maps (``tools/display/layouts.py`` ``byte_tables``)."""
+    tables: bytes = _display_tool("layouts").byte_tables()
+    return tables
+
+
+def _status_tables() -> bytes:
+    """The New-layout status hook's colours and bar tables (``new_layout.py`` ``status_tables``)."""
+    tables: bytes = _display_tool("new_layout").status_tables()
     return tables
 
 
@@ -105,6 +117,7 @@ def _scope_layout_byte_tables() -> bytes:
 #: never be written by hand (patches/README.md): a new one needs an entry here.
 BYTES_SECTIONS: dict[tuple[str, int], Callable[[], bytes]] = {
     ("patches/scope-layout/scope-layout-s2.toml", 0x0C0C9888): _scope_layout_byte_tables,
+    ("patches/scope-layout/new-layout.toml", 0x0C0D8A00): _status_tables,
 }
 
 

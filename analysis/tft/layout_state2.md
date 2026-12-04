@@ -1527,7 +1527,8 @@ engine and its art, `scope-layout-s2.toml`) grows **up** from the bottom; the Ne
 | 0x0C0D5A00-0x0C0D5CAB | frame routine's drawing-context save area (684 zero bytes, written at run time, §21) | engine PR 3b |
 | 0x0C0D5D00-0x0C0D5FAB | drawing-context save area (`ctx_save_asm`, 684 zero bytes, written at run time, §21) | New layout PR 3a |
 | 0x0C0D6000-0x0C0D7BFF | status-line mask font (`mask_font`, 1994 bytes; 0x1C00 reserved) | New layout PR 3a |
-| 0x0C0D7C00-0x0C0D8DFF | status-line hook and its tables (`status_asm`, 2332 bytes; 0x1200 reserved) | New layout PR 3a |
+| 0x0C0D7C00-0x0C0D89FF | status-line hook and its text tables (`status_asm`, 1768 bytes; 0xE00 reserved) | New layout PR 3a |
+| 0x0C0D8A00-0x0C0D8DFF | status-line colours and bar tables (`status_tables`, 600 bytes, kind "bytes"; 0x400 reserved) | New layout PR 3c |
 | 0x0C0D8E00-0x0C0DBADB | digits hook, meter hook, needle routine and span blocks | New layout PR 2 |
 | 0x0C0DBADC-0x0C0E3F7F | generated images (13, packed down from the top) | New layout |
 

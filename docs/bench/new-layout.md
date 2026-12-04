@@ -55,7 +55,7 @@ TFT only. Build locally and check the SHA-256 before flashing. Never commit imag
 | label | what | how to get it | expected SHA-256 |
 |---|---|---|---|
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
-| **N** | New-layout art, needle routine, meter, digits and status-line hooks | `uv run ft991a build <stock> patches/scope-layout/new-layout.toml -o build-N` | `284e2a41a94711f17025b29d35fd1d98709b04a5e2a8e1e6301273079ecda658` |
+| **N** | New-layout art, needle routine, meter, digits and status-line hooks | `uv run ft991a build <stock> patches/scope-layout/new-layout.toml -o build-N` | `017284ab379cc1ac6de53e68dddbb5134717d3b79875a881c7272d634e48d513` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a`.

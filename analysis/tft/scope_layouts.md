@@ -630,17 +630,15 @@ inclusive pixel ranges on the 320×240 screen.
     - `EXT TX` (magenta) in place of the clock.
 
     A clock nibble over 9 draws blank, in the model and the hook alike.
-  - **Data encoding, deliberate.** Two choices keep the hook's data from looking like code
-    or pointers to preflight. They are encoding choices, not exemptions; the checks run
-    unchanged and pass on `new-layout` alone.
-    - The lit-segment tables store each count plus 0x80 (`LIT_BIAS`), and the hook
-      subtracts it. Without the bias, four equal counts such as 0x0C0C0C0C would read as a
-      pointer into the freed block (T7).
-    - The bar-yellow colour word 0x00FFD200 sits last among the colours, just before the
-      label pointers. Its low half 0xD200 decodes as a `mov.l @(0,PC)`, and the next word
-      must not be a low-window colour (T6).
-    - Both are covered by the tests: the bar tables against the model, and the preflight
-      pins.
+  - **Data encoding (PR 3c).** The colour words and the bar tables are plain values, so
+    they sit in a `kind = "bytes"` section of their own at 0x0C0D8A00 (`status_tables`),
+    in their natural encoding: 12 colour words (0x00RRGGBB), the five bar entries, then the
+    lit-segment count of every meter value. The hook reaches them through one pool pointer
+    each. Preflight's bytes-section rules apply (patches/README.md): T7 does not read its
+    words as pointers and T6 does not read its halfwords as loads, and a test regenerates
+    the bytes from the model (`tests/test_patch_set_files.py`). Until PR 3c they were in the
+    code section, with each lit count stored plus 0x80 and the yellow word placed last, only
+    so preflight would not read them as code or pointers; both workarounds are gone.
   - **Proof.** `tests/test_new_layout_status.py` runs the hook in `tests/sh2a_emu.py` over
     182 frames, each as frame 0x20 and 0x21, with the stock calls stubbed and a fill that
     paints. Every pixel of y 76–86 must equal the model's `render`, and y 59–75 must be

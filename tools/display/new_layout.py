@@ -42,7 +42,7 @@ from ft991a import fonts, glyphs, tft_generated, tft_images
 from ft991a.patchset import PatchSet
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
     from types import ModuleType
 
 ROOT: Final = Path(__file__).resolve().parents[2]
@@ -71,6 +71,21 @@ def _sibling(name: str) -> ModuleType:
 
 
 waterfall = _sibling("waterfall")
+
+
+def _toolchain() -> ModuleType:  # pragma: no cover - needs the built SH binutils
+    """``tools/toolchain/assemble.py``, for the ``sections`` command."""
+    spec = importlib.util.spec_from_file_location(
+        "ft991a_display_assemble", Path(__file__).parents[1] / "toolchain" / "assemble.py"
+    )
+    if spec is None or spec.loader is None:
+        msg = "cannot load tools/toolchain/assemble.py"
+        raise ImportError(msg)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
 
 # ------------------------------------------------------------------------- rule P0 (§7.11)
 
@@ -1540,10 +1555,14 @@ SUB_LITERAL_READERS: Final = (0x0C008A66, 0x0C008ABA, 0x0C008AE4, 0x0C008B0E, 0x
 #: The rows the hook paints over after the stock routine has run (the stock sub display and
 #: icon band rows, and the status line): x 0-319, y 59-86.
 SUB_BAND: Final = (0, 59, SCREEN_W - 1, 86)
-#: Where the hook, its text and bar tables, and the nl-text-9 mask font go (layout_state2.md
-#: §20): below the digits hook, above the VFO-A glyphs.
+#: Where the hook and its text tables, its colour and bar tables, and the nl-text-9 mask
+#: font go (layout_state2.md §20): below the digits hook, above the VFO-A glyphs.
 STATUS_AT: Final = 0x0C0D7C00
-STATUS_CODE_MAX: Final = 0x1200
+STATUS_CODE_MAX: Final = 0xE00
+#: The colour words and the bar tables (:func:`status_tables`), a ``kind = "bytes"``
+#: section of their own: plain values in their natural encoding, no addresses.
+STATUS_TABLES_AT: Final = STATUS_AT + STATUS_CODE_MAX
+STATUS_TABLES_MAX: Final = 0x400
 FONT9_AT: Final = 0x0C0D6000
 FONT9_MAX: Final = 0x1C00
 #: The mask font: 96 advance bytes, 95 u16 offsets, then per glyph a u8 rect count and
@@ -1553,9 +1572,6 @@ FONT_FIRST, FONT_GLYPHS, FONT_OFFSETS = 32, 95, 96
 TONES: Final = ("ENC", "DEC", "DCS")
 #: The bar's parameter entries: RF PWR by (VHF, AM), then any other MULTI function.
 BAR_ENTRY: Final = 8
-#: Added to every lit-segment count in the tables, so no four table bytes read as a pointer
-#: into the freed block (0x0C0C0C0C would; preflight T7). The hook subtracts it.
-LIT_BIAS: Final = 0x80
 OTHER_FUNCTION: Final = 4
 #: The drawing context is 684 bytes [verified: 0x0C0557C2 allocates it with
 #: 0x0C02F280(1, 0, 684) and clears 684 bytes; layout_state2.md §21]. Our calls change more
@@ -1679,15 +1695,43 @@ def bar_tables() -> bytes:
 
     Entry: red from, yellow from, tick count, three tick x, lit table, pad. Entries 0-3 are
     RF PWR at (VHF, AM) = (0,0), (0,1), (1,0), (1,1); entry 4 is any other MULTI function.
-    Each lit count is stored plus :data:`LIT_BIAS`.
+    Each lit table holds the lit-segment count of every meter value 0-255.
     """
     out = b""
     for vhf, am, rf in ((0, 0, 1), (0, 1, 1), (1, 0, 1), (1, 1, 1), (0, 0, 0)):
         red, yellow, table, ticks = bar_params(vhf=bool(vhf), am=bool(am), rf=bool(rf))
         out += bytes([red, yellow, len(ticks), *ticks, *bytes(3 - len(ticks)), table, 0])
     for scale in (100, 50):
-        out += bytes(LIT_BIAS | lit_segments(v, scale) for v in range(256))
+        out += bytes(lit_segments(v, scale) for v in range(256))
     return out
+
+
+def status_colours() -> dict[str, int]:
+    """The status hook's colours (0x00RRGGBB), in their order in :func:`status_tables`."""
+    return {
+        "black": BLACK, "white": WHITE, "scale": SCALE_NAME, "grey": GREY_DIGITS,
+        "text": MODE_B_TEXT, "hiswr": HI_SWR_FILL, "on": BAR_ON, "off": BAR_OFF,
+        "red": BAR_RED, "yellow": BAR_YELLOW, "tick": TICK, "ext": EXT_TX_RGB,
+    }  # fmt: skip
+
+
+def status_tables() -> bytes:
+    """The bytes at :data:`STATUS_TABLES_AT`: the colour words, then the bar tables.
+
+    The colour words are u32 big-endian in the :func:`status_colours` order; then come
+    :func:`bar_tables`. Values only, no addresses: the hook reaches them through one pool
+    pointer each.
+    """
+    words = b"".join(rgb.to_bytes(4, "big") for rgb in status_colours().values())
+    return words + bar_tables()
+
+
+def table_words(data: bytes) -> str:
+    """``data`` as ``.byte`` lines of 16, the asm of a ``kind = "bytes"`` section."""
+    return "".join(
+        "\t.byte " + ", ".join(f"0x{b:02X}" for b in data[k : k + 16]) + "\n"
+        for k in range(0, len(data), 16)
+    )
 
 
 def status_labels(art: Art) -> dict[str, tuple[str, int, int]]:
@@ -1733,14 +1777,7 @@ def status_asm(art: Art) -> str:
     """
     fix = ("\tsts fpscr,r2", "\tmov.l a_fpscr,r1", "\tand r1,r2", "\tlds r2,fpscr")
     labels = status_labels(art)
-    colours = {
-        "black": BLACK, "white": WHITE, "scale": SCALE_NAME, "grey": GREY_DIGITS,
-        "text": MODE_B_TEXT, "hiswr": HI_SWR_FILL, "on": BAR_ON, "off": BAR_OFF,
-        "red": BAR_RED, "tick": TICK, "ext": EXT_TX_RGB,
-        # last before the label pointers: its low half 0xD200 reads as a mov.l of the next
-        # word, which must not be another colour (preflight T6)
-        "yellow": BAR_YELLOW,
-    }  # fmt: skip
+    colour_at = {name: 4 * i for i, name in enumerate(status_colours())}
     hi = BOXES["hi-swr"]
     gps = BOXES["gps"]
     gps_rects = (
@@ -1758,8 +1795,11 @@ def status_asm(art: Art) -> str:
     def call(label: str) -> tuple[str, ...]:
         return (f"\tbsr {label}", "\tnop")
 
+    def load_colour(name: str) -> tuple[str, ...]:
+        return ("\tmov.l a_colours,r4", f"\tmov.l @({colour_at[name]},r4),r4")
+
     def colour(name: str) -> tuple[str, ...]:
-        return (f"\tmov.l c_{name},r4", *call("s_colour"))
+        return (*load_colour(name), *call("s_colour"))
 
     def label(name: str) -> tuple[str, ...]:
         return (f"\tmov.l l_{name},r4", *call("s_label"))
@@ -1911,21 +1951,24 @@ def status_asm(art: Art) -> str:
         "\textu.b r0,r0",
         "\tmov.b @(r0,r2),r10",
         "\textu.b r10,r10",
-        f"\tadd #-{LIT_BIAS},r10",
         # the 32 segments: off / red / yellow / on, the colour set only when it changes
         "\tmov #0,r8",
         "\tmov #-1,r0",
         "\tmov.l r0,@(20,r9)",
-        "5:\tmov.l c_off,r4",
+        "5:\tmov.l a_colours,r4",
+        f"\tmov.l @({colour_at['off']},r4),r4",
         "\tcmp/hs r10,r8",
         "\tbt 6f",
-        "\tmov.l c_red,r4",
+        "\tmov.l a_colours,r4",
+        f"\tmov.l @({colour_at['red']},r4),r4",
         "\tcmp/hs r11,r8",
         "\tbt 6f",
-        "\tmov.l c_yellow,r4",
+        "\tmov.l a_colours,r4",
+        f"\tmov.l @({colour_at['yellow']},r4),r4",
         "\tcmp/hs r12,r8",
         "\tbt 6f",
-        "\tmov.l c_on,r4",
+        "\tmov.l a_colours,r4",
+        f"\tmov.l @({colour_at['on']},r4),r4",
         "6:\tmov.l @(20,r9),r1",
         "\tcmp/eq r1,r4",
         "\tbt 7f",
@@ -2331,14 +2374,14 @@ def status_asm(art: Art) -> str:
         "a_hiswr:\t.long d_hiswr",
         "a_gps:\t.long d_gps",
         "a_accents:\t.long d_accents",
-        "a_bar:\t.long d_bar",
-        "a_lit:\t.long d_bar + " + str(5 * BAR_ENTRY),
+        f"a_colours:\t.long 0x{STATUS_TABLES_AT:08X}",
+        f"a_bar:\t.long 0x{STATUS_TABLES_AT + 4 * len(colour_at):08X}",
+        f"a_lit:\t.long 0x{STATUS_TABLES_AT + 4 * len(colour_at) + 5 * BAR_ENTRY:08X}",
         "a_slots:\t.long d_slots",
         "a_agc:\t.long d_agc",
         "a_tones:\t.long d_tones",
         "a_nb:\t.long t_nb",
         "a_dnr:\t.long t_dnr",
-        *(f"c_{name}:\t.long 0x{rgb:08X}" for name, rgb in colours.items()),
         *(f"l_{_sym(name)}:\t.long d_{_sym(name)}" for name in labels),
         "d_accents:",
         *(f"\t.long 0x{a.outline:08X}" for a in ACCENTS),
@@ -2360,12 +2403,66 @@ def status_asm(art: Art) -> str:
         *(_rect_words(r) for r in gps_rects),
         "d_slots:",
         *slots,
-        "d_bar:",
-        needle_words(bar_tables()).rstrip("\n"),
         *strings(),
         "",
     )
     return _pool_relative(lines)
+
+
+def status_sections(art: Art) -> dict[int, tuple[str, str | None]]:
+    """The status line's sections in ``new-layout.toml``, by address: (asm source, kind).
+
+    The one generator of their ``data``: :func:`write_sections` writes it, and the tests
+    compare the file with it.
+    """
+    return {
+        CTX_SAVE_AT: (ctx_save_asm(), None),
+        FONT9_AT: (font_words(art.strips["nl-text-9"]), None),
+        STATUS_AT: (status_asm(art), None),
+        STATUS_TABLES_AT: (table_words(status_tables()), "bytes"),
+    }
+
+
+def toml_string(text: str) -> str:
+    """``text`` as a one-line TOML basic string."""
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+    return '"' + escaped.replace("\t", "\\t").replace("\n", "\\n") + '"'
+
+
+def write_sections(
+    text: str,
+    sections: dict[int, tuple[str, str | None]],
+    assemble: Callable[[str, int], bytes],
+    assembler: str,
+) -> str:
+    """``text`` (a patch-set file) with the ``data`` of each section in ``sections`` rebuilt.
+
+    Each section must already be in the file at its address, with the same ``kind``; only
+    its ``data`` line changes, assembled at its address.
+
+    Raises:
+        ValueError: a section that is not in the file, or whose ``kind`` differs.
+    """
+    blocks = text.split("\n[[")
+    for address, (source, kind) in sections.items():
+        head = f"section]]\naddress = 0x{address:08X}\n"
+        found = [i for i, b in enumerate(blocks) if b.startswith(head)]
+        if len(found) != 1:
+            msg = f"no single section at 0x{address:08X}"
+            raise ValueError(msg)
+        lines = blocks[found[0]].split("\n")
+        if (f'kind = "{kind}"' if kind else None) != next(
+            (line for line in lines if line.startswith("kind = ")), None
+        ):
+            msg = f"the section at 0x{address:08X} is not of kind {kind!r}"
+            raise ValueError(msg)
+        code = assemble(source, address)
+        data = (
+            f'data = {{ arch = "sh2a", asm = {toml_string(source)}, bytes = "{code.hex()}", '
+            f"assembler = {toml_string(assembler)} }}"
+        )
+        blocks[found[0]] = "\n".join(data if line.startswith("data = ") else line for line in lines)
+    return "\n[[".join(blocks)
 
 
 def _pool_relative(lines: Sequence[str]) -> str:
@@ -2849,11 +2946,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     preview = commands.add_parser("preview", help="write PNG previews of the sample states")
     preview.add_argument("out", type=Path)
     commands.add_parser("tables", help="print the accent, touch and strip tables")
+    sections = commands.add_parser("sections", help="rebuild the status-line sections' data")
+    sections.add_argument("toml", type=Path, help="patches/scope-layout/new-layout.toml")
     args = parser.parse_args(argv)
     art = load_art()
     if args.command == "tables":
         for line in tables(art):
             print(line)
+        return 0
+    if args.command == "sections":
+        toolchain = _toolchain()
+        args.toml.write_text(
+            write_sections(
+                args.toml.read_text(encoding="utf-8"),
+                status_sections(art),
+                lambda source, address: toolchain.assemble("sh2a", source, address),
+                toolchain.assembler_version("sh2a"),
+            ),
+            encoding="utf-8",
+        )
         return 0
     args.out.mkdir(parents=True, exist_ok=True)
     for name, screen in SAMPLES.items():

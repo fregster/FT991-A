@@ -135,7 +135,7 @@ def test_patch_set_places_the_model_needle() -> None:
     """new-layout.toml's needle sections are the model's routine and band blocks, below the art."""
     with (REPO_ROOT / "patches" / "scope-layout" / "new-layout.toml").open("rb") as handle:
         raw = tomllib.load(handle)
-    hooks = (nl.METER_AT, nl.DIGITS_AT, nl.STATUS_AT, nl.FONT9_AT, nl.CTX_SAVE_AT)
+    hooks = (nl.METER_AT, nl.DIGITS_AT, nl.CTX_SAVE_AT, *nl.status_sections(ART))
     placed = {s["address"]: s["data"] for s in raw["section"] if s["address"] not in hooks}
     layout = nl.needle_layout(ART)
     assert len(placed) == len(layout)

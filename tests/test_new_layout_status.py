@@ -99,7 +99,7 @@ def test_bar_tables_give_the_model_colours(*, vhf: bool, am: bool, value: int) -
         })  # fmt: skip
         index = 2 * vhf + am if function == nl.RF_PWR else nl.OTHER_FUNCTION
         red, yellow, ticks, t0, t1, t2, table, _ = tables[8 * index : 8 * index + 8]
-        lit = lit_tables[256 * table + value] - nl.LIT_BIAS
+        lit = lit_tables[256 * table + value]
         colours = tuple(
             nl.BAR_OFF if k >= lit else nl.BAR_RED if k >= red
             else nl.BAR_YELLOW if k >= yellow else nl.BAR_ON
@@ -133,6 +133,31 @@ def test_status_source_names_the_stock_calls() -> None:
     assert "mov.l a_" not in source  # every pool word is read through r13
 
 
+NEW_LAYOUT_TOML = REPO_ROOT / "patches" / "scope-layout" / "new-layout.toml"
+
+
+def test_write_sections_reproduces_the_committed_file() -> None:
+    text = NEW_LAYOUT_TOML.read_text(encoding="utf-8")
+    raw = tomllib.loads(text)
+    committed = {s["address"]: bytes.fromhex(s["data"]["bytes"]) for s in raw["section"]}
+    (version,) = {s["data"]["assembler"] for s in raw["section"]}
+    sections = nl.status_sections(ART)
+    assert nl.write_sections(text, sections, lambda _src, at: committed[at], version) == text
+
+
+def test_write_sections_refuses_a_missing_or_retyped_section() -> None:
+    text = NEW_LAYOUT_TOML.read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="no single section"):
+        nl.write_sections(text, {0x0C0D8A04: ("", "bytes")}, lambda _s, _a: b"", "v")
+    with pytest.raises(ValueError, match="not of kind"):
+        nl.write_sections(text, {nl.STATUS_AT: ("", "bytes")}, lambda _s, _a: b"", "v")
+
+
+def test_toml_string_round_trips() -> None:
+    text = 'a\tb "c" \\d\n'
+    assert tomllib.loads(f"x = {nl.toml_string(text)}")["x"] == text
+
+
 # --------------------------------------------------------------------------- emulation
 
 
@@ -140,9 +165,12 @@ def _image() -> bytes:
     code = asm.assemble("sh2a", nl.status_asm(ART), nl.STATUS_AT)
     assert len(code) <= nl.STATUS_CODE_MAX
     font = nl.mask_font(STRIP)
-    image = bytearray(nl.STATUS_AT + len(code) - LOAD)
+    tables = nl.status_tables()
+    assert len(tables) <= nl.STATUS_TABLES_MAX
+    image = bytearray(nl.STATUS_TABLES_AT + len(tables) - LOAD)
     image[nl.FONT9_AT - LOAD : nl.FONT9_AT - LOAD + len(font)] = font
-    image[nl.STATUS_AT - LOAD :] = code
+    image[nl.STATUS_AT - LOAD : nl.STATUS_AT - LOAD + len(code)] = code
+    image[nl.STATUS_TABLES_AT - LOAD :] = tables
     return bytes(image)
 
 
@@ -371,15 +399,22 @@ def test_patch_set_places_the_model_status_hook() -> None:
     with (REPO_ROOT / "patches" / "scope-layout" / "new-layout.toml").open("rb") as handle:
         raw = tomllib.load(handle)
     sections = {s["address"]: s["data"] for s in raw["section"]}
+    kinds = {s["address"]: s.get("kind") for s in raw["section"]}
+    for address, (source, kind) in nl.status_sections(ART).items():
+        assert sections[address]["asm"] == source, hex(address)
+        assert kinds[address] == kind, hex(address)
     assert sections[nl.STATUS_AT]["asm"] == nl.status_asm(ART)
     assert sections[nl.FONT9_AT]["asm"] == nl.font_words(STRIP)
     assert sections[nl.CTX_SAVE_AT]["asm"] == nl.ctx_save_asm()
+    assert bytes.fromhex(sections[nl.STATUS_TABLES_AT]["bytes"]) == nl.status_tables()
     assert bytes.fromhex(sections[nl.CTX_SAVE_AT]["bytes"]) == bytes(nl.CTX_BYTES)
     assert nl.CTX_SAVE_AT + nl.CTX_BYTES <= nl.FONT9_AT
     assert len(bytes.fromhex(sections[nl.STATUS_AT]["bytes"])) <= nl.STATUS_CODE_MAX
     assert len(bytes.fromhex(sections[nl.FONT9_AT]["bytes"])) <= nl.FONT9_MAX
     assert nl.FONT9_AT + nl.FONT9_MAX == nl.STATUS_AT
-    assert nl.STATUS_AT + nl.STATUS_CODE_MAX == nl.DIGITS_AT
+    assert nl.STATUS_AT + nl.STATUS_CODE_MAX == nl.STATUS_TABLES_AT
+    assert len(nl.status_tables()) <= nl.STATUS_TABLES_MAX
+    assert nl.STATUS_TABLES_AT + nl.STATUS_TABLES_MAX == nl.DIGITS_AT
     glyph_end = max(d["address"] for d in raw["generated"] if d["name"].startswith("nl-a-"))
     assert glyph_end < nl.FONT9_AT
     (patch,) = [p for p in raw["patch"] if p["address"] == nl.SUB_LITERAL]
