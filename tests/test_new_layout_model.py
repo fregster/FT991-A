@@ -189,6 +189,10 @@ def test_every_element_is_inside_its_box(sample: str) -> None:
         "digits:vfo-b": "vfo-b-row",
         "tag:tag": "tag",
         "channel-badge": "channel-badge",
+        "channel-badge-split": "channel-badge-split",
+        "c4fm": "c4fm",
+        "emergency": "emergency",
+        "tag:status": "dsp-badges",
         "multi-label": "multi-label",
         "status-text": "vfo-b-text",
         "clock": "clock",
@@ -223,8 +227,8 @@ def test_every_element_is_inside_its_box(sample: str) -> None:
                 assert inside(box, nl.BOXES["bar"]), role
         elif k in ("hi-swr", "gps"):
             assert inside(box, nl.BOXES["hi-swr" if k == "hi-swr" else "gps"]), role
-        elif role == "channel-badge:text":
-            assert strictly_inside(box, nl.BOXES["channel-badge"]), role
+        elif role in {"channel-badge:text", "channel-badge-split:text", "emergency:text"}:
+            assert strictly_inside(box, nl.BOXES[k]), role
         elif role in expect:
             assert inside(box, nl.BOXES[expect[role]]), (role, box)
         else:
@@ -528,6 +532,31 @@ def test_tile_four_code_follows_its_role() -> None:
     assert nl.touch_table(vox)[7].code == nl.VOX_CODE
     assert nl.touch_table(frame_with(b36=0x01, b37=0x01))[7].code == nl.SPLIT_CODE
     assert nl.touch_table(frame_with())[7].code == nl.SPLIT_CODE
+
+
+def test_the_engine_writes_the_model_tiles() -> None:
+    """The engine's tile entries and tile-4 rule (layouts.py, PR 3c) are the model's, for
+    every value of frame bytes 36 and 37."""
+    spec = importlib.util.spec_from_file_location(
+        "ft991a_layouts_tiles", REPO_ROOT / "tools" / "display" / "layouts.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    lm = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = lm
+    spec.loader.exec_module(lm)
+    entries = lm.tile_entries()
+    for b36, b37 in itertools.product(range(256), range(256)):
+        tiles = nl.touch_table(frame_with(b36=b36, b37=b37))[4:8]
+        assert [t.code for t in tiles[:3]] == list(lm.TILE_CODES[:3])
+        assert tiles[3].code == lm.tile_code(b36, b37), (b36, b37)
+    tiles = nl.touch_table(nl.RX)[4:8]
+    assert entries == b"".join(
+        bytes((code, 0)) + b"".join(v.to_bytes(2, "big") for v in (t.x, t.y, t.w, t.h))
+        for code, t in zip(lm.TILE_CODES, tiles, strict=True)
+    )
+    assert lm.NEW_ENTRIES == len(nl.touch_table(nl.RX)) == lm.S1_ENTRIES + nl.TILE_COUNT
+    assert lm.VOX_TILE_CODE == nl.VOX_CODE
 
 
 # ------------------------------------------------------------------- decoding

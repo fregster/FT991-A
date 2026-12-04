@@ -630,17 +630,15 @@ inclusive pixel ranges on the 320×240 screen.
     - `EXT TX` (magenta) in place of the clock.
 
     A clock nibble over 9 draws blank, in the model and the hook alike.
-  - **Data encoding, deliberate.** Two choices keep the hook's data from looking like code
-    or pointers to preflight. They are encoding choices, not exemptions; the checks run
-    unchanged and pass on `new-layout` alone.
-    - The lit-segment tables store each count plus 0x80 (`LIT_BIAS`), and the hook
-      subtracts it. Without the bias, four equal counts such as 0x0C0C0C0C would read as a
-      pointer into the freed block (T7).
-    - The bar-yellow colour word 0x00FFD200 sits last among the colours, just before the
-      label pointers. Its low half 0xD200 decodes as a `mov.l @(0,PC)`, and the next word
-      must not be a low-window colour (T6).
-    - Both are covered by the tests: the bar tables against the model, and the preflight
-      pins.
+  - **Data encoding (PR 3c).** The colour words and the bar tables are plain values, so
+    they sit in a `kind = "bytes"` section of their own at 0x0C0D8A00 (`status_tables`),
+    in their natural encoding: 12 colour words (0x00RRGGBB), the five bar entries, then the
+    lit-segment count of every meter value. The hook reaches them through one pool pointer
+    each. Preflight's bytes-section rules apply (patches/README.md): T7 does not read its
+    words as pointers and T6 does not read its halfwords as loads, and a test regenerates
+    the bytes from the model (`tests/test_patch_set_files.py`). Until PR 3c they were in the
+    code section, with each lit count stored plus 0x80 and the yellow word placed last, only
+    so preflight would not read them as code or pointers; both workarounds are gone.
   - **Proof.** `tests/test_new_layout_status.py` runs the hook in `tests/sh2a_emu.py` over
     182 frames, each as frame 0x20 and 0x21, with the stock calls stubbed and a fill that
     paints. Every pixel of y 76–86 must equal the model's `render`, and y 59–75 must be
@@ -649,6 +647,33 @@ inclusive pixel ranges on the 320×240 screen.
     as the stock routine left them; a save area that does not keep its words must leave the
     stock sub display. The callee-saved registers and the stack must be preserved.
     `tests/golden/test_stock_fill_ctx.py` runs the real stock fill (`layout_state2.md` §21).
+
+- **Tiles at run time (PR 3c).**
+  - **Drawing.** The status hook's band now starts at y 54 (never higher: y 53 is the arc
+    box's bottom edge), and after the clear it draws the four tiles of `_tiles` (y 55–74,
+    x 2 + 79 i, 78 wide): the fill, the accent outline (menu 006, values 7–15 as BLUE), the
+    label in the accent's label colour and the value white when active, else grey, in a
+    second mask font from the `nl-text-11` strip at 0x0C0CD000 (`kind = "bytes"`). The 17
+    (label, value) records are `tile_records`; the hook picks one per tile from frame
+    bytes 36 and 37 exactly as `tiles` does.
+  - **Draw order [verified, disassembly of 0x0C008A04].** On the main screen (fb1 = 0) the
+    header 0x0C009562 and the top bar 0x0C009B50 are drawn before the sub display (our
+    hook), and the soft keys and the meter box after it. So nothing stock draws over the
+    tiles later in the same pass. For fb1 = 1, 2 or 3 the lower-page routines draw from
+    y 87 and select their own touch tables (0x0C01D31E) [verified].
+  - **Taps.** The engine's tap-area routine (`touch_asm`) calls a tile routine
+    (0x0C0B2100, `tiles_asm`) once it has the layout index. Under NEW it copies four
+    entries (x 1 + 79 i, y 52, 78 × 27; codes 5 ATT, 6 IPO, 7 TUNER, 8 SPLIT/RPT) from a
+    `kind = "bytes"` section at 0x0C0B2180 into table 0 after its five stock entries, sets
+    entry 8's code to 9 (VOX) by `tile_code`, and raises the count from 5 to 9. On Classic it
+    puts the count back to 5 and zeroes the four entries. The hit test reads the count at
+    0x0C01DA8E and 0x0C01DB5E, after the hook at 0x0C01DA20 [verified], so the change takes
+    effect on the same tap. Codes 5–9 are a bare `rts` in stock MAIN; they act only with
+    the MAIN patch `tile-keys` (above, `tile_codes.md` §8).
+  - **Proof.** `tests/test_new_layout_status.py` checks every tile state (ATT × preamp ×
+    tuner, and the 32 tile-4 cases) pixel for pixel against `render` over y 54–86;
+    `tests/golden/test_scope_touch.py` checks every New tap against the model's touch table;
+    the Classic hit-test grid (`hits`, pinned before PR 3c) is unchanged.
 
 - **The stock clear of y 201–205 must go.** The routine 0x0C00AC28 clears those rows
   (`status_block.md` §3). In v2 they hold waterfall rows 201 and the frame, so ending the
@@ -1142,8 +1167,14 @@ step on the user's image (found by hash, skipped when absent).
   - **Preflight T6 has nothing to review:** the cells are stored as offsets from 0x0C0D9400
     and T's address is computed with `movi20`, so no literal-pool halfword reads as a
     `mov.l` (0xDnxx) with a low-window slot.
-  - **Not done here:** the scale-name and red "PO TX" labels (the text routine) and the rest
-    of the New screen. In New mode stock's bar width and peak-hold state are not updated;
+  - **Labels (PR 3c).** The meter hook now saves the whole drawing context first (the status
+    hook's entry +8, each word read back; if one does not stick, the stock meter routine
+    runs instead) and, after the needles, calls entry +12: the outer scale's name at (4, 10)
+    in grey (`S` in receive, the selected TX meter in transmit), and `PO` at (4, 50), grey
+    in receive or `PO TX` in red on the TX bit, in the `nl-text-9` mask font, clipped to the
+    arc art (2, 2)–(127, 51). Then the context is copied back. Checked pixel for pixel
+    against `_meter`'s `scale-name` and `tx-cue` roles for every selection, RX and TX.
+  - **Not done here:** the rest of the New screen. In New mode stock's bar width and peak-hold state are not updated;
     Classic redraws them when it is selected again [inferred; bench `new-layout` step 5.4,
     since emulating the stock redraw needs S3a's emulator extension].
 - **PO in transmit.** The inner needle takes its position from one accessor, `po_step`:
@@ -1371,6 +1402,39 @@ maintainer's mock-up (`new_layout(mem=…)`).
   state bytes 44–55 hold `R:` + ID rather than a tag. They go to the status line in the same
   8 px style, as the stock (102,0) text does.
 
+**At run time (PR 3c).** In the status hook, after the tiles, when frame byte 8 bits 3–0
+are 2 (memory):
+
+- **Channel badge** for state bytes 2–9 only (no badge, and so no tag, for 0, 1 or ≥ 10):
+  the fill in CHANNEL_FILL over x 134–168, y 31–47, then the text white, centred, baseline
+  43, in the `nl-text-11` mask font. The text is a fixed string per state (`CHANNEL_TEXTS`,
+  `CHANNEL_STRING`), plus for states 2 and 8 the channel bytes 41–43, trimmed; state 2
+  takes `P-` when the last character is `L` or `U`. Every channel text stock sends
+  (01–99, 1L–9U, 5 MHz 01–10) has its ink inside the badge (host test); the advance of the
+  widest (`5M-08`, 36 px) is 1 px over the box, but its first column is blank.
+- **Tag** when bytes 44–55 hold any non-space after `printable` (every byte outside
+  0x20–0x7E becomes a space, as the stock DG-ID routine leaves the cell empty for a byte it
+  has no image for [verified, 0x0C019292]; trailing spaces trimmed): x 169–318, y 31–49 is
+  cleared, then the tag is drawn light blue, right-aligned to x 318, baseline 45, in the
+  large `nl-tag` mask font (0x0C0CE000, `kind = "bytes"`), or in `nl-text-11` when wider
+  than the 141 px tag box (`_fitted_tag`). The model (`render`) draws the tag only with a
+  channel badge, as the hook does.
+- **Not drawn yet:** the VFO-B digits in the row when there is no tag, and the right-column
+  badges (state, mode); stock still draws its sub display there before the hook.
+
+**DG-ID text (fb2 b4) at run time (PR 3c).** The top bar 0x0C009B50 calls the stock DG-ID
+routine 0x0C013B86 instead of the VFO-A digits when fb2 bit 4 is set [verified]. Its only
+holder is the literal-pool word 0x0C009C28, read only by the `mov.l` at 0x0C009B46 and the
+`jsr/n` after it (golden census `test_the_dgid_literal_is_only_called_through`). The stock
+routine draws eight 27 × 31 images at x 45 + 29 i, y 18, and two font-4 characters at
+(278, 34) [verified by emulating the pinned image], which would land outside the New VFO-A
+box. So the word now points at the status hook's entry +4. With rule P0 and 159 = NEW it
+saves the context (read back; on failure, the stock routine), clears the VFO-A box
+x 172–318, y 4–28, and draws `dgid_text` (bytes 72–79 unless byte 72 is 0, then 80–81 unless
+byte 80 is 0, `printable`, trimmed) light blue, right-aligned to x 318, baseline 24, in the
+fitted tag font; then it restores the context. Otherwise it jumps to the stock routine with
+r4 unchanged. Emulated against `render` (`tests/test_new_layout_status.py`).
+
 **Bench items.**
 
 - Recall a memory with a 12-character tag that uses `-` and `/`; check every character is
@@ -1381,6 +1445,23 @@ maintainer's mock-up (`new_layout(mem=…)`).
 - In memory mode, without split, set VFO-B to a distinct frequency and note what the stock
   sub display shows. This settles what 0xFF23A8 is.
 - Turn on SPLIT in memory mode and confirm the sub display switches to VFO-B.
+
+**Built in PR 3d (top section, `new_layout.top_asm`).**
+
+- A memory state with a channel badge (frame byte 5 = 2–9) and a tag shows the badge and
+  the large tag, as PR 3c. **Without a tag** (bytes 44–55 all spaces or 0 after trimming)
+  the VFO-B row shows frame bytes 15–19 in grey, as stock's sub display does. What those
+  bytes hold in memory mode (0xFF23A8) is still the bench item above; the New layout shows
+  them whatever they are [inferred: same bytes as stock draws].
+- **SPLIT beats memory.** With SPLIT on (sub display 0) and a valid channel, the right
+  column shows a compressed channel badge (`channel-badge-split`, 35 × 10, CHANNEL_FILL,
+  `nl-text-9` white) in place of the VFO-B label, then the VFO-B mode badge; the VFO-B row
+  shows the VFO-B digits; the tag, truncated to 78 px, goes on the status line in the
+  DSP-badge box (x 128–205) in TAG_BLUE, replacing the AGC / NB / DNR badges.
+- Emulation: `tests/test_new_layout_status.py::test_hook_draws_the_model_right_column_and_vfo_b_row`
+  (split + memory in states 1, 2, 3, 8, 9 and 10, four tags each; receive and transmit)
+  and `tests/golden/test_new_layout_screen.py` (`memory`, `memory-no-tag`,
+  `split-memory` on the composed screen).
 
 ### 7.11 Parity: every stock state and where the New layout shows it
 
@@ -1441,7 +1522,7 @@ rows still to resolve.
 | Scan paused on a signal: MHz dot blinks | fb8 b7, cleared on the blink phase (0x2CD96–0x2CDBE: 0xFF2020 b7, b5, not b0; 0xFF200B b0) [verified] | dot 35 drawn only when b7 | the New MHz dot is drawn only when fb8 b7 is set; MAIN supplies the blink |
 | Keypad frequency entry | 0xFF2016 b6: fb10–14 = keypad buffer, nibble 0xA = blank; cursor digit blanked on the blink phase (0x2CE34) [verified] | digits blank or blink in place | New digit renderer draws nibble 0xA as blank |
 | Leading-zero / digit flags | fb8 b6 (VFO-A), b5/b4 (VFO-B) [inferred] | leading-zero rule (0x0C01378C) | copy the rule; bench |
-| DG-ID memory tag replaces the frequency every 3 s | fb2 b4 (0xFF2065 b3, toggled at 0x3BF68 in C4FM when a DG-ID memory is set); 8 chars fb72–79 + 2 digits fb80–81 [verified code + manual] | 0x0C013B86 draws text instead of the digits | **GAP → proposal:** when fb2 b4 is set, the VFO-A digit box shows the 8 characters and 2 digits in the tag font (§7.10), light blue, right-aligned to x 318 |
+| DG-ID memory tag replaces the frequency every 3 s | fb2 b4 (0xFF2065 b3, toggled at 0x3BF68 in C4FM when a DG-ID memory is set); 8 chars fb72–79 + 2 digits fb80–81 [verified code + manual] | 0x0C013B86 draws text instead of the digits | the VFO-A digit box shows the 8 characters and 2 digits in the tag font, light blue, right-aligned to x 318 (PR 3c: the DG-ID literal 0x0C009C28 hooked, §7.10) |
 | C4FM sub-mode DN / VW / AN | fb2 b7–5 [verified] | 27×7 at (260,18) | (136,48) (§7.5) |
 | WIRES-X / GM header icons | fb35 b7–4 [inferred; meanings open] | WIRES-X logo 39×32 over the state and mode labels; "X", "P", "(R)" at (45,5) | **GAP → proposal:** a `WX` / `GM` badge in place of the state badge (132,3) while fb35 is non-zero, plus the small X/P/(R) marks to its right. Meanings are to be settled with WS7. |
 | MULTI-knob function (18 codes) | fb6 [verified TFT switch] | label (0,45) | status line label (4,77) (§7.5) |
@@ -1492,7 +1573,7 @@ rows still to resolve.
 | Opening, version, panel test, clock set | 0x70, 0x71, 0x74, 0x75 [inferred / 0x75 verified] | full screen or header | unchanged; 0x75 feeds the clock |
 | Main-screen error / "please wait" messages | none in stock [verified by image census] | — | nothing needed |
 | **Transmit** | | | |
-| TX state | no stock bit; fb2 b1 with PR #85 [verified] | front-panel LED only | "PO TX" red, arc swap (§7.8) |
+| TX state | no stock bit; fb2 b1 with PR #85 [verified] | front-panel LED only | "PO TX" red at (4,50) and the outer scale name at (4,10), arc swap (§7.8; labels drawn by the meter hook since PR 3c) |
 | Frame 0x20 during TX | change-driven [inferred] | — | do not rely on a steady flow; bench (`tx-status-bit` 5.4) |
 | Tuner tune | TUNER blink, SWR forced [verified] | blinking icon, SWR | tile 3 blinks; arc on SWR |
 | Split TX | 0x970E copies the VFO-B record in TX [verified]; effect on fb10–14 and icons [unverified] | — | bench item; the New layout draws whatever the frame carries |
@@ -1520,6 +1601,49 @@ receive-time red PO is dropped.
 - what 0xFF23A8 holds;
 - frames 0xF0–0xF2 (not traced);
 - frame 0x73, which no MAIN sender was found for.
+
+**PR 3d: the composed screen [verified by emulation unless tagged].**
+`tests/golden/test_new_layout_screen.py` boots tft-final (the pinned stock image plus every
+tft-final set) to the display set-up and runs the real main-screen routine 0x0C008A04 with
+only the scope blit routine 0x0C01584C stubbed. Before PR 3d that run showed, on a NEW frame:
+
+- the stock header gradient (image 0x0C0F3528, 320 × 59) behind the New art in y 0–53, and
+  stock's "VFO-A" label (0,0), mode text (0,18) and "RF-P" (0,45) through the gaps;
+- the stock clock at the top right, stray marks near x 200–265, y 1–5, and the stock bar
+  line at y 53 (x ≈ 130–299), plus stock pixels in column 0 and rows 52–53 beside the arc;
+- no accent outline round the arc box (nothing drew it at run time);
+- the VFO-A box filled **white**, hiding the digits, and the tile interiors black instead
+  of #2D2D34: the fill paints a rect's interior in ctx + 60, not the pen colour, and the
+  stock MULTI bar leaves ctx + 60 white (`layout_state2.md` §21.1).
+
+Which routines draw y 0–53 [verified, call census of the pinned image]: the header
+0x0C009562 and top bar 0x0C009B50 are called only from page routines (0x0C008A04 for frame
+0x20, and 0x0C0188A6 via the literal at 0x0C0189B4, for another frame's page). Under rule
+P0 only 0x0C008A04 draws on frames 0x20 / 0x21, and there the status hook (through the sub
+display literal 0x0C008BEC) runs after both in the same pass, so its clear always follows
+them [inferred from the one-page-routine-per-frame rule; the composed run verifies the
+frame-0x20 pass].
+
+PR 3d clears y 0–53 (but for the arc art, which the meter hook blits opaquely later in the
+pass, and the VFO-A box, which the digits hook owns) in black, draws the arc box outline in
+the accent, the right-column badges and the VFO-B row, and sets the interior colour for
+every New fill. After it, **y 0–86 of the composed screen is the model's `render`, pixel
+for pixel**, for SPLIT (RX), CLAR (TX), memory with and without a tag, SPLIT + memory, C4FM
+and C4FM EMERGENCY. With Classic the whole composed screen, scope included, is stock's
+pixel for pixel. The C4FM header calls a scaled-glyph blend (0x0C049B98) that uses the FPU;
+the interpreter gained the single-precision subset it needs (`tests/sh2a_emu.py`, unit
+tests in `tests/test_sh2a_emu.py`).
+
+**C4FM station text [verified, static: TFT 0x0C00A3A0–0x0C00A4F0].** Stock draws the
+callsign (frame bytes 20–29) at (127,66). If byte 35 has bits 7 and 3 set it blits image
+869 (EMERGENCY, red text) at (254,62) and no distance. Otherwise, if byte 37 bit 6 is set,
+it draws the distance (bytes 30–34) at (254,72) and a unit image: 858 when byte 37 bit 7
+is set, else 857. 857 decodes to "km" [verified]; 858 is therefore the mile unit
+[inferred]. The New layout puts the callsign in the VFO-B row (`nl-text-11`, x 172,
+baseline 41) and the distance and unit (`nl-text-9`, right-aligned to x 318, baseline 48)
+or a filled red EMERGENCY badge (258,40)–(318,49) under it, with the same gating. The
+C4FM sub-mode (frame byte 2 bits 7–5: DN, VW, AN) is drawn in the 27 × 6 box under the
+mode badges, and the `R:` tag on the status line as for SPLIT + memory.
 
 ### 7.12 Menu 006 DISPLAY COLOR as the New layout's accent colour (design)
 
@@ -1650,6 +1774,11 @@ So the accent can never hide a state.
 **Bench.** Step through all seven colours in menu 006 on the New layout and photograph each
 one. Check the outlines are visible and the badge text is readable in daylight at the
 lowest backlight setting (menu 008 = 0).
+
+**PR 3d: EMERGENCY.** The C4FM EMERGENCY cue is a filled red badge with white text, a
+second whitelisted red role beside HI-SWR (`RED_ROLES`, never from the accent). Stock draws
+it as red text. This is a design choice that needs the maintainer's confirmation against
+the "no red outside TX and HI-SWR" rule above.
 
 ### 7.13 New layout: scope tap toggles SPLIT / SPECTRUM ONLY (design, accepted)
 
@@ -1877,6 +2006,13 @@ and `buffer_map`; the preview set adds `rx-spectrum`.
 waterfall restarts empty. Tap it in transmit: nothing changes, and the meter swap works in
 both sub-states. Power on with 158 = 5 and 159 = NEW: SPECTRUM ONLY. Change the scope mode
 from MAIN: the New layout does not change.
+
+**PR 3d [verified by emulation].** The scope frame routine's interior fill now sets the
+interior colour (SET_FILL 0) as well as the pen; before, it was black only because ctx + 60
+still held its boot value when the routine ran (`layout_state2.md` §21.1). The composed
+main-screen test (§7.11) runs the frame routine inside the real 0x0C008A04 pass; it
+compares y 0–86 only, so the frame itself stays covered by
+`tests/golden/test_new_scope.py`.
 
 ## 8. Requests to other workstreams
 

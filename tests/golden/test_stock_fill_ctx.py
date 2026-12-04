@@ -144,3 +144,42 @@ def test_the_stock_fill_writes_only_the_frame_buffer_and_ctx_50(
     after = [cpu.read8(ctx + k) for k in range(nl.CTX_BYTES)]
     assert [k for k in range(nl.CTX_BYTES) if before[k] != after[k]] == [50, 51]
     assert cpu.read(ctx + 50, 2) == 0
+
+
+@pytest.mark.parametrize(
+    ("rect", "pen", "inside"),
+    [
+        ((10, 60, 40, 80), nl.WHITE, nl.BLACK),
+        ((10, 60, 40, 80), nl.BLACK, nl.WHITE),
+        ((100, 70, 102, 72), nl.BAR_YELLOW, nl.TAG_BLUE),  # one interior pixel
+        ((200, 60, 201, 61), nl.WHITE, nl.BAR_YELLOW),  # 2x2: all edge
+    ],
+)
+def test_the_stock_fill_paints_its_edge_in_the_pen_and_its_inside_in_ctx_60(
+    booted: Booted, rect: tuple[int, int, int, int], pen: int, inside: int
+) -> None:
+    """PR 3d: the stock fill's 1 px edge is the SET_COLOUR pen; everything inside it is the
+    colour SET_FILL (0x0C055950) stored at ctx + 60 (RGB565), which it also keeps as given at
+    ctx + 648. At boot ctx + 60 is 0 (black), so a fill with only SET_COLOUR looked right
+    until a stock routine left another interior colour (layout_state2.md §21)."""
+    base, _ = booted
+    cpu = _Traced(base.image, ram=dict(base.ram))
+    cpu.log = []
+    ctx = cpu.read(nl.CTX_CELL, 4)
+    assert cpu.read(ctx + nl.FILL_WORD, 4) & 0xFFFF == 0  # black at boot
+    frame_buffer = cpu.read(cpu.read(ctx + 72, 4) + 8, 4)
+    _call(cpu, nl.SET_CLIP, ctx, _rect(cpu, 0, 0, 319, 239))
+    _call(cpu, nl.SET_COLOUR, ctx, pen)
+    writes = _call(cpu, nl.SET_FILL, ctx, inside)
+    assert {a for a, _, _ in writes if not STACK - 0x1000 <= a < STACK} <= {
+        ctx + nl.FILL_WORD + k for k in range(4)
+    } | {ctx + nl.FILL_GIVEN + k for k in range(4)}
+    assert cpu.read(ctx + nl.FILL_WORD, 4) & 0xFFFF == nl.tft_images.rgb565(inside)
+    assert cpu.read(ctx + nl.FILL_GIVEN, 4) == inside
+    _call(cpu, nl.FILL_RECT, ctx, _rect(cpu, *rect))
+    x0, y0, x1, y1 = rect
+    for y in range(y0, y1 + 1):
+        for x in range(x0, x1 + 1):
+            edge = x in (x0, x1) or y in (y0, y1)
+            word = cpu.read(frame_buffer + 2 * (320 * y + x), 2)
+            assert word == nl.tft_images.rgb565(pen if edge else inside), (x, y)

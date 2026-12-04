@@ -1904,10 +1904,12 @@ def hit_hook_asm() -> str:
 def touch_asm(areas: int) -> str:
     """SH-2A source of the tap-area routine (our code), linked at :data:`TOUCH`.
 
-    When table 0 has S1's five entries it writes entry 4's y and h: the area of the
-    engine's state index (transmit included, :func:`index_asm`) on the scope screens (frame
-    ID 0x20 or 0x21, rule P0), else stock's (index 0). It then sets r0, r1, r2, r5, r6 and
-    r7 exactly as the stock instructions it replaces, and keeps r3, r4 and r8-r15.
+    When table 0 has S1's five entries, or the New layout's nine (:func:`tiles_asm`), it
+    writes entry 4's y and h: the area of the engine's state index (transmit included,
+    :func:`index_asm`) on the scope screens (frame ID 0x20 or 0x21, rule P0), else stock's
+    (index 0). Before that it calls :data:`TILES` with the index, which adds or removes the
+    New layout's four tile entries. It then sets r0, r1, r2, r5, r6 and r7 exactly as the
+    stock instructions it replaces, and keeps r3, r4 and r8-r15.
     """
     return "\n".join(
         (
@@ -1915,8 +1917,10 @@ def touch_asm(areas: int) -> str:
             "\tmov.l 92f,r1",
             "\tmov.l @r1,r0",
             f"\tcmp/eq #{S1_ENTRIES},r0",
+            "\tbt 0f",
+            f"\tcmp/eq #{NEW_ENTRIES},r0",
             "\tbf 8f",
-            "\tmov #0,r2",
+            "0:\tmov #0,r2",
             "\tmov.l 93f,r1",
             "\tmov.b @r1,r0",
             "\tcmp/eq #0x20,r0",
@@ -1925,7 +1929,11 @@ def touch_asm(areas: int) -> str:
             "\tbf 2f",
             "1:",
             *index_asm("r2", "r3", "81"),
-            "2:\tshll2 r2",
+            "2:\tsts.l pr,@-r15",
+            "\tmov.l 98f,r1",
+            "\tjsr/n @r1",
+            "\tlds.l @r15+,pr",
+            "\tshll2 r2",
             "\tmov.l 95f,r1",
             "\tadd r2,r1",
             "\tmov.w @r1+,r0",
@@ -1952,7 +1960,116 @@ def touch_asm(areas: int) -> str:
             f"95:\t.long 0x{areas:08X}",
             f"96:\t.long 0x{SCREEN_WORD:08X}",
             f"97:\t.long 0x{TOUCH_TABLES:08X}",
+            f"98:\t.long 0x{TILES:08X}",
             *index_literals(),
+            "",
+        )
+    )
+
+
+# --- The New layout's tiles (PR 3c, scope_layouts.md §7.5 "Touch areas") -----------------
+#
+# Under NEW, table 0 grows from S1's five entries to nine: the four tiles follow the scope's
+# entry 4. The codes are the MAIN ``tile-keys`` patch's touch codes 5-9 (new_layout.py
+# ATT_CODE ... VOX_CODE); tile 4 sends 8 (SPLIT / RPT) or 9 (VOX) by the role it shows, from
+# frame bytes 36 and 37 as new_layout.tiles(). Each entry is (code u8, 0, x, y, w, h u16),
+# x = 1 + 79 i, y 52, w 78, h 27 (new_layout.touch_table; the model tests check that they
+# agree). The TFT keeps frame bytes 1-81 at COMMON on receipt of frame 0x20 or 0x21
+# (0x0C01A13C / 0x0C01A150 copy 81 bytes there) [verified].
+NEW_ENTRIES: Final = S1_ENTRIES + 4
+TILE_CODES: Final = (5, 6, 7, 8)
+VOX_TILE_CODE: Final = 9
+TILE_ENTRY_BYTES: Final = 10
+TILE_ENTRY: Final = TOUCH_ENTRY + TILE_ENTRY_BYTES
+COMMON: Final = 0x0C31CF78
+#: The tile routine and its entry table, in the engine's free space (layout_state2.md §20).
+TILES: Final = 0x0C0B2100
+TILE_TABLE: Final = 0x0C0B2180
+
+
+def tile_entries() -> bytes:
+    """The four tile entries as :func:`tiles_asm` copies them (tile 4 with the SPLIT code)."""
+    return b"".join(
+        bytes((code, 0)) + b"".join(v.to_bytes(2, "big") for v in (1 + 79 * i, 52, 78, 27))
+        for i, code in enumerate(TILE_CODES)
+    )
+
+
+def tile_code(fb36: int, fb37: int) -> int:
+    """Tile 4's code, from frame bytes 36 and 37 as new_layout.tiles().
+
+    SPLIT / RPT while byte 37 bits 2-0 are 1-4, else VOX while byte 36 bits 1-0 are 1 or 2,
+    else SPLIT.
+    """
+    if 1 <= fb37 & 7 <= 4 or fb36 & 3 not in (1, 2):  # noqa: PLR2004 - the shift codes
+        return TILE_CODES[3]
+    return VOX_TILE_CODE
+
+
+def tiles_asm() -> str:
+    """SH-2A source of the tile routine (our code), linked at :data:`TILES`.
+
+    Called by :func:`touch_asm` with r2 = the engine index. For a New index (5 or 6) it
+    copies :func:`tile_entries` to entries 5-8 of table 0, sets entry 8's code by
+    :func:`tile_code`, then sets the count to nine. For any other index it puts a count of
+    nine back to S1's five and zeroes entries 5-8 (as stock leaves them); a count of five
+    is left alone, so Classic writes nothing. It clobbers r0, r1 and r5-r7 only.
+    """
+    halfwords = 4 * TILE_ENTRY_BYTES // 2
+    return "\n".join(
+        (
+            "\tmov.l 92f,r1",
+            f"\tmov #{NEW_SPLIT},r0",
+            "\tcmp/hs r0,r2",
+            "\tbt 3f",
+            "\tmov.l @r1,r0",
+            f"\tcmp/eq #{NEW_ENTRIES},r0",
+            "\tbf 9f",
+            f"\tmov #{S1_ENTRIES},r0",
+            "\tmov.l r0,@r1",
+            "\tmov.l 94f,r5",
+            f"\tmov #{halfwords},r6",
+            "\tmov #0,r0",
+            "1:\tmov.w r0,@r5",
+            "\tdt r6",
+            "\tbf/s 1b",
+            "\tadd #2,r5",
+            "9:\trts",
+            "\tnop",
+            "3:\tmov.l 94f,r5",
+            "\tmov.l 95f,r6",
+            f"\tmov #{halfwords},r7",
+            "4:\tmov.w @r6+,r0",
+            "\tmov.w r0,@r5",
+            "\tdt r7",
+            "\tbf/s 4b",
+            "\tadd #2,r5",
+            "\tmov.l 96f,r6",
+            "\tmov.b @(1,r6),r0",
+            "\tand #7,r0",
+            "\ttst r0,r0",
+            "\tbt 5f",
+            "\tmov #4,r7",
+            "\tcmp/hi r7,r0",
+            "\tbf 6f",
+            "5:\tmov.b @r6,r0",
+            "\tand #3,r0",
+            "\ttst r0,r0",
+            "\tbt 6f",
+            "\tcmp/eq #3,r0",
+            "\tbt 6f",
+            f"\tmov #{VOX_TILE_CODE},r0",
+            "\tmov.l 97f,r5",
+            "\tmov.b r0,@r5",
+            f"6:\tmov #{NEW_ENTRIES},r0",
+            "\trts",
+            "\tmov.l r0,@r1",
+            "\t.align 2",
+            f"92:\t.long 0x{TOUCH_COUNT:08X}",
+            f"94:\t.long 0x{TILE_ENTRY:08X}",
+            f"95:\t.long 0x{TILE_TABLE:08X}",
+            f"96:\t.long 0x{COMMON + 35:08X}",
+            f"97:\t.long 0x{TILE_ENTRY + 3 * TILE_ENTRY_BYTES:08X}",
             "",
         )
     )
@@ -2347,6 +2464,8 @@ FRAME_SAVE: Final = 0x0C0D5A00
 CTX_CELL: Final = 0x0C31CEA0
 CTX_WORDS: Final = 171
 SET_CLIP, SET_COLOUR, FILL_RECT = 0x0C0287BC, 0x0C0288B0, 0x0C025B1C
+#: Sets the fill's interior colour, ctx + 60 (layout_state2.md §21, new_layout.SET_FILL).
+SET_FILL: Final = 0x0C055950
 FPSCR_MASK: Final = 0xFFE7FFFF
 #: Menu 006 (the accent): frame byte 3 bits 3-0, in the common block's record 0x0C31CF78
 #: (frame byte n at + n - 1, tx_status_bit.md §1, verified); 7-15 mean BLUE.
@@ -2411,6 +2530,11 @@ def frame_asm() -> str:
             "\tmov #0,r5",
             "\tbsr 50f",
             "\tmov.l 83f,r11",
+            # the interior colour too: the fill paints a rect's inside in ctx + 60, which
+            # SET_FILL sets (layout_state2.md §21); stock may have left it white
+            "\tmov #0,r5",
+            "\tbsr 50f",
+            "\tmov.l 93f,r11",
             "\tmov.l 86f,r8",
             "\tbsr 60f",
             "\tnop",
@@ -2495,6 +2619,7 @@ def frame_asm() -> str:
             f"90:\t.long 0x{FPSCR_MASK:08X}",
             "91:\t.long 99f",
             f"92:\t.long 0x{BLIT:08X}",
+            f"93:\t.long 0x{SET_FILL:08X}",
             "96:",
             *(f"\t.long 0x{c:08X}" for c in NEW_ACCENTS),
             "97:",

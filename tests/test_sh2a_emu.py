@@ -205,3 +205,123 @@ def test_carry_arithmetic(op: int, given: tuple[int, int, int], want: tuple[int,
     cpu.r[4], cpu.r[5], cpu.t = given
     cpu.call(LOAD)
     assert (cpu.r[4], cpu.t) == want
+
+
+# --------------------------------------------------------------------------- FPU subset
+
+
+def _run_fpu(*halfwords: int, fpscr: int = 0x00040001, regs: dict[int, int] | None = None) -> Cpu:
+    code = b"".join(h.to_bytes(2, "big") for h in (*halfwords, 0x006B))  # ... rts/n
+    cpu = Cpu(code)
+    cpu.fpscr = fpscr
+    for n, value in (regs or {}).items():
+        cpu.r[n] = value
+    cpu.call(LOAD)
+    return cpu
+
+
+TWO_THIRDS = (0x445A, 0xF12D, 0x455A, 0xF22D, 0xF123)  # float r4 -> fr1, r5 -> fr2; fdiv
+
+
+@pytest.mark.parametrize(("fpscr", "bits"), [(0x00040001, 0x3F2AAAAA), (0x00040000, 0x3F2AAAAB)])
+def test_fdiv_rounds_as_fpscr_rm_says(fpscr: int, bits: int) -> None:
+    """2 / 3: towards zero (RM = 1, stock's) or to nearest (RM = 0)."""
+    cpu = _run_fpu(*TWO_THIRDS, fpscr=fpscr, regs={4: 2, 5: 3})
+    assert cpu.fr[1] == bits
+    assert cpu.fr[2] == 0x40400000  # 3.0
+
+
+def test_fpu_values() -> None:
+    data = 0x0C3E0000
+    code = (
+        0x445A,
+        0xF02D,  # lds r4,fpul; float fpul,fr0 (2)
+        0x455A,
+        0xF12D,  # lds r5,fpul; float fpul,fr1 (3)
+        0xF468,
+        0xF24C,  # fmov.s @r6,fr4 (-0.5); fmov fr4,fr2
+        0xF21E,  # fmac fr0,fr1,fr2: 2 x 3 - 0.5 = 5.5
+        0xF23D,
+        0x005A,  # ftrc fr2,fpul; sts fpul,r0: 5
+        0xF72B,
+        0xF379,  # fmov.s fr2,@-r7; fmov.s @r7+,fr3
+        0xF73A,  # fmov.s fr3,@r7
+        0x4752,
+        0x4756,  # sts.l fpul,@-r7; lds.l @r7+,fpul
+        0xF31D,
+        0xF50D,  # flds fr3,fpul; fsts fpul,fr5
+        0xF54D,
+        0xF65D,  # fneg fr5; fabs fr6
+        0xF78D,
+        0xF89D,  # fldi0 fr7; fldi1 fr8
+        0x015A,  # sts fpul,r1
+    )
+    cpu = Cpu(b"".join(h.to_bytes(2, "big") for h in (*code, 0x006B)))
+    cpu.r[4], cpu.r[5], cpu.r[6], cpu.r[7] = 2, 3, data, data + 0x100
+    cpu.write(data, 0xBF000000, 4)
+    cpu.fr[6] = 0xC0000000
+    cpu.call(LOAD)
+    assert cpu.fr[2] == cpu.fr[3] == 0x40B00000  # 5.5
+    assert cpu.r[0] == 5
+    assert (cpu.read(data + 0xFC, 4), cpu.read(data + 0x100, 4)) == (5, 0x40B00000)
+    assert cpu.r[7] == data + 0x100
+    assert cpu.r[1] == 0x40B00000
+    assert cpu.fr[5] == 0xC0B00000  # -5.5
+    assert cpu.fr[6] == 0x40000000
+    assert (cpu.fr[7], cpu.fr[8]) == (0, 0x3F800000)
+
+
+@pytest.mark.parametrize(
+    ("op", "a", "b", "fr1", "t"),
+    [
+        (0xF120, 0x40400000, 0x3F800000, 0x40800000, 0),  # fadd: 3 + 1 = 4
+        (0xF121, 0x40400000, 0x40400000, 0x00000000, 0),  # fsub: 3 - 3 = +0
+        (0xF122, 0x40400000, 0xC0000000, 0xC0C00000, 0),  # fmul: 3 x -2 = -6
+        (0xF124, 0x40400000, 0x40400000, 0x40400000, 1),  # fcmp/eq
+        (0xF125, 0x40400000, 0x3F800000, 0x40400000, 1),  # fcmp/gt: 3 > 1
+        (0xF125, 0x00400000, 0x80000001, 0x00400000, 0),  # denormals read as zero
+        (0xF122, 0x00800000, 0x3F000000, 0x00000000, 0),  # a denormal result is zero
+        (0xF122, 0x7F000000, 0x40000000, 0x7F7FFFFF, 0),  # overflow towards zero: max
+    ],
+)
+def test_fpu_arithmetic(op: int, a: int, b: int, fr1: int, t: int) -> None:
+    cpu = Cpu(b"".join(h.to_bytes(2, "big") for h in (op, 0x006B)))
+    cpu.fr[1], cpu.fr[2] = a, b
+    cpu.call(LOAD)
+    assert (cpu.fr[1], cpu.t) == (fr1, t)
+
+
+def test_fpu_rounding_edges() -> None:
+    """To nearest: a tie goes to even, a carry renormalises, overflow is infinity; ftrc
+    saturates."""
+    cases = [
+        (0xF122, 0x3F800001, 0x3F800001, 0x3F800002, 0x00040000),  # (1 + u)^2: 1 + 2u
+        (0xF120, 0x4B7FFFFF, 0x3F000000, 0x4B800000, 0x00040000),  # tie, odd: up and carry
+        (0xF120, 0x4B800000, 0x3F800000, 0x4B800000, 0x00040000),  # 2^24 + 1: tie, even
+        (0xF122, 0x7F000000, 0x40000000, 0x7F800000, 0x00040000),  # overflow: infinity
+    ]
+    for op, a, b, want, fpscr in cases:
+        cpu = Cpu(b"".join(h.to_bytes(2, "big") for h in (op, 0x006B)))
+        cpu.fr[1], cpu.fr[2], cpu.fpscr = a, b, fpscr
+        cpu.call(LOAD)
+        assert cpu.fr[1] == want, hex(a)
+    cpu = Cpu(b"".join(h.to_bytes(2, "big") for h in (0xF13D, 0x006B)))
+    cpu.fr[1] = 0x4F800000  # 2^32
+    cpu.call(LOAD)
+    assert cpu.fpul == 0x7FFFFFFF
+
+
+@pytest.mark.parametrize(
+    ("ops", "fr", "fpscr", "match"),
+    [
+        ((0xF120,), 0x7F800000, 0x00040001, "not finite"),
+        ((0xF123,), 0, 0x00040001, "fdiv by zero"),
+        ((0xF120,), 0, 0x000C0001, "single precision"),  # PR = 1
+        ((0xF12F,), 0, 0x00040001, "outside the model"),
+    ],
+)
+def test_fpu_refusals(ops: tuple[int, ...], fr: int, fpscr: int, match: str) -> None:
+    cpu = Cpu(b"".join(h.to_bytes(2, "big") for h in (*ops, 0x006B)))
+    cpu.fr[2], cpu.fpscr = fr, fpscr
+    with pytest.raises(ModelError, match=match):
+        cpu.call(LOAD)

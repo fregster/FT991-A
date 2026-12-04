@@ -9,11 +9,19 @@ stock DSP drops the new IDs (its gate table does not enable them, `analysis/main
 |---|---|---|---|
 | 160 | `160 RX DSP  DNR RESPONSE` | `NORMAL` (default: Wiener 512 points, 41 ms), `FAST` (256 points, 20 ms) | `EX160;` → `EX1600;`/`EX1601;`; set 0/1 |
 | 161 | `161 RX DSP  DNF SPEED` | `SLOW`, `NORMAL` (default), `FAST` | `EX161;` → `EX1610;`…`EX1612;` (0 SLOW, 1 NORMAL, 2 FAST); set 0–2 |
-| 162 | `162 RX DSP  DNR ALGORITHM` | `AUTO` (default: Wiener for voice, LMS for CW and data), `WIENER`, `LMS` | `EX162;` → `EX1620;`…`EX1622;`; set 0–2 |
+| 162 | `162 RX DSP  DNR ALGORITHM` | `AUTO` (default: Wiener on voice, NLMS on CW/data), `WIENER`, `LMS`, `NLMS` | `EX162;` → `EX1620;`…`EX1623;`; set 0–3 |
 
 The dial stops at both ends (no wrap). Item 162 is the user override of the maintainer's
-default (Wiener for voice, LMS for CW and data); AUTO leaves the choice to the DSP by
+default (Wiener on voice, NLMS on CW/data); AUTO leaves the choice to the DSP by
 mode class.
+
+**NLMS (value 3, #192).** It forces WS11's NLMS DNR in every mode, voice included. WS2
+defined ID 0x7B value 3 for it (`patches/dnr-v2b/README.md`, "NLMS"). The DSP side is
+`dnr-v2b-nlms`; only a DSP built from it acts on 3, and only with it does AUTO use NLMS on
+CW and data. A stage-B DSP without NLMS treats 3 as an unknown value, that is as AUTO, so
+the item is safe with every DSP image. The menu shows only the 16-character value text
+(`AUTO`, `WIENER`, `LMS`, `NLMS`); the firmware has no help line, so "Wiener on voice,
+NLMS on CW/data" for AUTO lives in this README, the registry and the bench procedures.
 
 ## How it works [verified]
 
@@ -21,7 +29,7 @@ mode class.
 (`analysis/main/menu.md` §4.2 and §7.3; same static evidence as 0xFFB468 in
 `patches/ext-tx/README.md`, §Flag byte). Bit 0 = DNR response (1 = FAST); bits 1–2 = the
 DNF speed as sent (0 NORMAL, 1 SLOW, 2 FAST; 3 is never written and reads as NORMAL);
-bits 3–4 = the DNR algorithm as sent (0 AUTO, 1 WIENER, 2 LMS; 3 reads as AUTO). The ROM
+bits 3–4 = the DNR algorithm as sent (0 AUTO, 1 WIENER, 2 LMS, 3 NLMS). The ROM
 default byte 0x7503 is 0x00, so the default and both resets give NORMAL / NORMAL / AUTO.
 
 **Menu slots 6–8** (0x3F818–0x3F823) point to the descriptors at 0x3FE00, 0x3FE46 and
@@ -44,7 +52,7 @@ the menu increment and decrement entries set bit 7) and calls about 25 stock sen
    |---|---|---|
    | 0x7C | DNR response (0 NORMAL, 1 FAST) | 0xFF2D98 |
    | 0x7D | DNF speed (0 NORMAL, 1 SLOW, 2 FAST) | 0xFF2D99 |
-   | 0x7B | DNR algorithm (0 AUTO, 1 WIENER, 2 LMS) | 0xFF2D9B |
+   | 0x7B | DNR algorithm (0 AUTO, 1 WIENER, 2 LMS, 3 NLMS) | 0xFF2D9B |
    | 0x7A | mode class (below) | 0xFF2D9A |
 
 4. restores er0–er3 and returns to 0x27C30.

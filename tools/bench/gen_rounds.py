@@ -651,7 +651,7 @@ would have it.""",
 6. YN and YL (`cat-dnr` sections 4–7, with DF and TF in place). Work through `cat-dnr`
    5.1–5.8 and restore the settings as its section 7 says. **Expect:** every answer as its
    tables give; `YN` follows menu 162 both ways and the DSP follows `YN` as it follows the
-   menu; `YL` acts exactly as `RL0` and never switches DNR on or off; `YN3;` answers `?;`.
+   menu; `YL` acts exactly as `RL0` and never switches DNR on or off; `YN3;` selects NLMS as menu 162 `NLMS` does.
 
 ### 5.3 Wiener, NLMS and the DNR menus (`menu-dsp`, `dnr-v2b` 5.7 session 2)
 
@@ -666,7 +666,8 @@ Signal generator on the antenna socket. Recordings `MF-<what>.wav`.
 3. USB → CW → USB at level 8. **Expect:** a gap of up to about 41 ms, then normal audio.
 4. Menu 160 FAST, then NORMAL. **Expect:** less delay at FAST; no reset.
 5. Menu 162 LMS in USB: as DV. WIENER in CW for 10 minutes (heaviest load): no crackle or
-   dropout. Back to AUTO.
+   dropout. Menu 162 NLMS in USB, then in CW: **Expect:** NLMS in every mode, voice
+   included: in USB it sounds as in CW under AUTO (step 2), not as Wiener. Back to AUTO.
 6. Menu 161 SLOW, NORMAL, FAST with the DNF tone. **Expect:** the tone falls slower at SLOW,
    faster at FAST.
 7. 30 minutes in USB, Wiener, level 8, DNF on (`MF-long`). **Expect:** no change.

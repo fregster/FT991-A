@@ -72,7 +72,7 @@ def test_band_block_holds_the_model_spans(name: str, at: tuple[int, int]) -> Non
 
 def test_needle_source_names_the_stock_calls() -> None:
     source = nl.needle_asm()
-    for word in (nl.CTX_CELL, nl.SET_CLIP, nl.SET_COLOUR, nl.FILL_RECT, nl.FPSCR_MASK):
+    for word in (nl.CTX_CELL, nl.SET_CLIP, nl.SET_COLOUR, nl.SET_FILL, nl.FILL_RECT, nl.FPSCR_MASK):
         assert f"0x{word:08X}" in source
 
 
@@ -87,8 +87,11 @@ def _run(code: bytes, block: bytes, step: int) -> tuple[Cpu, list[tuple[str, obj
     def stub(kind: str):  # type: ignore[no-untyped-def]  # noqa: ANN202
         def run(c: Cpu) -> None:
             assert c.r[4] == CTX
-            if kind == "colour":
+            if kind in {"colour", "interior"}:
                 calls.append((kind, c.r[5]))
+                if kind == "interior":  # as 0x0C055950 stores it (ctx + 60, + 648)
+                    c.write(CTX + nl.FILL_WORD, JUNK, 4)
+                    c.write(CTX + nl.FILL_GIVEN, JUNK, 4)
             elif c.r[5] == 0:
                 calls.append((kind, None))
             else:
@@ -102,8 +105,11 @@ def _run(code: bytes, block: bytes, step: int) -> tuple[Cpu, list[tuple[str, obj
     cpu.stubs = {
         nl.SET_CLIP: stub("clip"),
         nl.SET_COLOUR: stub("colour"),
+        nl.SET_FILL: stub("interior"),
         nl.FILL_RECT: stub("fill"),
     }
+    cpu.write(CTX + nl.FILL_WORD, 0x0200FFFF, 4)  # what stock's MULTI bar leaves: white
+    cpu.write(CTX + nl.FILL_GIVEN, 0x00FFFFFF, 4)
     for n in SAVED:
         cpu.r[n] = 0x1000 + n
     cpu.r[4], cpu.r[5] = BLOCK, step
@@ -123,9 +129,13 @@ def test_routine_draws_the_model_spans(name: str, at: tuple[int, int]) -> None:
         assert calls == [
             ("clip", block[:8]),
             ("colour", nl.NEEDLE),
+            ("interior", nl.NEEDLE),
             *(("fill", r) for r in spans),
             ("clip", None),
         ], step
+        # the interior colour put back as found
+        assert cpu.read(CTX + nl.FILL_WORD, 4) == 0x0200FFFF
+        assert cpu.read(CTX + nl.FILL_GIVEN, 4) == 0x00FFFFFF
         assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
         assert cpu.r[15] == stack
         assert not cpu.fpscr & 0x00180000
@@ -135,7 +145,7 @@ def test_patch_set_places_the_model_needle() -> None:
     """new-layout.toml's needle sections are the model's routine and band blocks, below the art."""
     with (REPO_ROOT / "patches" / "scope-layout" / "new-layout.toml").open("rb") as handle:
         raw = tomllib.load(handle)
-    hooks = (nl.METER_AT, nl.DIGITS_AT, nl.STATUS_AT, nl.FONT9_AT, nl.CTX_SAVE_AT)
+    hooks = (nl.METER_AT, nl.DIGITS_AT, nl.CTX_SAVE_AT, *nl.status_sections(ART))
     placed = {s["address"]: s["data"] for s in raw["section"] if s["address"] not in hooks}
     layout = nl.needle_layout(ART)
     assert len(placed) == len(layout)
@@ -195,8 +205,8 @@ def _meter_image() -> bytes:
 class _Stubs:
     """The stock calls the hook makes, recording their arguments; each clobbers r0-r7."""
 
-    def __init__(self, meter: int, record: int | None) -> None:
-        self.meter, self.record = meter, record
+    def __init__(self, meter: int, record: int | None, *, saved: bool = True) -> None:
+        self.meter, self.record, self.saved = meter, record, saved
         self.calls: list[Call] = []
 
     @staticmethod
@@ -224,8 +234,23 @@ class _Stubs:
         self.calls.append(("stock", c.r[4]))
         self._done(c)
 
+    def begin(self, c: Cpu) -> None:
+        """The status hook's context save (r0 = 1 saved, 0 a word did not stick)."""
+        self.calls.append(("begin",))
+        self._done(c)
+        c.r[0] = int(self.saved)
+
+    def text(self, c: Cpu) -> None:
+        """The status hook's meter labels: r4 = the outer scale, r5 = transmitting."""
+        self.calls.append(("text", c.r[4], c.r[5]))
+        self._done(c)
+
     def colour(self, c: Cpu) -> None:
         self.calls.append(("colour", c.r[5]))
+        self._done(c)
+
+    def interior(self, c: Cpu) -> None:
+        self.calls.append(("interior", c.r[5]))
         self._done(c)
 
     def rect(self, kind: str, c: Cpu) -> None:
@@ -234,7 +259,9 @@ class _Stubs:
         self._done(c)
 
 
-def _run_meter(frame: bytes, meter: int, record: int | None) -> tuple[Cpu, list[Call]]:
+def _run_meter(
+    frame: bytes, meter: int, record: int | None, *, saved: bool = True
+) -> tuple[Cpu, list[Call]]:
     """Run the hook on frame 0x20 ``frame`` with ADC value ``meter`` (T = the host stand-in)."""
     cpu = Cpu(_meter_image())
     cpu.write(nl.CTX_CELL, CTX, 4)
@@ -244,14 +271,17 @@ def _run_meter(frame: bytes, meter: int, record: int | None) -> tuple[Cpu, list[
         cpu.write(COMMON + i, byte, 1)
     if record is not None:
         cpu.write(RECORD_AT, record, 1)
-    stubs = _Stubs(meter, record)
+    stubs = _Stubs(meter, record, saved=saved)
     cpu.stubs = {
         nl.RECORD: stubs.lookup,
+        nl.METER_BEGIN_AT: stubs.begin,
+        nl.METER_TEXT_AT: stubs.text,
         nl.ADC_READ: stubs.adc,
         nl.BLIT: stubs.blit,
         nl.STOCK_METER: stubs.stock,
         nl.SET_CLIP: lambda c: stubs.rect("clip", c),
         nl.SET_COLOUR: stubs.colour,
+        nl.SET_FILL: stubs.interior,
         nl.FILL_RECT: lambda c: stubs.rect("fill", c),
     }
     for n in SAVED:
@@ -262,7 +292,7 @@ def _run_meter(frame: bytes, meter: int, record: int | None) -> tuple[Cpu, list[
 
 
 def _expected_needle(block: bytes, step: int) -> list[Call]:
-    return [("clip", block[:8]), ("colour", nl.NEEDLE),
+    return [("clip", block[:8]), ("colour", nl.NEEDLE), ("interior", nl.NEEDLE),
             *(("fill", r) for r in _spans(block, step)), ("clip", None)]  # fmt: skip
 
 
@@ -300,13 +330,16 @@ def test_meter_hook_draws_the_model_meter(
     name = nl.ARC_IMAGES[shown]
     spec_o, spec_i = ART.specs[name], ART.specs["nl-arc-po-inner"]
     inner_step = nl.po_step(screen)
+    outer_index = (nl.METERS.index(shown) + 1) if mode == "tx" else 0
     assert calls == [
         ("record", nl.FRAME_21),
+        ("begin",),
         ("adc", 0),
         ("blit", CTX, CELLS[name], *nl.ARC_OUTER_AT, spec_o.width, spec_o.height, 0),
         *_expected_needle(outer, nl.needle_step(screen.table[v])),
         ("blit", CTX, CELLS["nl-arc-po-inner"], *nl.ARC_INNER_AT, spec_i.width, spec_i.height, 0),
         *([] if inner_step is None else _expected_needle(inner, inner_step)),
+        ("text", outer_index, 2 if mode == "tx" else 0),
     ]
     assert cpu.read8(nl.METER_V) == v
     assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
@@ -319,6 +352,15 @@ def test_meter_hook_leaves_classic_to_stock(record: int | None) -> None:
     """No record, or bit 3 clear: one lookup, then the stock routine with r4 unchanged."""
     cpu, calls = _run_meter(_frame("tx", 0, 5), 7, record)
     assert calls == [("record", nl.FRAME_21), ("stock", COMMON)]
+    assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
+    assert cpu.r[15] == Cpu(b"").r[15]
+
+
+@needs_sh2a
+def test_meter_hook_falls_back_to_stock_when_the_context_is_not_saved() -> None:
+    """If the save area does not keep a word, the stock meter, and nothing of ours."""
+    cpu, calls = _run_meter(_frame("tx", 0, 5), 7, nl.STYLE_NEW_BIT | 0x40, saved=False)
+    assert calls == [("record", nl.FRAME_21), ("begin",), ("stock", COMMON)]
     assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
     assert cpu.r[15] == Cpu(b"").r[15]
 
@@ -341,7 +383,7 @@ def test_patch_set_places_the_model_meter_hook() -> None:
     assert len(bytes.fromhex(section["data"]["bytes"])) <= nl.METER_CODE_MAX
     assert nl.NEW_TAIL_FLOOR <= nl.METER_AT
     assert nl.METER_AT + nl.METER_CODE_MAX <= nl.NEEDLE_AT
-    others = (nl.DIGITS_LITERAL, nl.SUB_LITERAL)
+    others = (nl.DIGITS_LITERAL, nl.SUB_LITERAL, nl.DGID_LITERAL)
     patches = {p["address"]: p for p in raw["patch"] if p["address"] not in others}
     assert sorted(patches) == list(nl.METER_LITERALS)
     for patch in patches.values():
@@ -378,6 +420,7 @@ def _run_digits(frame: bytes, record: int | None) -> tuple[Cpu, list[Call]]:
         nl.STOCK_DIGITS: stubs.stock,
         nl.SET_CLIP: lambda c: stubs.rect("clip", c),
         nl.SET_COLOUR: stubs.colour,
+        nl.SET_FILL: stubs.interior,
         nl.FILL_RECT: lambda c: stubs.rect("fill", c),
     }
     for n in SAVED:
@@ -424,8 +467,8 @@ def test_digits_hook_draws_the_model_digits(raw: bytes, *, tx: bool) -> None:
     frame = nl.make_frame(fields)
     cpu, calls = _run_digits(frame, record=nl.STYLE_NEW_BIT)
     box = nl.rect(*nl.BOXES["vfo-a"])
-    assert calls[:5] == [("record", nl.FRAME_21), ("clip", box), ("colour", nl.BLACK),
-                         ("fill", box), ("clip", None)]  # fmt: skip
+    assert calls[:6] == [("record", nl.FRAME_21), ("clip", box), ("colour", nl.BLACK),
+                         ("interior", nl.BLACK), ("fill", box), ("clip", None)]  # fmt: skip
     baseline, expected = nl.vfo_a_baseline(ART), []
     for char, pen in zip(nl.vfo_a_slots(nl.vfo_a_bytes(frame)), nl.vfo_a_pens(ART), strict=True):
         if char != " ":
@@ -433,7 +476,7 @@ def test_digits_hook_draws_the_model_digits(raw: bytes, *, tx: bool) -> None:
             expected.append(("blit", CTX, CELLS[nl.vfo_a_glyph(char)], pen + glyph.left,
                              baseline - glyph.baseline_row, glyph.pixmap.width,
                              glyph.pixmap.height, 0))  # fmt: skip
-    assert calls[5:] == expected
+    assert calls[6:] == expected
     canvas = nl.render(nl.Screen(frame), ART)
     drawn = {
         (x, y)

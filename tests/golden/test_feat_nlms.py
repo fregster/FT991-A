@@ -153,7 +153,9 @@ class NlmsPool(Pool):
     The reciprocal is RCPSP, then ``r1 = r0·(2 - P·r0)``, then ``r = r1 + r1·(1 - P·r1)``.
     """
 
-    seed: Callable[[int], int] = rcpsp_truncated
+    # A factory, not a plain default: a function stored as a class attribute reads as a
+    # method to static analysis (CodeQL py/call/wrong-arguments on every self.seed call).
+    seed: Callable[[int], int] = field(default_factory=lambda: rcpsp_truncated)
     _levels: dict[int, tuple[int, Value]] = field(default_factory=dict)
 
     def rcpsp(self, value: Value) -> Value:
