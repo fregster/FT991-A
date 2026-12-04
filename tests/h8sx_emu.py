@@ -160,6 +160,15 @@ class Cpu:
         elif op == 0x0D:  # mov.w rs,rd
             self.set_r16(lo, self.r16(hi))
             self._flags(zero=self.r16(lo) == 0, neg=bool(self.r16(lo) & 0x8000))
+        elif op == 0x6D and hi in {0x7, 0xF} and lo < 8:  # mov.w @er7+,rd / mov.w rs,@-er7
+            if hi == 0xF:
+                self.er[7] -= 2
+                self.write(self.er[7], self.r16(lo), 2)
+            else:
+                self.set_r16(lo, self.read(self.er[7], 2))
+                self.er[7] += 2
+            value = self.r16(lo)
+            self._flags(zero=value == 0, neg=bool(value & 0x8000))
         elif op in {0x10, 0x11} and hi == 4:  # shll.b / shlr.b #2,rd
             value = self.r8(lo) << 2 & 0xFF if op == 0x10 else self.r8(lo) >> 2
             self.set_r8(lo, value)
@@ -258,6 +267,10 @@ class Cpu:
             value = (self.r8(lo) - 1) & 0xFF
             self.set_r8(lo, value)
             self._flags(zero=value == 0)
+        elif op == 0x1B and hi == 5:  # dec.w #1,rd
+            value = (self.r16(lo) - 1) & 0xFFFF
+            self.set_r16(lo, value)
+            self._flags(zero=value == 0, neg=bool(value & 0x8000))
         elif op == 0x1B and hi == 9:  # subs #4,erd
             self.er[lo & 7] = (self.er[lo & 7] - 4) & 0xFFFFFFFF
         elif op == 0x1C:  # cmp.b rs,rd

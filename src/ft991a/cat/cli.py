@@ -60,7 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
     diff.add_argument("new", type=Path)
     diff.add_argument("--include-volatile", action="store_true", help="also compare meters etc.")
     diff.add_argument(
-        "--include-vendor", action="store_true", help="also compare the vendor reads (YI, YX)"
+        "--include-vendor",
+        action="store_true",
+        help="also compare the vendor reads (YI, YL, YN, YX)",
     )
 
     commands.add_parser("deny-list", help="print the deny-list")

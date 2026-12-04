@@ -176,6 +176,45 @@ they are.
 - A received code of 0xFFFF is rejected before the scan (0x203BC, 0x2547C), so an erased
   vendor slot (0xFFFF) can never match.
 
+### 6.2 Entry points for the YN and YL aliases [verified]
+
+`patches/cat-dnr/` makes two vendor commands continue in stock handlers after rewriting the
+work buffer. These are the facts that relies on (static listing of V02-07; the golden test
+`tests/golden/test_cat_dnr.py` also runs both paths in the H8SX interpreter against stock).
+
+- **RL, 0x23A42** (same entry in the port-1 and port-2 tables).
+  1. `cmp.b #0x30` on 0xFF8FF6: P1 must be `0`, else `?;`.
+  2. `jsr 0x9746`: loads the current VFO record into 0xFF206A–0xFF20C9 (0x60 bytes). The
+     record is 0xFF20CA, or 0xFF212A when bit 7 of 0xFFB313 is set; bit 3 of 0xFF200C
+     records which.
+  3. r3l = 1 is the read: the low nibble of 0xFF2070, as two decimal digits at
+     0xFF8FF7/8, `;` at 0xFF8FF9, r0l = 6, `bra 0x2040C` (`RL0nn;`).
+  4. r3l = 3 is the set: three digits checked with 0x20ABC, P2P2 converted with 0x294DE,
+     `?;` unless 1–15. The value goes into the low nibble of 0xFF2070 (high nibble kept);
+     then `jsr 0x978E` (record copy-back), `jsr 0x96A0` (EEPROM dirty bits), `jsr 0x97E8`
+     (apply flag) and `rts` with no answer.
+  5. Any other length: `?;`. The handler reads only 0xFF8FF6–0xFF8FF8 of the buffer, never
+     the code letters 0xFF8FF4/5.
+- **EX, 0x21854** (same entry on both ports).
+  1. Three digits at 0xFF8FF6–8 (0x20ABC), converted with 0x294E2; `?;` unless 1–153
+     (the bound is the `menu-ext` hook at 0x21896, `menu.md` §7.1).
+  2. r3l = 3 is the read (switch 0x1E0A6). Otherwise `jsr 0x1C948`: the length check against
+     the digit count, then the set switch 0x1C968, whose case reads its own parameter (from
+     0xFF8FF9) and returns carry.
+  3. Carry clear: `?;`. Carry set: `jsr 0x8420` (writes the 200-byte menu block to EEPROM),
+     `bset #7` of 0xFF2008, `bset #7` of 0xFF200C (the flag that runs the apply routine
+     0x27966, `patches/menu-dsp/README.md`), `bset #4` of 0xFF2027, `rts` with no answer.
+     The code letters are not read.
+- **Buffer readers.** Absolute reads of 0xFF8FF4/5 occur only in the dispatch path
+  (0x2037A dequeue, 0x203B0/0x203B6 scan, 0x20420 answer copy) and in six routines at
+  0x24654–0x247DC that take 0xFF8FF4 as a pointer. The RL and EX handler bodies call none
+  of them [verified]. Their callees were not all listed by hand, but the interpreter runs
+  every one of them except 0x8420 (the EEPROM write) on the real bytes, and the YL and YN
+  runs end with the same RAM, answer and return as the `RL0`/`EX162` runs they stand for
+  [verified for the inputs the test runs]. Routines from 0x1F136 on write code
+  letters into the buffer (a front-panel path that builds commands) [verified writes;
+  purpose inferred].
+
 ## 7. Open questions
 
 - The AI emitter and its triggers.
