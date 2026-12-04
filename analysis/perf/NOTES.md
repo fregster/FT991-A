@@ -722,7 +722,7 @@ Listen on the bench as part of `docs/bench/dnr-v2b.md` (voice in band noise, NOR
 FAST, levels 1, 8, 15, and a burst of impulsive noise in FAST); nothing new is needed
 beyond that procedure. D10.9 (a2) is the first D10.9 change to alter the DSP image.
 
-### 9.7 Cycles measured in the interpreter; D10.9 (c) to (e): the FFT in C, then in SPLOOP; the sample loops
+### 9.7 Cycles measured in the interpreter; D10.9 (c) to (e2): the FFT in C, then in SPLOOP; the sample loops
 
 **Method [verified].** `tests/golden/test_wnr_cycles.py` disassembles the code section of the
 committed `dnr-v2b-noborrow` set and runs it in `tests/c674x_emu.py` with concrete data:
@@ -750,6 +750,7 @@ the DSP's arithmetic therefore agree on the whole kernel, and the static study's
 | (c) | 213,028 | 103,646 | 49,949 | 54,955 | 1,636 | 11,268 B |
 | (d) | 153,584 | 78,570 | 20,227 | 25,233 | 1,636 | 11,556 B |
 | (e) | 137,638 | 70,048 | 20,227 | 25,233 | 303 | 11,564 B |
+| (e2) | 110,072 | 56,488 | 8,413 | 9,481 | 303 | 11,388 B |
 
 **(c) [verified: host bit identity, interpreter digest].** `cfft` is restructured with the same
 float operations in the same order:
@@ -865,3 +866,77 @@ worst NORMAL block [measured, per-function profile of the image]: `wnr_process` 
 per-bin noise tracker and gain, (f)), `expf` 31.1k (257 calls of about 121 cycles, (f)), and
 the transforms about 45k (`cfft` 18.5k outside the butterflies, the butterflies 11.0k and
 their driver 2.5k, the real-transform loops 13.5k).
+
+**(e2) [verified: translation validation, host bit identity, interpreter digest]: the
+FFT's remaining loops.** Profile of (e)'s image before the change [measured: each packet's
+cycles attributed to its function in the interpreter; one 512-point transform]:
+
+| part | `wnr_rfft` | `wnr_irfft` |
+|---|---:|---:|
+| bit reversal (`cfft`, GCC loop, about 26 cycles an index plus 16 a swap) | about 8.9k | about 8.9k |
+| rest of `cfft` (stage loop, calls) | about 0.35k | about 0.35k |
+| butterflies (`wnr_bfly`) | 5,491 | 5,491 |
+| their driver (`runs`) | 1,230 | 1,230 |
+| real-transform loop (127 iterations of about 33 cycles) | about 4.2k | about 4.2k |
+| `irfft`'s `buf[n] *= inv` (512 × 10) | | about 5.1k |
+| **total** | **20,227** | **25,233** |
+
+The bit reversal, not the real-transform loops, was the largest part: §9.7 (c)'s "9 cycles
+per index" counted the shifts and masks but not the loop's branch and the swap. In the
+worst NORMAL block `cfft` outside the butterflies was 18,506 and the two transforms'
+own loops 13,462 (4,228 + 9,234).
+
+Three hand-scheduled SPLOOPs in `wnr_fft.c` (top-level `__asm__`; the host keeps C loops
+with the same definitions) and a call of (e)'s `wnr_wmac` replace them:
+
+- `wnr_bitrev(z, points, sh)`: for each i, j = BITR(i) >> sh (sh = 32 − log2 points), and
+  z[i] and z[j] swap if i < j, as two LDDW and two STDW under a predicate; ii = 2,
+  2n + 19 cycles. The store and compare addresses come from counters each read in the
+  cycle of its own increment, so no value lives longer than 2 cycles.
+- `wnr_rpost` (the split step of `wnr_rfft`) and `wnr_ipre` (the merge step of
+  `wnr_irfft`): one bin pair every 4 cycles (ii = 4; 8 MPYSP an iteration fill both .M
+  units), 4n + 42 and 4n + 39 cycles. The pairs are read with LDDW (the twiddle too, so
+  `wnr_tw512` must be 8-byte aligned; `test_wnr_cycles.py` checks it in every image), and
+  each pair is loaded twice, the second time for the er/ei products, so that no value
+  has to live more than 4 cycles. A negation is XOR with the sign bit, as GCC compiles it.
+  The schedules were found by a small constraint search (z3, scratch tooling, not
+  committed) over the interpreter's rules: each unit, T path and cross path once per cycle
+  modulo ii, every value read within ii cycles of landing and never over a cross path in
+  its landing cycle, ADDSP/MPYSP crossing only on src2. With no second load the search
+  found no ii = 4 schedule, nor with one MV per value.
+- the 1/N scale: `wnr_wmac(-0.0, buf, 0, buf, &scale, 0, frame)`, that is buf[n] · (2 /
+  frame) + −0.0, which is buf[n] · (2 / frame) bit for bit (the argument of (e)); 2n + 28
+  cycles.
+
+**The scale is not folded into a neighbouring multiply [verified by a counterexample].**
+2 / frame is a power of two, so scaling earlier (the merge step's 0.5 constants, or the
+inputs) is exact for normal values, but the C674x flushes denormals: with b = 2^-110 and
+a = 2^-120, (a + b) · 2^-8 = 2^-118 + 2^-128 (a normal number), whereas a · 2^-8 flushes to
+0 and a · 2^-8 + b · 2^-8 = 2^-118. A fold would save about 1.05k cycles (NORMAL, 0.5k
+FAST) a frame and would come under the accuracy rule (§9.4) and the listening list
+(§9.6); the bit-identical call is used instead. A scale inside a last-stage butterfly
+kernel would be identical (the same (zar + br) · inv), at about +160 B for the same 1k.
+
+- **Proof.** `test_wnr_cycles.py` runs `wnr_rpost` and `wnr_ipre` on symbolic spectra for
+  five shapes (1, 2, 3, 63 and 127 pairs, twiddle steps 1 and 2): the stores must be the
+  hash-consed operation graphs of the C definitions, in the cycles above, with the
+  callee-saved registers kept. `wnr_bitrev` runs on symbolic data for 2, 4, 8, 128 and 256
+  points (both used sizes, so exhaustive for them): it must store exactly each swap.
+  `tests/c674x_emu.py` gained BITR (one delay slot, SPRUFE8B) and XOR of a symbolic value
+  with a constant, as one node (XOR is commutative, so operand order is immaterial).
+- **Identity.** `test_wnr.c` passes, including the 20,000 transforms against the frozen
+  old FFT (`tests/wnr_fft_ref.c`); the interpreter's output digests of both modes are
+  unchanged.
+- **Code.** 176 B smaller in every image (the three kernels are 488 B; GCC's loops,
+  including a copy of `wnr_rfft`'s loop specialised for frame 512, were larger). Region A
+  spare [verified, layouts]: no-borrow 768 B, canary 224 B, `dnr_v2b_nlms` 192 B.
+- **Stack [inferred, `-fstack-usage`].** `wnr_rfft` now takes 40 B (`wnr_irfft` 24 B), so
+  the deepest chain is 24 + 120 + 40 + 56 + 72 = 312 B, 8 B more than (e)'s 304 B. The
+  kernels use none.
+
+Saved: 27.6k cycles (−20.0 %) in the NORMAL worst block over (e), 13.6k (−19.4 %) in FAST;
+from the (a2) baseline, 139.7k (−55.9 %) and 63.2k (−52.8 %). Each 512-point transform is
+now 8.4k (forward) and 9.5k (inverse): butterflies 5.5k, `runs` 1.2k, `cfft` 0.56k, bit
+reversal 0.53k, split step 0.55k, scale 1.05k (inverse). What remains of the worst NORMAL
+block [measured]: `wnr_process` 58.2k and `expf` 31.1k, which are (f); the transforms
+about 18k.
