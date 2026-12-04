@@ -1,6 +1,6 @@
 # ADR 0012: Vendor commands that transmit (amends ADR 0006)
 
-- Status: proposed
+- Status: accepted (2026-12-04, maintainer)
 - Date: 2026-12-04
 - Amends: ADR 0006, "Safety and compatibility rules", first bullet of "No vendor command
   can". The rest of ADR 0006 is unchanged.
@@ -122,7 +122,4 @@ service commands.
   two-step start instead.
 - **Power:** a 10 W ceiling, further limited by the SWR PROTECT curve (ADR 0013), which
   drops it to 5 W above about 6:1.
-
-## Open questions for the maintainer
-
-1. Dead-man interval: 500 ms, or longer (for example 1 s) to suit slower host programs?
+- **Dead man:** 500 ms, as in control 6.
