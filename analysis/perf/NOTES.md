@@ -721,8 +721,10 @@ Changes whose output is not bit-identical to the host build that `test_wnr.c` ch
 Listen on the bench as part of `docs/bench/dnr-v2b.md` (voice in band noise, NORMAL and
 FAST, levels 1, 8, 15, and a burst of impulsive noise in FAST); nothing new is needed
 beyond that procedure. D10.9 (a2) is the first D10.9 change to alter the DSP image.
+D10.9 (c) to (f), including (f)'s inlined `expf`, are bit-identical and add nothing to
+this list.
 
-### 9.7 Cycles measured in the interpreter; D10.9 (c) to (e2): the FFT in C, then in SPLOOP; the sample loops
+### 9.7 Cycles measured in the interpreter; D10.9 (c) to (f): the FFT in C, then in SPLOOP; the sample loops; the per-bin loops
 
 **Method [verified].** `tests/golden/test_wnr_cycles.py` disassembles the code section of the
 committed `dnr-v2b-noborrow` set and runs it in `tests/c674x_emu.py` with concrete data:
@@ -751,6 +753,7 @@ the DSP's arithmetic therefore agree on the whole kernel, and the static study's
 | (d) | 153,584 | 78,570 | 20,227 | 25,233 | 1,636 | 11,556 B |
 | (e) | 137,638 | 70,048 | 20,227 | 25,233 | 303 | 11,564 B |
 | (e2) | 110,072 | 56,488 | 8,413 | 9,481 | 303 | 11,388 B |
+| (f) | 33,327 | 18,143 | 8,413 | 9,481 | 303 | 11,108 B |
 
 **(c) [verified: host bit identity, interpreter digest].** `cfft` is restructured with the same
 float operations in the same order:
@@ -940,3 +943,77 @@ now 8.4k (forward) and 9.5k (inverse): butterflies 5.5k, `runs` 1.2k, `cfft` 0.5
 reversal 0.53k, split step 0.55k, scale 1.05k (inverse). What remains of the worst NORMAL
 block [measured]: `wnr_process` 58.2k and `expf` 31.1k, which are (f); the transforms
 about 18k.
+
+**(f) [verified: translation validation, interrupt-drain run, host bit identity, interpreter
+digest]: the per-bin loops and `expf`.** Profile of (e2)'s image before the change
+[measured, worst NORMAL block]:
+
+| part | cycles | per bin |
+|---|---:|---:|
+| `update_noise` loop with its `expf` calls' set-up | 31,628 | about 123 |
+| `expf` (257 calls) | about 31.1k | about 121 |
+| `apply_gain` loop | 26,214 | 102 |
+| rest of `wnr_process` | about 0.3k | |
+
+One hand-scheduled software-pipelined loop, `wnr_bins` in `wnr.c` (top-level `__asm__` for
+the C674x; the host keeps a C function with the same definition), now does both loops and
+`expf`:
+
+- `wnr_bins(work, noise, spp, prev, bins, oversub, gain_floor, startup, seen, inverse)`:
+  per bin, the noise tracker (or the start-up average), the decision-directed SNR and the
+  floored gain applied to the spectrum, with the same float operations in the same order
+  as the C. Every division is the C674x sequence of `wnr_div.h`, `expf` is the runtime's
+  (`dsp/target/rt/expf.c`: the same range reduction, polynomial and exponent scaling,
+  inlined), and every branch is a select. So `expf` needed no approximation: (f) is
+  bit-identical, and the accuracy rule (§9.4) and the listening list (§9.6) are not
+  involved.
+- ii = 46, 8 stages, 46 (bins + 7) + 46 cycles a call: 12,190 for 257 bins. It is a
+  branch loop with predicated stores, not an SPLOOP (an iteration is far longer than the
+  loop buffer allows). The schedule was found by a list scheduler and a modulo register
+  allocator (scratch tooling, not committed).
+- `per_bin` makes one call in every frame (outside start-up `wnr_bins` ignores `seen` and
+  `inverse`), so GCC keeps a single call path. Constants come from a 26-word table
+  (`wnr_bin_k`) or are built with SET and MVK.
+- **Speculative loads [verified in the interpreter, the test's shapes].** The pipeline
+  loads a few words outside [0, bins) of each array; with the state's layout (history,
+  `work`, `noise`, `spp`, `prev_g2_snr`, then the fields) every such read is inside
+  `wnr_state`: `work` −56 to +44 B, `noise` −20 B, `prev_g2_snr` +4 B. The test makes
+  only the state and the image readable.
+
+**Interrupts: the kernel must be single-assignment code [verified].** The main loop runs
+with GIE set (§4.1), and the per-bin loop is not an SPLOOP, so INT5 and the UART interrupt
+can arrive inside it. An interrupt lets every issued instruction complete before the
+handler runs, so a result lands earlier than the schedule assumed. A schedule may
+therefore not read a register's old value after an instruction that writes it has issued
+(multiple assignment). The first schedule (ii = 36: worst blocks 30,794 and 16,890) did
+that. The interpreter gained a drain mode, which lands every pending write at each packet
+boundary outside a branch's delay slots, as an interrupt would; that schedule stored 25 wrong
+values under it. ADR 0007 rules out disabling interrupts. The shipped schedule reserves
+each register from the cycle after its producer issues to its last read. The search
+found no allocation below ii = 46: ii 36 to 44 failed in every configuration tried, and
+the search at ii 44 and 45 with an exact allocator was stopped unfinished. Single
+assignment costs 10 cycles a bin, 2.5k in the NORMAL worst block.
+
+- **Proof.** `test_wnr_cycles.py` runs the image's `wnr_bins` on symbolic data for 25
+  shapes (1, 2, 3, 129 and 257 bins; steady state, and start-up frames with `inverse`
+  0 and not 0), each
+  plain and with interrupts drained. The stores must be the hash-consed operation graphs of
+  the C definition (the reference builds the division and `expf` as the DSP computes
+  them), in 46 (bins + 7) + 46 cycles, with the callee-saved registers kept. A second
+  test compares one concrete call with the C. `tests/c674x_emu.py` gained INTSPU and
+  symbolic integer ADD, SHL, CMPLT and CMPGT, and RCPSP, INTSP, INTSPU and SPTRUNC of
+  symbolic values, as nodes.
+- **Identity.** `test_wnr.c` passes (modes 512 and 256, including the 20,000 transforms);
+  the output digests of both modes are unchanged.
+- **Code.** 280 B smaller in every image (`wnr_process` 916 B smaller, and `expf` (452 B)
+  is no longer linked; the kernel and its table are added). Region A spare [verified,
+  layouts]: no-borrow 1,048 B, canary 504 B, `dnr_v2b_nlms` 472 B.
+- **Stack [inferred, `-fstack-usage`].** `wnr_process` takes 96 B (120 B before), so the
+  deepest chain is 24 + 96 + 40 + 56 + 72 = 288 B, 24 B less than (e2). `wnr_bins` saves
+  the callee-saved registers it uses in a 56 B frame: 176 B on its own path.
+
+Saved: 76.7k cycles (−69.7 %) in the NORMAL worst block over (e2), 38.3k (−67.9 %) in
+FAST; from the (a2) baseline, 216.4k (−86.7 %) and 101.6k (−84.8 %). What remains of the
+worst NORMAL block [measured, per-function profile]: `wnr_bins` 12,190, the butterflies
+11,018 and their driver 2,460, `wnr_wmac` 3,366, `cfft` 1,118, `wnr_bitrev` 1,062,
+`wnr_copy` 655, the split and merge steps 1,097, the rest of `wnr_process` 274.

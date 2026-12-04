@@ -197,3 +197,16 @@ objdump listings, which only tests may produce).
   70,048 → 56,488 (FAST); from the (a2) baseline −55.9 % and −52.8 %. Code −176 B in every
   image: region A keeps 768 B spare (canary image 224 B, NLMS image 192 B); stack chain
   304 → 312 B (inferred). Next: (f), the per-bin loops and `expf` (about 89k of the 110k).
+- 2026-12-04: **D10.9 (f) done, awaiting review** (branch `ws10-d10.9f`): the per-bin
+  loops and `expf`. One hand-scheduled software-pipelined loop, `wnr_bins` in `wnr.c`
+  (ii = 46), does the noise tracker, the gain and an inlined copy of the runtime `expf`
+  with the same float operations in the same order, so it is bit-identical (host tests incl.
+  20,000 transforms; output digests unchanged) and needs no accuracy-rule decision. Proved
+  by translation validation over 25 shapes, also with every in-flight result landed early
+  as an interrupt would: the main loop runs with interrupts on, so the kernel is
+  single-assignment code. A first ii = 36 schedule was 2.5k cycles faster but not
+  interrupt-safe, and was dropped. Worst block 110,072 → 33,327 cycles (NORMAL) and
+  56,488 → 18,143 (FAST); from the (a2) baseline −86.7 % and −84.8 %. Code −280 B in every
+  image (`expf` no longer linked): region A keeps 1,048 B spare (canary image 504 B,
+  NLMS image 472 B); stack chain 312 → 288 B (inferred). What is left in the NORMAL worst
+  block: `wnr_bins` 12.2k, the butterflies and their driver 13.5k, the rest 7.6k.

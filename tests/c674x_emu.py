@@ -33,9 +33,12 @@ the outputs are bit-identical under any deterministic float semantics. With
 C674x denormal handling (a denormal input or result is a signed zero), which is used to
 cross-check the model against a plain-Python reference.
 
-Integer arithmetic, addresses, branch conditions and load/store predicates must be
-concrete; anything outside the model raises :class:`ModelError`, so a gap cannot pass
-silently. Test support only: nothing here runs on a radio.
+Addresses, branch conditions, load/store predicates and most integer arithmetic must be
+concrete. ADD, SHL, CMPLT and CMPGT of a symbolic and a concrete operand, and RCPSP, INTSP,
+INTSPU and SPTRUNC of a symbolic one, give nodes (an inlined expf's exponent), and MV, OR and
+MVK under a symbolic predicate give if-then-else nodes. Anything outside the model raises
+:class:`ModelError`, so a gap cannot pass silently. Test support only: nothing here runs on a
+radio.
 """
 
 from __future__ import annotations
@@ -117,6 +120,23 @@ class Pool:
             raise ModelError(msg)
         return self.node("xor", a, b)
 
+    def unary(self, op: str, a: Value) -> Value:
+        """RCPSP, INTSP, INTSPU or SPTRUNC: computed for a concrete source, else a node."""
+        return _UNARY_FLOAT_OPS[op][0](a) if isinstance(a, int) else self.node(op, a)
+
+    def integer(self, op: str, a: Value, b: Value) -> Node:
+        """A symbolic ADD, SHL, CMPLT or CMPGT, in one form per meaning: ADD with its
+        symbolic operand first (it is commutative), CMPGT as CMPLT with the operands
+        swapped. Only ``op symbolic,constant`` and ``op constant,symbolic`` are modelled."""
+        if not isinstance(a, int) and not isinstance(b, int):
+            msg = f"{op} of two symbolic values: {a!r}, {b!r}"
+            raise ModelError(msg)
+        if op == "add" and isinstance(a, int):
+            a, b = b, a
+        if op == "cmpgt":
+            op, a, b = "cmplt", b, a
+        return self.node(op, a, b)
+
     def ite(self, cond: Value, then: Value, other: Value) -> Value:
         if isinstance(cond, int):
             return then if cond else other
@@ -180,9 +200,11 @@ def _sptrunc(bits: int) -> int:
 _UNARY_FLOAT_OPS: Final[dict[str, tuple[Callable[[int], int], int]]] = {
     "rcpsp": (_rcpsp, 0),
     "intsp": (lambda a: _to_bits(float(_signed(a))), FLOAT_DELAY),
+    "intspu": (lambda a: _to_bits(float(a & MASK32)), FLOAT_DELAY),
     "sptrunc": (_sptrunc, FLOAT_DELAY),
 }
-"""Concrete-only operations ``op src,dst`` and their delay slots (SPRUFE8B)."""
+"""Operations ``op src,dst`` and their delay slots (SPRUFE8B): computed for a concrete
+source, a node for a symbolic one."""
 
 
 # --------------------------------------------------------------------------- listing
@@ -325,6 +347,7 @@ class Machine:
     csr: int = 0  # read by MVC; bit 0 is GIE
     ier: int = 0  # read by MVC; bit n enables INTn
     idles: int = 0  # IDLE instructions executed (each taken to end at an interrupt)
+    drain: bool = False  # an interrupt at every packet boundary outside branch delay slots
     _symbolic_pred: tuple[Value | None, bool] = (None, False)
     _packet_end: int = 0  # the address after the execute packet being issued
 
@@ -376,6 +399,19 @@ class Machine:
             self.regs[write.target] = value
             self.landed_at[write.target] = write.visible
 
+    def drain_pending(self) -> None:
+        """An interrupt taken here: the CPU completes every instruction in flight before it
+        services the interrupt (SPRUFE8B), so their results all land now. Code whose
+        result depends on it reads a register's old value after an instruction that writes
+        it has issued (multiple assignment), which is not safe with interrupts enabled.
+        Interrupts are not taken in a branch's delay slots."""
+        if not self.pending:
+            return
+        targets = {w.target for w in self.pending}
+        self.land(max(w.visible for w in self.pending))  # in their own order
+        for target in targets:
+            self.landed_at[target] = self.cycle - 1  # before the interrupt returns
+
     def schedule(self, insn: Insn, target: str, value: Value, delay: int) -> None:
         """Queue a register write that becomes visible after ``delay`` delay slots."""
         if target not in self.regs and target != "ilc":
@@ -426,6 +462,8 @@ class Machine:
             if packet.insns[0].op == "sploop":
                 pc = self.sploop(packet)
                 continue
+            if self.drain and self.branch is None:
+                self.drain_pending()
             self.land(self.cycle)
             self.execute([(packet, self.cycle)], in_buffer=False)
             following = self.cycle + packet.cycles
@@ -492,6 +530,10 @@ class Machine:
             self.schedule(insn, ops[-1], self.operand(ops[-2]), 0)
         elif op == "or":
             self.schedule(insn, ops[2], self.integer(ops[0]) | self.integer(ops[1]), 0)
+        elif op in {"add", "shl", "cmplt", "cmpgt"} and not all(
+            isinstance(self.operand(o), int) for o in ops[:2]
+        ):
+            self.schedule(insn, ops[2], self.pool.integer(op, *map(self.operand, ops[:2])), 0)
         elif op == "add":
             value = (self.integer(ops[0]) + self.integer(ops[1])) & MASK32
             self.schedule(insn, ops[2], value, 0)
@@ -515,8 +557,8 @@ class Machine:
             value = self.pool.fop(op, self.operand(ops[0]), self.operand(ops[1]))
             self.schedule(insn, ops[2], value, FLOAT_DELAY)
         elif op in _UNARY_FLOAT_OPS:
-            function, delay = _UNARY_FLOAT_OPS[op]
-            self.schedule(insn, ops[1], function(self.integer(ops[0])), delay)
+            delay = _UNARY_FLOAT_OPS[op][1]
+            self.schedule(insn, ops[1], self.pool.unary(op, self.operand(ops[0])), delay)
         elif op in {"cmpgtsp", "cmpltsp", "cmpeqsp"}:
             value = self.pool.fop(op, self.operand(ops[0]), self.operand(ops[1]))
             self.schedule(insn, ops[2], value, 0)

@@ -16,9 +16,13 @@ test pins:
   definition (translation validation, as for D10.1), for every run shape the FFT uses;
 - D10.9 (e): likewise the windowed multiply-add ``wnr_wmac`` and the word copy ``wnr_copy``
   (``dsp/kernels/src/wnr.c``) that window, overlap-add, copy and queue the samples.
+- D10.9 (f): likewise the per-bin kernel ``wnr_bins`` (``wnr.c``): the noise tracker and the
+  gain fused into one software-pipelined loop, with the DSP's division and the runtime
+  ``expf`` (``dsp/target/rt/expf.c``) inlined, every branch a select.
 
 The interpreter models RCPSP as the correctly rounded reciprocal (TI specifies 8 bits), and
-no memory or cache stalls. Needs tic6x binutils (skipped otherwise); no firmware.
+no memory or cache stalls. The symbolic proofs do not depend on that model: RCPSP of a
+symbolic value is a node. Needs tic6x binutils (skipped otherwise); no firmware.
 """
 
 import hashlib
@@ -84,8 +88,8 @@ class Pin:
 
 
 PINS = (
-    Pin(0, 512, 64, 110_072, 303, 8_413, 9_481, "9fdd1e248dbd77a9"),
-    Pin(1, 256, 40, 56_488, 303, 4_661, 5_217, "60131da9814102bf"),
+    Pin(0, 512, 64, 33_327, 303, 8_413, 9_481, "9fdd1e248dbd77a9"),
+    Pin(1, 256, 40, 18_143, 303, 4_661, 5_217, "60131da9814102bf"),
 )
 
 
@@ -466,3 +470,306 @@ def test_the_twiddle_table_is_doubleword_aligned(image: str) -> None:
     multiple of 8 in every image."""
     layout = REPO_ROOT / "dsp" / "target" / image / f"{image}.layout"
     assert symbols(layout)["wnr_tw512"] % 8 == 0
+
+
+# --------------------------------------------------------------------------- D10.9 (f)
+def _header_floats() -> dict[str, float]:
+    """The hex-float tunables of dsp/kernels/src/wnr_tables.h (``#define NAME 0x1.8p-1f``)."""
+    found = {}
+    text = (REPO_ROOT / "dsp" / "kernels" / "src" / "wnr_tables.h").read_text(encoding="utf-8")
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) == 3 and fields[0] == "#define" and fields[2].startswith("0x1."):
+            found[fields[1]] = float.fromhex(fields[2].removesuffix("f"))
+    return found
+
+
+def f32(value: float) -> float:
+    """``value`` rounded to single precision (one rounding of an exact double result of
+    two singles, as GCC folds a constant float expression)."""
+    rounded: float = struct.unpack("<f", struct.pack("<f", value))[0]
+    return rounded
+
+
+def signed(value: int) -> int:
+    """A 32-bit word as a two's-complement integer."""
+    value &= MASK32
+    return value - (1 << 32) if value >> 31 else value
+
+
+WNR_BINS_MAX = 257  # wnr.h: noise[], spp[] and prev_g2_snr[] are this long, back to back
+_T = _header_floats()
+XI_H1 = _T["WNR_XI_H1"]
+WIENER = {  # wnr.c's constants as GCC folds them, by name
+    "TINY": bits(1e-30),
+    "ONE": bits(1.0),
+    "TWO": bits(2.0),
+    "ZERO": 0,
+    "SIGN": SIGN_BIT,
+    "RATIO": bits(f32(XI_H1 / f32(1.0 + XI_H1))),
+    "ONEXI": bits(f32(1.0 + XI_H1)),
+    "SPPS": bits(_T["WNR_SPP_SMOOTH"]),
+    "ONE_SPPS": bits(f32(1.0 - _T["WNR_SPP_SMOOTH"])),
+    "CAP": bits(_T["WNR_SPP_CAP"]),
+    "NS": bits(_T["WNR_NOISE_SMOOTH"]),
+    "ONE_NS": bits(f32(1.0 - _T["WNR_NOISE_SMOOTH"])),
+    "ALPHA": bits(_T["WNR_ALPHA_DD"]),
+    "ONE_ALPHA": bits(f32(1.0 - _T["WNR_ALPHA_DD"])),
+    "XIMIN": bits(_T["WNR_XI_MIN"]),
+}
+TAYLOR = tuple(bits(f32(1.0 / d)) for d in (5040.0, 720.0, 120.0, 24.0, 6.0, 2.0, 1.0, 1.0))
+"""expf.c's Taylor coefficients, innermost first: 1/5040 ... 1/2, 1, 1."""
+EXPF = {  # dsp/target/rt/expf.c's literals, and its folded constants
+    "LOG2E": bits(1.44269504),
+    "LN2_HI": 0x3F317200,
+    "LN2_LO": 0x35BFBE8E,
+    "X_MAX": bits(88.7228394),
+    "X_MIN": bits(-103.972084),
+    "INF": 0x7F800000,  # pow2(127) * 2.0f
+    "P2M64": 0x1F800000,  # pow2(-64)
+}
+
+
+@dataclass(frozen=True)
+class Bins:
+    """One ``wnr_bins`` call: the arrays' addresses and the scalar arguments (as bits)."""
+
+    work: int
+    noise: int
+    bins: int
+    oversub: Value
+    floor: Value
+    startup: int
+    seen: int
+    inverse: int
+
+
+class Graph:
+    """The C definitions' operations on :class:`Pool` values (nodes, or bits when concrete)."""
+
+    def __init__(self, pool: Pool) -> None:
+        self.pool = pool
+
+    def mpy(self, a: Value, b: Value) -> Value:
+        return self.pool.fop("mpysp", a, b)
+
+    def add(self, a: Value, b: Value) -> Value:
+        return self.pool.fop("addsp", a, b)
+
+    def sub(self, a: Value, b: Value) -> Value:
+        return self.pool.fop("subsp", a, b)
+
+    def gt(self, a: Value, b: Value) -> Value:
+        return self.pool.fop("cmpgtsp", a, b)
+
+    def lt(self, a: Value, b: Value) -> Value:
+        return self.pool.fop("cmpltsp", a, b)
+
+    def eq(self, a: Value, b: Value) -> Value:
+        return self.pool.fop("cmpeqsp", a, b)
+
+    def ite(self, cond: Value, then: Value, other: Value) -> Value:
+        return self.pool.ite(cond, then, other)
+
+    def neg(self, a: Value) -> Value:
+        """-a: the sign bit flipped (XOR)."""
+        return a ^ SIGN_BIT if isinstance(a, int) else self.pool.xor(a, SIGN_BIT)
+
+    def int_op(self, op: str, a: Value, b: int) -> Value:
+        """ADD, SHL, CMPLT or CMPGT of the exponent and a constant."""
+        if not isinstance(a, int):
+            return self.pool.integer(op, a, b & MASK32)
+        x, y = signed(a), signed(b)
+        if op == "shl":
+            return (a << b) & MASK32
+        return {"add": x + y, "cmplt": int(x < y), "cmpgt": int(x > y)}[op] & MASK32
+
+    def recip(self, b: Value) -> Value:
+        """1 / b on the C674x (src/wnr_div.h: GCC's RCPSP and two Newton steps)."""
+        two = WIENER["TWO"]
+        x0 = self.pool.unary("rcpsp", b)
+        x1 = self.mpy(x0, self.sub(two, self.mpy(b, x0)))
+        return self.mpy(x1, self.sub(two, self.mpy(b, x1)))
+
+    def div(self, a: Value, b: Value) -> Value:
+        """WNR_DIV(a, b): a times the reciprocal; GCC folds 1.0f * y to y (exact)."""
+        return self.recip(b) if a == WIENER["ONE"] else self.mpy(a, self.recip(b))
+
+    def expf(self, x: Value) -> Value:
+        """dsp/target/rt/expf.c."""
+        e = EXPF
+        kf = self.mpy(x, e["LOG2E"])
+        half = bits(0.5)
+        rounded = self.ite(self.lt(kf, WIENER["ZERO"]), self.sub(kf, half), self.add(kf, half))
+        k = self.pool.unary("sptrunc", rounded)
+        fk = self.pool.unary("intsp", k)
+        r = self.sub(self.sub(x, self.mpy(fk, e["LN2_HI"])), self.mpy(fk, e["LN2_LO"]))
+        p = self.mpy(r, TAYLOR[0])
+        for i, c in enumerate(TAYLOR[1:]):
+            p = self.add(c, p)
+            if i < len(TAYLOR) - 2:
+                p = self.mpy(r, p)
+
+        def pow2(bias: int) -> Value:  # the bits of 2^(k + bias - 127)
+            return self.int_op("shl", self.int_op("add", k, bias), 23)
+
+        sub = self.mpy(self.mpy(p, pow2(64 + 127)), e["P2M64"])
+        ovf = self.mpy(self.mpy(p, pow2(126)), WIENER["TWO"])
+        normal = self.mpy(p, pow2(127))
+        res = self.ite(
+            self.int_op("cmplt", k, -126), sub, self.ite(self.int_op("cmpgt", k, 127), ovf, normal)
+        )
+        res = self.ite(self.lt(x, e["X_MIN"]), WIENER["ZERO"], res)
+        res = self.ite(self.gt(x, e["X_MAX"]), e["INF"], res)
+        return self.ite(self.eq(x, x), res, x)
+
+
+def wiener_bins(pool: Pool, memory: dict[int, Value], run: Bins) -> dict[int, Value]:
+    """The stores of ``wnr_bins`` by its C definition (wnr.c, the host build), with the
+    DSP's division and the runtime expf."""
+    g, w = Graph(pool), WIENER
+    out: dict[int, Value] = {}
+    spp_at, prev_at = run.noise + 4 * WNR_BINS_MAX, run.noise + 8 * WNR_BINS_MAX
+    # inverse != 0 ? sum * inverse : sum * x2(seen + 1), as sum * (one or the other)
+    scale = g.ite(g.eq(run.inverse, w["ZERO"]), g.recip(g.add(run.seen, w["ONE"])), run.inverse)
+    for k in range(run.bins):
+        re, im = memory[run.work + 8 * k], memory[run.work + 8 * k + 4]
+        p = g.add(g.mpy(re, re), g.mpy(im, im))
+        n = memory[run.noise + 4 * k]
+        spp = memory[spp_at + 4 * k]
+        if run.startup:
+            n = g.mpy(g.add(g.mpy(n, run.seen), p), scale)
+        else:
+            snr = g.div(p, g.ite(g.gt(n, w["TINY"]), n, w["TINY"]))
+            x = g.mpy(g.neg(snr), w["RATIO"])
+            denominator = g.add(w["ONE"], g.mpy(w["ONEXI"], g.expf(x)))
+            presence = g.ite(g.eq(denominator, w["ONE"]), w["ONE"], g.div(w["ONE"], denominator))
+            spp = g.add(g.mpy(w["SPPS"], spp), g.mpy(w["ONE_SPPS"], presence))
+            capped = g.ite(g.gt(presence, w["CAP"]), w["CAP"], presence)
+            presence = g.ite(g.gt(spp, w["CAP"]), capped, presence)
+            expected = g.add(g.mpy(g.sub(w["ONE"], presence), p), g.mpy(presence, n))
+            n = g.add(g.mpy(w["NS"], n), g.mpy(w["ONE_NS"], expected))
+        out[run.noise + 4 * k] = n
+        out[spp_at + 4 * k] = spp  # a start-up frame stores the value it loaded
+        n = g.mpy(run.oversub, n)
+        n = g.ite(g.lt(n, w["TINY"]), w["TINY"], n)
+        gamma = g.div(p, n)
+        ml = g.sub(gamma, w["ONE"])
+        ml = g.ite(g.lt(ml, w["ZERO"]), w["ZERO"], ml)
+        xi = g.add(g.mpy(w["ALPHA"], memory[prev_at + 4 * k]), g.mpy(w["ONE_ALPHA"], ml))
+        xi = g.ite(g.lt(xi, w["XIMIN"]), w["XIMIN"], xi)
+        gain = g.div(xi, g.add(w["ONE"], xi))
+        gain = g.ite(g.lt(gain, run.floor), run.floor, gain)
+        out[prev_at + 4 * k] = g.mpy(g.mpy(gain, gain), gamma)
+        out[run.work + 8 * k] = g.mpy(re, gain)
+        out[run.work + 8 * k + 4] = g.mpy(im, gain)
+    return out
+
+
+BINS_II, BINS_STAGES, BINS_CYCLES = 46, 8, 46  # wnr_bins: 46 (bins + 7) + 46 cycles
+POW2_INVERSE = (1.0, 0.5, 0.0, 0.25, 0.0, 0.0, 0.0, 0.125)  # wnr.c, by frames seen
+# (bins, startup, frames seen): the steady state and start-up frames (inverse 0 divides by
+# seen + 1) for one bin, a few, FAST (129) and NORMAL (257)
+BINS_RUNS = tuple(
+    (bins, startup, seen)
+    for bins in (1, 2, 3, 129, 257)
+    for startup, seen in ((0, 8), (1, 0), (1, 2), (1, 7))
+) + tuple((3, 1, seen) for seen in (1, 3, 4, 5, 6))
+
+
+@pytest.mark.parametrize("interrupts", [False, True], ids=["plain", "interrupted"])
+@pytest.mark.parametrize(
+    "run", BINS_RUNS, ids=[f"bins{r[0]}-startup{r[1]}-seen{r[2]}" for r in BINS_RUNS]
+)
+def test_per_bin_kernel_is_the_c_definition(run: tuple[int, int, int], *, interrupts: bool) -> None:
+    """WS10 D10.9 (f): ``wnr_bins`` (wnr.c), the fused noise tracker and gain with expf
+    inlined, on a symbolic spectrum, noise, spp and prev, and symbolic oversub and floor,
+    stores the C definition's operation graphs, one bin every 46 cycles.
+
+    The arrays sit where ``wnr_state`` keeps them (history[256], work[514], noise[257],
+    spp[257], prev_g2_snr[257], then 15 words of fields), and only that state and the
+    image are readable: the software pipeline's loads for bins outside [0, bins) stay
+    inside the state, and its stores are exactly the C definition's.
+
+    The loop is not an SPLOOP (an iteration is far longer than the loop buffer), and the
+    main loop runs with interrupts enabled, so it must be single-assignment code:
+    ``interrupted`` lands every result in flight at every packet boundary outside a
+    branch's delay slots, as an interrupt would, and the stores must not change."""
+    bins, startup, seen = run
+    pool = Pool()
+    dsp = Dsp()
+    state_words = 256 + 514 + 3 * WNR_BINS_MAX + 15
+    work = STATE + 4 * 256
+    noise = work + 4 * 514
+    spp, prev = noise + 4 * WNR_BINS_MAX, noise + 8 * WNR_BINS_MAX
+    memory: dict[int, Value] = {STATE + 4 * i: pool.symbol("st", i) for i in range(state_words)}
+    inverse = POW2_INVERSE[seen] if startup else 1.0  # wnr.c passes pow2_inverse[0] then
+    call = Bins(work, noise, bins, pool.symbol("oversub"), pool.symbol("floor"), startup,
+                bits(float(seen)), bits(inverse))  # fmt: skip
+    args = (
+        work,
+        noise,
+        spp,
+        prev,
+        bins,
+        call.oversub,
+        call.floor,
+        startup,
+        call.seen,
+        call.inverse,
+    )
+    regs: dict[str, Value] = dict.fromkeys(REGISTERS, 0)
+    regs.update(
+        zip(("a4", "b4", "a6", "b6", "a8", "b8", "a10", "b10", "a12", "b12"), args, strict=True)
+    )
+    regs.update(b15=STACK, b3=RETURN)
+
+    def word(address: int) -> Value:
+        if address in memory:
+            return memory[address]
+        assert CODE_ADDRESS <= address < CODE_ADDRESS + len(dsp.image), hex(address)
+        return dsp.word(address)
+
+    frame = range(STACK - 64, STACK)
+    writable = range(work, prev + 4 * WNR_BINS_MAX)
+    machine = Machine(dsp.packets, pool, dict(regs), word, lambda a: a in writable or a in frame)
+    machine.drain = interrupts
+    cycles = machine.call(dsp.symbols["wnr_bins"], RETURN)
+    stores = {a: v for a, v in machine.stores.items() if a not in frame}
+    assert stores == wiener_bins(pool, memory, call)
+    assert cycles == BINS_II * (bins + BINS_STAGES - 1) + BINS_CYCLES
+    assert all(machine.regs[r] == regs[r] for r in CALLEE_SAVED)
+
+
+def test_per_bin_kernel_matches_a_concrete_reference() -> None:
+    """The same with concrete data (the interpreter's IEEE single precision): every bin of a
+    steady-state frame of random spectra, a cross-check of the symbolic proof's reference."""
+    pool = Pool(concrete=True)
+    dsp = Dsp()
+    rng = random.Random(11)  # noqa: S311 - test data
+    work = STATE + 4 * 256
+    noise = work + 4 * 514
+    memory: dict[int, Value] = {work + 4 * i: bits(rng.uniform(-2.0, 2.0)) for i in range(514)}
+    memory.update({noise + 4 * i: bits(rng.uniform(0.0, 1e-3)) for i in range(WNR_BINS_MAX)})
+    memory.update(
+        {noise + 4 * i: bits(rng.uniform(0.0, 1.0)) for i in range(WNR_BINS_MAX, 3 * WNR_BINS_MAX)}
+    )
+    call = Bins(work, noise, WNR_BINS_MAX, bits(1.7), bits(0.1), 0, bits(8.0), bits(1.0))
+    args = (work, noise, noise + 4 * WNR_BINS_MAX, noise + 8 * WNR_BINS_MAX, WNR_BINS_MAX,
+            call.oversub, call.floor, 0, call.seen, call.inverse)  # fmt: skip
+    regs: dict[str, Value] = dict.fromkeys(REGISTERS, 0)
+    regs.update(
+        zip(("a4", "b4", "a6", "b6", "a8", "b8", "a10", "b10", "a12", "b12"), args, strict=True)
+    )
+    regs.update(b15=STACK, b3=RETURN)
+    frame = range(STACK - 64, STACK)
+    machine = Machine(
+        dsp.packets,
+        pool,
+        dict(regs),
+        lambda a: memory.get(a, dsp.word(a)),
+        lambda a: a in frame or work <= a < noise + 12 * WNR_BINS_MAX,
+    )
+    machine.call(dsp.symbols["wnr_bins"], RETURN)
+    stores = {a: v for a, v in machine.stores.items() if a not in frame}
+    assert stores == wiener_bins(pool, memory, call)
