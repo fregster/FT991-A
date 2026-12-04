@@ -1,5 +1,7 @@
+from dataclasses import replace
 from pathlib import Path
 
+import lab_quick
 import numpy as np
 import pytest
 
@@ -63,11 +65,11 @@ def test_map_runs_serial_and_parallel() -> None:
     assert e.parallel_map(abs, [-1, -2], 2) == [1, 2]
 
 
-# End-to-end report run: about 15 s alone, over 60 s on a loaded machine or CI runner.
-@pytest.mark.timeout(300)
-def test_main_writes_the_report(tmp_path: Path) -> None:
+def test_main_writes_the_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    quick = lab_quick.settle(monkeypatch)
     out = tmp_path / "r.md"
-    assert e.main(["--out", str(out), "--workers", "1"], base=TINY) == 0
+    cfg = replace(TINY, quality_s=quick)
+    assert e.main(["--out", str(out), "--workers", "1"], base=cfg) == 0
     text = out.read_text(encoding="utf-8")
     assert text.startswith("# D5.2 leaky-LMS DNR: generated results")
     for heading in ("## Stability headroom", "## Full-scale input", "## Quality at the reference"):
