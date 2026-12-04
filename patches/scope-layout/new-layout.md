@@ -44,6 +44,31 @@ layout engine (PR #141) has merged.
     DG-ID tag comes with the memory tag.
   - `tests/test_new_layout_digits.py` runs the hook in the emulator against the model.
 
+- **3 `[[section]]`s and 1 `[[patch]]`, the status line (§7.5, PR 3a):**
+  - the drawing-context save area at 0x0C0D5D00 (684 zero bytes; the hook's run-time copy
+    of the context, `layout_state2.md` §21);
+  - the mask font at 0x0C0D6000 (1994 bytes, 0x1C00 reserved): `nl-text-9`'s advances and
+    per-glyph ink rects, so text is painted in any colour with one stock fill per rect;
+  - the status-line hook at 0x0C0D7C00 (2332 bytes, 0x1200 reserved), with its bar tables,
+    badge strings and label pens;
+  - the literal-pool word 0x0C008BEC, read by the five `jsr/n` calls to the stock sub display
+    0x0C00A082 (four main-screen calls, one MENU call), now holds the hook.
+    - On frames 0x20 / 0x21 with 159 = NEW, it calls the stock routine first, so its side
+      effects stay those of Classic. It then fills x 0–319, y 59–86 black and draws the
+      status line as `_status_line` in the model: the accent rule, RF/MLT and the
+      32-segment bar with its zones and ticks; the AGC/NB/DNR badges, or the VFO-B text in
+      memory states; HI-SWR or tone/REC; VOX; GPS; and the clock, or magenta `EXT TX`.
+      Around the overdraw it copies the whole 684-byte drawing context to a save area at
+      0x0C0D5D00 and back, so the context ends as the
+      stock routine left it. If the save area does not keep a word, it leaves the stock
+      sub display (`layout_state2.md` §21).
+    - On every other page, or with 159 = CLASSIC, it jumps to the stock routine with r4
+      unchanged.
+    - `ext-tx-label`'s header literal (0x0C009C1C) is untouched, so in tft-final the
+      Classic header label and the New status-line label both work.
+  - `tests/test_new_layout_status.py` runs the hook in the emulator against the model, pixel
+    for pixel; `tests/golden/test_new_layout.py` proves the literal's five readers.
+
 | image | what | size |
 |---|---|---|
 | `nl-a-0` … `nl-a-9`, `nl-a-dot` | VFO-A characters, one image each: Saira Semi Condensed Italic 30 px/em (#169) | 8–17 × 21–22 (point 4 × 3) |
@@ -115,8 +140,8 @@ seven accent colours. The soft keys show as placeholders: the stock routine draw
 
 | build | SHA-256 |
 |---|---|
-| `new-layout.toml` | `79d03579b7a5eed2056be39393b465b5a30c4af08fd3ddab635c75a926b3bc3e` |
-| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `6b22fefda6e13103db3fe09cdafb2c62af32afaaff7e8764a9baeac175bb0345` |
+| `new-layout.toml` | `284e2a41a94711f17025b29d35fd1d98709b04a5e2a8e1e6301273079ecda658` |
+| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `5c6e810eb24045c422c84c17d89f2b9ba7e769ae2af1864bddf3193f1436daa8` |
 
 Preflight T6 warns on about 20 `mov.l`-shaped halfwords inside the generated pixel data
 (T6 skips the pixel data of images in the table, and these images have no table slot).

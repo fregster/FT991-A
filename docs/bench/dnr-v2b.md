@@ -74,7 +74,7 @@ that state B is designed to behave as follows:
 
 Phase 1 decides whether B is safe and correct with MAIN stock. It covers:
 
-- the boot loader accepts the record grown to 11,912 bytes;
+- the boot loader accepts the record grown to 11,880 bytes;
 - the top of the data area is free at run time;
 - the DSP keeps up with the cycle load;
 - the LMS path is unchanged;
@@ -114,11 +114,11 @@ flashing. Never commit images. `<stock>` is the official `AH067_V0112.dat`.
 |---|---|---|---|
 | **S** | stock DSP V01.12 | official download | `56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5` |
 | **V** | v2a complete (from `dnr-v2a`) | `uv run ft991a build <stock> patches/dnr-v2a/dnr-v2a.toml -o build-V` | `f7bbffbfcfbd75f8d1052a7bfd32ff483705dd19aac04f70dbd6acc034e47072` (124,192 bytes) |
-| **B** | v2b, no-borrow layout, with the v2a parameter rows (**not for release**) | `uv run ft991a build <stock> patches/dnr-v2b/dnr-v2b-noborrow.toml patches/dnr-v2a/dnr-v2a-params.toml -o build-B` | `3d0a3370f3bfd4af6ebfcd3055ed613021e73cc20abb17da44b88fe87609648e` (135,788 bytes) |
-| **C** | B's code plus the canary over the stock DNF's RAM (**bench only**; session 2, step 9) | `uv run ft991a build <stock> patches/dnr-v2b/dnr-v2b-canary.toml patches/dnr-v2a/dnr-v2a-params.toml -o build-C` | `ea63b8b9af71aec4f8ff28758302dbf7c11c4220f29a5ea2f9a66ac086a47505` (136,332 bytes) |
+| **B** | v2b, no-borrow layout, with the v2a parameter rows (**not for release**) | `uv run ft991a build <stock> patches/dnr-v2b/dnr-v2b-noborrow.toml patches/dnr-v2a/dnr-v2a-params.toml -o build-B` | `74e98c1dac850fa05ca5c94e93a8de442543f78559bdeaa9b2916e7dcdd2914f` (135,788 bytes) |
+| **C** | B's code plus the canary over the stock DNF's RAM (**bench only**; session 2, step 9) | `uv run ft991a build <stock> patches/dnr-v2b/dnr-v2b-canary.toml patches/dnr-v2a/dnr-v2a-params.toml -o build-C` | `6b1e42e6a20ea8e253771de19920e0ddf781ab6463737a92f9d55a80732ed5c8` (136,332 bytes) |
 
 The borrow layout (`patches/dnr-v2b/dnr-v2b.toml`, with the parameter rows
-`4ebe105c9f3f52b05f98c8d93d4114a42de874b0e257c4793805c52ef53ba8c3`) is not run in this
+`acb978034744c8c59f1dbfe9a4629ff4e83c838a47a8e96c2324a8d5cd564cc4`) is not run in this
 version; C decides whether a later version may use it.
 
 Updater: the official `FW-DSP.exe` 2.1.0.3, SHA-256

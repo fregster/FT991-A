@@ -77,6 +77,7 @@ HOOKED = {
     0x0C00A704: (0x0C014EBE, 0x0C0D9200),
     0x0C00AF2C: (0x0C014EBE, 0x0C0D9200),
     0x0C009C24: (0x0C0136AC, 0x0C0D8E00),
+    0x0C008BEC: (0x0C00A082, 0x0C0D7C00),
 }
 
 
@@ -104,6 +105,52 @@ def test_the_digits_literal_is_only_called_through(stock: bytes) -> None:
     assert [BASE + s for s in sites] == [0x0C009B3C]
     register = (int.from_bytes(stock[sites[0] : sites[0] + 2], "big") >> 8) & 0xF
     assert int.from_bytes(stock[sites[0] + 2 : sites[0] + 4], "big") == 0x404B | register << 8
+
+
+def _pc_loads(stock: bytes, word: int) -> list[int]:
+    """Every ``mov.l @(disp,PC)`` and ``mova`` whose target is ``word`` (at even offsets)."""
+    sites = []
+    for offset in range(0, len(stock) - 1, 2):
+        op = int.from_bytes(stock[offset : offset + 2], "big")
+        target = ((BASE + offset) & ~3) + 4 + 4 * (op & 0xFF)
+        if op >> 12 == 0xD and target == word:
+            sites.append(BASE + offset)
+        if op >> 8 == 0xC7 and target == word:  # mova: an address taken, not a call
+            sites.append(-(BASE + offset))
+    return sites
+
+
+#: The stock sub display, its literal-pool word, and the main-screen and MENU routines.
+SUB, SUB_WORD, MAIN_SCREEN, MENU = 0x0C00A082, 0x0C008BEC, 0x0C008A04, 0x0C008B58
+#: The pool data that decodes as a mov.w aimed at the word (bytes of the 0x0C019D02 literal).
+POOL_DATA = 0x0C008BE6
+
+
+def test_the_sub_display_literal_is_only_called_through(stock: bytes) -> None:
+    """0x0C008BEC is read by five ``mov.l`` + ``jsr/n``: four main-screen calls, one MENU call.
+
+    The other holder of 0x0C00A082 (0x0C008EE0) is read only after the main-screen routine,
+    so on frames 0x20 and 0x21 every sub-display call goes through the hooked word.
+    """
+    target = SUB.to_bytes(4, "big")
+    holders = [BASE + i for i in range(0, len(stock) - 3, 2) if stock[i : i + 4] == target]
+    assert holders == [SUB_WORD, 0x0C008EE0]
+    sites = _pc_loads(stock, SUB_WORD)
+    assert sites == [0x0C008A66, 0x0C008ABA, 0x0C008AE4, 0x0C008B0E, 0x0C008B96]
+    for site in sites:
+        at = site - BASE
+        register = (int.from_bytes(stock[at : at + 2], "big") >> 8) & 0xF
+        assert int.from_bytes(stock[at + 2 : at + 4], "big") == 0x404B | register << 8
+        assert MAIN_SCREEN < site < MENU or site > MENU
+    assert all(s > MENU for s in _pc_loads(stock, 0x0C008EE0))
+    # no PC-relative 16-bit read of either half: the one mov.w-shaped halfword is pool data
+    words = []
+    for offset in range(0, len(stock) - 1, 2):
+        op = int.from_bytes(stock[offset : offset + 2], "big")
+        if op >> 12 == 0x9 and BASE + offset + 4 + 2 * (op & 0xFF) in (SUB_WORD, SUB_WORD + 2):
+            words.append(BASE + offset)
+    assert words == [POOL_DATA]
+    assert stock[POOL_DATA - 2 - BASE : POOL_DATA + 2 - BASE] == bytes.fromhex("0c019d02")
 
 
 def test_only_the_frame_block_its_table_entries_and_the_hooked_literals_change(

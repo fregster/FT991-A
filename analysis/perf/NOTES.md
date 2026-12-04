@@ -749,7 +749,7 @@ the DSP's arithmetic therefore agree on the whole kernel, and the static study's
 | (a2), baseline | 249,725 | 119,705 | 68,362 | 73,239 | 1,636 | 11,140 B |
 | (c) | 213,028 | 103,646 | 49,949 | 54,955 | 1,636 | 11,268 B |
 | (d) | 153,584 | 78,570 | 20,227 | 25,233 | 1,636 | 11,556 B |
-| (e) | 137,638 | 70,048 | 20,227 | 25,233 | 303 | 11,596 B |
+| (e) | 137,638 | 70,048 | 20,227 | 25,233 | 303 | 11,564 B |
 
 **(c) [verified: host bit identity, interpreter digest].** `cfft` is restructured with the same
 float operations in the same order:
@@ -845,9 +845,15 @@ fade gain therefore no longer tests for the end of the ramp.
 - **Identity.** `test_wnr.c` passes (bit-identical to the pre-#95 kernel across modes,
   levels and mode changes); the output digests of both modes are unchanged.
 - **Code.** +40 B over (d): the two kernels are 120 B, and `wnr_process` is 88 B smaller.
-  Region A keeps 560 B spare, the canary image 16 B. A first version, with a branch around
-  each call that might be empty and a separate output path while fading in, added 512 B
-  and did not fit the canary image.
+  A first version, with a branch around each call that might be empty and a separate
+  output path while fading in, added 512 B and did not fit the canary image. With the
+  +40 B, WS11's NLMS image (`dnr_v2b_nlms`, #223, built on (d) with 24 B spare) overflowed
+  region A by 16 B. (e) leaves the run-time `memcpy` with no caller [verified: the linked
+  images have no call to it, and they link without it], so it is removed from
+  `dsp/target/rt` (48 B; −32 B net after alignment): the code is 11,564 B, 8 B below (d).
+  Region A keeps 592 B spare in the no-borrow and borrow images, 48 B in the canary image
+  and 16 B in the NLMS image. The cycle counts are unchanged by the removal (the
+  interpreter models no cache, and no executed instruction changes).
 - **Stack [inferred, `-fstack-usage`].** `wnr_process` takes 120 B, so the deepest chain is
   304 B. (d) reported 272 B, counting `wnr_process` at 88 B; `-fstack-usage` gives 112 B for
   (d)'s `wnr_process`, so (d)'s chain was 296 B. The kernels use no stack.

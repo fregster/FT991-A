@@ -55,7 +55,7 @@ bench = ["round-a-stock", "round-b-tft"]
 [[product]]
 name = "main-final"
 version = "1.0.0"
-description = "Final MAIN: release 1 plus DNR/DNF menus 160-162, scope settings to the TFT, display menus 158-159, opt-in extended TX (item 154, default off) and the TX flag for the layouts (MAIN)."
+description = "Final MAIN: release 1 plus DNR/DNF menus 160-162, scope settings to the TFT, display menus 158-159, opt-in extended TX (item 154, default off), the TX flag for the layouts and vendor CAT YN/YL for the DNR engine and level (MAIN)."
 target = "main"
 patch_sets = [
   "patches/menu-ext/menu-ext.toml",
@@ -71,8 +71,10 @@ patch_sets = [
   "patches/po-in-tx/po-in-tx.toml",
   "patches/menu-waterfall/menu-waterfall.toml",
   "patches/rx-state-bits/rx-state-bits.toml",
+  "patches/cat-ext/cat-ext.toml",
+  "patches/cat-dnr/cat-dnr.toml",
 ]
-output_sha256 = "2d63a704a6d742e78a0acd3ce390a59d3b36d87809436b8448da9cc39eb2f19e"
+output_sha256 = "b94184831fb19a7f21fbd549b24d0ca87438736622b03a65bd3d2fb44695b230"
 bench = ["round-a-stock", "round-c-main"]
 requires = ["dsp-final", "tft-final"]
 
@@ -82,7 +84,7 @@ version = "1.0.0"
 description = "Final DSP: DNR v2 stage B, Wiener NR for voice and stage-A LMS for CW and data, and the new DNF (DSP). Needs main-final for the menus."
 target = "dsp"
 patch_sets = ["patches/dnr-v2b/dnr-v2b-noborrow.toml", "patches/dnr-v2a/dnr-v2a-params.toml"]
-output_sha256 = "3d0a3370f3bfd4af6ebfcd3055ed613021e73cc20abb17da44b88fe87609648e"
+output_sha256 = "74e98c1dac850fa05ca5c94e93a8de442543f78559bdeaa9b2916e7dcdd2914f"
 bench = ["round-a-stock", "round-c-dsp"]
 requires = ["main-final"]
 
@@ -98,5 +100,5 @@ patch_sets = [
   "patches/ext-tx-label/ext-tx-label.toml",
   "patches/scope-layout/new-layout.toml",
 ]
-output_sha256 = "d9d232a13aa07d6834b576bc5a083574e07145582725a9916f2cd26513dcfa3b"
+output_sha256 = "6522cc5d80153e7b48eb51a5ff5fc85ef6875ef83b4caccba22b380bf261d662"
 bench = ["round-a-stock", "round-c-tft"]

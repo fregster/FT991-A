@@ -1499,6 +1499,869 @@ def po_step(screen: Screen) -> int | None:
     return needle_step(screen.table[screen.meter])
 
 
+# ---------------------------------------------------------------------- status line (§7.5, PR 3a)
+
+#: The stock sub display (0x0C00A082: VFO-B, CLAR and C4FM text in y 59-86) and the one
+#: literal-pool word the main screen 0x0C008A04 and the MENU routine 0x0C008B58 load it from
+#: (five ``mov.l`` + ``jsr/n`` sites, r4 = the common block; the golden test proves it).
+STOCK_SUB: Final = 0x0C00A082
+SUB_LITERAL: Final = 0x0C008BEC
+SUB_LITERAL_READERS: Final = (0x0C008A66, 0x0C008ABA, 0x0C008AE4, 0x0C008B0E, 0x0C008B96)
+#: The rows the hook paints over after the stock routine has run (the stock sub display and
+#: icon band rows, and the status line): x 0-319, y 59-86.
+SUB_BAND: Final = (0, 59, SCREEN_W - 1, 86)
+#: Where the hook, its text and bar tables, and the nl-text-9 mask font go (layout_state2.md
+#: §20): below the digits hook, above the VFO-A glyphs.
+STATUS_AT: Final = 0x0C0D7C00
+STATUS_CODE_MAX: Final = 0x1200
+FONT9_AT: Final = 0x0C0D6000
+FONT9_MAX: Final = 0x1C00
+#: The mask font: 96 advance bytes, 95 u16 offsets, then per glyph a u8 rect count and
+#: rects (x0, y0, x1, y1) as s8 relative to the pen and the baseline.
+FONT_FIRST, FONT_GLYPHS, FONT_OFFSETS = 32, 95, 96
+#: The status-line strings the hook draws from fixed tables.
+TONES: Final = ("ENC", "DEC", "DCS")
+#: The bar's parameter entries: RF PWR by (VHF, AM), then any other MULTI function.
+BAR_ENTRY: Final = 8
+#: Added to every lit-segment count in the tables, so no four table bytes read as a pointer
+#: into the freed block (0x0C0C0C0C would; preflight T7). The hook subtracts it.
+LIT_BIAS: Final = 0x80
+OTHER_FUNCTION: Final = 4
+#: The drawing context is 684 bytes [verified: 0x0C0557C2 allocates it with
+#: 0x0C02F280(1, 0, 684) and clears 684 bytes; layout_state2.md §21]. Our calls change more
+#: than the clip (ctx + 24) and colour (ctx + 36, + 640): the fill's outline step 0x0C053644
+#: also clears ctx + 50, and a wide pen uses ctx + 452 to + 604 as scratch [verified]. So
+#: the hook copies the whole context, as the stock routine left it, to CTX_SAVE_AT, and
+#: copies it back after the overdraw. The context is 4-aligned (stock reads ctx + 36 with
+#: mov.l), so the copy is 171 long words.
+CTX_BYTES: Final = 684
+#: The save area, in the New layout's part of the freed block (layout_state2.md §20). That
+#: the loaded image is writable at run time is inferred, as for the scope state byte; the
+#: bench writability gate covers it. The hook reads every saved word back, and if one did
+#: not stick it returns at once, so the stock sub display stays: a safe failure.
+CTX_SAVE_AT: Final = 0x0C0D5D00
+
+
+def ctx_save_asm() -> str:
+    """The save area's section: 684 zero bytes at build time, the context copy at run time.
+
+    A section, so the hook's pointer to it lands on declared bytes (preflight T7) and the
+    allocation is in the patch set, not only in the notes.
+    """
+    return f"\t.space {CTX_BYTES}\n"
+
+
+#: The hook's stack scratch: rect (0-7), ctx (8), advance (12), count (16), last colour
+#: (20), pen x (24), saved pointer (28), text buffer (32-47).
+SCRATCH: Final = 48
+TEXT_BUFFER: Final = 32
+
+
+def glyph_rects(strip: Strip, char: str) -> tuple[tuple[int, int, int, int], ...]:
+    """The ink of ``char`` as rects (x0, y0, x1, y1), relative to the pen and the baseline.
+
+    Row runs of non-key pixels, merged down while a run repeats on the next row, so each
+    rect is one stock fill. Together they are exactly the pixels ``Canvas.text`` puts.
+    """
+    index = strip.chars.index(char)
+    open_runs: dict[tuple[int, int], int] = {}
+    out: list[tuple[int, int, int, int]] = []
+    for row, pixels in enumerate([*strip.pixmap.rows, []]):
+        cells = [
+            column
+            for column in range(strip.cell)
+            if pixels and pixels[index * strip.cell + column] != strip.key
+        ]
+        runs: set[tuple[int, int]] = set()
+        for column in cells:
+            if runs and (start := next((a for a, b in runs if b == column - 1), None)) is not None:
+                runs.discard((start, column - 1))
+                runs.add((start, column))
+            else:
+                runs.add((column, column))
+        out.extend(
+            (run[0], open_runs.pop(run), run[1], row - 1) for run in sorted(set(open_runs) - runs)
+        )
+        for run in runs:
+            open_runs.setdefault(run, row)
+    dx, dy = strip.left, -strip.baseline_row
+    return tuple(sorted((a + dx, b + dy, c + dx, d + dy) for a, b, c, d in out))
+
+
+def mask_font(strip: Strip) -> bytes:
+    """The status hook's font table for ``strip`` (printable ASCII, see :data:`FONT_FIRST`).
+
+    Raises:
+        ValueError: a strip without every printable ASCII character, or an offset that does
+            not fit the table's s8 / u8 / u16 fields.
+    """
+    chars = [chr(FONT_FIRST + i) for i in range(FONT_GLYPHS)]
+    if strip.chars != "".join(chars):
+        msg = f"{strip.name} is not the printable-ASCII strip"
+        raise ValueError(msg)
+    head = bytes(strip.advances[c] for c in chars) + bytes(FONT_OFFSETS - FONT_GLYPHS)
+    lists, offsets = [], []
+    cursor = FONT_OFFSETS + 2 * FONT_GLYPHS
+    for char in chars:
+        rects = glyph_rects(strip, char)
+        values = [v for r in rects for v in r]
+        if len(rects) > 0xFF or any(not -128 <= v <= 127 for v in values):  # noqa: PLR2004
+            msg = f"glyph {char!r} does not fit the font table"
+            raise ValueError(msg)
+        body = bytes([len(rects)]) + bytes(v & 0xFF for v in values)
+        offsets.append(cursor.to_bytes(2, "big"))
+        lists.append(body)
+        cursor += len(body)
+    return head + b"".join(offsets) + b"".join(lists)
+
+
+def font_words(strip: Strip) -> str:
+    """:func:`mask_font` as ``.word`` lines, padded to a whole halfword."""
+    table = mask_font(strip)
+    return needle_words(table + bytes(len(table) % 2))
+
+
+def bar_params(*, vhf: bool, am: bool, rf: bool) -> tuple[int, int, int, tuple[int, ...]]:
+    """(red from, yellow from, lit table, ticks) of one bar entry, from the §7.9 model.
+
+    The red zone is the segments from the first red one to the end, and the yellow zone runs
+    from its first segment up to the red one; the hook compares k with the two bounds.
+
+    Raises:
+        ValueError: a zone that is not of that shape.
+    """
+    if not rf:
+        return BAR_SEGMENTS, BAR_SEGMENTS, 0, ()
+    hz = VHF if vhf else 14_000_000
+    mode = AM if am else 0
+    red, yellow = red_zone(mode, hz), yellow_zone(mode, hz)
+    red_from = min(red, default=BAR_SEGMENTS)
+    yellow_from = min(yellow, default=red_from)
+    if red != set(range(red_from, BAR_SEGMENTS)) or yellow != set(range(yellow_from, red_from)):
+        msg = "a bar zone the hook cannot draw"
+        raise ValueError(msg)
+    frame = make_frame({6: RF_PWR, 10: bcd(hz)})
+    return red_from, yellow_from, int(vhf), bar_ticks(frame)
+
+
+def bar_tables() -> bytes:
+    """The hook's bar data: five 8-byte entries, then the lit-segment tables (100 W, 50 W).
+
+    Entry: red from, yellow from, tick count, three tick x, lit table, pad. Entries 0-3 are
+    RF PWR at (VHF, AM) = (0,0), (0,1), (1,0), (1,1); entry 4 is any other MULTI function.
+    Each lit count is stored plus :data:`LIT_BIAS`.
+    """
+    out = b""
+    for vhf, am, rf in ((0, 0, 1), (0, 1, 1), (1, 0, 1), (1, 1, 1), (0, 0, 0)):
+        red, yellow, table, ticks = bar_params(vhf=bool(vhf), am=bool(am), rf=bool(rf))
+        out += bytes([red, yellow, len(ticks), *ticks, *bytes(3 - len(ticks)), table, 0])
+    for scale in (100, 50):
+        out += bytes(LIT_BIAS | lit_segments(v, scale) for v in range(256))
+    return out
+
+
+def status_labels(art: Art) -> dict[str, tuple[str, int, int]]:
+    """Fixed texts at fixed pens: name -> (text, pen x, baseline), as ``_status_line`` puts them."""
+    strip = art.strips["nl-text-9"]
+
+    def centred(box_name: str, text: str) -> tuple[str, int, int]:
+        box = BOXES[box_name]
+        return text, (box[0] + box[2] + 1 - strip.width(text)) // 2, box[1] + BADGE_BASELINE_OFFSET
+
+    clock = BOXES["clock"][2]
+    return {
+        "rf": ("RF", 4, STATUS_BASELINE),
+        "mlt": ("MLT", 4, STATUS_BASELINE),
+        "hi-swr": centred("hi-swr", "HI-SWR"),
+        **{t.lower(): centred("tone-badge", t) for t in TONES},
+        "rec": centred("rec-badge", "REC"),
+        "play": centred("rec-badge", "PLAY"),
+        "vox": centred("vox-badge", "VOX"),
+        "ext-tx": ("EXT TX", clock - strip.width("EXT TX"), STATUS_BASELINE),
+    }
+
+
+def _sym(name: str) -> str:
+    return name.replace("-", "_")
+
+
+def _rect_words(box: Box) -> str:
+    return f"\t.word {box[0]}, {box[1]}, {box[2]}, {box[3]}"
+
+
+def status_asm(art: Art) -> str:
+    """SH-2A source of the New-layout status-line hook (our code), linked at :data:`STATUS_AT`.
+
+    Called in place of the stock sub display with r4 = the common block. Unless the screen
+    frame (0x0C37D30C) is 0x20 or 0x21 (rule P0) and the frame-0x21 record has byte 0 bit 3
+    (159 = NEW), it jumps to the stock routine with r4 unchanged. Otherwise it calls the
+    stock routine first, so every stock side effect happens as in Classic, and then paints
+    over x 0-319, y 59-86 in the same pass: black, then ``_status_line`` of the model. Text
+    is the nl-text-9 mask font (:func:`mask_font`), one stock fill per rect, in any colour.
+    Around the overdraw it saves the whole drawing context (:data:`CTX_BYTES`) to
+    :data:`CTX_SAVE_AT` and copies it back, so the context ends as the stock routine left it.
+    """
+    fix = ("\tsts fpscr,r2", "\tmov.l a_fpscr,r1", "\tand r1,r2", "\tlds r2,fpscr")
+    labels = status_labels(art)
+    colours = {
+        "black": BLACK, "white": WHITE, "scale": SCALE_NAME, "grey": GREY_DIGITS,
+        "text": MODE_B_TEXT, "hiswr": HI_SWR_FILL, "on": BAR_ON, "off": BAR_OFF,
+        "red": BAR_RED, "tick": TICK, "ext": EXT_TX_RGB,
+        # last before the label pointers: its low half 0xD200 reads as a mov.l of the next
+        # word, which must not be another colour (preflight T6)
+        "yellow": BAR_YELLOW,
+    }  # fmt: skip
+    hi = BOXES["hi-swr"]
+    gps = BOXES["gps"]
+    gps_rects = (
+        (gps[0], gps[1], gps[2], gps[1]),
+        (gps[0], gps[3], gps[2], gps[3]),
+        (gps[0], gps[1], gps[0], gps[3]),
+        (gps[2], gps[1], gps[2], gps[3]),
+        (gps[0] + 4, gps[1] + 4, gps[0] + 5, gps[1] + 5),
+    )
+    slots = [
+        f"\t.byte 0x{offset + 5 if mode != SLOT_POINT else 0:02X}, {mode}"
+        for offset, mode in vfo_a_slot_table()
+    ]
+
+    def call(label: str) -> tuple[str, ...]:
+        return (f"\tbsr {label}", "\tnop")
+
+    def colour(name: str) -> tuple[str, ...]:
+        return (f"\tmov.l c_{name},r4", *call("s_colour"))
+
+    def label(name: str) -> tuple[str, ...]:
+        return (f"\tmov.l l_{name},r4", *call("s_label"))
+
+    def strings() -> list[str]:
+        out = []
+        texts = {**{k: v[0] for k, v in labels.items()},
+                 **{f"agc{i}": AGC_TEXT[a] for i, a in enumerate(AGC_CODES)},
+                 "nb": "NB", "dnr": "DNR"}  # fmt: skip
+        for name, text in texts.items():
+            out.append(f't_{_sym(name)}:\t.asciz "{text}"')
+        return out
+
+    lines = (
+        "\tmovmu.l r8,@-r15",
+        "\tmov r4,r14",
+        "\tmov.l 0f,r13",
+        "\tbra 1f",
+        "\tnop",
+        "\t.align 2",
+        "0:\t.long pool",
+        "1:\tmov.l a_frame_id,r1",
+        "\tmov.b @r1,r0",
+        "\textu.b r0,r0",
+        "\tand #0xFE,r0",
+        f"\tcmp/eq #{FRAME_IDS[0]},r0",
+        "\tbf 8f",
+        f"\tmov #{FRAME_21},r4",
+        "\tmov.l a_record,r3",
+        "\tjsr/n @r3",
+        *fix,
+        "\ttst r0,r0",
+        "\tbt 8f",
+        "\tmov.b @r0,r0",
+        f"\ttst #{STYLE_NEW_BIT},r0",
+        "\tbf 1f",
+        "8:\tmov r14,r4",
+        "\tmov.l a_stock,r3",
+        "\tmovmu.l @r15+,r8",
+        "\tjmp @r3",
+        "\tnop",
+        # New: the stock routine first, with every side effect it has
+        "1:\tmov r14,r4",
+        "\tmov.l a_stock,r3",
+        "\tjsr/n @r3",
+        *fix,
+        f"\tadd #-{SCRATCH},r15",
+        "\tmov r15,r9",
+        "\tmov.l a_ctx,r1",
+        "\tmov.l @r1,r1",
+        "\tmov.l r1,@(8,r9)",
+        # the whole context, as the stock routine left it, to the save area
+        "\tmov.l a_save,r2",
+        f"\tmovi20 #{CTX_BYTES // 4},r3",
+        "ctx_out:\tmov.l @r1+,r0",
+        "\tmov.l r0,@r2",
+        "\tmov.l @r2,r5",
+        "\tcmp/eq r0,r5",
+        "\tbf ctx_bad",
+        "\tdt r3",
+        "\tbf/s ctx_out",
+        "\tadd #4,r2",
+        "\tbra ctx_ok",
+        "\tnop",
+        # the save area did not keep a word: leave the stock sub display as it is
+        "ctx_bad:\tbra ctx_done",
+        "\tnop",
+        "ctx_ok:",
+        "\tmov.l a_band_rect,r4",
+        *call("s_clip"),
+        *colour("black"),
+        "\tmov.l a_band,r4",
+        *call("s_rects"),
+        # the rule in the accent colour (menu 006; 7-15 as BLUE)
+        "\tmov.b @(2,r14),r0",
+        "\tand #15,r0",
+        f"\tmov #{len(ACCENTS) - 1},r1",
+        "\tcmp/hi r1,r0",
+        "\tbf 1f",
+        "\tmov #0,r0",
+        "1:\tshll2 r0",
+        "\tmov.l a_accents,r1",
+        "\tmov.l @(r0,r1),r4",
+        *call("s_colour"),
+        "\tmov.l a_rule,r4",
+        *call("s_rects"),
+        # the MULTI label
+        *colour("scale"),
+        "\tmov.b @(5,r14),r0",
+        f"\tcmp/eq #{RF_PWR},r0",
+        "\tmov.l l_mlt,r4",
+        "\tbf 1f",
+        "\tmov.l l_rf,r4",
+        "1:",
+        *call("s_label"),
+        # the bar: pick the entry
+        "\tmov.b @(5,r14),r0",
+        f"\tcmp/eq #{RF_PWR},r0",
+        "\tbt 1f",
+        "\tbra 4f",
+        f"\tmov #{OTHER_FUNCTION},r2",
+        "1:\tmov.b @(9,r14),r0",
+        "\textu.b r0,r1",
+        "\tmov.b @(1,r14),r0",
+        "\ttst #2,r0",
+        "\tbt 1f",
+        "\tmov #15,r0",
+        "\tand r0,r1",
+        "1:\tmov #0,r2",
+        "\tmov r1,r3",
+        "\tshlr2 r3",
+        "\tshlr2 r3",
+        "\tmov #9,r0",
+        "\tcmp/hi r0,r3",
+        "\tbt 2f",
+        "\ttst r3,r3",
+        "\tbt 2f",
+        "\tmov #2,r2",
+        "2:\tmov #15,r0",
+        "\tand r0,r1",
+        "\tmov #9,r0",
+        "\tcmp/hi r0,r1",
+        "\tbt 3f",
+        "\ttst r1,r1",
+        "\tbt 3f",
+        "\tmov #2,r2",
+        "3:\tmov.b @(8,r14),r0",
+        "\textu.b r0,r0",
+        "\tshlr2 r0",
+        "\tshlr2 r0",
+        f"\tcmp/eq #{AM},r0",
+        "\tmovt r0",
+        "\tadd r0,r2",
+        "4:\tshll2 r2",
+        "\tshll r2",
+        "\tmov.l a_bar,r1",
+        "\tadd r2,r1",
+        "\tmov.l r1,@(28,r9)",
+        "\tmov.b @(0,r1),r0",
+        "\textu.b r0,r11",
+        "\tmov.b @(1,r1),r0",
+        "\textu.b r0,r12",
+        "\tmov.b @(6,r1),r0",
+        "\textu.b r0,r0",
+        "\tshll8 r0",
+        "\tmov.l a_lit,r2",
+        "\tadd r0,r2",
+        "\tmov.b @(6,r14),r0",
+        "\textu.b r0,r0",
+        "\tmov.b @(r0,r2),r10",
+        "\textu.b r10,r10",
+        f"\tadd #-{LIT_BIAS},r10",
+        # the 32 segments: off / red / yellow / on, the colour set only when it changes
+        "\tmov #0,r8",
+        "\tmov #-1,r0",
+        "\tmov.l r0,@(20,r9)",
+        "5:\tmov.l c_off,r4",
+        "\tcmp/hs r10,r8",
+        "\tbt 6f",
+        "\tmov.l c_red,r4",
+        "\tcmp/hs r11,r8",
+        "\tbt 6f",
+        "\tmov.l c_yellow,r4",
+        "\tcmp/hs r12,r8",
+        "\tbt 6f",
+        "\tmov.l c_on,r4",
+        "6:\tmov.l @(20,r9),r1",
+        "\tcmp/eq r1,r4",
+        "\tbt 7f",
+        "\tmov.l r4,@(20,r9)",
+        *call("s_colour"),
+        "7:\tmov r8,r4",
+        "\tshll r4",
+        "\tadd r8,r4",
+        f"\tadd #{BAR_X0},r4",
+        "\tmov r4,r6",
+        f"\tadd #{BAR_W - 1},r6",
+        f"\tmov #{BAR_Y0},r5",
+        f"\tmov #{BAR_Y1},r7",
+        *call("s_fill"),
+        "\tadd #1,r8",
+        f"\tmov #{BAR_SEGMENTS},r1",
+        "\tcmp/hs r1,r8",
+        "\tbf 5b",
+        # the ticks
+        "\tmov.l @(28,r9),r8",
+        "\tmov.b @(2,r8),r0",
+        "\textu.b r0,r10",
+        "\ttst r10,r10",
+        "\tbt 2f",
+        *colour("tick"),
+        "\tadd #3,r8",
+        "1:\tmov.b @r8+,r4",
+        "\textu.b r4,r4",
+        "\tmov r4,r6",
+        f"\tmov #{TICK_Y0},r5",
+        f"\tmov #{TICK_Y1},r7",
+        *call("s_fill"),
+        "\tdt r10",
+        "\tbf 1b",
+        "2:",
+        # memory states: VFO-B text; otherwise the AGC / NB / DNR badges
+        "\tmov.b @(7,r14),r0",
+        "\tand #15,r0",
+        f"\tcmp/eq #{SUB_MEMORY},r0",
+        "\tbf 3f",
+        "\tmov.l a_slots,r8",
+        "\tmov r9,r10",
+        f"\tadd #{TEXT_BUFFER + 2},r10",
+        "\tmov #1,r12",
+        "\tmov #10,r11",
+        "1:\tmov.b @(1,r8),r0",
+        "\textu.b r0,r2",
+        f"\ttst #{SLOT_POINT},r0",
+        "\tbf 5f",
+        "\tmov.b @r8,r0",
+        "\textu.b r0,r0",
+        "\tmov.b @(r0,r14),r0",
+        "\textu.b r0,r1",
+        "\tmov r2,r0",
+        f"\ttst #{SLOT_LOW},r0",
+        "\tbf 2f",
+        "\tshlr2 r1",
+        "\tshlr2 r1",
+        "2:\tmov #15,r0",
+        "\tand r0,r1",
+        "\tmov r2,r0",
+        "\tmov #9,r3",
+        f"\ttst #{SLOT_LEADING},r0",
+        "\tbt 4f",
+        "\ttst r12,r12",
+        "\tbt 4f",
+        "\ttst r1,r1",
+        "\tbt 6f",
+        "\tcmp/hi r3,r1",
+        "\tbt 6f",
+        "\tmov #0,r12",
+        "4:\tcmp/hi r3,r1",
+        "\tbt 6f",
+        "\tmov r1,r0",
+        "\tbra 7f",
+        "\tadd #48,r0",
+        "5:\tbra 7f",
+        "\tmov #46,r0",
+        "6:\tmov #32,r0",
+        "7:\tmov.b r0,@r10",
+        "\tadd #1,r10",
+        "\tdt r11",
+        "\tbf/s 1b",
+        "\tadd #2,r8",
+        "\tmov #0,r0",
+        "\tmov.b r0,@r10",
+        "\tmov r9,r4",
+        f"\tadd #{TEXT_BUFFER + 2},r4",
+        "1:\tmov.b @r4,r0",
+        "\tcmp/eq #32,r0",
+        "\tbf 2f",
+        "\tbra 1b",
+        "\tadd #1,r4",
+        "2:\tadd #-2,r4",
+        "\tmov #66,r0",
+        "\tmov.b r0,@r4",
+        "\tmov #32,r0",
+        "\tmov.b r0,@(1,r4)",
+        "\tmov.l r4,@(28,r9)",
+        *colour("grey"),
+        "\tmov.l @(28,r9),r4",
+        f"\tmovi20 #{BOXES['vfo-b-text'][2] - 20},r5",
+        f"\tmov #{STATUS_BASELINE},r6",
+        *call("s_right"),
+        "\tbra 9f",
+        "\tnop",
+        "3:\tmov.b @(34,r14),r0",
+        "\tand #7,r0",
+        "\ttst r0,r0",
+        "\tbt 9f",
+        "\tmov.l r0,@(28,r9)",
+        *colour("text"),
+        f"\tmovi20 #{BOXES['dsp-badges'][2]},r0",
+        "\tmov.l r0,@(24,r9)",
+        "\tmov.b @(37,r14),r0",
+        "\ttst #0x10,r0",
+        "\tbt 1f",
+        "\tmov.l a_dnr,r4",
+        *call("s_step"),
+        "1:\tmov.b @(37,r14),r0",
+        "\ttst #0x20,r0",
+        "\tbt 1f",
+        "\tmov.l a_nb,r4",
+        *call("s_step"),
+        "1:\tmov.l @(28,r9),r0",
+        "\tadd #-1,r0",
+        "\tshll2 r0",
+        "\tmov.l a_agc,r1",
+        "\tmov.l @(r0,r1),r4",
+        *call("s_step"),
+        # HI-SWR, else the tone and REC / PLAY badges
+        "9:\tmov.b @(35,r14),r0",
+        "\ttst #0x80,r0",
+        "\tbt 1f",
+        *colour("hiswr"),
+        "\tmov.l a_hiswr,r4",
+        *call("s_rects"),
+        *colour("white"),
+        *label("hi_swr"),
+        "\tbra 3f",
+        "\tnop",
+        "1:\tmov.b @(36,r14),r0",
+        "\tshlr2 r0",
+        "\tshlr r0",
+        "\tand #3,r0",
+        "\ttst r0,r0",
+        "\tbt 2f",
+        "\tmov r0,r8",
+        *colour("text"),
+        "\tmov r8,r0",
+        "\tadd #-1,r0",
+        "\tshll2 r0",
+        "\tmov.l a_tones,r1",
+        "\tmov.l @(r0,r1),r4",
+        *call("s_label"),
+        "2:\tmov.b @(37,r14),r0",
+        "\ttst #0xC0,r0",
+        "\tbt 3f",
+        "\tmov r0,r8",
+        *colour("text"),
+        "\tmov r8,r0",
+        "\ttst #0x80,r0",
+        "\tmov.l l_play,r4",
+        "\tbt 1f",
+        "\tmov.l l_rec,r4",
+        "1:",
+        *call("s_label"),
+        # VOX while tile 4 shows SPLIT / RPT
+        "3:\tmov.b @(36,r14),r0",
+        "\ttst #7,r0",
+        "\tbt 4f",
+        "\tmov.b @(35,r14),r0",
+        "\ttst #3,r0",
+        "\tbt 4f",
+        *colour("text"),
+        *label("vox"),
+        # GPS mark
+        "4:\tmov.b @(37,r14),r0",
+        "\ttst #8,r0",
+        "\tbt 5f",
+        *colour("text"),
+        "\tmov.l a_gps,r4",
+        *call("s_rects"),
+        # EXT TX in place of the clock (safety), else the clock
+        "5:\tmov.b @(36,r14),r0",
+        f"\ttst #{EXT_TX_BIT},r0",
+        "\tbt 6f",
+        *colour("ext"),
+        *label("ext_tx"),
+        "\tbra 7f",
+        "\tnop",
+        "6:\tmov r9,r10",
+        f"\tadd #{TEXT_BUFFER},r10",
+        "\tmov.b @(38,r14),r0",
+        "\tbsr s_bcd",
+        "\textu.b r0,r1",
+        "\tmov #58,r0",
+        "\tmov.b r0,@r10",
+        "\tadd #1,r10",
+        "\tmov.b @(39,r14),r0",
+        "\tbsr s_bcd",
+        "\textu.b r0,r1",
+        "\tmov #0,r0",
+        "\tmov.b r0,@r10",
+        *colour("text"),
+        "\tmov r9,r4",
+        f"\tadd #{TEXT_BUFFER},r4",
+        f"\tmovi20 #{BOXES['clock'][2]},r5",
+        f"\tmov #{STATUS_BASELINE},r6",
+        *call("s_right"),
+        # the whole context back as the stock routine left it
+        "7:\tmov.l @(8,r9),r1",
+        "\tmov.l a_save,r2",
+        f"\tmovi20 #{CTX_BYTES // 4},r3",
+        "ctx_in:\tmov.l @r2+,r0",
+        "\tmov.l r0,@r1",
+        "\tdt r3",
+        "\tbf/s ctx_in",
+        "\tadd #4,r1",
+        f"ctx_done:\tadd #{SCRATCH},r15",
+        "\tmovmu.l @r15+,r8",
+        "\trts/n",
+        # ---- s_bcd: r1 = a BCD byte -> two characters at r10 (a nibble over 9 blank)
+        "s_bcd:\tmov r1,r0",
+        "\tshlr2 r0",
+        "\tshlr2 r0",
+        "\tmov #9,r3",
+        "\tmov #2,r2",
+        "1:\tcmp/hi r3,r0",
+        "\tbf/s 2f",
+        "\tadd #48,r0",
+        "\tmov #32,r0",
+        "2:\tmov.b r0,@r10",
+        "\tadd #1,r10",
+        "\tmov #15,r0",
+        "\tdt r2",
+        "\tbf/s 1b",
+        "\tand r1,r0",
+        "\trts/n",
+        # ---- s_colour: r4 = 0x00RRGGBB
+        "s_colour:\tsts.l pr,@-r15",
+        "\tmov r4,r5",
+        "\tmov.l @(8,r9),r4",
+        "\tmov.l a_set_colour,r3",
+        "\tjsr/n @r3",
+        *fix,
+        "\tlds.l @r15+,pr",
+        "\trts/n",
+        # ---- s_clip: r4 = a rect, or 0 for the whole surface
+        "s_clip:\tsts.l pr,@-r15",
+        "\tmov r4,r5",
+        "\tmov.l @(8,r9),r4",
+        "\tmov.l a_set_clip,r3",
+        "\tjsr/n @r3",
+        *fix,
+        "\tlds.l @r15+,pr",
+        "\trts/n",
+        # ---- s_fill: r4-r7 = x0, y0, x1, y1 (included)
+        "s_fill:\tsts.l pr,@-r15",
+        "\tmov r9,r1",
+        "\tadd #8,r1",
+        "\tmov.w r7,@-r1",
+        "\tmov.w r6,@-r1",
+        "\tmov.w r5,@-r1",
+        "\tmov.w r4,@-r1",
+        "\tmov.l @(8,r9),r4",
+        "\tmov r9,r5",
+        "\tmov.l a_fill,r3",
+        "\tjsr/n @r3",
+        *fix,
+        "\tlds.l @r15+,pr",
+        "\trts/n",
+        # ---- s_rects: r4 = a u16 count, then that many 8-byte rects
+        "s_rects:\tsts.l pr,@-r15",
+        "\tmov.w @r4+,r0",
+        "\tmov.l r4,@(28,r9)",
+        "\tmov.l r0,@(16,r9)",
+        "1:\tmov.l @(28,r9),r1",
+        "\tmov.w @r1+,r4",
+        "\tmov.w @r1+,r5",
+        "\tmov.w @r1+,r6",
+        "\tmov.w @r1+,r7",
+        "\tmov.l r1,@(28,r9)",
+        *call("s_fill"),
+        "\tmov.l @(16,r9),r0",
+        "\tdt r0",
+        "\tbf/s 1b",
+        "\tmov.l r0,@(16,r9)",
+        "\tlds.l @r15+,pr",
+        "\trts/n",
+        # ---- s_label: r4 = a label record (string, pen x, baseline)
+        "s_label:\tmov.l @r4,r1",
+        "\tmov.w @(4,r4),r0",
+        "\tmov r0,r5",
+        "\tmov.w @(6,r4),r0",
+        "\tmov r0,r6",
+        "\tbra s_text",
+        "\tmov r1,r4",
+        # ---- s_width: r4 = a string -> r0 = its pen advance
+        "s_width:\tmov.l a_font,r2",
+        "\tmov #0,r1",
+        f"\tmov #{FONT_GLYPHS - 1},r3",
+        "1:\tmov.b @r4+,r0",
+        "\textu.b r0,r0",
+        "\ttst r0,r0",
+        "\tbt 2f",
+        f"\tadd #-{FONT_FIRST},r0",
+        "\tcmp/hi r3,r0",
+        "\tbt 1b",
+        "\tmov.b @(r0,r2),r0",
+        "\textu.b r0,r0",
+        "\tbra 1b",
+        "\tadd r0,r1",
+        "2:\trts",
+        "\tmov r1,r0",
+        # ---- s_right: r4 = a string, r5 = the x its advance ends at, r6 = baseline
+        "s_right:\tsts.l pr,@-r15",
+        "\tmov.l r4,@-r15",
+        "\tmov.l r5,@-r15",
+        "\tmov.l r6,@-r15",
+        *call("s_width"),
+        "\tmov.l @r15+,r6",
+        "\tmov.l @r15+,r5",
+        "\tmov.l @r15+,r4",
+        "\tsub r0,r5",
+        *call("s_text"),
+        "\tlds.l @r15+,pr",
+        "\trts/n",
+        # ---- s_step: r4 = a badge; right-aligned at x (24, r9), then x -= width + 4
+        "s_step:\tsts.l pr,@-r15",
+        "\tmov.l r4,@-r15",
+        "\tmov.l @(24,r9),r5",
+        f"\tmov #{STATUS_BASELINE},r6",
+        *call("s_right"),
+        "\tmov.l @r15+,r4",
+        *call("s_width"),
+        "\tmov.l @(24,r9),r1",
+        "\tsub r0,r1",
+        "\tadd #-4,r1",
+        "\tmov.l r1,@(24,r9)",
+        "\tlds.l @r15+,pr",
+        "\trts/n",
+        # ---- s_text: r4 = a string, r5 = pen x, r6 = baseline (clobbers r8, r10-r12)
+        "s_text:\tsts.l pr,@-r15",
+        "\tmov r4,r8",
+        "\tmov r5,r10",
+        "\tmov r6,r11",
+        "1:\tmov.b @r8+,r0",
+        "\textu.b r0,r0",
+        "\ttst r0,r0",
+        "\tbt 9f",
+        f"\tadd #-{FONT_FIRST},r0",
+        f"\tmov #{FONT_GLYPHS - 1},r1",
+        "\tcmp/hi r1,r0",
+        "\tbt 1b",
+        "\tmov.l a_font,r12",
+        "\tmov.b @(r0,r12),r1",
+        "\textu.b r1,r1",
+        "\tmov.l r1,@(12,r9)",
+        "\tadd r0,r0",
+        f"\tadd #{FONT_OFFSETS},r0",
+        "\tmov.w @(r0,r12),r0",
+        "\textu.w r0,r0",
+        "\tadd r0,r12",
+        "\tmov.b @r12+,r0",
+        "\textu.b r0,r0",
+        "\ttst r0,r0",
+        "\tbt 3f",
+        "\tmov.l r0,@(16,r9)",
+        "2:\tmov.b @r12+,r4",
+        "\tadd r10,r4",
+        "\tmov.b @r12+,r5",
+        "\tadd r11,r5",
+        "\tmov.b @r12+,r6",
+        "\tadd r10,r6",
+        "\tmov.b @r12+,r7",
+        "\tadd r11,r7",
+        *call("s_fill"),
+        "\tmov.l @(16,r9),r0",
+        "\tdt r0",
+        "\tbf/s 2b",
+        "\tmov.l r0,@(16,r9)",
+        "3:\tmov.l @(12,r9),r1",
+        "\tbra 1b",
+        "\tadd r1,r10",
+        "9:\tlds.l @r15+,pr",
+        "\trts/n",
+        "\t.align 2",
+        "pool:",
+        f"a_frame_id:\t.long 0x{FRAME_ID_ADDRESS:08X}",
+        f"a_record:\t.long 0x{RECORD:08X}",
+        f"a_stock:\t.long 0x{STOCK_SUB:08X}",
+        f"a_ctx:\t.long 0x{CTX_CELL:08X}",
+        f"a_save:\t.long 0x{CTX_SAVE_AT:08X}",
+        f"a_set_clip:\t.long 0x{SET_CLIP:08X}",
+        f"a_set_colour:\t.long 0x{SET_COLOUR:08X}",
+        f"a_fill:\t.long 0x{FILL_RECT:08X}",
+        f"a_fpscr:\t.long 0x{FPSCR_MASK:08X}",
+        f"a_font:\t.long 0x{FONT9_AT:08X}",
+        "a_band:\t.long d_band",
+        "a_band_rect:\t.long d_band + 2",
+        "a_rule:\t.long d_rule",
+        "a_hiswr:\t.long d_hiswr",
+        "a_gps:\t.long d_gps",
+        "a_accents:\t.long d_accents",
+        "a_bar:\t.long d_bar",
+        "a_lit:\t.long d_bar + " + str(5 * BAR_ENTRY),
+        "a_slots:\t.long d_slots",
+        "a_agc:\t.long d_agc",
+        "a_tones:\t.long d_tones",
+        "a_nb:\t.long t_nb",
+        "a_dnr:\t.long t_dnr",
+        *(f"c_{name}:\t.long 0x{rgb:08X}" for name, rgb in colours.items()),
+        *(f"l_{_sym(name)}:\t.long d_{_sym(name)}" for name in labels),
+        "d_accents:",
+        *(f"\t.long 0x{a.outline:08X}" for a in ACCENTS),
+        "d_agc:",
+        *(f"\t.long t_agc{i}" for i in range(len(AGC_CODES))),
+        "d_tones:",
+        *(f"\t.long d_{t.lower()}" for t in TONES),
+        *(
+            f"d_{_sym(name)}:\t.long t_{_sym(name)}\n\t.word {x}, {baseline}"
+            for name, (_, x, baseline) in labels.items()
+        ),
+        "d_band:\t.word 1",
+        _rect_words(SUB_BAND),
+        "d_rule:\t.word 1",
+        _rect_words((0, STATUS_RULE_Y, SCREEN_W - 1, STATUS_RULE_Y)),
+        "d_hiswr:\t.word 1",
+        _rect_words(hi),
+        f"d_gps:\t.word {len(gps_rects)}",
+        *(_rect_words(r) for r in gps_rects),
+        "d_slots:",
+        *slots,
+        "d_bar:",
+        needle_words(bar_tables()).rstrip("\n"),
+        *strings(),
+        "",
+    )
+    return _pool_relative(lines)
+
+
+def _pool_relative(lines: Sequence[str]) -> str:
+    """Rewrite ``mov.l name,Rn`` of a pool word as ``mov.l @(offset,r13),Rn``.
+
+    The routine is longer than a PC-relative load reaches, so r13 holds the pool's address
+    and every pool word is read at its offset from it.
+    """
+    start = lines.index("pool:") + 1
+    offsets = {}
+    for index, line in enumerate(lines[start:]):
+        name, _, value = line.partition(":\t")
+        if not value.startswith(".long"):
+            break
+        offsets[name] = 4 * index
+    out = []
+    for source in lines:
+        head, _, operands = source.partition("mov.l ")
+        name, _, register = operands.partition(",")
+        if head.endswith("\t") and name in offsets:
+            out.append(f"{head}mov.l @({offsets[name]},r13),{register}")
+        else:
+            out.append(source)
+    return "\n".join(out)
+
+
 # ------------------------------------------------------------------------- canvas
 
 #: Roles whose pixels may be red (§7.12): the TX cues, HI-SWR, the RF-P red zone, and the
@@ -1764,8 +2627,10 @@ def _status_line(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> Non
             strip, "EXT TX", (BOXES["clock"][2], STATUS_BASELINE), EXT_TX_RGB, "ext-tx"
         )
         return
-    hours, minutes = frame[39], frame[40]
-    clock = f"{hours >> 4}{hours & 0xF}:{minutes >> 4}{minutes & 0xF}"
+    clock = ":".join(
+        "".join(" " if n > 9 else str(n) for n in (byte >> 4, byte & 0xF))  # noqa: PLR2004
+        for byte in frame[39:41]
+    )  # a nibble over 9 (not BCD) is blank, as the hook draws it
     canvas.text_right(strip, clock, (BOXES["clock"][2], STATUS_BASELINE), MODE_B_TEXT, "clock")
 
 

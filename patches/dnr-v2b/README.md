@@ -9,6 +9,7 @@ C file, `dsp/target/dnr_v2b/dnr_v2b.c`, and differ only in where the run-time st
 | `dnr-v2b-noborrow.toml` | `dsp/target/dnr_v2b_noborrow` | WS2's two cleared regions only | **recommended for the bench** |
 | `dnr-v2b.toml` | `dsp/target/dnr_v2b` | Wiener core state in the stock DNF's RAM | kept, built and pinned (WS2 #60: safe to borrow) |
 | `dnr-v2b-canary.toml` | `dsp/target/dnr_v2b_canary` | as no-borrow, plus a canary over the stock DNF's RAM | bench only, session 2 (`docs/bench/dnr-v2b.md`) |
+| `dnr-v2b-nlms.toml` | `dsp/target/dnr_v2b_nlms` | as no-borrow; the NLMS scratch overlays `wnr` | WS11 D11.3: stage B plus the NLMS DNR ("NLMS" below), bench round C (#193) |
 
 | Call | Stock target | New target | What runs |
 |---|---|---|---|
@@ -118,8 +119,8 @@ decodes to its stock target and every new word to the symbol the pinned layout n
 Each set's section at 0x1181EC00 is the loaded output of `dsp/target/build.sh <image>`:
 
 - **Pins.** Code then constants, SHA-256 pinned in `dsp/target/<image>/<image>.sha256`,
-  layout and symbol map in `<image>.layout`. No-borrow and borrow: 11,596 bytes each (the
-  same code; only the state addresses differ). Canary: 12,140 bytes.
+  layout and symbol map in `<image>.layout`. No-borrow and borrow: 11,564 bytes each (the
+  same code; only the state addresses differ). Canary: 12,108 bytes.
 - **Sources.** `dsp/target/dnr_v2b/dnr_v2b.c` (ours; the canary image adds
   `-DDNR_V2B_CANARY` through `dnr_v2b_canary/cflags`), WS5's
   `dsp/kernels/src/{wnr,wnr_fft,wnr_tables,dnf}.c` (with the #95 state split),
@@ -136,7 +137,7 @@ Each set's section at 0x1181EC00 is the loaded output of `dsp/target/build.sh <i
 | `dnf_v2b_reset` | 0x1181F018 | 0x1181F018 | 0x1181F1E4 |
 | `dnf_v2b_int5` | 0x1181F070 | 0x1181F070 | 0x1181F28C |
 | `params_v2b` | 0x1181F088 | 0x1181F088 | 0x1181F2A4 |
-| `ready` (loaded, initialised to 0) | 0x11821948 | 0x11821948 | 0x11821B68 |
+| `ready` (loaded, initialised to 0) | 0x11821928 | 0x11821928 | 0x11821B48 |
 
 The padding section at 0x1181EB24–0x1181EBFF is 220 zero bytes, never executed. It is
 there because a record can only grow at its end.
@@ -162,24 +163,24 @@ The highest stock `.cinit` destination is 0x11835FBD, and the highest DP-relativ
 
 The memory map is `dsp/target/README.md`, "Memory map". Loaded bytes are the same range in
 every set: the padding, then the code, constants and `ready` from 0x1181EC00, carried by
-`[[section]]` (record 0x1181EAC4 grows to 11,912 B, or 12,456 B in the canary image). State
+`[[section]]` (record 0x1181EAC4 grows to 11,880 B, or 12,424 B in the canary image). State
 is NOLOAD and declared as `[[reserve]]`, so `ft991a build` refuses any set that loads or
 reserves the same bytes.
 
 | State | No-borrow | Borrow | Canary |
 |---|---|---|---|
-| `wnr_buf` (`wnr_buffers`, 1,152 B) | 0x11821950, region A | 0x11821950, region A | 0x11821B70, region A |
+| `wnr_buf` (`wnr_buffers`, 1,152 B) | 0x11821930, region A | 0x11821930, region A | 0x11821B50, region A |
 | `wnr` (`wnr_state` core, 6,224 B) | 0x11836490, region B | 0x11822000, stock DNF RAM | 0x11836490, region B |
 | `dnf` (`dnf_state`, 1,232 B) | 0x11835FC0, region B | 0x11835FC0, region B | 0x11835FC0, region B |
 | flags (`dnf_reset_pending`, `in_wiener`; canary: also `canary_bad`, `canary_pos`) | 0x11837CE0, region B | 0x11836490, region B | 0x11837CE0, region B |
 | the canary | — | — | 0x11822000–0x11825C77 (reserved) |
-| spare in A / B | 560 B / 792 B | 560 B / 7,016 B (and 9,256 B of stock DNF RAM) | 16 B / 784 B |
+| spare in A / B | 592 B / 792 B | 592 B / 7,016 B (and 9,256 B of stock DNF RAM) | 48 B / 784 B |
 
 ## Not verified
 
 These are inferred or unknown. The bench procedure covers the first four.
 
-- **The boot loader.** It must accept record 0x1181EAC4 grown to 11,912 bytes (12,456 in
+- **The boot loader.** It must accept record 0x1181EAC4 grown to 11,880 bytes (12,424 in
   the canary image); the no-op hook proves at most 412.
 - **Run-time access.** Nothing may reach the stock DNF RAM (borrow layout) or the top of the
   data area through an address the static scans did not model (NOTES §7.4, residual risk).
@@ -238,12 +239,128 @@ LMS rows below, the clip and dispatch cost is included with the DNF.
 Every case fits. The tightest is a user forcing Wiener on CW, in the block where the
 stock CW zero-in FFT and a Wiener frame coincide. The bench procedure measures the load.
 
+## NLMS (WS11 D11.3)
+
+`dnr-v2b-nlms.toml` is the no-borrow set with the NLMS DNR (D11.2's kernel, `nlms-refined`, #205)
+in place of `lms()` where the user or AUTO picks it. It is **not for release** until it
+passes bench round C (#193).
+
+**Path per block.** With `-DDNR_V2B_NLMS`, `dnr_v2b` reads ID 0x7B once per block and
+takes exactly one path:
+
+| ID 0x7B | Voice (class 1) | CW, data (2, 3) | Class not sent (0) |
+|---|---|---|---|
+| 0 AUTO (and unknown values) | Wiener | **NLMS** | stage A |
+| 1 WIENER | Wiener | Wiener | Wiener |
+| 2 LMS | stage A | stage A | stage A |
+| 3 NLMS (#192) | NLMS | NLMS | NLMS |
+
+AUTO uses NLMS on CW and data by the maintainer's decision. Stage A stays available as
+explicit LMS. NLMS with the DNR level at 0 runs stage A, which passes the block through.
+NLMS skips v2a's −10/+10 dB wrapper, because the kernel normalises its step.
+
+**Dispatch.** dnr_process's only `lms()` call, 0x1180DC90 [verified, NOTES §8.1], is
+retargeted to `lms_entry` (`dsp/target/dnr_v2b_nlms/lms_entry.s`). `lms_entry` loads
+`lms_select`, which `dnr_v2b` writes before every `dnr_process` call. It then continues at
+the stock `lms()` 0x1180D900 (0) or at the kernel (otherwise):
+- the stock path takes 13 cycles; every register the callee reads (A11 included) and B3
+  are unchanged; only A0 is used, and stock `lms()`, perf-lms and perf-lms-dnroff all write
+  A0 before reading it;
+- the NLMS path takes 26 cycles. It first stores the kernel's `K` input: `K[min(level,
+  15)]` from `nlms_ktable` (`dsp/target/dnr_v2b_nlms/nlms_ktable.s`, `NLMS_REFINED.scale`)
+  to `nlms_scratch+0`. The level is the u16 at `*A11`, which `dnr_process` latched for this
+  block before calling `lms()` [verified, perf NOTES §3.1 step 1]. It uses only A0–A3
+  and B0, which the kernel treats as scratch.
+
+`perf-lms.toml` or `perf-lms-dnroff.toml` can replace `lms()` underneath.
+
+**Placement and its dependency.** `lms_entry` (96 B), `nlms_ktable` (64 B) and the
+kernel (1,600 B from 0x11806BA0, byte for byte its pin in `feat_nlms.pin`) overwrite the
+first 1,760 B of the stock DNF's code (3,232 B). The table sits between `lms_entry` and the
+kernel so that the kernel is the last thing assembled, as when it is pinned alone. The stock bytes are pinned
+by SHA-256.
+- That code is dead **only because this set redirects all three calls into the DNF family**
+  (0x1180928C, 0x11804118, 0x11814FE8; NOTES §7.4, verified static). The test checks this.
+- No other spare space fits. Region B is not loaded: a new record is unverified with the
+  boot loader. Region A's 888 B sit behind `wnr_buffers` and are smaller than the kernel.
+- The C grows by 576 B, which leaves **16 B** spare in region A (24 B before WS10 D10.9 (e)): any further growth of
+  the NLMS image's C must move something out of region A first. `lms_select`, `lms_last`
+  and `nlms_power` take 12 B of region B, which leaves 780 B.
+
+**Shared RAM, and nothing carried across a switch.**
+- *The scratch.* The kernel's 1,472 B of scratch are the start of `wnr` (Wiener's state,
+  8-byte aligned).
+  - The kernel writes its scratch before reading it in every call (D11.2's proof, which
+    treats unwritten memory as unknown).
+  - Every non-Wiener block clears `in_wiener`, so the next Wiener block re-initialises
+    all of `wnr` and `wnr_buffers`.
+- *The weights and error.* The weights (0x1182F7D8) and the previous error (0x1182F5BC)
+  are stock DNR state shared by both kernels. They are cleared whenever the kernel about to
+  run is not the one that adapted them last (`lms_last`). Stage B never changes kernel, so
+  with ID 0x7B at WIENER or LMS the image behaves exactly as stage B.
+- *The smoothed power.* The kernel takes `ps` (`nlms-refined`) at `nlms_scratch+4`, which
+  is inside `wnr`, so Wiener blocks overwrite it. `nlms_power` (C, region B) is the copy
+  that persists: the NLMS path writes it to scratch+4 before the call and reads it back
+  after. It is zeroed where the model's full reset zeroes it: with the weights on a kernel
+  change, and after stock's OFF→ON reset. That reset runs inside `dnr_process` after
+  `lms()` and cannot know `ps`, so the NLMS path reads stock's `prev` (u16 0x1182F5C6)
+  before the call and the latched level (u16 0x1182F5C4) after it, and zeroes
+  `nlms_power` when prev was 0 and the level is not: exactly stock's condition [verified,
+  `analysis/perf/NOTES.md` §3.1 steps 8–9]. `K` (scratch+0) is written by `lms_entry` on
+  every NLMS call.
+
+**Byte identity.** Without the flag, `dnr_v2b.c` compiles to stage B's pinned bytes
+(`dsp/target/build.sh dnr_v2b_noborrow`, `dnr_v2b` and `dnr_v2b_canary` all match their
+pins).
+
+**Proof** (`tests/golden/test_dnr_v2b_nlms.py`):
+- *Static, every run:* the code pin; the call words against the layout; the reserves; the
+  DNF dependency; that the scratch overlays only `wnr`; and that everything else equals
+  the no-borrow set.
+- *With binutils:*
+  - the placed bytes are the two sources linked with the layout's addresses;
+  - `lms_entry` keeps every register but A0;
+  - the kernel, at 0x11806B20 with its real scratch, equals D11.2's specification
+    (symbolic).
+- *Interpreter runs of `dnr_v2b`:* these use a test double of `dnr_process`
+  (`tests/golden/dnr_process_double.s`), because the stock routine's SPLOOPD filters are
+  outside the interpreter. They show:
+  - Wiener after NLMS equals a fresh Wiener start;
+  - NLMS after Wiener, or after junk in `wnr`, equals NLMS straight on;
+  - a kernel change clears the weights;
+  - `nlms_power` is carried across NLMS blocks and zeroed after stock's OFF→ON reset and on
+    a kernel change (the double models stock's latch, `prev` and that reset);
+  - Wiener blocks between NLMS blocks overwrite `ps` in the scratch, yet NLMS resumes
+    exactly as if they had not happened (output, `ps` and DNR state); a mutant without
+    the copy into scratch+4 fails this test;
+  - `lms_entry` stores `K[min(level, 15)]` for levels 0–15, 16, 999, 0x7FFF and 0xFFFF,
+    keeps every argument register, and the table equals `NLMS_REFINED.scale`;
+  - AUTO routes by class;
+  - with explicit WIENER and LMS, under random switching, levels and classes, the
+    output and the DNR state equal stage B's bit for bit.
+- *With firmware:* the image pins (below).
+
+**Not verified:**
+- The stock `dnr_process` around the call is not run in the interpreter: the double
+  stands in for it, with stock's buffers and arguments.
+- Cycles with the double: an NLMS block is 16,128 and a stage-A block (D10.1 `lms()`)
+  30,827. With #212's FFT, the worst Wiener frame block in the same harness is 105,834
+  (NORMAL) and 78,628 (FAST); the first Wiener block after NLMS (re-initialisation) is
+  9,169 and has no frame, and the blocks after it equal a fresh start cycle for cycle. Stock
+  `dnr_process`'s own cost is not included.
+- Audio quality and the strong-signal behaviour go to the bench (#193).
+
 ## Image pins
 
 Built on stock DSP V01.12 (`tests/golden/test_dnr_v2b.py` pins all six):
 
 | Set | Alone | With `dnr-v2a-params.toml` | Bytes |
 |---|---|---|---:|
-| `dnr-v2b-noborrow` | `773ebe5e4480078212bcef7782ffaaf58d1abbbd3b4e157a8c83f29071bbccf3` | `3d0a3370f3bfd4af6ebfcd3055ed613021e73cc20abb17da44b88fe87609648e` | 135,788 |
-| `dnr-v2b` | `93a38b7257eaf555e62f7758d1c9be174233e4cfb40b9aa38eca990295b4bead` | `4ebe105c9f3f52b05f98c8d93d4114a42de874b0e257c4793805c52ef53ba8c3` | 135,788 |
-| `dnr-v2b-canary` | `f67fc98ff8c0ce27a498bb57b096b0e95475e8bd30f380df2b704c49c4eed9cc` | `ea63b8b9af71aec4f8ff28758302dbf7c11c4220f29a5ea2f9a66ac086a47505` | 136,332 |
+| `dnr-v2b-noborrow` | `c52ca17c19992eecf0c8c3b26c4bf1c523c63c3358455c372f11fd4f61180380` | `74e98c1dac850fa05ca5c94e93a8de442543f78559bdeaa9b2916e7dcdd2914f` | 135,756 |
+| `dnr-v2b` | `d64ae60b25df1f14344d6cc80621e0a58a4fa45cf0fd8eef10d3d934dc8ae44f` | `acb978034744c8c59f1dbfe9a4629ff4e83c838a47a8e96c2324a8d5cd564cc4` | 135,756 |
+| `dnr-v2b-canary` | `70c66c54618158ded3bf8d45b6049310d41f3fa7f3fc455e2b925afe3dae952f` | `6b1e42e6a20ea8e253771de19920e0ddf781ab6463737a92f9d55a80732ed5c8` | 136,300 |
+| `dnr-v2b-nlms` | `d540efee76faa377647e72b028c9d7fa13de8686eebe203bb7ab7f82a91853ec` | `a2bdd10d713b5eef6c2dc7dc07e2e679e2628f70ddee67fd6aee5bf304a2839e` | 136,332 |
+
+`dnr-v2b-nlms` with `perf-lms.toml`: `b5d734664c265fa51419374613a7e6bb3fc72bc3df4839477cfcfc19c54c8d4e`;
+with `perf-lms-dnroff.toml`: `4ac613025fc6c44f784f9c29d265c5f0949e6652a0ae3da1e74c1af99dd3791f`
+(`tests/golden/test_dnr_v2b_nlms.py`).

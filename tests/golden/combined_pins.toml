@@ -6,17 +6,22 @@
 # keys inside each are sorted (tests/golden/test_combined_pins.py checks this, and checks
 # release/products.toml against every build both files pin).
 
+[cat-dnr]
+"cat-ext/cat-ext + cat-dnr/cat-dnr" = "3d80c714b8febdc526be2c3d172ad9c40be03f021d3f4ab58824933b71819afb"
+"menu-ext/menu-ext + menu-dsp/menu-dsp + cat-ext/cat-ext + cat-dnr/cat-dnr" = "b921e0030c14560bc951173a82d1656206f8618853bdaee42a67e1838064df9b"
+"menu-ext/menu-ext + scope-spans/scope-spans + cat-build-id/cat-build-id + menu-dsp/menu-dsp + scope-frame/scope-frame + menu-display/menu-display + ext-tx/ext-tx-core + ext-tx/ext-tx-menu + tx-status-bit/tx-status-bit + tile-keys/tile-keys + po-in-tx/po-in-tx + menu-waterfall/menu-waterfall + rx-state-bits/rx-state-bits + cat-ext/cat-ext + cat-dnr/cat-dnr" = "b94184831fb19a7f21fbd549b24d0ca87438736622b03a65bd3d2fb44695b230"
+
 [ext-tx-label]
 "ext-tx-label/ext-tx-label" = "1ce7b965bd796b6b51027ce510a9bebbb8804ea6ca8ae7c210c2c15cb2ed4310"
-"ext-tx-label/ext-tx-label + scope-layout/new-layout" = "13dde97f8563712ccc389cc217cc3dd0157333b3f8dd41210d9d79997bfec12c"
-"ext-tx-label/ext-tx-label + scope-layout/new-layout + scope-layout/scope-layout + scope-layout/scope-layout-s2 + tft-waterfall/tft-waterfall" = "d9d232a13aa07d6834b576bc5a083574e07145582725a9916f2cd26513dcfa3b"
+"ext-tx-label/ext-tx-label + scope-layout/new-layout" = "e5dfd1b653be324c5a1b066e439ab752826acdf14e6f4f466041c929ddea7385"
+"ext-tx-label/ext-tx-label + scope-layout/new-layout + scope-layout/scope-layout + scope-layout/scope-layout-s2 + tft-waterfall/tft-waterfall" = "6522cc5d80153e7b48eb51a5ff5fc85ef6875ef83b4caccba22b380bf261d662"
 "ext-tx-label/ext-tx-label + scope-layout/scope-layout + scope-layout/scope-layout-s2 + tft-waterfall/tft-waterfall" = "099237aad5f7999b47380a5965ca82401a99618d2bf20e7e1ce8ee0b28793e0d"
 "ext-tx-label/ext-tx-label + scope-layout/scope-layout + tft-waterfall/tft-waterfall" = "8fc9b023541d234c7ac31a7fd22c3ecd48ff92f9c5d251d2c0265b06f4154981"
 "ext-tx-label/ext-tx-label + tft-waterfall/tft-waterfall" = "9515ad5d937db43c5ef270ae3aef960dac849b7a791b9de5993a31bbaf85ecad"
 
 [new-layout]
-"scope-layout/new-layout" = "79d03579b7a5eed2056be39393b465b5a30c4af08fd3ddab635c75a926b3bc3e"
-"scope-layout/new-layout + tft-waterfall/tft-waterfall" = "6b22fefda6e13103db3fe09cdafb2c62af32afaaff7e8764a9baeac175bb0345"
+"scope-layout/new-layout" = "284e2a41a94711f17025b29d35fd1d98709b04a5e2a8e1e6301273079ecda658"
+"scope-layout/new-layout + tft-waterfall/tft-waterfall" = "5c6e810eb24045c422c84c17d89f2b9ba7e769ae2af1864bddf3193f1436daa8"
 
 [scope-frame]
 "scope-frame/scope-frame" = "eaa6fb05333452c2e867c9adb8fcb9409ec46e9c947b7a08a0b373cf0451886d"

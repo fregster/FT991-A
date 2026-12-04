@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, integration] # integration too: squash merges there must stay green on every OS
   pull_request:
 
 permissions: {}
@@ -66,9 +66,10 @@ jobs:
 
   mutation:
     name: mutation testing (score gate)
-    # Pull requests into the integration branch skip this slow gate; the batch pull request
-    # from integration into main runs it on the combined code (CONTRIBUTING.md).
-    if: github.base_ref != 'integration'
+    # Pull requests into the integration branch, and pushes to it, skip this slow gate; the
+    # batch pull request from integration into main runs it on the combined code
+    # (CONTRIBUTING.md).
+    if: github.base_ref != 'integration' && github.ref != 'refs/heads/integration'
     runs-on: ubuntu-latest
     permissions:
       contents: read

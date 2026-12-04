@@ -248,7 +248,7 @@ A_BODY = """
 1. Flash **S-MAIN** with `flash-main` (stock to stock), do the reset, run `smoke-test`.
    **Expect:** passes. **Record:** updater messages and time taken.
 2. `cat-conformance` 5.1: record `stock.json` and `stock-2.json` and diff them.
-   **Expect:** `fail 0`; `denied 2`; `skipped 2` (`YI;`, `YX;`); `0 difference(s)`.
+   **Expect:** `fail 0`; `denied 2`; `skipped 4` (`YI;`, `YL;`, `YN;`, `YX;`); `0 difference(s)`.
 3. Menu: go to item 153 and turn one step clockwise. **Expect:** item 001. `EX153;`
    answers with its value; `EX154;` answers `?;`. Menu 116 turned down stops at 50 kHz.
 4. `tx-sanity` on S-MAIN (dummy load): the stock numbers for power, ALC, spectral purity
@@ -481,7 +481,7 @@ and levels as round A 5.2, so each compares with its `S-` file.
         "TFT",
         TF,
         "`round-b-tft`",
-        "`scope-layout` (5.2–5.4, 5.6, 5.7), `tft-waterfall` (5.5, 5.6), `ext-tx-label` (5.1, under the release-1 MAIN), `new-layout` (5.1, 5.2 in receive), the scope-layout S2/S3 and New-layout procedures (when they land)",
+        "`scope-layout` (5.2–5.4, 5.6, 5.7), `tft-waterfall` (5.5, 5.6), `ext-tx-label` (5.1, under the release-1 MAIN), `new-layout` (5.1, 5.2 in receive), the New-layout status line and painter (when they land)",
         "C (final)",
         "session C-T, first of round C",
         RECEIVE_ONLY,
@@ -500,18 +500,16 @@ and levels as round A 5.2, so each compares with its `S-` file.
    **Expect:** with this image, the layout state cycles inside the TFT; in state 1 the
    screen is exactly stock; no beep, frequency change or menu unless round A's stock
    tap did the same.
-2. *(when the S2 states beyond state 1 land)* each tap steps the Classic
-   cycle: state 1 (stock) → state 2 (compact) → … → back to state 1. **Expect:** each state
-   as its procedure's photos; the waterfall keeps scrolling; no garbage at the edges.
-3. The tap cycle (`scope-layout` 5.6-5.8), menu 115 set to WATER FALL. The **first** tap
+2. The tap cycle (`scope-layout` 5.6–5.8), menu 115 set to WATER FALL. The **first** tap
    is the pad's run-time writability check. **Expect:** taps cycle state 1 (stock) →
    state 2 (Compact: shorter meter, as `scope-layout` 5.7) → states 3 and 4 (no meter,
    full-height scope, as `scope-layout` 5.8) → state 5 (SPECTRUM ONLY, full height,
    whatever menu 115 says) → state 1, exactly stock again. In state 5, menu 115 changes
    do not leave SPECTRUM ONLY. After a power cycle the radio starts in state 1. The meter
    coming back in transmit is `scope-layout` 5.9, run in C-M. SPECTRUM ONLY from menu 158
-   waits for TF to read frame 0x52 bit 4 (C-M 5.4).
-4. Menus, pop-ups and touch keys in every state. **Expect:** as stock.
+   waits for TF to read frame 0x52 bit 4 (C-M 5.4). In every state the waterfall keeps
+   scrolling and there is no garbage at the edges.
+3. Menus, pop-ups and touch keys in every state. **Expect:** as stock.
 
 ### 5.4 Header label off (`ext-tx-label` 5.1)
 
@@ -520,7 +518,7 @@ and levels as round A 5.2, so each compares with its `S-` file.
    **Expect:** the clock, exactly as round A's photos. MB has no extended TX, so `EXT TX`
    never appears.
 
-### 5.5 New-layout image, CLASSIC stays stock (`new-layout` 5.1, 5.2 in receive) *(when `new-layout` is in TF)*
+### 5.5 New-layout image, CLASSIC stays stock (`new-layout` 5.1, 5.2 in receive)
 
 MB has no menu 159, so the display style is CLASSIC throughout this session.
 
@@ -533,14 +531,14 @@ MB has no menu 159, so the display style is CLASSIC throughout this session.
 1. 30 minutes of normal use, cycling the layout now and then. **Expect:** no freeze,
    reset or artefact.
 """,
-        "- a tap changes frequency, mode or a setting;\n- `EXT TX` appears, or the clock is missing, under MB;\n- with `new-layout` in TF, anything in CLASSIC differs from stock;\n- any layout state shows corruption, or the screen does not return to stock in state 1.",
+        "- a tap changes frequency, mode or a setting;\n- `EXT TX` appears, or the clock is missing, under MB;\n- anything in CLASSIC differs from stock;\n- any layout state shows corruption, or the screen does not return to stock in state 1.",
         [
             "maintainer's go-ahead for TF",
             "5.1 boot, `smoke-test`, SHA-256",
             "5.2 photos; sweeps",
             "5.3 taps; states seen; parts not in image",
             "5.4 clock on every page, no label",
-            "5.5 New-layout image: CLASSIC as stock (or not in TF)",
+            "5.5 New-layout image: CLASSIC as stock",
             "5.6 30 min",
         ],
         "MAIN holds MB and DSP holds DV.",
@@ -617,7 +615,7 @@ as round A 5.2.
         "MAIN",
         MF,
         "`round-c-dsp`",
-        "`menu-dsp`, `dnr-v2b` (5.7), `scope-frame` (with 5.5, menu items 155–157), `ext-tx`, `ext-tx-label` (5.2–5.5), `tx-status-bit`, `po-in-tx` (5.3–5.5), `new-layout` (5.2 in transmit, 5.3, 5.4), `tile-keys` (5.4–5.7, when TF sends tile codes 5–9), `rx-state-bits` (5.3), `cat-build-id`, `scope-spans`, `cat-conformance` (5.2–5.3), `tx-sanity`, `scope-layout` (5.9, when it lands), the display-menu and layout procedures (when they land)",
+        "`menu-dsp`, `dnr-v2b` (5.7), `scope-frame` (with 5.5, menu items 155–157), `ext-tx`, `ext-tx-label` (5.2–5.5), `tx-status-bit`, `po-in-tx` (5.3–5.5), `new-layout` (5.2 in transmit, 5.3, 5.4), `tile-keys` (5.4–5.7, when TF sends tile codes 5–9), `rx-state-bits` (5.3), `cat-build-id`, `cat-dnr`, `scope-spans`, `cat-conformance` (5.2–5.3), `tx-sanity`, `scope-layout` (5.9), the display-menu and layout procedures (when they land)",
         "C (final)",
         "session C-M, last of the round",
         TRANSMIT,
@@ -638,12 +636,16 @@ would have it.""",
    `162` `AUTO`. The last item wraps to 001 and back. Every item 001–153 is unchanged.
 2. CAT reads: `EX154;` `EX1540;`; `YX;` `YX0;`; `EX158;` `EX1581;`; `EX159;` `EX1590;`;
    `EX160;` `EX1600;`; `EX161;` `EX1611;`; `EX162;` `EX1620;`; `EX155;` `EX1550;`; `EX156;` `EX1560;`; `EX157;` `EX1570;`;
-   `YI;` `YI01CATID001;`.
+   `YI;` `YI01CATID001;`; `YN;` `YN0;`; `YL;` the level `RL0;` answers, as `YLnn;`.
 3. Menu 116 reaches 5 kHz (as round B 5.3 steps 1–2).
 4. `cat-conformance` 5.2–5.3: `MF.json` against `stock.json`, everything at defaults.
    **Expect:** `fail 0`; `0 difference(s)`.
 5. Power-cycle with 155–162 changed; **expect** kept; menu reset: **expect**
    every new item back to its default.
+6. YN and YL (`cat-dnr` sections 4–7, with DF and TF in place). Work through `cat-dnr`
+   5.1–5.8 and restore the settings as its section 7 says. **Expect:** every answer as its
+   tables give; `YN` follows menu 162 both ways and the DSP follows `YN` as it follows the
+   menu; `YL` acts exactly as `RL0` and never switches DNR on or off; `YN3;` answers `?;`.
 
 ### 5.3 Wiener and the DNR menus (`menu-dsp`, `dnr-v2b` 5.7 session 2)
 
@@ -726,21 +728,22 @@ Dummy load connected, generator disconnected.
 - after 159 goes from NEW back to CLASSIC, the stock bar or peak hold stays wrong for more
   than a few seconds (`new-layout` 5.4: record it, it disproves the inferred redraw);
 - Wiener or any menu change gives silence, howl or a reset;
+- `YN` or `YL` answers other than `cat-dnr` gives, or `YL` switches DNR on or off;
 - a stock CAT answer or menu item changes.""",
         [
             "5.1 boot, `smoke-test`, SHA-256",
-            "5.2 menu list; CAT answers; `cat-conformance` summary and diff; keeps and reset",
+            "5.2 menu list; CAT answers; `cat-conformance` summary and diff; keeps and reset; `cat-dnr` table, sounds and AI notes",
             "5.3 Wiener recordings; menus 160–162; 30 min",
             "5.4 layouts, style, tiles, waterfall settings 155–157, AGC/NB/DNR changes",
             "5.5 TX video; PO in TX video at changing power and 20 W; TUNER-tile holds and slide (or not in TF)",
             "5.6 extended TX: confirmation, indicator, points ON/OFF, reset (or skipped: no indicator)",
             "`tx-sanity` tables (item 154 OFF)",
-            "5.7 Classic states 1–5 in transmit (or not in TF yet)",
-            "5.8 New-layout meter: CLASSIC in TX; NEW needles in RX and TX; PO needle and wattmeter; back to CLASSIC within 1 s (or not in TF)",
+            "5.7 Classic states 1–5 in transmit",
+            "5.8 New-layout meter: CLASSIC in TX; NEW needles in RX and TX; PO needle and wattmeter; back to CLASSIC within 1 s",
         ],
         "DSP holds DF and TFT holds TF: after this session the radio is final.",
         PENDING_C,
-        """### 5.7 Scope layout in transmit (`scope-layout` 5.9) *(when S2 states 2–5 land in TF)*
+        """### 5.7 Scope layout in transmit (`scope-layout` 5.9)
 
 This is a TFT check, but it needs MAIN to send the
 transmit flag (`tx-status-bit`, in MF), so it runs here and not in session C-T. Run it
@@ -751,11 +754,8 @@ above has passed, with item 154 **OFF**. Dummy load connected, generator disconn
 1. Follow `scope-layout` step 5.9: Classic layout states 1 to 5 in turn, each with a
    10 s CW carrier and 10 s SSB with PTT and no audio. **Expect:** as `scope-layout` 5.9,
    and the main screen keeps updating through transmit in every state.
-2. If TF does not hold states 1–5 yet, write "not in TF" in the log row and skip this
-   step. It then runs in the session that flashes the TFT image that holds them, again
-   after an MF session.
 
-### 5.8 New-layout meter (`new-layout` 5.2 in transmit, 5.3, 5.4) *(when `new-layout` is in TF)*
+### 5.8 New-layout meter (`new-layout` 5.2 in transmit, 5.3, 5.4)
 
 The last transmit check of the round. It is a TFT check, but menu 159 (`menu-display`)
 and the PO needle in SWR (`po-in-tx`) need MF, so it runs here. Item 154 **OFF**, dummy
@@ -839,7 +839,7 @@ def image_row(image: Image, products: Mapping[str, release.Product]) -> str:
     """
     product = products.get(image.product)
     if product is None:
-        msg = f"image {image.label}: no product {image.product!r} in {PRODUCTS}"
+        msg = f"image {image.label}: no product {image.product!r} in {PRODUCTS.as_posix()}"
         raise ValueError(msg)
     if product.target.value != TARGETS[image.chip]:
         msg = f"image {image.label}: product {image.product} targets {product.target.value}"
@@ -962,9 +962,9 @@ def render(root: Path) -> dict[str, str]:
     blocks = safety_blocks((root / TEMPLATE).read_text(encoding="utf-8"))
     loaded = release.load_products((root / PRODUCTS).read_text(encoding="utf-8"))
     products = {p.name: p for p in loaded}
-    files = {str(BENCH / "round-a-stock.md"): round_a(blocks)}
+    files = {(BENCH / "round-a-stock.md").as_posix(): round_a(blocks)}
     for session in SESSIONS:
-        files[str(BENCH / f"{session.ident}.md")] = session_text(session, blocks, products)
+        files[(BENCH / f"{session.ident}.md").as_posix()] = session_text(session, blocks, products)
     return files
 
 

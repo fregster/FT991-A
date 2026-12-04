@@ -49,12 +49,13 @@ blocks from `TEMPLATE.md` and each image's build command and pin from
 | [`dsp-noop-hook`](dsp-noop-hook.md) | WS6 D6.3 | Whether our compiled C runs in the DSP audio chain identically to stock (before any real kernel) |
 | [`dnr-v2b`](dnr-v2b.md) | WS6 stage B | Phase 1: whether DNR v2b (our C at the DNR and DNF call sites; WS5's DNF) is safe with MAIN stock. Runs only after `dsp-noop-hook` passes |
 | [`cat-build-id`](cat-build-id.md) | WS7 D7.2 | Whether new MAIN code in unused flash is programmed and runs: vendor CAT `YI` answers, stock answers unchanged |
+| [`cat-dnr`](cat-dnr.md) | WS7 D7.3 | Whether vendor CAT `YN` (DNR engine, menu 162) and `YL` (DNR level, alias of `RL0`) work as registered and leave every stock answer unchanged (inside C-M) |
 | [`tx-status-bit`](tx-status-bit.md) | WS8 D8.3 | Whether the MAIN TX flag in status frame byte 2 can be released (frame 0x20 keeps flowing in TX) |
 | [`po-in-tx`](po-in-tx.md) | WS8 §7.8 N3 | Whether MAIN can carry PO in TX in the unread frequency nibbles with no visible change on the stock TFT. Runs after `tx-status-bit` |
 | [`rx-state-bits`](rx-state-bits.md) | WS7, issue #99 | Whether MAIN can carry AGC, NB and DNR state in status-frame bits the stock TFT never reads, with no visible change on the stock TFT (receive only) |
 | [`ext-tx`](ext-tx.md) | WS7 D7.5 | Whether the MAIN side of opt-in extended TX (menu item 154) behaves as `SAFETY.md` requires |
 | [`ext-tx-label`](ext-tx-label.md) | WS8, issue #53 | Whether the TFT's `EXT TX` label shows on every page while item 154 is ON (extended TX is released only with it) |
-| [`new-layout`](new-layout.md) | WS8 New layout §7.8 (PR 2, draft) | Whether the New-layout meter hook keeps CLASSIC stock, draws the arcs and split needles with 159 = NEW, and hands back to the stock meter cleanly |
+| [`new-layout`](new-layout.md) | WS8 New layout §7.8 (PR 2, #215) | Whether the New-layout meter hook keeps CLASSIC stock, draws the arcs and split needles with 159 = NEW, and hands back to the stock meter cleanly |
 | [`tile-keys`](tile-keys.md) | WS8 D8.3 | Whether touch codes 5–9 toggle ATT, IPO, TUNER, SPLIT and VOX on a tap, and a hold on the TUNER tile never tunes (waits for a TFT that sends the codes) |
 | [`menu-dsp`](menu-dsp.md) | WS9, for WS7 #84 | Whether WS7's MAIN image M (menu items 160–162) is safe with the stock DSP: the MAIN half of DNR v2b phase 2 |
 | [`perf-dsp`](perf-dsp.md) | WS10 D10.5 | Whether the DSP performance sets (perf-lms, perf-idle, perf-lms-dnroff) sound like stock, lose no link bytes, and lower supply current |

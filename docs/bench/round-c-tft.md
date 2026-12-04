@@ -18,7 +18,7 @@ session C-T, first of round C. It merges the checks of every feature procedure l
 this page is all you work from for this image. The feature procedures stay as the
 reference for why each check exists; their own steps are not run separately.
 
-Covers: `scope-layout` (5.2–5.4, 5.6, 5.7), `tft-waterfall` (5.5, 5.6), `ext-tx-label` (5.1, under the release-1 MAIN), `new-layout` (5.1, 5.2 in receive), the scope-layout S2/S3 and New-layout procedures (when they land).
+Covers: `scope-layout` (5.2–5.4, 5.6, 5.7), `tft-waterfall` (5.5, 5.6), `ext-tx-label` (5.1, under the release-1 MAIN), `new-layout` (5.1, 5.2 in receive), the New-layout status line and painter (when they land).
 
 ## Safety
 
@@ -60,7 +60,7 @@ official file of the chip.
 | label | CPU | what | how to get it | expected SHA-256 |
 |---|---|---|---|---|
 | **S-TFT** | TFT | stock `TFT_AH067M_V02-00.bin` | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
-| **TF** | TFT | final: release 1 plus the scope-tap layout engine (S1), the layout engine S2 (tap cycle: state 1 → state 2 Compact → states 3, 4 → state 5 SPECTRUM ONLY) and the EXT TX header label | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/ext-tx-label/ext-tx-label.toml patches/scope-layout/new-layout.toml -o build-TF` | `d9d232a13aa07d6834b576bc5a083574e07145582725a9916f2cd26513dcfa3b` |
+| **TF** | TFT | final: release 1 plus the scope-tap layout engine (S1), the layout engine S2 (tap cycle: state 1 → state 2 Compact → states 3, 4 → state 5 SPECTRUM ONLY) and the EXT TX header label | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/ext-tx-label/ext-tx-label.toml patches/scope-layout/new-layout.toml -o build-TF` | `6522cc5d80153e7b48eb51a5ff5fc85ef6875ef83b4caccba22b380bf261d662` |
 
 Updater, TFT: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a` (needs .NET Framework 3.5), on your own Windows PC.
@@ -107,18 +107,16 @@ dummy load, analyser and fixed settings, so every result compares with round A.
    **Expect:** with this image, the layout state cycles inside the TFT; in state 1 the
    screen is exactly stock; no beep, frequency change or menu unless round A's stock
    tap did the same.
-2. *(when the S2 states beyond state 1 land)* each tap steps the Classic
-   cycle: state 1 (stock) → state 2 (compact) → … → back to state 1. **Expect:** each state
-   as its procedure's photos; the waterfall keeps scrolling; no garbage at the edges.
-3. The tap cycle (`scope-layout` 5.6-5.8), menu 115 set to WATER FALL. The **first** tap
+2. The tap cycle (`scope-layout` 5.6–5.8), menu 115 set to WATER FALL. The **first** tap
    is the pad's run-time writability check. **Expect:** taps cycle state 1 (stock) →
    state 2 (Compact: shorter meter, as `scope-layout` 5.7) → states 3 and 4 (no meter,
    full-height scope, as `scope-layout` 5.8) → state 5 (SPECTRUM ONLY, full height,
    whatever menu 115 says) → state 1, exactly stock again. In state 5, menu 115 changes
    do not leave SPECTRUM ONLY. After a power cycle the radio starts in state 1. The meter
    coming back in transmit is `scope-layout` 5.9, run in C-M. SPECTRUM ONLY from menu 158
-   waits for TF to read frame 0x52 bit 4 (C-M 5.4).
-4. Menus, pop-ups and touch keys in every state. **Expect:** as stock.
+   waits for TF to read frame 0x52 bit 4 (C-M 5.4). In every state the waterfall keeps
+   scrolling and there is no garbage at the edges.
+3. Menus, pop-ups and touch keys in every state. **Expect:** as stock.
 
 ### 5.4 Header label off (`ext-tx-label` 5.1)
 
@@ -127,7 +125,7 @@ dummy load, analyser and fixed settings, so every result compares with round A.
    **Expect:** the clock, exactly as round A's photos. MB has no extended TX, so `EXT TX`
    never appears.
 
-### 5.5 New-layout image, CLASSIC stays stock (`new-layout` 5.1, 5.2 in receive) *(when `new-layout` is in TF)*
+### 5.5 New-layout image, CLASSIC stays stock (`new-layout` 5.1, 5.2 in receive)
 
 MB has no menu 159, so the display style is CLASSIC throughout this session.
 
@@ -151,7 +149,7 @@ Stop, do not continue, and roll back (section 7) if any of these happens:
 - an updater write fails or stalls (follow the chip's `flash-*` procedure, section 6);
 - a tap changes frequency, mode or a setting;
 - `EXT TX` appears, or the clock is missing, under MB;
-- with `new-layout` in TF, anything in CLASSIC differs from stock;
+- anything in CLASSIC differs from stock;
 - any layout state shows corruption, or the screen does not return to stock in state 1.
 
 ## 7. Rollback
@@ -174,7 +172,7 @@ Copy into `docs/bench/logs/round-c-tft-<YYYY-MM-DD>.md`, under the common header
 | 5.2 photos; sweeps | |
 | 5.3 taps; states seen; parts not in image | |
 | 5.4 clock on every page, no label | |
-| 5.5 New-layout image: CLASSIC as stock (or not in TF) | |
+| 5.5 New-layout image: CLASSIC as stock | |
 | 5.6 30 min | |
 | stop conditions hit | |
 | rollback done and checked (or the image left in the radio for the next session) | |

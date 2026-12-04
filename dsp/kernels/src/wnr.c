@@ -82,8 +82,8 @@ static void wnr_wmac(const float *add, float *dst, size_t astep, const float *sr
 
 /*
  * A word copy (WS10 D10.9 (e)): dst[i] = src[i] for i < 2 * pairs (pairs may be 0), the
- * buffers disjoint. The run-time memcpy (dsp/target/rt/string.c) copies a byte at a time;
- * on the DSP this is a hand-scheduled SPLOOP moving two words every 2 cycles. Arguments:
+ * buffers disjoint. It replaced the run-time memcpy, which copied a byte at a time; on
+ * the DSP this is a hand-scheduled SPLOOP moving two words every 2 cycles. Arguments:
  * A4 dst, B4 src, A6 pairs; also uses A1, A16, A17, A20, B16, B20 and ILC. Per iteration:
  * 0 LDW src[2k] (.D2T2, B20), src[2k + 1] (.D1T1, A20); 5 STW both (.D2T2, .D1T1). No
  * cross path in the loop.
