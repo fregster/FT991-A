@@ -1,0 +1,7 @@
+- Done: first-pass reclaimable-space survey of the FT-991A DSP image (`analysis/dsp/RECLAIM.md`, summary in `analysis/dsp/NOTES.md` §7.5; tool `analysis/dsp/scripts/reach.py`). Analysis only, no bytes change.
+  - Verified (static): the stock DNF's RAM (15,480 B) is unused by the NLMS image; the `.cinit` area (13,836 B) is unreferenced after `c_int00`; blob 1 (9,856 B of loaded space) is unreachable; the firmware never addresses or powers the C6746's 128 KB shared RAM and never writes a cache or MAR register.
+  - Inferred: 11,960 B of stock code has no caller (EDMA3 and McASP driver entry points, function copies). The board clock is 368.64 MHz (18.432 MHz crystal × 20); 375 MHz is the part's speed grade.
+  - Correction: 0x1180DF48 ("transmit processing", NOTES §10.3) has no caller.
+- Next: second pass on shared RAM, `.cinit`, blob 1 and the dead-code groups (RECLAIM.md §7). The DNR memory plan (NLMS `wnr_buffers` into the stock DNF's RAM) follows as its own WS11 deliverable.
+- Blocked: shared RAM and the borrow of the stock DNF's RAM are gated on bench evidence (the canary, `docs/bench/dnr-v2b.md` session 2 step 9; a shared-RAM fill and timing procedure in RECLAIM.md §7.3).
+- Bench: add a row for the shared-RAM fill and timing procedure (RECLAIM.md §7.3), after the canary session.

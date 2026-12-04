@@ -20,6 +20,9 @@ Every statement below is tagged as **[verified]** (checked directly in bytes or 
   inside what looks like EDMA PaRAM templates at 0x1181E970. It also holds 0x60180000–0x60500000 (the EMIFA CS2 region,
   possibly an FPGA or codec interface). **[inferred]** The part is a C6746 or C6748-class device (or the DSP side of an OMAP-L13x).
   The exact part number is not determinable from the image.
+  **Vendor documentation:** Yaesu's FT-991A product page states that the DSP is a TI **TMS320C6746**
+  (3000 MIPS / 2250 MFLOPS, the 375 MHz speed grade). The firmware itself cannot tell C6745/6746/6747/6748
+  apart, and its PLL set-up and constants give 368.64 MHz [inferred]. See `RECLAIM.md` §3.
 - There are no ASCII strings or version IDs in the DSP image.
 - The code was built with the TI C6000 compiler: COFF-ABI `.cinit`, `callp`-based register save/restore helpers
   at 0x11817240/0x11817260, and RTS math tables at 0x1181EA44.
@@ -350,6 +353,29 @@ below) was not modelled; none was seen in the store survey. A bench step would s
 retarget the two init calls to a stub that fills the range with a canary pattern, and let
 the no-op DNR hook check the canary every block and toggle the GPIO timing pin
 (0x01E26018 bit 17) or mute on a mismatch; run all modes, TX/RX and band changes.
+
+### 7.5 Reclaimable space survey, first pass
+
+The full survey is in `RECLAIM.md`, with the tool `scripts/reach.py` (reachability from
+`c_int00`, the vectors, switch tables and `.cinit` code pointers). Summary:
+
+- **`.cinit` after boot** (0x118172E0–0x1181A8EB, 13,836 B): run-time RAM once `_auto_init`
+  has run. The only reference is the base formed in `c_int00` at 0x11816E14 [verified (static)].
+- **Blob 1** (0x1181A8F0–0x1181CF6F, 9,856 B): its own loaded record, which nothing in the
+  image reaches [verified (static)]. Its purpose is unknown.
+- **Dead stock `.text`**: 11,960 B in 114 spans, 9,760 B of them in whole fetch packets.
+  Almost all are whole functions with no caller: unused EDMA3/McASP/UART driver entry
+  points, copies of application functions, and RTS pieces [inferred].
+- Under every dnr-v2b set, the DNF family code becomes dead, and nothing else does. The
+  DNF RAM (15,480 B) is unused by the NLMS image. Moving `wnr_buf` there frees 1,152 B of
+  region A at once.
+- **Shared RAM** (128 KB at 0x80000000, C6746 per Yaesu): never referenced or powered by
+  the application [verified (static)]. Usability is [unverified]; there is a bench procedure
+  in `RECLAIM.md` §7.2.
+
+Correction to §10.3: 0x1180DF48 (the +0x0EC transmit function) has **no static caller**.
+No branch, call, code constant or data word reaches 0x1180DE78–0x1180E08B [inferred,
+`reach.py`]. 0x1180E0D0 is live.
 
 ## 8. DNR symbols and hook specification (WS2 D2.5, DNR part)
 
@@ -898,6 +924,8 @@ Xtensa listing; WS2 has not re-checked them yet.
 
 - `scripts/dnr_hook_check.py`: checks the DNR symbols, stage A patch sites and chain call
   sites (§8) in `AH067_V0112.dat`; seed for WS1's drift tests.
+- `scripts/reach.py`: code reachability and unreached spans, optionally under a patch
+  set's redirections, plus the `.cinit` destination check (§7.5, `RECLAIM.md`).
 - `scripts/gap_scan.py`: whole-image scan for anything that reaches an L2 range (§7.4;
   optional `LO HI` arguments in hex).
 - `scripts/dnf_ram_scan.py`: the stock DNF RAM checks of §7.4 (issue #60).
