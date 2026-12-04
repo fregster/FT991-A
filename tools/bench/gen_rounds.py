@@ -506,8 +506,8 @@ and levels as round A 5.2, so each compares with its `S-` file.
    full-height scope, as `scope-layout` 5.8) → state 5 (SPECTRUM ONLY, full height,
    whatever menu 115 says) → state 1, exactly stock again. In state 5, menu 115 changes
    do not leave SPECTRUM ONLY. After a power cycle the radio starts in state 1. The meter
-   coming back in transmit is `scope-layout` 5.9, run in C-M. SPECTRUM ONLY from menu 158
-   waits for TF to read frame 0x52 bit 4 (C-M 5.4). In every state the waterfall keeps
+   coming back in transmit is `scope-layout` 5.9, run in C-M; the start state from menu
+   158 is `scope-layout` 5.10, run in C-M 5.4. In every state the waterfall keeps
    scrolling and there is no garbage at the edges.
 3. Menus, pop-ups and touch keys in every state. **Expect:** as stock.
 
@@ -662,8 +662,8 @@ Signal generator on the antenna socket. Recordings `MF-<what>.wav`.
 
 1. Menu 158 through ORIGINAL, COMPACT, FULL SCREEN, FULL COMPACT and SPECTRUM ONLY.
    **Expect:** the TFT changes layout at once and keeps it over a power cycle; scope taps
-   still cycle it at run time. SPECTRUM ONLY shows the spectrum-only layout *(when TF
-   reads frame 0x52 bit 4)*; until then it must look exactly like ORIGINAL.
+   still cycle it at run time. SPECTRUM ONLY shows the spectrum-only layout (state 5).
+   Follow `scope-layout` 5.10.
 2. Menu 159 NEW *(when the New-layout drawing lands)*. **Expect:** the New layout with its
    tiles; a tap on a tile toggles its function as the tile shows (`tile-keys` 5.4: ATT,
    IPO → AMP1 → AMP2 → IPO, TUNER on/off, SPLIT, VOX, each as its panel key). Holds do

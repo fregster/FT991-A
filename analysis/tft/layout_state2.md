@@ -1539,5 +1539,6 @@ source and r6 = 19, exactly as before. The routine:
 
 So the first frame after power-on (old byte 0) sets the menu's state; a changed menu value
 is applied at once; a frame with the same value leaves a tap's state; with item 159 =
-NEW the state byte is never written. Proven by differential emulation in
+NEW the state byte is never written. Bit 3 is one of the compared bits, so switching
+back from NEW to CLASSIC counts as a change and applies the current item-158 value. Proven by differential emulation in
 `tests/golden/test_scope_start_state.py`.

@@ -60,7 +60,7 @@ official file of the chip.
 | label | CPU | what | how to get it | expected SHA-256 |
 |---|---|---|---|---|
 | **S-TFT** | TFT | stock `TFT_AH067M_V02-00.bin` | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
-| **TF** | TFT | final: release 1 plus the scope-tap layout engine (S1), the layout engine S2 (tap cycle: state 1 → state 2 Compact → states 3, 4 → state 5 SPECTRUM ONLY) and the EXT TX header label | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/ext-tx-label/ext-tx-label.toml patches/scope-layout/new-layout.toml -o build-TF` | `d9d232a13aa07d6834b576bc5a083574e07145582725a9916f2cd26513dcfa3b` |
+| **TF** | TFT | final: release 1 plus the scope-tap layout engine (S1), the layout engine S2 (tap cycle: state 1 → state 2 Compact → states 3, 4 → state 5 SPECTRUM ONLY) and the EXT TX header label | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/ext-tx-label/ext-tx-label.toml patches/scope-layout/new-layout.toml -o build-TF` | `5f9d9a489b159f1201c318cc551c1a22ad9c119b0fb7b0c208b5e754052e1a99` |
 
 Updater, TFT: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a` (needs .NET Framework 3.5), on your own Windows PC.
@@ -113,8 +113,8 @@ dummy load, analyser and fixed settings, so every result compares with round A.
    full-height scope, as `scope-layout` 5.8) → state 5 (SPECTRUM ONLY, full height,
    whatever menu 115 says) → state 1, exactly stock again. In state 5, menu 115 changes
    do not leave SPECTRUM ONLY. After a power cycle the radio starts in state 1. The meter
-   coming back in transmit is `scope-layout` 5.9, run in C-M. SPECTRUM ONLY from menu 158
-   waits for TF to read frame 0x52 bit 4 (C-M 5.4). In every state the waterfall keeps
+   coming back in transmit is `scope-layout` 5.9, run in C-M; the start state from menu
+   158 is `scope-layout` 5.10, run in C-M 5.4. In every state the waterfall keeps
    scrolling and there is no garbage at the edges.
 3. Menus, pop-ups and touch keys in every state. **Expect:** as stock.
 
