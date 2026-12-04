@@ -486,7 +486,8 @@ def test_derived_cells_are_the_s2_images() -> None:
 
 
 def test_tail_layout() -> None:
-    tail = lm.engine_tail()
+    assert lm.HOOK_TABLE + len(lm.engine_tail()) == lm.COLUMN_MAP
+    tail = lm.engine_tail() + lm.byte_tables()
     assert lm.HOOK_TABLE + len(tail) == lm.TAIL_END <= lm.PAINT
     tables: list[int] = [lm.HOOK_TABLE, lm.STATE_MAP, lm.CELL_MAP, lm.CELL_MAP_3, lm.CELL_MAP_4]
     tables += [lm.CELL_MAP_5, lm.BLOCKS_C2, lm.EXTRA_SPECTRUM, lm.SCROLL_ROWS, lm.RECT_TABLE]
@@ -662,6 +663,7 @@ def test_engine_patches_match_the_model() -> None:
     assert set(sections) == {
         lm.RECT_HOOK,
         lm.HOOK_TABLE,
+        lm.COLUMN_MAP,
         lm.PAINT,
         lm.SCROLL,
         lm.TOUCH,
@@ -683,6 +685,9 @@ def test_engine_patches_match_the_model() -> None:
     data = {s.address: s.data for s in patch_set.sections}
     assert len(data[lm.RECT_HOOK]) <= lm.HOOK_TABLE - lm.RECT_HOOK
     assert data[lm.HOOK_TABLE] == lm.engine_tail()
+    assert data[lm.COLUMN_MAP] == lm.byte_tables()
+    kinds = {s.address: s.kind for s in patch_set.sections}
+    assert {a for a, k in kinds.items() if k == "bytes"} == {lm.COLUMN_MAP}
     assert data[lm.TOUCH_AREAS] == lm.touch_areas()
     assert lm.TAIL_END <= lm.TOUCH
     assert lm.TOUCH + len(data[lm.TOUCH]) <= lm.TOUCH_AREAS

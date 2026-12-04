@@ -1976,7 +1976,12 @@ def start_asm() -> str:
 
 
 def engine_tail() -> bytes:
-    """The data part of the tail, from :data:`HOOK_TABLE` to :data:`TAIL_END`."""
+    """The pointer tables of the tail, from :data:`HOOK_TABLE` to :data:`COLUMN_MAP`.
+
+    The byte tables (:func:`byte_tables`, :data:`COLUMN_MAP` to :data:`TAIL_END`) are a
+    second ``[[section]]`` with ``kind = "bytes"``: they hold no addresses, so preflight T7
+    does not read their words as pointers.
+    """
     parts = (
         hook_table(ENGINE_STATES),
         state_map(STATES),
@@ -1989,7 +1994,6 @@ def engine_tail() -> bytes:
         extra_records(),
         scroll_rows(ENGINE_STATES),
         rect_table(ENGINE_STATES),
-        byte_tables(),
     )
     return b"".join(parts)
 
