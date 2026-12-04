@@ -7,8 +7,8 @@ is refused or returns. The EEPROM save 0x8420 is replaced by a recorder. Checked
 ports:
 
 - ``YN;`` answers the menu-162 setting for all 256 values of 0xFFB46D, mapped to the YN
-  numbering (0 AUTO, 1 LMS, 2 Wiener);
-- ``YN0;``-``YN2;`` leave RAM, the EEPROM saves and the return exactly as the stock-path
+  numbering (0 AUTO, 1 LMS, 2 Wiener, 3 NLMS);
+- ``YN0;``-``YN3;`` leave RAM, the EEPROM saves and the return exactly as the stock-path
   ``EX162`` set of the mapped menu value does; every other ``YN`` form answers ``?;`` and
   changes nothing;
 - without menu 162 in the image (no ``menu-dsp``), every ``YN`` form answers ``?;``;
@@ -59,8 +59,8 @@ PER_COMMAND = {*LENGTH.values(), *MATCH_INDEX.values()}
 CALLER, STACK = 0xABCDE0, 0xFFC000
 CODE_REGION = range(0x40800, 0x40900)
 SLOT_REGION = range(0x407C0, 0x407D0)
-YN_OF_MENU = [0, 2, 1, 0]  # menu 162 value (0 AUTO, 1 WIENER, 2 LMS; 3 reads AUTO) -> YN
-MENU_OF_YN = [0, 2, 1]
+YN_OF_MENU = [0, 2, 1, 3]  # menu 162 value (0 AUTO, 1 WIENER, 2 LMS, 3 NLMS) -> YN
+MENU_OF_YN = [0, 2, 1, 3]
 
 
 def _build(raw: bytes, paths: Iterable[Path]) -> bytes:
@@ -169,7 +169,7 @@ def test_yn_set_is_the_ex162_set(image: bytes, port: int) -> None:
     for cfg in (0x00, 0x07, 0x08, 0x10, 0x18, 0xE7, 0xFF):
         for p1 in range(256):
             out = dispatch(image, port, b"YN" + bytes([p1]), {CFG: cfg})
-            if p1 in b"012":
+            if p1 in b"0123":
                 menu = MENU_OF_YN[p1 - 0x30]
                 ref = dispatch(image, port, b"EX162" + bytes([0x30 + menu]), {CFG: cfg})
                 assert (out.pc, out.saves, out.ram) == (ref.pc, ref.saves, ref.ram), (cfg, p1)

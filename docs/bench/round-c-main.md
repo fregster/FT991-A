@@ -69,7 +69,7 @@ official file of the chip.
 | label | CPU | what | how to get it | expected SHA-256 |
 |---|---|---|---|---|
 | **S-MAIN** | MAIN | stock `AH067_V0207.SFL` | official download | `17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd` |
-| **MF** | MAIN | final: release 1 plus DNR menus 160–162, scope settings to the TFT, display menus 158–159, extended TX (item 154), TX flag, New-layout tile keys, PO in TX, waterfall menus 155–157, AGC/NB/DNR state bits, vendor CAT YN/YL | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/scope-spans/scope-spans.toml patches/cat-build-id/cat-build-id.toml patches/menu-dsp/menu-dsp.toml patches/scope-frame/scope-frame.toml patches/menu-display/menu-display.toml patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml patches/tx-status-bit/tx-status-bit.toml patches/tile-keys/tile-keys.toml patches/po-in-tx/po-in-tx.toml patches/menu-waterfall/menu-waterfall.toml patches/rx-state-bits/rx-state-bits.toml patches/cat-ext/cat-ext.toml patches/cat-dnr/cat-dnr.toml -o build-MF` | `b94184831fb19a7f21fbd549b24d0ca87438736622b03a65bd3d2fb44695b230` |
+| **MF** | MAIN | final: release 1 plus DNR menus 160–162, scope settings to the TFT, display menus 158–159, extended TX (item 154), TX flag, New-layout tile keys, PO in TX, waterfall menus 155–157, AGC/NB/DNR state bits, vendor CAT YN/YL | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/scope-spans/scope-spans.toml patches/cat-build-id/cat-build-id.toml patches/menu-dsp/menu-dsp.toml patches/scope-frame/scope-frame.toml patches/menu-display/menu-display.toml patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml patches/tx-status-bit/tx-status-bit.toml patches/tile-keys/tile-keys.toml patches/po-in-tx/po-in-tx.toml patches/menu-waterfall/menu-waterfall.toml patches/rx-state-bits/rx-state-bits.toml patches/cat-ext/cat-ext.toml patches/cat-dnr/cat-dnr.toml -o build-MF` | `53964b0c2633eea80423c0ec720dfc9e411abb2d4b5cfac1c47bd09961113318` |
 
 Updater, MAIN: the official `YFSW024.exe`, SHA-256
 `039f6b51e2ea71465a0e6be5346b867fa057450fed440a85110bc4b1075bbb24`, on your own Windows PC.
@@ -123,7 +123,7 @@ dummy load, analyser and fixed settings, so every result compares with round A.
 6. YN and YL (`cat-dnr` sections 4–7, with DF and TF in place). Work through `cat-dnr`
    5.1–5.8 and restore the settings as its section 7 says. **Expect:** every answer as its
    tables give; `YN` follows menu 162 both ways and the DSP follows `YN` as it follows the
-   menu; `YL` acts exactly as `RL0` and never switches DNR on or off; `YN3;` answers `?;`.
+   menu; `YL` acts exactly as `RL0` and never switches DNR on or off; `YN3;` selects NLMS as menu 162 `NLMS` does.
 
 ### 5.3 Wiener, NLMS and the DNR menus (`menu-dsp`, `dnr-v2b` 5.7 session 2)
 
@@ -138,7 +138,8 @@ Signal generator on the antenna socket. Recordings `MF-<what>.wav`.
 3. USB → CW → USB at level 8. **Expect:** a gap of up to about 41 ms, then normal audio.
 4. Menu 160 FAST, then NORMAL. **Expect:** less delay at FAST; no reset.
 5. Menu 162 LMS in USB: as DV. WIENER in CW for 10 minutes (heaviest load): no crackle or
-   dropout. Back to AUTO.
+   dropout. Menu 162 NLMS in USB, then in CW: **Expect:** NLMS in every mode, voice
+   included: in USB it sounds as in CW under AUTO (step 2), not as Wiener. Back to AUTO.
 6. Menu 161 SLOW, NORMAL, FAST with the DNF tone. **Expect:** the tone falls slower at SLOW,
    faster at FAST.
 7. 30 minutes in USB, Wiener, level 8, DNF on (`MF-long`). **Expect:** no change.

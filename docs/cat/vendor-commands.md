@@ -64,13 +64,13 @@ P1 is one digit:
 
 | P1 | engine | menu 162 DNR ALGORITHM |
 |---|---|---|
-| `0` | auto, the maintainer's default: Wiener for voice modes; LMS for CW and data (NLMS once the NLMS DSP image is in, #192) | `AUTO` |
+| `0` | auto, the maintainer's default: Wiener on voice, NLMS on CW/data (with a DSP without NLMS: LMS on CW and data) | `AUTO` |
 | `1` | LMS (DNR v2 stage A) | `LMS` |
 | `2` | Wiener (DNR v2 stage B) | `WIENER` |
-| `3` | NLMS: **not yet**; answers `?;` until menu 162 gains value 3 (#192) | — |
+| `3` | NLMS (WS11), in every mode, voice included (#192); a DSP without NLMS treats it as AUTO | `NLMS` |
 
 - YN reads and writes **the same setting as menu 162** (`EX162`). The numbering differs
-  from the menu's (the menu stores 0 AUTO, 1 WIENER, 2 LMS); the handler maps between them.
+  from the menu's (the menu stores 0 AUTO, 1 WIENER, 2 LMS, 3 NLMS); the handler maps between them.
   So `YN1;` and `EX1622;` do the same thing, and `YN;` and `EX162;` read the same setting.
 - **Persistence:** saved. A set goes through the stock `EX` set path: the menu block is
   written to EEPROM (on every set, as for `EX`, so do not set it in a fast loop) and the

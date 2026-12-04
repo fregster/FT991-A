@@ -17,6 +17,7 @@ caches, FPU instructions other than ``sts``/``lds`` of FPSCR.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -57,6 +58,8 @@ class Cpu:
     mach: int = 0
     macl: int = 0
     fpscr: int = 0x00040001
+    fr: list[int] = field(default_factory=lambda: [0] * 16)  # FR0-FR15, IEEE single bits
+    fpul: int = 0
     sr: int = 0
     gbr: int = 0
     vbr: int = 0
@@ -208,6 +211,10 @@ class Cpu:
                 return None
             if low == 0xB:  # or Rm,Rn
                 r[n] |= r[m]
+                return None
+            if low == 0xC:  # cmp/str Rm,Rn: T = 1 when any byte of the two is equal
+                both = r[n] ^ r[m]
+                self.t = int(any((both >> s) & 0xFF == 0 for s in (0, 8, 16, 24)))
                 return None
             if low == 0xD:  # xtrct Rm,Rn
                 r[n] = ((r[m] << 16) | (r[n] >> 16)) & MASK
@@ -478,10 +485,116 @@ class Cpu:
         if top == 0xE:  # mov #imm,Rn
             r[n] = _s8(op & 0xFF) & MASK
             return None
-        if self._system(op, pc, in_slot=in_slot):
+        if self._system(op, pc, in_slot=in_slot) or self._fpu(op):
             return None
         msg = f"0x{op:04X} at 0x{pc:08X} is outside the model"
         raise ModelError(msg)
+
+    def _fpu(self, op: int) -> bool:  # noqa: C901, PLR0911, PLR0912, PLR0915 - one decoder table
+        """The single-precision FPU forms stock drawing code uses (the alpha blend of the
+        scaled glyph routine 0x0C049B98): FPSCR.PR = SZ = 0 only. Results are rounded as
+        FPSCR.RM says (0 nearest, 1 towards zero), and with FPSCR.DN set a denormal reads
+        and is written as zero, as the SH-2A manual describes. Return whether ``op`` was one."""
+        r, fr = self.r, self.fr
+        top, n, m, low = op >> 12, (op >> 8) & 15, (op >> 4) & 15, op & 15
+        sub = op & 0xFF
+        if top == 4 and sub == 0x5A:  # lds Rm,fpul
+            self.fpul = r[n]
+            return True
+        if top == 0 and sub == 0x5A:  # sts fpul,Rn
+            r[n] = self.fpul
+            return True
+        if top == 4 and sub == 0x52:  # sts.l fpul,@-Rn
+            r[n] = (r[n] - 4) & MASK
+            self.write(r[n], self.fpul, 4)
+            return True
+        if top == 4 and sub == 0x56:  # lds.l @Rm+,fpul
+            self.fpul = self.read(r[n], 4)
+            r[n] = (r[n] + 4) & MASK
+            return True
+        if top != 0xF:
+            return False
+        if self.fpscr & 0x00180000:
+            msg = f"FPSCR 0x{self.fpscr:08X}: only single precision, 32-bit fmov, is modelled"
+            raise ModelError(msg)
+        if low == 0xC:  # fmov FRm,FRn
+            fr[n] = fr[m]
+        elif low == 8:  # fmov.s @Rm,FRn
+            fr[n] = self.read(r[m], 4)
+        elif low == 9:  # fmov.s @Rm+,FRn
+            fr[n] = self.read(r[m], 4)
+            r[m] = (r[m] + 4) & MASK
+        elif low == 0xA:  # fmov.s FRm,@Rn
+            self.write(r[n], fr[m], 4)
+        elif low == 0xB:  # fmov.s FRm,@-Rn
+            r[n] = (r[n] - 4) & MASK
+            self.write(r[n], fr[m], 4)
+        elif low in {0, 1, 2, 3}:  # fadd, fsub, fmul, fdiv FRm,FRn
+            a, b = self._f(fr[n]), self._f(fr[m])
+            if low == 3 and b == 0:
+                msg = "fdiv by zero"
+                raise ModelError(msg)
+            fr[n] = self._round((a + b, a - b, a * b, a / b if b else a)[low])
+        elif low == 0xE:  # fmac FR0,FRm,FRn: FR0 x FRm + FRn, rounded once
+            fr[n] = self._round(self._f(fr[0]) * self._f(fr[m]) + self._f(fr[n]))
+        elif low == 4:  # fcmp/eq FRm,FRn
+            self.t = int(self._f(fr[n]) == self._f(fr[m]))
+        elif low == 5:  # fcmp/gt FRm,FRn
+            self.t = int(self._f(fr[n]) > self._f(fr[m]))
+        elif sub == 0x2D:  # float fpul,FRn
+            fr[n] = self._round(Fraction(_s32(self.fpul)))
+        elif sub == 0x3D:  # ftrc FRm,fpul: towards zero, saturated
+            value = int(self._f(fr[n]))
+            self.fpul = max(-0x80000000, min(0x7FFFFFFF, value)) & MASK
+        elif sub == 0x4D:  # fneg FRn
+            fr[n] ^= 0x80000000
+        elif sub == 0x5D:  # fabs FRn
+            fr[n] &= 0x7FFFFFFF
+        elif sub in {0x8D, 0x9D}:  # fldi0 / fldi1 FRn
+            fr[n] = 0 if sub == 0x8D else 0x3F800000
+        elif sub == 0x1D:  # flds FRm,fpul
+            self.fpul = fr[n]
+        elif sub == 0x0D:  # fsts fpul,FRn
+            fr[n] = self.fpul
+        else:
+            return False
+        return True
+
+    @staticmethod
+    def _f(bits: int) -> Fraction:
+        """The exact value of an IEEE single (a denormal is zero; NaN and infinity refused)."""
+        exponent, mantissa = (bits >> 23) & 0xFF, bits & 0x7FFFFF
+        if exponent == 0xFF:
+            msg = f"FPU operand 0x{bits:08X} is not finite"
+            raise ModelError(msg)
+        if exponent == 0:
+            return Fraction(0)
+        value = Fraction(0x800000 | mantissa) * Fraction(2) ** (exponent - 150)
+        return -value if bits >> 31 else value
+
+    def _round(self, value: Fraction) -> int:
+        """``value`` as an IEEE single, rounded as FPSCR.RM says (a denormal result is 0)."""
+        sign = 0x80000000 if value < 0 else 0
+        size = abs(value)
+        if size == 0:
+            return 0
+        exponent = size.numerator.bit_length() - size.denominator.bit_length()
+        if Fraction(2) ** exponent > size:
+            exponent -= 1
+        if exponent < -126:
+            return sign
+        scaled = size / Fraction(2) ** (exponent - 23)
+        whole = int(scaled)
+        rest = scaled - whole
+        if self.fpscr & 3 == 0 and (
+            rest > Fraction(1, 2) or (rest == Fraction(1, 2) and whole & 1)
+        ):
+            whole += 1
+        if whole == 0x1000000:
+            whole, exponent = 0x800000, exponent + 1
+        if exponent > 127:
+            return sign | (0x7F7FFFFF if self.fpscr & 3 else 0x7F800000)
+        return sign | (exponent + 127) << 23 | (whole & 0x7FFFFF)
 
     def _system(self, op: int, pc: int, *, in_slot: bool) -> bool:  # noqa: C901, PLR0911, PLR0912, PLR0915
         """The forms stock start-up code uses (reset to the drawing context, §21 of

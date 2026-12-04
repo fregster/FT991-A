@@ -189,6 +189,10 @@ def test_every_element_is_inside_its_box(sample: str) -> None:
         "digits:vfo-b": "vfo-b-row",
         "tag:tag": "tag",
         "channel-badge": "channel-badge",
+        "channel-badge-split": "channel-badge-split",
+        "c4fm": "c4fm",
+        "emergency": "emergency",
+        "tag:status": "dsp-badges",
         "multi-label": "multi-label",
         "status-text": "vfo-b-text",
         "clock": "clock",
@@ -206,6 +210,9 @@ def test_every_element_is_inside_its_box(sample: str) -> None:
         "waterfall": "waterfall",
         "stock": "soft-keys",
     }
+    # the marker lines lie over the sub-state's spectrum only
+    only = nl.SAMPLES[sample].scope == nl.SPECTRUM_ONLY
+    expect["marker:rx"] = expect["tx-marker"] = "spectrum-only" if only else "spectrum"
     for role, box in ink.items():
         k = nl.kind(role)
         if role.startswith(("tile-label:", "tile-value:", "tile:")):
@@ -220,8 +227,8 @@ def test_every_element_is_inside_its_box(sample: str) -> None:
                 assert inside(box, nl.BOXES["bar"]), role
         elif k in ("hi-swr", "gps"):
             assert inside(box, nl.BOXES["hi-swr" if k == "hi-swr" else "gps"]), role
-        elif role == "channel-badge:text":
-            assert strictly_inside(box, nl.BOXES["channel-badge"]), role
+        elif role in {"channel-badge:text", "channel-badge-split:text", "emergency:text"}:
+            assert strictly_inside(box, nl.BOXES[k]), role
         elif role in expect:
             assert inside(box, nl.BOXES[expect[role]]), (role, box)
         else:
@@ -525,6 +532,31 @@ def test_tile_four_code_follows_its_role() -> None:
     assert nl.touch_table(vox)[7].code == nl.VOX_CODE
     assert nl.touch_table(frame_with(b36=0x01, b37=0x01))[7].code == nl.SPLIT_CODE
     assert nl.touch_table(frame_with())[7].code == nl.SPLIT_CODE
+
+
+def test_the_engine_writes_the_model_tiles() -> None:
+    """The engine's tile entries and tile-4 rule (layouts.py, PR 3c) are the model's, for
+    every value of frame bytes 36 and 37."""
+    spec = importlib.util.spec_from_file_location(
+        "ft991a_layouts_tiles", REPO_ROOT / "tools" / "display" / "layouts.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    lm = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = lm
+    spec.loader.exec_module(lm)
+    entries = lm.tile_entries()
+    for b36, b37 in itertools.product(range(256), range(256)):
+        tiles = nl.touch_table(frame_with(b36=b36, b37=b37))[4:8]
+        assert [t.code for t in tiles[:3]] == list(lm.TILE_CODES[:3])
+        assert tiles[3].code == lm.tile_code(b36, b37), (b36, b37)
+    tiles = nl.touch_table(nl.RX)[4:8]
+    assert entries == b"".join(
+        bytes((code, 0)) + b"".join(v.to_bytes(2, "big") for v in (t.x, t.y, t.w, t.h))
+        for code, t in zip(lm.TILE_CODES, tiles, strict=True)
+    )
+    assert lm.NEW_ENTRIES == len(nl.touch_table(nl.RX)) == lm.S1_ENTRIES + nl.TILE_COUNT
+    assert lm.VOX_TILE_CODE == nl.VOX_CODE
 
 
 # ------------------------------------------------------------------- decoding
@@ -904,3 +936,33 @@ def test_row_tables_sit_in_rows_no_state_uses() -> None:
         for scope in (nl.SPLIT, nl.SPECTRUM_ONLY):
             for segment in nl.buffer_map(scope):
                 assert stop <= segment.start or start >= segment.end
+
+
+def test_the_marker_lines_cover_the_spectrum_only() -> None:
+    assert nl.marker_rows(nl.SPLIT) == nl.SPECTRUM_ROWS == 40
+    assert nl.marker_rows(nl.SPECTRUM_ONLY) == nl.SPECTRUM_ONLY_ROWS == 113
+    assert nl.MARKER_Y == nl.BOXES["spectrum"][1] == nl.BOXES["spectrum-only"][1]
+    for which in (nl.RX_MARKER, nl.TX_MARKER):
+        for rows in (40, 113):
+            pixels = nl.marker_pixels(which, rows)
+            assert len(pixels) == rows
+            assert pixels[-1] == nl.MARKERS[which].colour
+            assert pixels[:6] == pixels[6:12]
+
+
+def test_marker_x_is_the_stock_formula() -> None:
+    assert nl.marker_x(14_000_000, 14_000_000, 100_000) == 9 + 150
+    assert nl.marker_x(13_950_000, 14_000_000, 100_000) == 9
+    assert nl.marker_x(14_010_000, 14_000_000, 100_000) == 189
+
+
+def test_the_split_preview_keeps_its_markers_above_the_divider() -> None:
+    canvas = nl.render(nl.SAMPLES["rx"])
+    rows = {
+        y
+        for y in range(nl.SCREEN_H)
+        for x in (99, 189)
+        if canvas.roles[y][x] in {"marker:rx", "tx-marker"}
+    }
+    assert rows
+    assert max(rows) == nl.MARKER_Y + 39 < nl.DIVIDER_Y

@@ -15,7 +15,8 @@ the maintainer's question "what can we improve on the display?".
   320 px × 2 bytes; inferred: the double-buffer and VSync roles]
 - **The colour depth is not what limits the waterfall. The palette length is.** Each of the
   8 waterfall palettes has **29 colours**, and the 8-bit detector value is squeezed into those
-  29 steps linearly (`28 − clamp(round(29·v/255) − 1, 0, 28)`). [verified] RGB565 can carry a
+  29 steps linearly (`28 − clamp(floor(29·v/255) − 1, 0, 28)`). [verified, by emulation for every v and every
+  menu 118 value: `tests/golden/test_new_scope.py`] RGB565 can carry a
   smooth ramp of about 60–110 distinct colours, so a **64-step palette is a 2.2× richer
   waterfall** with no hardware change. Going past ~110 steps buys nothing visible on RGB565.
 - **The second limit is the detector, not the ADC width.** The TFT keeps 8 of the 10 ADC bits
@@ -144,7 +145,8 @@ the TFT from MAIN's frames. [inferred]
 
 - At idx = 0 it scrolls the buffer down one row with 28 calls to memmove 0x0C01DEFC
   (598 bytes each), so the waterfall has **29 rows** (0–28); NOTES.md said 28.
-- `i = clamp(round(29·v/255) − 1, 0, 28)`, then `palette[|i − 28|]` (abs helper 0x0C01DEF0),
+- `i = clamp(floor(29·v/255) − 1, 0, 28)` (floor: the magic multiply 0x80808081 and
+  `shad` −7; an earlier note said round), then `palette[|i − 28|]` (abs helper 0x0C01DEF0),
   so palette[0] is the strongest signal.
 - **Palettes:** 8 RGB565 tables, each **29 colours + a 0x0000 word + a 24-byte image
   descriptor** (`000C 0001 001D 0010 … 003A <self pointer>`), i.e. a 1 × 29 image; 0x54 bytes
@@ -654,7 +656,7 @@ r0 = index (0x0C015A1E, 0x0C015C60), and then overwrite r4 (`mov #33,r4` at 0x0C
   0x0C015FDC (2), 0x0C015FE0 (3), 0x0C015FE4 (4), 0x0C015FE8 (5), 0x0C015FEC (6), 0x0C015FF0 (7),
   and 0x0C015FF4 (0, other values, or no settings record). The stock values are 0x0C0E4628 +
   0x54·(n−1) and 0x0C0989CC. These literals are loaded only by this switch. [verified]
-- The index block 0x0C015F88–0x0C016037 computes `|clamp(round(29v/255)−1, 0, 28) − 28|`
+- The index block 0x0C015F88–0x0C016037 computes `|clamp(floor(29v/255)−1, 0, 28) − 28|`
   through the variable 0x0C31CE78, then `shll` gives the byte offset in r0. At 0x0C016038,
   `mov.w @(r0,r12),r4` loads the colour. 0x0C015F88 is entered only from 0x0C015F36 (`bt`),
   0x0C015F4A (`bt`) and by falling through from 0x0C015F86. No branch from outside lands in

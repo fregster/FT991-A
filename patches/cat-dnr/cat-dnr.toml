@@ -3,8 +3,8 @@
 # and, for YN, with patches/menu-ext/menu-ext.toml and patches/menu-dsp/menu-dsp.toml.
 #
 # YN is the CAT face of menu 162 DNR ALGORITHM. `YN;` reads it, `YN P1;` sets it: 0 AUTO,
-# 1 LMS, 2 WIENER (3 NLMS is a later step and answers `?;` here). A set is turned into the
-# stock `EX162` set (menu value 0 AUTO, 1 WIENER, 2 LMS) and continues in the stock EX
+# 1 LMS, 2 WIENER, 3 NLMS. A set is turned into the
+# stock `EX162` set (menu value 0 AUTO, 1 WIENER, 2 LMS, 3 NLMS) and continues in the stock EX
 # handler, so it is saved to EEPROM and the apply routine sends DSP ID 0x7B exactly as for
 # `EX162`. Without menu 162 in the image (menu-ext slot 8 erased), YN answers `?;`.
 #
@@ -51,8 +51,8 @@ evidence = "analysis/main/cat_dispatch.md#61-vendor-table-hook-sites-verified"
 
 [[section]]
 address = 0x40800
-data = { arch = "h8300-sx", asm = "yn:\n\tmov.b\t@item162:32,r0l\n\tbmi\t9f\n\tcmp.b\t#0,r3l\n\tbeq\t1f\n\tcmp.b\t#1,r3l\n\tbne\t9f\n\tmov.b\t@p1:32,r0l\n\tadd.b\t#-0x30,r0l\n\tcmp.b\t#3,r0l\n\tbcc\t9f\n\textu.w\tr0\n\textu.l\ter0\n\tmov.b\t@(menu_of_yn:32,er0),r0l\n\tmov.b\tr0l,@p4:32\n\tmov.b\t#0x31,r0l\n\tmov.b\tr0l,@p1:32\n\tmov.b\t#0x36,r0l\n\tmov.b\tr0l,@p2:32\n\tmov.b\t#0x32,r0l\n\tmov.b\tr0l,@p3:32\n\tmov.b\t#4,r3l\n\tjmp\t@ex_cmd:24\n1:\tmov.b\t@cfg:32,r0l\n\tshlr.b\t#2,r0l\n\tshlr.b\tr0l\n\tand.b\t#3,r0l\n\textu.w\tr0\n\textu.l\ter0\n\tmov.b\t@(yn_of_menu:32,er0),r0l\n\tmov.b\tr0l,@p1:32\n\tmov.b\t#0x3b,r0l\n\tmov.b\tr0l,@p2:32\n\tmov.b\t#4,r0l\n\tjmp\t@answer:24\n9:\tjmp\t@reject:24\nmenu_of_yn:\n\t.ascii\t\"021\"\nyn_of_menu:\n\t.ascii\t\"0210\"\n\t.align\t1\n", symbols = { answer = 0x2040C, cfg = 0xFFB46D, ex_cmd = 0x21854, item162 = 0x3F820, p1 = 0xFF8FF6, p2 = 0xFF8FF7, p3 = 0xFF8FF8, p4 = 0xFF8FF9, reject = 0x203FA }, bytes = "6a280003f8204b70ab004740ab0146686a2800ff8ff688d0a803445c1750177078006a280004087c6aa800ff8ff9f8316aa800ff8ff6f8366aa800ff8ff7f8326aa800ff8ff8fb045a0218546a2800ffb46d11481108e8031750177078006a280004087f6aa800ff8ff6f83b6aa800ff8ff7f8045a02040c5a0203fa3032313032313000", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
-reason = "YN handler: `?;` unless menu 162 is installed; `YN;` answers the menu-162 setting as YN digit; `YN0;`-`YN2;` become `EX1620;`/`EX1622;`/`EX1621;` and continue in the stock EX handler"
+data = { arch = "h8300-sx", asm = "yn:\n\tmov.b\t@item162:32,r0l\n\tbmi\t9f\n\tcmp.b\t#0,r3l\n\tbeq\t1f\n\tcmp.b\t#1,r3l\n\tbne\t9f\n\tmov.b\t@p1:32,r0l\n\tadd.b\t#-0x30,r0l\n\tcmp.b\t#4,r0l\n\tbcc\t9f\n\textu.w\tr0\n\textu.l\ter0\n\tmov.b\t@(menu_of_yn:32,er0),r0l\n\tmov.b\tr0l,@p4:32\n\tmov.b\t#0x31,r0l\n\tmov.b\tr0l,@p1:32\n\tmov.b\t#0x36,r0l\n\tmov.b\tr0l,@p2:32\n\tmov.b\t#0x32,r0l\n\tmov.b\tr0l,@p3:32\n\tmov.b\t#4,r3l\n\tjmp\t@ex_cmd:24\n1:\tmov.b\t@cfg:32,r0l\n\tshlr.b\t#2,r0l\n\tshlr.b\tr0l\n\tand.b\t#3,r0l\n\textu.w\tr0\n\textu.l\ter0\n\tmov.b\t@(yn_of_menu:32,er0),r0l\n\tmov.b\tr0l,@p1:32\n\tmov.b\t#0x3b,r0l\n\tmov.b\tr0l,@p2:32\n\tmov.b\t#4,r0l\n\tjmp\t@answer:24\n9:\tjmp\t@reject:24\nmenu_of_yn:\n\t.ascii\t\"0213\"\nyn_of_menu:\n\t.ascii\t\"0213\"\n\t.align\t1\n", symbols = { answer = 0x2040C, cfg = 0xFFB46D, ex_cmd = 0x21854, item162 = 0x3F820, p1 = 0xFF8FF6, p2 = 0xFF8FF7, p3 = 0xFF8FF8, p4 = 0xFF8FF9, reject = 0x203FA }, bytes = "6a280003f8204b70ab004740ab0146686a2800ff8ff688d0a804445c1750177078006a280004087c6aa800ff8ff9f8316aa800ff8ff6f8366aa800ff8ff7f8326aa800ff8ff8fb045a0218546a2800ffb46d11481108e8031750177078006a28000408806aa800ff8ff6f83b6aa800ff8ff7f8045a02040c5a0203fa3032313330323133", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "YN handler: `?;` unless menu 162 is installed; `YN;` answers the menu-162 setting as YN digit; `YN0;`-`YN3;` become `EX1620;`/`EX1622;`/`EX1621;`/`EX1623;` and continue in the stock EX handler"
 evidence = "analysis/main/cat_dispatch.md#62-entry-points-for-the-yn-and-yl-aliases-verified"
 
 [[section]]

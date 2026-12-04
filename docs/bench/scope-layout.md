@@ -3,7 +3,7 @@
 | field | value |
 |---|---|
 | ID | scope-layout |
-| Version | 6 |
+| Version | 7 |
 | Owner | WS8 scope layouts S1, S2, S3 |
 | Targets | TFT |
 | Radio activity | flash, transmit into a dummy load |
@@ -77,9 +77,9 @@ TFT only. Build locally and check the SHA-256 before flashing. Never commit imag
 | label | what | how to get it | expected SHA-256 |
 |---|---|---|---|
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
-| **L** | S1 scope layout alone | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml -o build-L` | `ae1b6f8e02af5f55096af061a3a69976f233534e700c52db24752345185cbb03` |
-| **LW** | S1 with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/tft-waterfall/tft-waterfall.toml -o build-LW` | `a7eca10339870c3f2e9d8336aa08085d74da4dac16a3164127e8c6143c9fa738` |
-| **L2W** | S1, S2 (engine: states 1 to 5 by tap) and `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/tft-waterfall/tft-waterfall.toml -o build-L2W` | `0e36451fbff847dc151e107cc571e990a5ff16ebf4687486f105548ee02530bc` |
+| **L** | S1 scope layout alone | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml -o build-L` | `11e805f1ef14fa152eb7178999e6873a83b948d5ee098c800041120c99adc46f` |
+| **LW** | S1 with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/tft-waterfall/tft-waterfall.toml -o build-LW` | `652f8b9f358bbe449ec2e3dbd302895b24b324b748289ca936fb4a6a90e30dd0` |
+| **L2W** | S1, S2 (engine: states 1 to 5 by tap) and `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/tft-waterfall/tft-waterfall.toml -o build-L2W` | `6d5bf44e868c564bb4884736caaba5f4c27f24a9c96fc26078a278c11871b598` |
 | **LT** | bench only, never released: S1 counter on the trace mode, with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/bench-trace.toml patches/tft-waterfall/tft-waterfall.toml -o build-LT` | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
@@ -341,6 +341,93 @@ it the TFT never receives menu 158: record "not run", not a failure. The TFT cop
 6. **Record:** the state seen after each change and each power-on, and the delay from
    leaving the menu to the new layout.
 
+### 5.11 New layout scope: SPLIT and SPECTRUM ONLY (L2W with a MAIN that has menu-display)
+
+**Needs first (this step only):** as 5.10 (menu 159 reaches the TFT only with that MAIN).
+Design: `analysis/tft/scope_layouts.md` §7.13. Under NEW the engine draws the frame itself
+and colours the spectrum fill by row; nothing in this step changes Classic.
+
+1. Classic first: with 159 = CLASSIC, photograph states 1 to 5 as in 5.6-5.8, and compare
+   them with the photos of those steps.
+   - **Expect:** identical. Any difference is a stop condition (section 6).
+2. Set 159 = NEW, receive only, WATER FALL mode, a band with signals.
+   - **Expect:** SPLIT: the frame in the accent colour (menu 006), the spectrum (y 90-129)
+     filled from the floor up in the waterfall's colours, a grey divider at y 130 and the
+     waterfall below (y 131-201). Changing menu 115 (SPECTRUM / WATER FALL) does not change
+     the layout.
+3. Tap the scope once.
+   - **Expect:** SPECTRUM ONLY: the fill takes the whole interior (y 90-202), no divider.
+     Tap again: SPLIT, and the waterfall starts again from empty (the history clear).
+4. With `tft-waterfall`, change menus 155 and 156 (ref, k) and 118 (palette).
+   - **Expect:** the fill's colours follow the waterfall's at once in both sub-states.
+5. Change menu 006 through its values.
+   - **Expect:** the frame outline takes each accent colour; values past the last take BLUE.
+6. Frequency markers, in SPLIT then SPECTRUM ONLY: with a span of 100 kHz, turn the dial
+   so the receive frequency moves across the scope, then switch SPLIT on (TX on VFO-B
+   inside the span), then key into the dummy load (as 5.9).
+   - **Expect:** in receive, a dashed green vertical line at the receive frequency and,
+     with SPLIT on, a dashed red one at the transmit frequency, in both sub-states;
+     transmitting, the lines stay where they were. Each line spans the spectrum only:
+     y 90-129 in SPLIT (not over the divider or the waterfall), y 90-202 in SPECTRUM
+     ONLY, and ends in a solid bottom pixel. Off the span, no line is drawn.
+7. Key into the dummy load (as 5.9) and tap the scope while transmitting.
+   - **Expect:** nothing changes; after unkeying the sub-state is the one before keying.
+8. Rapid toggles, in receive: tap the scope 10 times as fast as you can (SPLIT <-> SPECTRUM
+   ONLY) while turning the main dial.
+   - **Expect:** every tap toggles (10 taps end in the sub-state you started in), the
+     display never freezes, the frequency follows the dial throughout, and there is no
+     tearing or half-drawn frame. Each toggle clears the history once, in the interrupt
+     that paints the next sweep.
+9. Set 159 = CLASSIC.
+   - **Expect:** Classic, the state of the current menu 158 value, drawn as in step 1,
+     with its marker lines as stock.
+10. **Tiles (New, receive), with a MAIN that has `tile-keys` (round C MAIN).** With
+    159 = NEW, tap each tile once, then again.
+    - **Expect:** the four tiles at y 55-74 read ATT, IPO, TUNER and SPLIT (or RPT / VOX),
+      each value white when on and grey when off, in the accent colours; a tap on ATT
+      or IPO steps that function, a short tap on TUNER switches the tuner on or off (a
+      hold never tunes), and the tile follows. Tile 4 toggles SPLIT; with VOX on and no split or repeater shift it reads
+      VOX and toggles VOX. Nothing above y 54 changes, and the arc meter is untouched.
+11. **Tiles under Classic.** Set 159 = CLASSIC and tap where the tiles were.
+    - **Expect:** exactly the Classic touch behaviour of 5.6-5.8 (no tile codes).
+12. **Memory tag (New).** Recall a memory with a 12-character tag that uses `-` and `/`,
+    then one without a tag, then a PMS channel and a 5 MHz channel, and QMB / HOME.
+    - **Expect:** a blue channel badge at x 134-168, y 31-47 (`M-12`, `P-1L`, `5M-01`,
+      `QMB`, `HOME`); with a tag, the tag large and light blue, right-aligned to the right
+      edge in the VFO-B row, every character drawn; a long tag in the smaller font.
+13. **DG-ID (New, C4FM).** With a DG-ID memory set, wait for the 3 s alternation.
+    - **Expect:** the VFO-A digit box shows the DG-ID text in light blue, right-aligned,
+      and nothing of the stock DG-ID images at x 45-276; the digits return on the next
+      phase. With 159 = CLASSIC the stock DG-ID display is unchanged.
+14. **Meter labels (New).** Receive, then key into the dummy load (as 5.9) with METER on PO,
+    then SWR, ALC, COMP, ID and VDD.
+    - **Expect:** in receive `S` top left of the arc and `PO` in grey at its lower left; in
+      transmit the selected meter's name top left and `PO TX` in red. After unkeying,
+      grey `PO` and `S` again.
+15. **Top of screen (New), receive.** With SPLIT off and on, then CLAR on (RX, TX, RX TX),
+    then a memory with a tag, one without a tag, the same memory with SPLIT on, and C4FM
+    (a station heard with GM on, if one is available).
+    - **Expect:** nothing of the stock header shows: no stock `VFO-A`, mode or `RF-P`
+      labels at the left, no stock clock at the top right (only the status-line clock),
+      no stock bar line under the arc box, and the arc box has an accent outline. The
+      VFO-A digits show on black. The right column shows the state badge, the VFO-A mode,
+      then `VFO-B` and its mode, or `CLAR` and `RX` / `TX` / `RX TX` with the offset in grey
+      (`+0120`) in the VFO-B row. Memory with a tag: the blue badge and the large tag; no
+      tag: the VFO-B row in grey. Memory with SPLIT: a small blue channel badge in place
+      of `VFO-B`, the VFO-B digits in grey, and the tag (light blue) in place of the
+      AGC / NB / DNR badges. C4FM: the sub-mode (`DN`, `VW`, `AN`) under the mode badges,
+      the callsign in the VFO-B row with the distance and `km` / `mile` (or a red
+      `EMERGENCY` badge) under it, and `R:` + ID on the status line.
+16. **Top of screen (New), transmit.** Repeat 15 with the dummy load (as 5.9) for SPLIT and
+    CLAR.
+    - **Expect:** as 15, with the transmit meter; nothing stock shows through on keying
+      or unkeying.
+17. **Record:** photos of each sub-state with two accent colours and with the RX and TX
+    markers, the tap results, the rapid-toggle result (video), and any flicker of the
+    frame, the divider or the markers; photos of the tiles on and off, the memory badge
+    and tag, the DG-ID text and the meter labels in RX and TX; photos of every state in
+    15 and 16.
+
 ## 6. Stop conditions
 
 Stop and go to section 7 (rollback) if any of these happens:
@@ -357,7 +444,21 @@ Stop and go to section 7 (rollback) if any of these happens:
   within a few seconds;
 - 5.8: anything is drawn over the soft-key bar;
 - 5.9: the power, the wattmeter or the radio behaves differently from `tx-sanity`, or the
-  screen keeps the transmit layout after unkeying.
+  screen keeps the transmit layout after unkeying;
+- 5.11 step 1 or 9: any Classic state differs from its photo in 5.6-5.8 (the New layout's
+  scope must leave Classic unchanged);
+- 5.11: the frame, the divider or the fill is drawn outside the scope frame, or the screen
+  outside the scope changes on a tap;
+- 5.11 step 6: a marker line missing, at the wrong frequency, or drawn outside the
+  spectrum rows;
+- 5.11 steps 10-14: a tile tap that toggles the wrong function or none, a Classic tap that
+  differs from 5.6-5.8, or a tile, badge, tag, DG-ID text or meter label drawn outside its
+  box;
+- 5.11 step 8: a freeze, a lost or doubled tap, the dial lagging or skipping, or display
+  tearing during the rapid toggles;
+- 5.11 steps 15-16: any stock header item (labels, clock, bar line) visible in y 0-53, the
+  VFO-A digits hidden or on a white box, a badge or box interior in the wrong colour, a
+  badge or text drawn outside its box, or a flicker of stock content on any state change.
 
 ## 7. Rollback
 

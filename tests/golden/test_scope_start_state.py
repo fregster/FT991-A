@@ -150,13 +150,27 @@ def test_a_change_applies_at_once_and_an_unchanged_value_keeps_a_tap(
                 assert state == (tapped if old == new else new_value - 1)
 
 
-def test_new_style_never_touches_the_state_byte(images: tuple[bytes, bytes]) -> None:
+def test_new_style_applies_menu_158_too(images: tuple[bytes, bytes]) -> None:
+    """PR 3b: under NEW a 158 change applies at once, as in Classic, so 158 = 1-4 powers on
+    in SPLIT (state byte 0-3, which the engine shows as SPLIT) and 158 = 5 in SPECTRUM ONLY
+    (state byte 4); an unchanged value keeps a tap's state (0 or 4)."""
     ours = images[1]
     for frame in FRAMES:
-        for byte52 in CLASSIC.values():
-            for tapped in range(5):
-                new = byte52 | lm.STYLE_NEW
-                assert receive(ours, frame, new, old=0, state=tapped)[2] == tapped
+        for value, byte52 in CLASSIC.items():
+            new = byte52 | lm.STYLE_NEW
+            for tapped in (0, 4):
+                assert receive(ours, frame, new, old=0, state=tapped)[2] == value - 1
+                assert receive(ours, frame, new, old=new, state=tapped)[2] == tapped
+
+
+def test_a_style_change_re_applies_menu_158_both_ways(images: tuple[bytes, bytes]) -> None:
+    """159 CLASSIC -> NEW and NEW -> CLASSIC each land on 158's state (bit 3 is compared)."""
+    ours = images[1]
+    for value, byte52 in CLASSIC.items():
+        new = byte52 | lm.STYLE_NEW
+        for tapped in range(5):
+            assert receive(ours, 0x21, new, old=byte52, state=tapped)[2] == value - 1
+            assert receive(ours, 0x21, byte52, old=new, state=tapped)[2] == value - 1
 
 
 def test_a_tap_after_the_start_state_still_cycles(images: tuple[bytes, bytes]) -> None:
