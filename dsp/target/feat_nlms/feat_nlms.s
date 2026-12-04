@@ -1,21 +1,28 @@
-; WS11 D11.2: NLMS lms() kernel for the FT-991A DSP (TI C674x), hand-scheduled.
+; WS11 D11.2: NLMS lms() kernel for the FT-991A DSP (TI C674x), hand-scheduled, for the
+; nlms-refined specification (D11.1b, maintainer's decision 2026-12-02).
 ;
-; Our own code (CLAUDE.md rule 5). Specification: lab/ft991a_lab/nlms.py (D11.1),
-; NlmsDnr._lms, with the reciprocal done as RCPSP plus two Newton steps. Proof and cycle
-; counts: tests/golden/test_feat_nlms.py. Design notes: dsp/target/feat_nlms/README.md.
+; Our own code (CLAUDE.md rule 5). Specification: lab/ft991a_lab/nlms.py, NLMS_REFINED:
+; NlmsDnr._lms and reciprocals(), with the reciprocal done as RCPSP plus two Newton steps.
+; Proof and cycle counts: tests/golden/test_feat_nlms.py. Design notes:
+; dsp/target/feat_nlms/README.md.
 ;
 ; Signature: stock lms() (analysis/perf/NOTES.md section 2.1):
 ;   A4 xl (taps+samples floats)  B4 w (taps)   A6 d (samples)   B6 e_out   A8 y_out
 ;   B8 beta   A10 e_prev   B10 taps   A12 samples   B14 DP: mu at DP+404, leak at DP+400
+;   A11 &latched DNR level (u16; dnr_process sets A11 = 0x1182F5C4 before the call,
+;   analysis/perf/NOTES.md 3.1 step 1, patches/perf-lms/README.md)
 ;   returns the last clipped e in A4 (e_prev when samples <= 0).
 ; Preconditions: 0 < taps <= 128 and taps % 4 == 0; samples <= 48; nlms_scratch is
 ; 8-byte aligned and holds 1472 bytes: m[176] at +0, then 48 windows x 4 energy lanes at
-; +704 (the reciprocals r[n] overwrite that area from its start).
-; Uses scratch registers only (A0-A9, A16-A31, B0-B2, B4-B9, B16-B31); reads A10, A12,
-; B10, B14 and keeps B3; never touches the stack.
+; +704 (pe[n], then the reciprocals r[n], overwrite that area from its start).
+; nlms_power (link symbol, one float) holds ps, the smoothed regressor power, across calls;
+; the caller zeroes it with the weights (the full reset).
+; Uses scratch registers only (A0-A9, A16-A31, B0-B2, B4-B9, B16-B31); reads A10, A11,
+; A12, B10, B14 and keeps B3; never touches the stack.
 ;
-; Phases: S set-up; M m[k] = mu*xl[k]; E energy lanes (4 windows per pass, squares on
-; the fly); R r[n] = 1/(P[n] + FLOOR) by RCPSP + Newton; T the samples, each a SPLOOP
+; Phases: S set-up, with K = ktable[min(level, 15)]; M m[k] = mu*xl[k]; E energy lanes
+; (4 windows per pass, squares on the fly); R1 per window: p, ps = a*ps + b*p,
+; pe = max(ps, p/4); R2 r[n] = 1/(pe[n] + FLOOR) by RCPSP + Newton; T the samples, each a SPLOOP
 ; over the taps (4 taps per 6 cycles) and a tail after the loop (combine, clips, the next
 ; sample's set-up). "cN" comments are cycles in a loop body; "PN" cycles after the
 ; loop's epilog.
@@ -24,6 +31,13 @@
         .global nlms_lms
 nlms_lms:
 ; ---------------------------------------------------------------- S: set-up
+        ldhu    .d1t1   *a11,a1                 ; K0 latched DNR level
+||      mvkl    .s1     nlms_ktable,a2
+        mvkh    .s1     nlms_ktable,a2          ; K1
+        nop     3
+        cmpltu  .l1     15,a1,a0                ; K5 level > 15: use 15
+        [a0]    mvk     .s1     15,a1           ; K6
+        ldw     .d1t1   *+a2[a1],a17            ; K7 a17 = K[level] (lands at S4)
         cmplt   .l1     0,a12,a1                ; S0 a1 = samples > 0
 ||      add     .l2x    b10,a12,b0              ;    b0 = taps + samples
 ||      ldw     .d2t1   *+b14(404),a20          ;    mu (A)
@@ -40,10 +54,9 @@ nlms_lms:
 ||      mvkl    .s1     0x41200000,a5           ;    a5 = +10.0f
         mvc     .s2     b0,ilc                  ; S3
 ||      mvkh    .s1     0x41200000,a5
-        mvkl    .s2     0x3d50b90a,b17          ; S4 K = float32(128 * 10^(-34/10))
-||      set     .s1     a5,31,31,a0             ;    a0 = -10.0f
-        mvkh    .s2     0x3d50b90a,b17          ; S5
-        mpysp   .m2     b8,b17,b5               ; S6 b5 = b = beta*K
+        set     .s1     a5,31,31,a0             ; S4 a0 = -10.0f
+        nop     1                               ; S5
+        mpysp   .m2x    b8,a17,b5               ; S6 b5 = b = beta*K[level]
 ; ---------------------------------------------------------------- M: m[k] = mu*xl[k]
         sploop  3                               ; 4 values per 3 cycles
         ldndw   .d1t1   *a16++[2],a23:a22       ;  c0 xl[4j], xl[4j+1]
@@ -148,8 +161,46 @@ egroup:
 ||      add     .d1     a3,a2,a3                ;     next group's x pointer
 ||      addk    .s1     64,a7
         addk    .s2     64,b7                   ; P5 (the branch lands after this)
-; ---------------------------------------------------------------- R: r[n]
+; ---------------------------------------------------------------- R1: pe[n]
         mvkl    .s1     nlms_scratch+704,a3     ; a3 = lanes of window n
+||      mvkl    .s2     nlms_scratch+704,b7     ; b7 = &pe[0] (over the lanes already read)
+||      mv      .l2x    a12,b9
+        mvkh    .s1     nlms_scratch+704,a3
+||      mvkh    .s2     nlms_scratch+704,b7
+        mvc     .s2     b9,ilc                  ; ILC = samples
+||      mvkl    .s1     nlms_power,a29
+        mvkh    .s1     nlms_power,a29
+||      mvkl    .s2     0x3e800000,b22          ; b22 = 1/C = 0.25f
+        ldw     .d1t1   *a29,a24                ; a24 = ps (lands before c15)
+||      mvkh    .s2     0x3e800000,b22
+||      mvkl    .s1     0x392ec000,a27          ; a27 = b = float32(1 - a)
+        mvkh    .s1     0x392ec000,a27
+        mvkl    .s1     0x3f7ff514,a28          ; a28 = a = float32(exp(-1/(0.5*12000)))
+        mvkh    .s1     0x3f7ff514,a28
+        sploop  8                               ; one window per iteration; ps is carried
+        lddw    .d1t1   *a3++[2],a19:a18        ;  c0 lanes 0,1 of window n
+        lddw    .d1t2   *-a3[1],b19:b18         ;  c1 lanes 2,3
+        nop     3
+        addsp   .l1     a18,a19,a20             ;  c5 l0 + l1
+        addsp   .l2     b18,b19,b20             ;  c6 l2 + l3
+        nop     3
+        nop     1
+        addsp   .s1x    a20,b20,a21             ; c11 p (b20 landed at c10: no fresh cross read)
+        nop     3
+        mpysp   .m1     a27,a21,a22             ; c15 t2 = b*p
+        mpysp   .m2x    b22,a21,b21             ; c16 q = p/C
+||      mpysp   .m1     a28,a24,a23             ;     t1 = a*ps (the previous window's ps)
+        nop     3
+        addsp   .l1     a23,a22,a24             ; c20 ps = t1 + t2 (lands at the next c16+8)
+        nop     3
+        mv      .l1     a24,a25                 ; c24 pe = ps
+        cmpgtsp .s2x    b21,a24,b0              ; c25 q > ps?
+        [b0]    mv      .l1x    b21,a25         ; c26 pe = q: pe = max(ps, q)
+        spkernel 2,4                            ; c27
+||      stw     .d2t1   a25,*b7++               ;     pe[n]
+        stw     .d1t1   a24,*a29                ; ps for the next call
+; ---------------------------------------------------------------- R2: r[n]
+        mvkl    .s1     nlms_scratch+704,a3     ; a3 = &pe[n]
 ||      mvkl    .s2     nlms_scratch+704,b2
 ||      mv      .l2x    a12,b9
 ||      mvk     .l1     0,a28
@@ -157,39 +208,33 @@ egroup:
 ||      mvkh    .s2     nlms_scratch+704,b2     ; b2 = r[] (kept for T)
         mvc     .s2     b9,ilc                  ; ILC = samples
 ||      mvkh    .s1     0x40000000,a28          ; a28 = 2.0f
-||      mv      .l1     a3,a7                   ; a7 = &r[0]
+||      mv      .l1     a3,a7                   ; a7 = &r[0] (over pe[0])
         mvkl    .s1     0x3756bf95,a26          ; FLOOR = float32(128 * 1e-7)
         mvkh    .s1     0x3756bf95,a26
         nop     2
         sploop  6
-        lddw    .d1t1   *a3++[2],a19:a18        ;  c0 lanes 0,1 of window n
-        lddw    .d1t2   *-a3[1],b19:b18         ;  c1 lanes 2,3
-        nop     3
-        addsp   .l1     a18,a19,a20             ;  c5 l0 + l1
-        addsp   .l2     b18,b19,b20             ;  c6 l2 + l3
+        ldw     .d1t1   *a3++,a21               ;  c0 pe[n]
         nop     4
-        addsp   .s1x    a20,b20,a21             ; c11 P
+        addsp   .l1     a21,a26,a22             ;  c5 P = pe + FLOOR
         nop     3
-        addsp   .l1     a21,a26,a22             ; c15 P + FLOOR
-        nop     3
-        rcpsp   .s1     a22,a23                 ; c19 r0
-        mpysp   .m1     a22,a23,a24             ; c20 P*r0
+        rcpsp   .s1     a22,a23                 ;  c9 r0
+        mpysp   .m1     a22,a23,a24             ; c10 P*r0
         nop     1
-        mv      .l1     a23,a25                 ; c22 keep r0
-        mv      .d1     a22,a27                 ; c23 keep P
-        subsp   .l1     a28,a24,a29             ; c24 2 - P*r0
+        mv      .l1     a23,a25                 ; c12 keep r0
+        mv      .d1     a22,a27                 ; c13 keep P
+        subsp   .l1     a28,a24,a29             ; c14 2 - P*r0
         nop     3
-        mpysp   .m1     a25,a29,a30             ; c28 r1 = r0*(2 - P*r0)
+        mpysp   .m1     a25,a29,a30             ; c18 r1 = r0*(2 - P*r0)
 ||      mv      .s1     a27,a31                 ;     keep P
         nop     4
-        mpysp   .m1     a31,a30,a16             ; c33 P*r1
+        mpysp   .m1     a31,a30,a16             ; c23 P*r1
         nop     2
-        mv      .s1     a30,a17                 ; c36 keep r1
-        subsp   .l1     a28,a16,a2              ; c37 2 - P*r1
+        mv      .s1     a30,a17                 ; c26 keep r1
+        subsp   .l1     a28,a16,a2              ; c27 2 - P*r1
         nop     3
-        mpysp   .m1     a17,a2,a1               ; c41 r2 = r1*(2 - P*r1)
+        mpysp   .m1     a17,a2,a1               ; c31 r2 = r1*(2 - P*r1)
         nop     3
-        spkernel 6,4                            ; c45
+        spkernel 5,0                            ; c35
 ||      stw     .d1t1   a1,*a7++                ;     r[n]
 ; ---------------------------------------------------------------- T: set-up
         ldw     .d2t2   *b2++,b29               ; r[0]; b2 = &r[1]
@@ -320,3 +365,12 @@ tsample:
 empty:
         bnop    .s2     b3,5
 ||      mv      .l1     a10,a4                  ; A4 = e_prev
+
+; K[level] = float32(128 * 10^(P_ref[level]/10)), levels 0..15 (NLMS_REFINED.scale; level 0
+; is the base -34 dB). Data, after the code: the listing stops before it.
+        .align  3
+nlms_ktable:
+        .word   0x3d50b90a, 0x3cd137ea, 0x3cd137ea, 0x3cd137ea
+        .word   0x3cd137ea, 0x3cd137ea, 0x3d25cb5f, 0x3d83621b
+        .word   0x3dd03a77, 0x3e1310b1, 0x3e4fbc31, 0x3e1310b1
+        .word   0x3dd03a77, 0x3e4fbc31, 0x3ecf3e37, 0x3f4ec08a

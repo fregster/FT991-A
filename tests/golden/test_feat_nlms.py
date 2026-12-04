@@ -1,7 +1,10 @@
 """Golden test for WS11 D11.2 (``dsp/target/feat_nlms/``): the NLMS ``lms()`` kernel.
 
-The kernel is new behaviour, so it is proved against the D11.1 specification
-(``lab/ft991a_lab/nlms.py``, module docstring and ``NlmsDnr._lms``), not against stock.
+The kernel is new behaviour, so it is proved against the specification the maintainer chose,
+``nlms-refined`` (D11.1b: ``lab/ft991a_lab/nlms.py``, module docstring, ``NLMS_REFINED``,
+``NlmsDnr._lms`` and ``reciprocals``), not against stock. The smoothed power ``ps`` is an
+input and an output of every call (``nlms_power``), and ``K`` is the table entry for the
+latched DNR level, which the kernel reads through A11.
 The method is WS10 D10.1's (``tests/golden/test_perf_lms.py``): the C674x interpreter
 ``tests/c674x_emu.py`` runs the assembled kernel's objdump listing on symbolic inputs at
 stock's real argument addresses, and :func:`reference` builds the specification's
@@ -93,10 +96,13 @@ SP = 0x11835000
 RETURN = 0x0BAD0000
 PLUS_10, MINUS_10 = 0x41200000, 0xC1200000
 TWO: Final = 0x40000000
-# Placement is D11.3's: these are test addresses only (the code is position independent
-# except for the scratch base, a link-time symbol).
+LATCHED: Final = 0x1182F5C4  # u16 latched DNR level; A11 at the call (perf-lms README)
+# Placement is D11.3's: these are test addresses only (the code refers to absolute
+# addresses only through link-time symbols: the scratch, ps and its own K table).
 CODE: Final = 0x11840000
 SCRATCH: Final = 0x11841000
+POWER: Final = 0x11841800  # nlms_power, ps across calls
+KTABLE_BYTES: Final = 64  # nlms_ktable, 16 floats after the code
 SCRATCH_BYTES: Final = 1472  # m[176] + 48 windows x 4 lanes (s[48] reuses the lanes area)
 
 
@@ -111,7 +117,10 @@ def bits_f32(bits: Value) -> np.float32:
     return np.float32(struct.unpack("<f", struct.pack("<I", bits & MASK32))[0])
 
 
-K: Final = f32_bits(nlms.NLMS_FTDX10.scale())
+SPEC: Final = nlms.NLMS_REFINED
+KTABLE: Final = tuple(f32_bits(SPEC.scale(level)) for level in range(nlms.MAX_LEVEL + 1))
+SMOOTH_A, SMOOTH_B = (f32_bits(v) for v in SPEC.smoothing())
+CINV: Final = f32_bits(SPEC.cap_inverse())
 FLOOR: Final = f32_bits(nlms.FLOOR)
 
 
@@ -333,9 +342,21 @@ def source() -> str:
     return SOURCE.read_text(encoding="utf-8")
 
 
-def assemble(code: int = CODE, scratch: int = SCRATCH) -> bytes:
-    """The kernel's bytes, linked at ``code`` with ``nlms_scratch = scratch``."""
-    return bytes(asm.assemble("tic6x", source(), code, {"nlms_scratch": scratch}))
+def assemble(code: int = CODE, scratch: int = SCRATCH, power: int = POWER) -> bytes:
+    """The kernel's bytes (code, then the K table), linked at ``code``."""
+    symbols = {"nlms_scratch": scratch, "nlms_power": power}
+    return bytes(asm.assemble("tic6x", source(), code, symbols))
+
+
+def code_of(data: bytes) -> bytes:
+    """The instructions: the kernel's bytes without the K table at the end."""
+    return data[:-KTABLE_BYTES]
+
+
+def ktable_of(data: bytes) -> tuple[int, ...]:
+    """The K table at the end of the kernel's bytes."""
+    table = data[-KTABLE_BYTES:]
+    return tuple(int.from_bytes(table[i : i + 4], "little") for i in range(0, KTABLE_BYTES, 4))
 
 
 def listing(data: bytes, address: int) -> str:
@@ -362,15 +383,18 @@ class Block:
     leak: Value
     beta: Value
     e_prev: Value
+    power: Value  # ps from the previous call
+    level: int = 9  # the latched DNR level (u16)
 
 
-def symbolic(pool: Pool, taps: int, samples: int) -> Block:
-    """Symbolic inputs for ``taps`` x ``samples``."""
+def symbolic(pool: Pool, taps: int, samples: int, level: int = 9) -> Block:
+    """Symbolic inputs for ``taps`` x ``samples`` at a concrete ``level``."""
     return Block(
         [pool.symbol("x", i) for i in range(max(taps, 0) + max(samples, 0))],
         [pool.symbol("w", i) for i in range(max(taps, 0))],
         [pool.symbol("d", i) for i in range(max(samples, 0))],
         pool.symbol("mu"), pool.symbol("leak"), pool.symbol("beta"), pool.symbol("e_prev"),
+        pool.symbol("ps"), level,
     )  # fmt: skip
 
 
@@ -385,22 +409,40 @@ class Outcome:
     phases: dict[str, int]
 
 
-def run(text: str, pool: Pool, taps: int, samples: int, block: Block) -> Outcome:
-    """Call the kernel in ``text`` (a listing) as dnr_process calls lms()."""
-    memory: dict[int, Value] = {}
+def run(  # noqa: PLR0913 - the call's inputs
+    text: str,
+    pool: Pool,
+    taps: int,
+    samples: int,
+    block: Block,
+    *,
+    image: tuple[int, bytes] | None = None,
+) -> Outcome:
+    """Call the kernel in ``text`` (a listing) as dnr_process calls lms().
+
+    ``image`` is the loaded kernel (address, bytes), for its K table; by default the
+    assembled source at the test address.
+    """
+    base, data = image if image is not None else (CODE, kernel_bytes())
+    memory: dict[int, Value] = {
+        base + i: int.from_bytes(data[i : i + 4], "little") for i in range(0, len(data), 4)
+    }
     for base, values in ((X, block.x), (W, block.w), (D, block.d)):
         for index, value in enumerate(values):
             memory[base + 4 * index] = value
     memory[MU], memory[LEAK] = block.mu, block.leak
+    memory[POWER] = block.power
+    memory[LATCHED] = block.level & 0xFFFF  # the u16 above it (prev) reads as 0
     regs: dict[str, Value] = {name: pool.symbol(name) for name in REGISTERS}
     regs.update(
-        a4=X, b4=W, a6=D, b6=E_OUT, a8=Y_OUT, b8=block.beta, a10=block.e_prev,
+        a4=X, b4=W, a6=D, b6=E_OUT, a8=Y_OUT, b8=block.beta, a10=block.e_prev, a11=LATCHED,
         b10=taps & MASK32, a12=samples & MASK32, b14=DP, b15=SP, b3=RETURN,
     )  # fmt: skip
     initial = dict(regs)
     outputs = {W + 4 * i for i in range(max(taps, 0))} | {
         base + 4 * n for base in (Y_OUT, E_OUT) for n in range(max(samples, 0))
     }
+    outputs.add(POWER)
     scratch = range(SCRATCH, SCRATCH + SCRATCH_BYTES)
     packets = parse_listing(text)
     loops = [a for a, p in sorted(packets.items()) if p.insns[0].op == "sploop"]
@@ -423,7 +465,7 @@ def run(text: str, pool: Pool, taps: int, samples: int, block: Block) -> Outcome
         name: machine.regs[name] for name in CALLEE_SAVED if machine.regs[name] != initial[name]
     }
     marks = [starts.get(a, cycles) for a in loops] + [cycles]
-    names = ("setup", "m", "energy", "recip", "samples")
+    names = ("setup", "m", "energy", "power", "recip", "samples")
     phases = dict(
         zip(
             names,
@@ -452,15 +494,27 @@ def lanes(pool: Pool, terms: list[Value]) -> Value:
 def reference(
     pool: NlmsPool, taps: int, samples: int, block: Block
 ) -> tuple[Value, dict[int, Value]]:
-    """The D11.1 specification (nlms.py ``NlmsDnr._lms``): return value and memory written."""
+    """nlms-refined (nlms.py ``NlmsDnr._lms``, ``reciprocals``): return value and memory written.
+
+    Operand order follows the kernel's instructions (each operation is commutative in IEEE,
+    so the order changes no bit): ``t2 = b·p``, ``q = (1/C)·p``, ``t1 = a·ps``,
+    ``ps = t1 + t2``, ``pe = ite(q > ps, q, ps)``, which is ``max(ps, q)`` as Python takes it.
+    """
     written: dict[int, Value] = {}
     x, w = block.x, list(block.w)
-    b = pool.fop("mpysp", block.beta, K)
+    b = pool.fop("mpysp", block.beta, KTABLE[min(block.level & 0xFFFF, nlms.MAX_LEVEL)])
     m = [pool.fop("mpysp", block.mu, v) for v in x]
     s = []
+    ps = block.power
     for n in range(samples):
         p = lanes(pool, [pool.fop("mpysp", v, v) for v in x[n : n + taps]])
-        s.append(pool.fop("mpysp", b, pool.recip(pool.fop("addsp", p, FLOOR))))
+        t2 = pool.fop("mpysp", SMOOTH_B, p)
+        q = pool.fop("mpysp", CINV, p)
+        ps = pool.fop("addsp", pool.fop("mpysp", SMOOTH_A, ps), t2)
+        pe = pool.ite(pool.fop("cmpgtsp", q, ps), q, ps)
+        s.append(pool.fop("mpysp", b, pool.recip(pool.fop("addsp", pe, FLOOR))))
+    if samples > 0:
+        written[POWER] = ps
     e = block.e_prev
     for n in range(samples):
         g1 = pool.fop("mpysp", e, s[n])
@@ -479,7 +533,15 @@ def reference(
 
 # --------------------------------------------------------------------------- concrete data
 def concrete(  # noqa: PLR0913 - the call's inputs
-    x: np.ndarray, w: np.ndarray, d: np.ndarray, *, leak: float, beta: float, e_prev: float
+    x: np.ndarray,
+    w: np.ndarray,
+    d: np.ndarray,
+    *,
+    leak: float,
+    beta: float,
+    e_prev: float,
+    power: float = 0.0,
+    level: int = 9,
 ) -> Block:
     """Concrete float32 inputs (as bits); ``mu`` is the model's 4.0."""
 
@@ -491,18 +553,21 @@ def concrete(  # noqa: PLR0913 - the call's inputs
         words(w),
         words(d),
         f32_bits(dnr_lms.MU), f32_bits(leak), f32_bits(beta), f32_bits(e_prev),
+        f32_bits(power), level,
     )  # fmt: skip
 
 
-def model(block: Block) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.float32]:
-    """``NlmsDnr._lms`` on the same block: y, e, w and the returned e."""
-    dnr = nlms.NlmsDnr(nlms.NLMS_FTDX10)
+def model(block: Block) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.float32, np.float32]:
+    """``NlmsDnr._lms`` (nlms-refined) on the same block: y, e, w, the returned e and ps."""
+    dnr = nlms.NlmsDnr(SPEC)
+    dnr.scale = SPEC.scale(min(block.level & 0xFFFF, nlms.MAX_LEVEL))  # as process_block
+    dnr.power = bits_f32(block.power)
     dnr.line[:] = [bits_f32(v) for v in block.x]
     dnr.weights[:] = [bits_f32(v) for v in block.w]
     dnr.error_prev = bits_f32(block.e_prev)
     desired = np.array([bits_f32(v) for v in block.d], dtype=np.float32)
     y, e = dnr._lms(desired, bits_f32(block.leak), bits_f32(block.beta))  # noqa: SLF001 - the specification
-    return y, e, dnr.weights.copy(), dnr.error_prev
+    return y, e, dnr.weights.copy(), dnr.error_prev, dnr.power
 
 
 def floats(outcome: Outcome, base: int, count: int) -> np.ndarray:
@@ -510,24 +575,33 @@ def floats(outcome: Outcome, base: int, count: int) -> np.ndarray:
     return np.array([bits_f32(outcome.memory[base + 4 * i]) for i in range(count)])
 
 
-def random_block(rng: np.random.Generator, scale: float = 0.05) -> Block:
-    """A random 128 x 48 block at a typical level."""
+def random_block(rng: np.random.Generator, scale: float = 0.05, level: int = 9) -> Block:
+    """A random 128 x 48 block at a typical input level, with a ps from earlier blocks."""
     return concrete(
         (scale * rng.standard_normal(TAPS + SAMPLES)).astype(np.float32),
         (0.01 * rng.standard_normal(TAPS)).astype(np.float32),
         (scale * rng.standard_normal(SAMPLES)).astype(np.float32),
         leak=float(dnr_lms.FTDX10_LEAK[5]), beta=0.7, e_prev=0.003,
+        power=float(TAPS * scale * scale), level=level,
     )  # fmt: skip
+
+
+@functools.cache
+def kernel_bytes() -> bytes:
+    """The assembled kernel at the test address."""
+    return assemble()
 
 
 @functools.cache
 def kernel_listing() -> str:
     """The assembled kernel's listing at the test address."""
-    return listing(assemble(), CODE)
+    return listing(code_of(kernel_bytes()), CODE)
 
 
 # --------------------------------------------------------------------------- tests
 COUNTS = [(TAPS, SAMPLES), (4, 1), (8, 3), (12, 5), (4, 4), (16, 9), (TAPS, 1), (4, 0), (TAPS, 0)]
+#: Latched levels: every table entry, and values the stock code can latch above 15.
+LEVELS = [*range(nlms.MAX_LEVEL + 1), 16, 999, 0xFFFF]
 
 
 @needs_tic6x
@@ -536,6 +610,32 @@ def test_kernel_equals_the_specification(taps: int, samples: int) -> None:
     pool = NlmsPool()
     outcome = run(kernel_listing(), pool, taps, samples, symbolic(pool, taps, samples))
     result, written = reference(pool, taps, samples, symbolic(pool, taps, samples))
+    assert outcome.result is result
+    assert outcome.memory.keys() == written.keys()
+    assert all(outcome.memory[a] is written[a] for a in written)
+    assert outcome.callee_saved == {}
+
+
+def test_the_k_table_is_the_specification() -> None:
+    """The constants in the source: K per level, a, b, 1/C and FLOOR."""
+    text = source()
+    words = [
+        int(w, 16)
+        for line in text.splitlines()
+        if ".word" in line
+        for w in line.split(".word")[1].split(",")
+    ]
+    assert tuple(words) == KTABLE
+    for value in (SMOOTH_A, SMOOTH_B, CINV, FLOOR):
+        assert f"0x{value:08x}" in text
+
+
+@needs_tic6x
+@pytest.mark.parametrize("level", LEVELS)
+def test_k_is_the_table_entry_for_the_latched_level(level: int) -> None:
+    pool = NlmsPool()
+    outcome = run(kernel_listing(), pool, 4, 2, symbolic(pool, 4, 2, level))
+    result, written = reference(pool, 4, 2, symbolic(pool, 4, 2, level))
     assert outcome.result is result
     assert outcome.memory.keys() == written.keys()
     assert all(outcome.memory[a] is written[a] for a in written)
@@ -571,7 +671,7 @@ def test_the_reference_is_the_model() -> None:
     rng = np.random.default_rng(2)
     block = random_block(rng)
     result, written = reference(NlmsPool(concrete=True, ieee=True), TAPS, SAMPLES, block)
-    y, e, w, last = model(block)
+    y, e, w, last, power = model(block)
 
     def got(base: int, count: int) -> np.ndarray:
         return np.array([bits_f32(written[base + 4 * i]) for i in range(count)])
@@ -580,14 +680,18 @@ def test_the_reference_is_the_model() -> None:
     assert np.array_equal(got(E_OUT, SAMPLES), e)
     assert np.array_equal(got(W, TAPS), w)
     assert bits_f32(result) == last
+    assert bits_f32(written[POWER]) == power
 
 
-TOLERANCE: Final = 1e-6
+TOLERANCE: Final = 5e-6
 """Kernel vs model, per block: |difference| <= TOLERANCE x the block's peak |value|.
 
 The only intended difference is the reciprocal (RCPSP + Newton is within 2 ulp of IEEE
 ``1/x``; see the README), plus the C674x denormal flush, which the model does not do.
-Measured: below 3e-7 on every case here and in the README's wider study.
+``test_kernel_equals_the_reference_on_every_case`` shows it is the only one: with the
+kernel's reciprocal, every case here is bit-exact. Measured: below 3e-7 on every case
+except "level jump", 2.1e-6: there ``ps`` lags a 60 dB rise in input power,
+``pe = p/C`` sets the step, and 31 samples of large steps amplify the ulp difference.
 """
 
 
@@ -607,31 +711,47 @@ def _cases() -> list[tuple[str, Block]]:
     impulse[100] = 1.0
     square = np.where(rng.random(TAPS + SAMPLES) < 0.5, -10.0, 10.0).astype(np.float32)
 
-    def case(x: np.ndarray, w: np.ndarray, d: np.ndarray, beta: float, e_prev: float) -> Block:
-        return concrete(x, w, d, leak=leak, beta=beta, e_prev=e_prev)
+    def case(  # noqa: PLR0913, PLR0917 - one block's inputs, in the table's column order
+        x: np.ndarray, w: np.ndarray, d: np.ndarray, beta: float, e_prev: float,
+        power: float, level: int,
+    ) -> Block:  # fmt: skip
+        return concrete(x, w, d, leak=leak, beta=beta, e_prev=e_prev, power=power, level=level)
 
     zeros = np.zeros(TAPS + SAMPLES, dtype=np.float32)
     return [
-        ("quiet", case(noise(1e-4, 176), noise(0.01, 128), noise(1e-4, 48), 0.7, 1e-4)),
-        ("typical", case(noise(0.05, 176), noise(0.01, 128), noise(0.05, 48), 0.7, 0.003)),
-        ("loud", case(noise(3.0, 176), noise(0.01, 128), noise(3.0, 48), 1.5, 1.0)),
-        ("zeros", case(zeros, zeros[:TAPS], zeros[:SAMPLES], 0.7, 0.0)),
-        ("impulse", case(impulse, noise(0.01, 128), noise(0.1, 48), 0.7, 0.5)),
-        ("full scale", case(square, noise(0.1, 128), noise(10.0, 48), 0.7, 5.0)),
-        ("clips", case(noise(0.5, 176), noise(0.5, 128), noise(50.0, 48), 0.7, 10.0)),
-        ("denormal", case(noise(1e-39, 176), noise(0.01, 128), noise(0.01, 48), 0.7, 0.003)),
+        ("quiet", case(noise(1e-4, 176), noise(0.01, 128), noise(1e-4, 48), 0.7, 1e-4, 1e-6, 1)),
+        ("typical", case(noise(0.05, 176), noise(0.01, 128), noise(0.05, 48), 0.7, 0.003, 0.3, 9)),
+        ("loud", case(noise(3.0, 176), noise(0.01, 128), noise(3.0, 48), 1.5, 1.0, 1e3, 15)),
+        ("zeros", case(zeros, zeros[:TAPS], zeros[:SAMPLES], 0.7, 0.0, 0.0, 8)),
+        ("impulse", case(impulse, noise(0.01, 128), noise(0.1, 48), 0.7, 0.5, 1e-4, 12)),
+        ("full scale", case(square, noise(0.1, 128), noise(10.0, 48), 0.7, 5.0, 12800.0, 14)),
+        ("clips", case(noise(0.5, 176), noise(0.5, 128), noise(50.0, 48), 0.7, 10.0, 32.0, 6)),
+        (
+            "denormal",
+            case(noise(1e-39, 176), noise(0.01, 128), noise(0.01, 48), 0.7, 0.003, 0.0, 3),
+        ),
+        ("level jump", case(noise(1.0, 176), noise(0.01, 128), noise(1.0, 48), 0.7, 0.1, 1e-4, 10)),
     ]
+
+
+@needs_tic6x
+@pytest.mark.parametrize(("name", "block"), _cases(), ids=[name for name, _ in _cases()])
+def test_kernel_equals_the_reference_on_every_case(name: str, block: Block) -> None:
+    outcome = run(kernel_listing(), NlmsPool(concrete=True), TAPS, SAMPLES, block)
+    result, written = reference(NlmsPool(concrete=True), TAPS, SAMPLES, block)
+    assert (outcome.result, outcome.memory) == (result, written), name
 
 
 @needs_tic6x
 @pytest.mark.parametrize(("name", "block"), _cases(), ids=[name for name, _ in _cases()])
 def test_kernel_matches_the_model_within_the_tolerance(name: str, block: Block) -> None:
     outcome = run(kernel_listing(), NlmsPool(concrete=True), TAPS, SAMPLES, block)
-    y, e, w, last = model(block)
+    y, e, w, last, power = model(block)
     assert _close(floats(outcome, Y_OUT, SAMPLES), y), name
     assert _close(floats(outcome, E_OUT, SAMPLES), e), name
     assert _close(floats(outcome, W, TAPS), w), name
     assert _close(np.array([bits_f32(outcome.result)]), np.array([last])), name
+    assert bits_f32(outcome.memory[POWER]) == power, name  # no reciprocal in ps: exact
 
 
 @needs_tic6x
@@ -706,4 +826,4 @@ def test_model_refuses_ilc_in_the_three_packets_before_sploop() -> None:
 def test_model_refuses_a_misaligned_double_word() -> None:
     pool = NlmsPool()
     with pytest.raises(ModelError, match="misaligned"):
-        run(listing(assemble(scratch=SCRATCH + 4), CODE), pool, 4, 1, symbolic(pool, 4, 1))
+        run(listing(code_of(assemble(scratch=SCRATCH + 4)), CODE), pool, 4, 1, symbolic(pool, 4, 1))
