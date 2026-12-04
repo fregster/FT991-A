@@ -1165,6 +1165,52 @@ def test_t7_refuses_a_bytes_section_that_holds_a_known_address() -> None:
     )
 
 
+def t6_of(image: bytes, patch_set: PatchSet) -> tuple[Status, str]:
+    inputs = preflight._Inputs(image, BASE, [patch_set], b"", Kind.DISPLAY, ())  # noqa: SLF001
+    return preflight._tft_low_window(inputs)  # noqa: SLF001
+
+
+def test_t6_skips_a_bytes_section_and_says_so() -> None:
+    """A mov.l-shaped halfword whose literal lands in the low window warns in an ordinary
+    section and is skipped, and counted, in a ``kind = "bytes"`` section."""
+    table = FREE + t.block_size(build.derive(BASE, a_set(image_toml()).images[0]))
+    data = "d000000000001234"  # mov.l @(0,PC),r0; its literal 0x00001234
+    as_bytes = _bytes_set(table, data, "bytes")
+    image, _ = built(as_bytes)
+    assert t6_of(image, as_bytes) == (
+        Status.PASS,
+        (
+            "no new mov.l literal in 0x00000000-0x03FFFFFF outside image data"
+            f"; bytes section 0x{table:08X} (8 bytes): 1 mov.l-shaped halfword(s) not checked"
+        ),
+    )
+    as_code = _bytes_set(table, data, None)
+    image, _ = built(as_code)
+    assert t6_of(image, as_code) == (
+        Status.WARN,
+        (
+            f"1 new, review each: mov.l at 0x{table:08X} loads 0x00001234 "
+            f"(literal at 0x{table + 4:08X})"
+        ),
+    )
+
+
+def test_t6_still_warns_outside_a_bytes_section() -> None:
+    """The exemption covers the bytes section only: a load elsewhere still warns, and the
+    skip count is still reported."""
+    table = FREE + t.block_size(build.derive(BASE, a_set(image_toml()).images[0]))
+    as_bytes = _bytes_set(table, "00010203", "bytes")
+    image, _ = built(as_bytes)
+    poked = poke(image, 0x0C000200, bytes.fromhex("d000000000001234"))
+    assert t6_of(poked, as_bytes) == (
+        Status.WARN,
+        (
+            "1 new, review each: mov.l at 0x0C000200 loads 0x00001234 (literal at 0x0C000204)"
+            f"; bytes section 0x{table:08X} (4 bytes): 0 mov.l-shaped halfword(s) not checked"
+        ),
+    )
+
+
 def test_section_kind_is_bytes_and_display_only() -> None:
     table = FREE + t.block_size(build.derive(BASE, a_set(image_toml()).images[0]))
     with pytest.raises(PatchSetError, match=r"section\[0\]: kind 'code' is not \"bytes\"$"):

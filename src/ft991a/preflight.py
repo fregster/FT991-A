@@ -559,10 +559,31 @@ def _new_code_literals(inputs: _Inputs, targets: Sequence[display_fw.Range]) -> 
 
 
 def _tft_low_window(inputs: _Inputs) -> tuple[Status, str]:
-    new = _new_code_literals(inputs, (LOW_WINDOW,))
+    tables = [
+        s
+        for p in inputs.patch_sets
+        if p.target is known_files.Kind.DISPLAY
+        for s in p.sections
+        if s.kind == SECTION_BYTES
+    ]
+
+    def inside(site: str, section: NewSection) -> bool:
+        return section.address <= int(site.split()[2], 16) < section.end
+
+    found = _new_code_literals(inputs, (LOW_WINDOW,))
+    new = [site for site in found if not any(inside(site, s) for s in tables)]
+    # a bytes section holds byte tables, not code: its mov.l-shaped halfwords are not loads
+    skipped = "".join(
+        f"; bytes section 0x{s.address:08X} ({len(s.data)} bytes): "
+        f"{sum(inside(site, s) for site in found)} mov.l-shaped halfword(s) not checked"
+        for s in tables
+    )
     if new:
-        return LOW_WINDOW_SEVERITY, f"{len(new)} new, review each: " + ", ".join(new)
-    return Status.PASS, "no new mov.l literal in 0x00000000-0x03FFFFFF outside image data"
+        return LOW_WINDOW_SEVERITY, f"{len(new)} new, review each: " + ", ".join(new) + skipped
+    return (
+        Status.PASS,
+        "no new mov.l literal in 0x00000000-0x03FFFFFF outside image data" + skipped,
+    )
 
 
 def _tft_images(inputs: _Inputs) -> tuple[Status, str]:
