@@ -1,0 +1,387 @@
+"""The New layout's status-line hook (``analysis/tft/scope_layouts.md`` §7.5, PR 3a).
+
+Host checks of the mask font and the bar tables (always run), and an emulation of our SH-2A
+hook in ``tests/sh2a_emu.py`` (skipped without the pinned SH toolchain). The stock calls are
+stubs: the frame-record lookup, the stock sub display (recorded, not run), and the three
+drawing calls. The fill stub paints its rect, inside the current clip, in the current
+colour, so the run gives a screen to compare pixel for pixel with the model's ``render``.
+"""
+
+import importlib.util
+import itertools
+import sys
+import tomllib
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+from ft991a import tft_images
+from sh2a_emu import LOAD, Cpu
+
+REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "tools").is_dir())
+
+
+def _load(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+nl = _load("new_layout_status", REPO_ROOT / "tools" / "display" / "new_layout.py")
+asm = _load("ft991a_assemble_status", REPO_ROOT / "tools" / "toolchain" / "assemble.py")
+ART = nl.load_art()
+STRIP = ART.strips["nl-text-9"]
+needs_sh2a = pytest.mark.skipif(not asm.available("sh2a"), reason="sh binutils not built")
+
+CTX, COMMON, RECORD_AT = 0x0C3F1000, 0x0C3F3000, 0x0C3F3400
+SAVED = range(8, 15)
+STOCK_CTX = 0x13570000
+JUNK = 0x5A5A5A5A
+#: The rows the model's status line owns, and the rows above it the hook clears.
+STATUS_ROWS = range(nl.STATUS_RULE_Y, nl.SUB_BAND[3] + 1)
+CLEARED_ROWS = range(nl.SUB_BAND[1], nl.STATUS_RULE_Y)
+
+
+# --------------------------------------------------------------------------- host checks
+
+
+def test_glyph_rects_are_the_strip_ink() -> None:
+    for char in STRIP.chars:
+        canvas = nl.Canvas()
+        canvas.text(STRIP, char, (40, 40), nl.WHITE, "t")
+        ink = {(x, y) for y, row in enumerate(canvas.roles) for x, r in enumerate(row) if r == "t"}
+        drawn = [
+            (x, y)
+            for x0, y0, x1, y1 in nl.glyph_rects(STRIP, char)
+            for y in range(40 + y0, 41 + y1)
+            for x in range(40 + x0, 41 + x1)
+        ]
+        assert len(drawn) == len(set(drawn)), char  # the rects never overlap
+        assert set(drawn) == ink, char
+
+
+def test_mask_font_layout() -> None:
+    table = nl.mask_font(STRIP)
+    for i in range(nl.FONT_GLYPHS):
+        char = chr(nl.FONT_FIRST + i)
+        assert table[i] == STRIP.advances[char]
+        at = nl.FONT_OFFSETS + 2 * i
+        offset = int.from_bytes(table[at : at + 2], "big")
+        rects = nl.glyph_rects(STRIP, char)
+        assert table[offset] == len(rects)
+        body = table[offset + 1 : offset + 1 + 4 * len(rects)]
+        assert [b - 256 if b > 127 else b for b in body] == [v for r in rects for v in r]
+    assert len(table) <= nl.FONT9_MAX
+
+
+def test_mask_font_refuses_other_strips() -> None:
+    with pytest.raises(ValueError, match="printable-ASCII"):
+        nl.mask_font(ART.strips["nl-digits-b"])
+    wide = nl.replace(STRIP, left=-200)
+    with pytest.raises(ValueError, match="does not fit"):
+        nl.mask_font(wide)
+
+
+@pytest.mark.parametrize(("vhf", "am"), list(itertools.product((False, True), repeat=2)))
+@pytest.mark.parametrize("value", [0, 1, 26, 49, 50, 51, 80, 89, 90, 99, 100, 101, 255])
+def test_bar_tables_give_the_model_colours(*, vhf: bool, am: bool, value: int) -> None:
+    tables = nl.bar_tables()
+    lit_tables = tables[5 * nl.BAR_ENTRY :]
+    for function in (nl.RF_PWR, 0, 2, 0x12):
+        frame = nl.make_frame({
+            6: function, 7: value, 9: (nl.AM if am else 1) << 4,
+            10: nl.bcd(145_000_000 if vhf else 7_000_000),
+        })  # fmt: skip
+        index = 2 * vhf + am if function == nl.RF_PWR else nl.OTHER_FUNCTION
+        red, yellow, ticks, t0, t1, t2, table, _ = tables[8 * index : 8 * index + 8]
+        lit = lit_tables[256 * table + value] - nl.LIT_BIAS
+        colours = tuple(
+            nl.BAR_OFF if k >= lit else nl.BAR_RED if k >= red
+            else nl.BAR_YELLOW if k >= yellow else nl.BAR_ON
+            for k in range(nl.BAR_SEGMENTS)
+        )  # fmt: skip
+        assert colours == nl.bar_segments(frame)
+        assert (t0, t1, t2)[:ticks] == nl.bar_ticks(frame)
+
+
+def test_bar_params_refuse_a_zone_the_hook_cannot_draw(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(nl, "red_zone", lambda _mode, _hz: frozenset({3, 9}))
+    with pytest.raises(ValueError, match="cannot draw"):
+        nl.bar_tables()
+
+
+def test_status_labels_follow_the_model_boxes() -> None:
+    labels = nl.status_labels(ART)
+    text, x, baseline = labels["hi-swr"]
+    box = nl.BOXES["hi-swr"]
+    assert text == "HI-SWR"
+    assert x == (box[0] + box[2] + 1 - STRIP.width(text)) // 2
+    assert baseline == box[1] + nl.BADGE_BASELINE_OFFSET
+    assert labels["ext-tx"][1] + STRIP.width("EXT TX") == nl.BOXES["clock"][2]
+
+
+def test_status_source_names_the_stock_calls() -> None:
+    source = nl.status_asm(ART)
+    for word in (nl.STOCK_SUB, nl.RECORD, nl.CTX_CELL, nl.SET_CLIP, nl.SET_COLOUR,
+                 nl.FILL_RECT, nl.FPSCR_MASK, nl.FRAME_ID_ADDRESS, nl.FONT9_AT):  # fmt: skip
+        assert f"0x{word:08X}" in source
+    assert "mov.l a_" not in source  # every pool word is read through r13
+
+
+# --------------------------------------------------------------------------- emulation
+
+
+def _image() -> bytes:
+    code = asm.assemble("sh2a", nl.status_asm(ART), nl.STATUS_AT)
+    assert len(code) <= nl.STATUS_CODE_MAX
+    font = nl.mask_font(STRIP)
+    image = bytearray(nl.STATUS_AT + len(code) - LOAD)
+    image[nl.FONT9_AT - LOAD : nl.FONT9_AT - LOAD + len(font)] = font
+    image[nl.STATUS_AT - LOAD :] = code
+    return bytes(image)
+
+
+IMAGE: list[bytes] = []
+
+
+def _cached_image() -> bytes:
+    if not IMAGE:
+        IMAGE.append(_image())
+    return IMAGE[0]
+
+
+class _Screen:
+    """The stock calls, with a fill that paints inside the clip in the current colour."""
+
+    def __init__(self, record: int | None) -> None:
+        self.record = record
+        self.calls: list[tuple[object, ...]] = []
+        self.pixels: dict[tuple[int, int], int] = {}
+        self.colour = -1
+        self.clip: tuple[int, ...] | None = None
+
+    @staticmethod
+    def _done(c: Cpu) -> None:
+        for n in range(8):
+            c.r[n] = JUNK
+        c.fpscr |= 0x00180000
+
+    @staticmethod
+    def _rect(c: Cpu) -> tuple[int, ...]:
+        raw = [c.read(c.r[5] + 2 * i, 2) for i in range(4)]
+        return tuple(v - 0x10000 if v & 0x8000 else v for v in raw)
+
+    def lookup(self, c: Cpu) -> None:
+        self.calls.append(("record", c.r[4]))
+        self._done(c)
+        c.r[0] = 0 if self.record is None else RECORD_AT
+
+    def stock(self, c: Cpu) -> None:
+        self.calls.append(("stock", c.r[4]))
+        self._done(c)
+
+    def set_clip(self, c: Cpu) -> None:
+        """Record the clip, and store it in the ctx as SET_CLIP does (ctx + 24)."""
+        assert c.r[4] == CTX
+        self.clip = self._rect(c) if c.r[5] else None
+        self.calls.append(("clip", self.clip))
+        for i, v in enumerate(self.clip or (0, 0, 319, 239)):
+            c.write(CTX + 24 + 2 * i, v & 0xFFFF, 2)
+        self._done(c)
+
+    def set_colour(self, c: Cpu) -> None:
+        """Keep the colour, and store it in the ctx as SET_COLOUR does (ctx + 36, + 640)."""
+        assert c.r[4] == CTX
+        self.colour = c.r[5]
+        c.write(CTX + 36, c.r[5] ^ 0x01000000, 4)  # stands in for the converted word
+        c.write(CTX + 640, c.r[5], 4)
+        self._done(c)
+
+    def fill(self, c: Cpu) -> None:
+        assert c.r[4] == CTX
+        assert self.clip is not None  # never draws without our clip
+        assert 0 <= self.colour <= 0xFFFFFF
+        x0, y0, x1, y1 = self._rect(c)
+        cx0, cy0, cx1, cy1 = self.clip
+        word = tft_images.rgb565(self.colour)
+        for y in range(max(y0, cy0), min(y1, cy1) + 1):
+            for x in range(max(x0, cx0), min(x1, cx1) + 1):
+                self.pixels[x, y] = word
+        self.calls.append(("fill", (x0, y0, x1, y1)))
+        for k in range(0, nl.CTX_BYTES, 2):  # the real fill writes ctx + 50 (and a wide pen
+            c.write(CTX + k, k ^ 0x5A5A ^ len(self.calls), 2)  # its scratch): scribble it all
+        self._done(c)
+
+
+def _run(frame: bytes, frame_id: int = 0x20, record: int | None = 0x08) -> tuple[Cpu, _Screen]:
+    cpu = Cpu(_cached_image())
+    cpu.write(nl.CTX_CELL, CTX, 4)
+    for k in range(0, nl.CTX_BYTES, 4):  # the whole context as the stock sub display left it
+        cpu.write(CTX + k, STOCK_CTX + k, 4)
+    cpu.write(nl.FRAME_ID_ADDRESS, frame_id, 1)
+    for i, byte in enumerate(frame[1:]):
+        cpu.write(COMMON + i, byte, 1)
+    if record is not None:
+        cpu.write(RECORD_AT, record, 1)
+    screen = _Screen(record)
+    cpu.stubs = {
+        nl.RECORD: screen.lookup,
+        nl.STOCK_SUB: screen.stock,
+        nl.SET_CLIP: screen.set_clip,
+        nl.SET_COLOUR: screen.set_colour,
+        nl.FILL_RECT: screen.fill,
+    }
+    for n in SAVED:
+        cpu.r[n] = 0x1000 + n
+    cpu.r[4] = COMMON
+    cpu.call(nl.STATUS_AT)
+    assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
+    assert cpu.r[15] == Cpu(b"").r[15]
+    if screen.pixels:  # a tail call to stock returns with stock's FPSCR
+        assert not cpu.fpscr & 0x00180000
+    for k in range(0, nl.CTX_BYTES, 4):  # every ctx byte exactly as the stock routine left it
+        assert cpu.read(CTX + k, 4) == STOCK_CTX + k
+    assert not [a for a in cpu.ram if CTX + nl.CTX_BYTES <= a < CTX + 0x1000]  # none past it
+    if screen.pixels:  # the save area holds that copy
+        assert cpu.read(nl.CTX_SAVE_AT + nl.CTX_BYTES - 4, 4) == STOCK_CTX + nl.CTX_BYTES - 4
+    return cpu, screen
+
+
+class _ReadOnlySave(Cpu):
+    """A CPU whose save area ignores writes, as an image that is not writable would."""
+
+    def write(self, address: int, value: int, size: int) -> None:
+        if not nl.CTX_SAVE_AT <= address < nl.CTX_SAVE_AT + nl.CTX_BYTES:
+            super().write(address, value, size)
+
+
+@needs_sh2a
+def test_hook_draws_nothing_when_the_save_area_does_not_keep_a_word() -> None:
+    """If the loaded image were not writable (inferred that it is), the hook returns after
+    the stock call, before any clip, colour or fill, with the context untouched."""
+    cpu = _ReadOnlySave(_cached_image())
+    cpu.write(nl.CTX_CELL, CTX, 4)
+    for k in range(0, nl.CTX_BYTES, 4):
+        cpu.write(CTX + k, STOCK_CTX + k, 4)
+    cpu.write(nl.FRAME_ID_ADDRESS, 0x20, 1)
+    cpu.write(RECORD_AT, 0x08, 1)
+    screen = _Screen(0x08)
+    cpu.stubs = {nl.RECORD: screen.lookup, nl.STOCK_SUB: screen.stock}
+    for n in SAVED:
+        cpu.r[n] = 0x1000 + n
+    cpu.r[4] = COMMON
+    cpu.call(nl.STATUS_AT)
+    assert [c[0] for c in screen.calls] == ["record", "stock"]
+    assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
+    assert cpu.r[15] == Cpu(b"").r[15]
+    assert all(cpu.read(CTX + k, 4) == STOCK_CTX + k for k in range(0, nl.CTX_BYTES, 4))
+
+
+def _frames() -> list[tuple[str, bytes]]:
+    base = dict(enumerate(nl.RX))
+    memory = dict(enumerate(nl.MEMORY))
+    out = [(name, s.frame) for name, s in nl.SAMPLES.items()]
+    out += [
+        (f"agc{code}-{nb}{dnr}", nl.make_frame({**base, 35: code, 38: nb << 5 | dnr << 4}))
+        for code, nb, dnr in itertools.product(range(8), (0, 1), (0, 1))
+    ]
+    out += [
+        (f"tone{tone}-{rec:x}", nl.make_frame({**base, 36: 1, 37: tone << 3, 38: rec | 8}))
+        for tone, rec in itertools.product(range(4), (0, 0x40, 0x80, 0xC0))
+    ]
+    out += [(f"accent{n}", nl.make_frame({**base, 3: n})) for n in range(16)]
+    out += [
+        (
+            f"bar{function}-{value}-{hz}-{mode}",
+            nl.make_frame({**base, 6: function, 7: value, 9: mode << 4 | 1, 10: nl.bcd(hz)}),
+        )
+        for function, value, hz, mode in itertools.product(
+            (1, 0, 9), (0, 33, 90, 100, 255), (7_074_000, 50_313_000, 145_500_000), (1, 4)
+        )
+    ]
+    # transmit on 144 MHz with the #172 nibbles in the 1 GHz and 1 Hz places
+    out.append(("tx-masked-vhf", nl.make_frame({**base, 2: 2, 10: b"\xb0\x07\x00\x00\x0d"})))
+    vfo_b = ("00140740 05", "00070740 00", "04300000 00", "000a1234 56", "0aa45aaa aa",
+             "00001357 00")  # fmt: skip
+    out += [(f"memory-{raw}", nl.make_frame({**memory, 15: bytes.fromhex(raw)})) for raw in vfo_b]
+    out += [
+        (f"clock-{h:02x}{m:02x}", nl.make_frame({**base, 39: h, 40: m}))
+        for h, m in ((0x00, 0x00), (0x23, 0x59), (0xAB, 0xF1), (0x09, 0x5C))
+    ]
+    out += [
+        (f"cues-{c:x}-{d:x}", nl.make_frame({**base, 36: c, 37: d}))
+        for c in (0x80, 0x81, 0x03)
+        for d in (0x01, 0x21, 0x18, 0x00)
+    ]
+    return out
+
+
+FRAMES = _frames()
+
+
+@needs_sh2a
+@pytest.mark.parametrize("frame_id", [0x20, 0x21])
+@pytest.mark.parametrize(("name", "frame"), FRAMES, ids=[n for n, _ in FRAMES])
+def test_hook_draws_the_model_status_line(name: str, frame: bytes, frame_id: int) -> None:
+    _, screen = _run(frame, frame_id)
+    band = nl.SUB_BAND
+    assert screen.calls[:4] == [("record", nl.FRAME_21), ("stock", COMMON),
+                                ("clip", band), ("fill", band)]  # fmt: skip
+    assert ("clip", None) not in screen.calls
+    canvas = nl.render(nl.Screen(frame), ART)
+    for y in CLEARED_ROWS:
+        assert [screen.pixels[x, y] for x in range(nl.SCREEN_W)] == [0] * nl.SCREEN_W, (name, y)
+    for y in STATUS_ROWS:
+        got = [screen.pixels[x, y] for x in range(nl.SCREEN_W)]
+        assert got == canvas.pixels[y], (name, y)
+
+
+@needs_sh2a
+def test_first_fill_covers_every_stock_pixel_of_the_band() -> None:
+    """After the stock call, the clip and the first fill are the whole band, in black."""
+    _, screen = _run(nl.RX)
+    x0, y0, x1, y1 = nl.SUB_BAND
+    assert (x0, x1) == (0, nl.SCREEN_W - 1)
+    assert y0 <= 59  # the first stock sub-display / icon-band row (§1)
+    assert y1 >= 86  # the last one
+    assert screen.calls[1:4] == [("stock", COMMON), ("clip", nl.SUB_BAND), ("fill", nl.SUB_BAND)]
+
+
+@needs_sh2a
+@pytest.mark.parametrize(("frame_id", "record"), [
+    (0x20, None), (0x20, 0x00), (0x21, 0xF7), (0x40, 0x08), (0x30, 0x08), (0x00, 0x08),
+    (0x22, 0x08), (0xA0, 0x08),
+])  # fmt: skip
+def test_hook_leaves_other_pages_and_classic_to_stock(frame_id: int, record: int | None) -> None:
+    _, screen = _run(nl.RX, frame_id, record)
+    tail = [("stock", COMMON)]
+    if frame_id in nl.FRAME_IDS:
+        assert screen.calls == [("record", nl.FRAME_21), *tail]
+    else:  # rule P0: not even the record lookup
+        assert screen.calls == tail
+    assert not screen.pixels
+
+
+def test_patch_set_places_the_model_status_hook() -> None:
+    with (REPO_ROOT / "patches" / "scope-layout" / "new-layout.toml").open("rb") as handle:
+        raw = tomllib.load(handle)
+    sections = {s["address"]: s["data"] for s in raw["section"]}
+    assert sections[nl.STATUS_AT]["asm"] == nl.status_asm(ART)
+    assert sections[nl.FONT9_AT]["asm"] == nl.font_words(STRIP)
+    assert sections[nl.CTX_SAVE_AT]["asm"] == nl.ctx_save_asm()
+    assert bytes.fromhex(sections[nl.CTX_SAVE_AT]["bytes"]) == bytes(nl.CTX_BYTES)
+    assert nl.CTX_SAVE_AT + nl.CTX_BYTES <= nl.FONT9_AT
+    assert len(bytes.fromhex(sections[nl.STATUS_AT]["bytes"])) <= nl.STATUS_CODE_MAX
+    assert len(bytes.fromhex(sections[nl.FONT9_AT]["bytes"])) <= nl.FONT9_MAX
+    assert nl.FONT9_AT + nl.FONT9_MAX == nl.STATUS_AT
+    assert nl.STATUS_AT + nl.STATUS_CODE_MAX == nl.DIGITS_AT
+    glyph_end = max(d["address"] for d in raw["generated"] if d["name"].startswith("nl-a-"))
+    assert glyph_end < nl.FONT9_AT
+    (patch,) = [p for p in raw["patch"] if p["address"] == nl.SUB_LITERAL]
+    assert patch["expected"] == f"{nl.STOCK_SUB:08x}"
+    assert patch["replacement"] == {"u32_be": nl.STATUS_AT}

@@ -201,7 +201,8 @@ the cycle order after state 2 changed (wrap table at 0x0C001B81: `01 04 00 00 00
      taller frame, a 20-row spectrum over a 50-row waterfall.
    - **If nothing changes, stop here.** The state byte in the pad is not writable at run
      time. (The same inferred fact covers touch table 0 at 0x0C258E80, which S3b rewrites
-     for the tap areas; step 5 checks it.) Record it, roll back (section 7), and report it to WS8. It is a safe failure:
+     for the tap areas; step 5 checks it. It also covers the New layout's
+     drawing-context save area at 0x0C0D5D00; `new-layout.md` 5.6 step 2 checks that.) Record it, roll back (section 7), and report it to WS8. It is a safe failure:
      state 1 is stock.
 4. Tap four more times, a few seconds apart.
    - **Expect:** state 3, state 4, state 5, then state 1 (stock) again. States 3 to 5

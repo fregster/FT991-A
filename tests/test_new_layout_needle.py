@@ -135,7 +135,7 @@ def test_patch_set_places_the_model_needle() -> None:
     """new-layout.toml's needle sections are the model's routine and band blocks, below the art."""
     with (REPO_ROOT / "patches" / "scope-layout" / "new-layout.toml").open("rb") as handle:
         raw = tomllib.load(handle)
-    hooks = (nl.METER_AT, nl.DIGITS_AT)
+    hooks = (nl.METER_AT, nl.DIGITS_AT, nl.STATUS_AT, nl.FONT9_AT, nl.CTX_SAVE_AT)
     placed = {s["address"]: s["data"] for s in raw["section"] if s["address"] not in hooks}
     layout = nl.needle_layout(ART)
     assert len(placed) == len(layout)
@@ -341,7 +341,8 @@ def test_patch_set_places_the_model_meter_hook() -> None:
     assert len(bytes.fromhex(section["data"]["bytes"])) <= nl.METER_CODE_MAX
     assert nl.NEW_TAIL_FLOOR <= nl.METER_AT
     assert nl.METER_AT + nl.METER_CODE_MAX <= nl.NEEDLE_AT
-    patches = {p["address"]: p for p in raw["patch"] if p["address"] != nl.DIGITS_LITERAL}
+    others = (nl.DIGITS_LITERAL, nl.SUB_LITERAL)
+    patches = {p["address"]: p for p in raw["patch"] if p["address"] not in others}
     assert sorted(patches) == list(nl.METER_LITERALS)
     for patch in patches.values():
         assert patch["expected"] == f"{nl.STOCK_METER:08x}"

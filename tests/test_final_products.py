@@ -29,13 +29,17 @@ EXCLUDED: dict[str, tuple[Why, str]] = {
     "patches/dnr-v2a/dnr-v2a.toml": (
         Why.SUPERSEDED,
         (
-            "release 1's DNR (dsp-bundle); dnr-v2b-noborrow takes the same call site and "
-            "keeps v2a's stage-A path, with dnr-v2a-params for the table rows"
+            "release 1's DNR (dsp-bundle); dnr-v2b-nlms takes the same call site and keeps "
+            "v2a's stage-A path, with dnr-v2a-params for the table rows"
         ),
+    ),
+    "patches/dnr-v2b/dnr-v2b-noborrow.toml": (
+        Why.SUPERSEDED,
+        "dnr-v2b-nlms is the same no-borrow layout plus the NLMS DNR (same call site)",
     ),
     "patches/dnr-v2b/dnr-v2b.toml": (
         Why.ALTERNATIVE,
-        "the borrow layout of dnr-v2b; the final uses the no-borrow layout (same call site)",
+        "the borrow layout of dnr-v2b; the final uses the no-borrow layout of dnr-v2b-nlms",
     ),
     "patches/dnr-v2b/dnr-v2b-canary.toml": (Why.BENCH, "dnr-v2b bench session 2 canary"),
     "patches/dsp-noop-hook/dsp-noop-hook.toml": (

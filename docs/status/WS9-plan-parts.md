@@ -11,5 +11,7 @@
   `dsp-final` gains `perf-lms` and `perf-idle` (WS2: bit-identical under v2b-noborrow, idle
   safe), so P1 now gates C-D. `tests/test_final_products.py` requires every `patches/*/`
   set to be in a final product or excluded with a reason.
-- Next: the DF swap `dnr-v2b-noborrow` → `dnr-v2b-nlms` (after WS2's step-2 PR, `dnr-v2b-nlms`, merges; kernel via #205), with the pin
-  WS2 hands over.
+- In review: the DF swap is folded in after #223. `dsp-final` is `dnr-v2b-nlms` +
+  `dnr-v2a-params` + `perf-lms` + `perf-idle` (pin 4d809226…, reproduced from a local
+  build; WS2's endorsed set). `dnr-v2b-noborrow` is excluded as superseded. NLMS cannot run
+  in C-D (MB sends no mode class), so C-M 5.3 now checks it on CW and data under AUTO.

@@ -91,3 +91,117 @@ def test_a_zero_divisor_is_refused() -> None:
     cpu = Cpu(b"\x45\x84\x00\x6b")
     with pytest.raises(ModelError, match="division by zero"):
         cpu.call(LOAD)
+
+
+# The start-up forms (``Cpu._system``). Each word is what GNU as 2.43.1 (``-big -isa=sh2a``)
+# emits for the comment beside it.
+
+
+def test_system_registers_round_trip() -> None:
+    cpu = Cpu(b"".join(h.to_bytes(2, "big") for h in (
+        0x422E, 0x420E, 0x431E,  # ldc r2,vbr; ldc r2,sr; ldc r3,gbr
+        0x0602, 0x0412, 0x0522,  # stc sr,r6; stc gbr,r4; stc vbr,r5
+        0x4F13, 0x431E, 0x4F17,  # stc.l gbr,@-r15; ldc r3,gbr; ldc.l @r15+,gbr
+        0x006B,
+    )))  # fmt: skip
+    cpu.r[2], cpu.r[3] = 0x11, 0x22
+    cpu.call(LOAD)
+    assert (cpu.vbr, cpu.sr, cpu.gbr) == (0x11, 0x11, 0x22)
+    assert (cpu.r[6], cpu.r[4], cpu.r[5]) == (0x11, 0x22, 0x11)
+    assert cpu.r[15] == 0x0C3F0000
+
+
+@pytest.mark.parametrize(
+    ("op", "address", "size"),
+    [(0xC003, DATA + 3, 1), (0xC103, DATA + 6, 2), (0xC203, DATA + 12, 4)],
+)  # mov.b r0,@(3,gbr); mov.w r0,@(6,gbr); mov.l r0,@(12,gbr)
+def test_gbr_moves_scale_the_displacement(op: int, address: int, size: int) -> None:
+    cpu = Cpu(b"".join(h.to_bytes(2, "big") for h in (op, op + 0x400, 0x006B)))  # and back
+    cpu.gbr, cpu.r[0] = DATA, 0x80818283
+    cpu.call(LOAD)
+    assert cpu.read(address, size) == 0x80818283 & ((1 << 8 * size) - 1)
+    assert cpu.r[0] == (0x80818283 if size == 4 else 0xFFFF8283 if size == 2 else 0xFFFFFF83)
+
+
+@pytest.mark.parametrize(
+    ("op", "byte", "t"),
+    [(0xCC05, 0xF0, 1), (0xCD05, 0x0F & 5, 0), (0xCE05, 0xF0 ^ 5, 0), (0xCF05, 0xF5, 0)],
+)  # tst.b / and.b / xor.b / or.b #5,@(r0,gbr), on the byte 0xF0 (0x0F for and.b)
+def test_gbr_byte_logic(op: int, byte: int, t: int) -> None:
+    cpu = Cpu(b"".join(h.to_bytes(2, "big") for h in (op, 0x006B)))
+    cpu.gbr, cpu.r[0] = DATA, 1
+    cpu.write(DATA + 1, 0x0F if op == 0xCD05 else 0xF0, 1)
+    cpu.call(LOAD)
+    assert cpu.read(DATA + 1, 1) == (0xF0 if op == 0xCC05 else byte)
+    assert cpu.t == t
+
+
+@pytest.mark.parametrize(
+    ("second", "t", "byte", "t_after"),
+    [
+        (0x0007, 0, 0xFF & ~8, 0),  # bclr.b #3,@(7,r5)
+        (0x1007, 0, 0xFF, 0),  # bset.b #3,@(7,r5) (on 0xF7 below)
+        (0x2007, 1, 0xFF, 1),  # bst.b #3,@(7,r5): T into the bit
+        (0x2007, 0, 0xF7, 0),
+        (0x3007, 0, 0xF7, 0),  # bld.b #3,@(7,r5): the bit into T
+    ],
+)
+def test_bit_operations_on_memory(second: int, t: int, byte: int, t_after: int) -> None:
+    cpu = Cpu(b"".join(h.to_bytes(2, "big") for h in (0x3539, second, 0x006B)))
+    cpu.r[5], cpu.t = DATA, t
+    cpu.write(DATA + 7, 0xFF if second == 0x0007 else 0xF7, 1)
+    cpu.call(LOAD)
+    assert cpu.read(DATA + 7, 1) == byte
+    assert cpu.t == t_after
+
+
+def test_unknown_bit_operation_and_slot_use_are_refused() -> None:
+    with pytest.raises(ModelError, match="outside the model"):
+        Cpu(b"\x35\x39\x40\x07\x00\x6b").call(LOAD)  # band.b: not modelled
+    code = b"".join(h.to_bytes(2, "big") for h in (0x000B, 0x0101, 0x0080))  # rts; movi20s
+    with pytest.raises(ModelError, match="delay slot"):
+        Cpu(code).call(LOAD)
+
+
+@pytest.mark.parametrize(
+    ("op", "t", "value"),
+    [
+        (0x8653, 0, 0xF7),  # bclr #3,r5
+        (0x865B, 0, 0xFF),  # bset #3,r5
+        (0x8753, 1, 0xFF),  # bst #3,r5
+        (0x8753, 0, 0xF7),
+    ],
+)
+def test_bit_operations_on_registers(op: int, t: int, value: int) -> None:
+    cpu = Cpu(b"".join(h.to_bytes(2, "big") for h in (op, 0x006B)))
+    cpu.r[5], cpu.t = 0xF7 if op == 0x865B else 0xFF, t
+    cpu.call(LOAD)
+    assert cpu.r[5] == value
+
+
+@pytest.mark.parametrize(
+    ("words", "value"),
+    [((0x0101, 0x0080), 0x8000), ((0x01F1, 0xFFFF), (-256) & 0xFFFFFFFF)],
+)  # movi20s #32768,r1; movi20s #-256,r1
+def test_movi20s_shifts_the_signed_immediate(words: tuple[int, int], value: int) -> None:
+    cpu = Cpu(b"".join(h.to_bytes(2, "big") for h in (*words, 0x006B)))
+    cpu.call(LOAD)
+    assert cpu.r[1] == value
+
+
+@pytest.mark.parametrize(
+    ("op", "given", "want"),
+    [
+        (0x345A, (5, 3, 1), (1, 0)),  # subc r5,r4: (r4, r5, T) -> (r4, T)
+        (0x345A, (0, 0, 1), (0xFFFFFFFF, 1)),  # borrow
+        (0x345E, (0xFFFFFFFF, 0, 1), (0, 1)),  # addc r5,r4: carry
+        (0x345E, (1, 2, 1), (4, 0)),
+        (0x645A, (9, 0, 0), (0, 0)),  # negc r5,r4: 0 - 0 - 0
+        (0x645A, (9, 1, 0), (0xFFFFFFFF, 1)),
+    ],
+)
+def test_carry_arithmetic(op: int, given: tuple[int, int, int], want: tuple[int, int]) -> None:
+    cpu = Cpu(b"".join(h.to_bytes(2, "big") for h in (op, 0x006B)))
+    cpu.r[4], cpu.r[5], cpu.t = given
+    cpu.call(LOAD)
+    assert (cpu.r[4], cpu.t) == want
