@@ -668,7 +668,16 @@ def test_engine_patches_match_the_model() -> None:
         lm.SCROLL,
         lm.TOUCH,
         lm.TOUCH_AREAS,
+        lm.START,
     }
+    assert sections[lm.START]["asm"] == tabbed(lm.start_asm())
+    for load, memcpy_load, pool, op_load, op_memcpy in lm.START_SITES:
+        assert entries[load].expected == op_load.to_bytes(2, "big")
+        assert entries[load].replacement == (op_load & 0xF0FF | 0x0300).to_bytes(2, "big")
+        assert entries[memcpy_load].expected == op_memcpy.to_bytes(2, "big")
+        assert entries[memcpy_load].replacement == bytes.fromhex("0009")
+        assert entries[pool].expected == lm.SCOPE_RECORD.to_bytes(4, "big")
+        assert entries[pool].replacement == lm.START.to_bytes(4, "big")
     assert sections[lm.TOUCH]["asm"] == tabbed(lm.touch_asm(lm.TOUCH_AREAS))
     (hit,) = [p["replacement"]["asm"] for p in raw["patch"] if p["address"] == lm.HIT_HOOK]
     assert hit == tabbed(lm.hit_hook_asm())
@@ -683,6 +692,8 @@ def test_engine_patches_match_the_model() -> None:
     assert lm.TAIL_END <= lm.TOUCH
     assert lm.TOUCH + len(data[lm.TOUCH]) <= lm.TOUCH_AREAS
     assert lm.TOUCH_AREAS + len(data[lm.TOUCH_AREAS]) <= lm.PAINT
+    assert lm.TOUCH_AREAS + len(lm.touch_areas()) <= lm.START
+    assert lm.START + len(data[lm.START]) <= lm.PAINT
 
 
 def test_hook_never_moves_the_stack() -> None:
@@ -1028,3 +1039,21 @@ def test_path_patches_match_the_model() -> None:
     with s1.open("rb") as handle:
         (filt,) = [p for p in tomllib.load(handle)["patch"] if p["address"] == lm.HOOK - 0x40]
     assert "\tadd #1,r0\n\tmov.b @(r0,r1),r0\n\tmov.b r0,@r1\n" in filt["replacement"]["asm"]
+
+
+def test_start_state_follows_menu_158_in_classic_only() -> None:
+    """Layout - 1 from byte 0x52 bits 1-2 and 4 (values 5-7 give state 1); a change sets
+    it, an unchanged value or NEW (bit 3) keeps the state."""
+    assert [lm.start_value(v << 1 & 6 | v << 2 & 0x10) for v in range(8)] == [
+        0,
+        1,
+        2,
+        3,
+        4,
+        0,
+        0,
+        0,
+    ]
+    assert lm.start_state(0x00, 0x04, 3) == 2
+    assert lm.start_state(0x04, 0x44, 3) == 3  # only menu 115 changed
+    assert lm.start_state(0x00, 0x0C, 3) == 3  # NEW
