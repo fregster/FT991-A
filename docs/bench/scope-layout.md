@@ -187,6 +187,10 @@ A scope tap cycles state 1 (stock) → 2 (Compact) → 3 → 4 → 5 → 1. Stat
 meter and use the full height for the scope; state 5 is SPECTRUM ONLY, forced whatever
 menu 115 says (`analysis/tft/layout_state2.md` §17, §19).
 
+State 1 behaviour is unchanged from round 1 (drawing and touch area identical to stock); only
+the cycle order after state 2 changed (wrap table at 0x0C001B81: `01 04 00 00 00` →
+`01 02 03 04 00`).
+
 1. Flash **L2W**, then run `smoke-test`. Do not tap the scope yet.
 2. Take the same photos as the reference in 4.6, in both modes and with the same menu 117
    colours.

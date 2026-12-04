@@ -24,7 +24,7 @@ verified static).
 
 **Recommendation: `dnr-v2b-noborrow` as the default bench image.** It needs nothing from
 the stock image's RAM, so WS2's residual risk (an address formed in a way the static scan
-did not model, NOTES §7.4) cannot touch our state. It has 888 B spare in region A and 792 B
+did not model, NOTES §7.4) cannot touch our state. It has 600 B spare in region A and 792 B
 in region B. The borrow layout has more room (9,256 B spare in the stock DNF's RAM, 7,016 B
 in B), which only matters if the kernels grow past those margins. Run the canary image in
 session 2 either way: it is what would let the borrow layout be used later.
@@ -118,8 +118,8 @@ decodes to its stock target and every new word to the symbol the pinned layout n
 Each set's section at 0x1181EC00 is the loaded output of `dsp/target/build.sh <image>`:
 
 - **Pins.** Code then constants, SHA-256 pinned in `dsp/target/<image>/<image>.sha256`,
-  layout and symbol map in `<image>.layout`. No-borrow and borrow: 11,268 bytes each (the
-  same code; only the state addresses differ). Canary: 11,812 bytes.
+  layout and symbol map in `<image>.layout`. No-borrow and borrow: 11,556 bytes each (the
+  same code; only the state addresses differ). Canary: 12,100 bytes.
 - **Sources.** `dsp/target/dnr_v2b/dnr_v2b.c` (ours; the canary image adds
   `-DDNR_V2B_CANARY` through `dnr_v2b_canary/cflags`), WS5's
   `dsp/kernels/src/{wnr,wnr_fft,wnr_tables,dnf}.c` (with the #95 state split),
@@ -136,7 +136,7 @@ Each set's section at 0x1181EC00 is the loaded output of `dsp/target/build.sh <i
 | `dnf_v2b_reset` | 0x1181F018 | 0x1181F018 | 0x1181F1E4 |
 | `dnf_v2b_int5` | 0x1181F070 | 0x1181F070 | 0x1181F28C |
 | `params_v2b` | 0x1181F088 | 0x1181F088 | 0x1181F2A4 |
-| `ready` (loaded, initialised to 0) | 0x11821800 | 0x11821800 | 0x11821A20 |
+| `ready` (loaded, initialised to 0) | 0x11821920 | 0x11821920 | 0x11821B40 |
 
 The padding section at 0x1181EB24–0x1181EBFF is 220 zero bytes, never executed. It is
 there because a record can only grow at its end.
@@ -162,24 +162,24 @@ The highest stock `.cinit` destination is 0x11835FBD, and the highest DP-relativ
 
 The memory map is `dsp/target/README.md`, "Memory map". Loaded bytes are the same range in
 every set: the padding, then the code, constants and `ready` from 0x1181EC00, carried by
-`[[section]]` (record 0x1181EAC4 grows to 11,584 B, or 12,128 B in the canary image). State
+`[[section]]` (record 0x1181EAC4 grows to 11,872 B, or 12,416 B in the canary image). State
 is NOLOAD and declared as `[[reserve]]`, so `ft991a build` refuses any set that loads or
 reserves the same bytes.
 
 | State | No-borrow | Borrow | Canary |
 |---|---|---|---|
-| `wnr_buf` (`wnr_buffers`, 1,152 B) | 0x11821808, region A | 0x11821808, region A | 0x11821A28, region A |
+| `wnr_buf` (`wnr_buffers`, 1,152 B) | 0x11821928, region A | 0x11821928, region A | 0x11821B48, region A |
 | `wnr` (`wnr_state` core, 6,224 B) | 0x11836490, region B | 0x11822000, stock DNF RAM | 0x11836490, region B |
 | `dnf` (`dnf_state`, 1,232 B) | 0x11835FC0, region B | 0x11835FC0, region B | 0x11835FC0, region B |
 | flags (`dnf_reset_pending`, `in_wiener`; canary: also `canary_bad`, `canary_pos`) | 0x11837CE0, region B | 0x11836490, region B | 0x11837CE0, region B |
 | the canary | — | — | 0x11822000–0x11825C77 (reserved) |
-| spare in A / B | 888 B / 792 B | 888 B / 7,016 B (and 9,256 B of stock DNF RAM) | 344 B / 784 B |
+| spare in A / B | 600 B / 792 B | 600 B / 7,016 B (and 9,256 B of stock DNF RAM) | 56 B / 784 B |
 
 ## Not verified
 
 These are inferred or unknown. The bench procedure covers the first four.
 
-- **The boot loader.** It must accept record 0x1181EAC4 grown to 11,584 bytes (12,128 in
+- **The boot loader.** It must accept record 0x1181EAC4 grown to 11,872 bytes (12,416 in
   the canary image); the no-op hook proves at most 412.
 - **Run-time access.** Nothing may reach the stock DNF RAM (borrow layout) or the top of the
   data area through an address the static scans did not model (NOTES §7.4, residual risk).
@@ -244,6 +244,6 @@ Built on stock DSP V01.12 (`tests/golden/test_dnr_v2b.py` pins all six):
 
 | Set | Alone | With `dnr-v2a-params.toml` | Bytes |
 |---|---|---|---:|
-| `dnr-v2b-noborrow` | `ad233f2ebedd976da8436f06cc7a24dd1feb803defc063f2a9e84afc5668f4bd` | `90bc2a14f42e66a5dbbdbe31d3d4491e4954a046b0d814e65b4b0ff48ffc7e52` | 135,460 |
-| `dnr-v2b` | `6663c72f0a12243da07a7aed094a96191a5ac995b5cfc76eadf5cb6f0cb3be7b` | `a8bbfad7602ef2ba89c782d4fd43515ca8b71c6ada46b78ec17712d81dcb9aab` | 135,460 |
-| `dnr-v2b-canary` | `8a731de3e6394beaaef87d52b9ce0ae67ced1bdb8a5c4153260f9fb28a1d1989` | `20aac0ed5c925f55933bb9e07bb399c6c0c724b24ebff37b8bb0be8b36a807fa` | 136,004 |
+| `dnr-v2b-noborrow` | `ff8a3f5644ce04b01e614c280d9b0465c2504515743208b45ac4d79fdc8133e6` | `97a55e27fe1a2dc41e0a1712c5311b99c8313e8a5037d2c01cf3563781a78ee5` | 135,748 |
+| `dnr-v2b` | `b862dac313e7239bb7c25c7359fc2b2b12d1459bad80a9f79502a3245c43608c` | `01498515bec34671cf5313793393cade8a0a204b6fb06b05a0ea924349e469f2` | 135,748 |
+| `dnr-v2b-canary` | `a813099df50054902b922b31a16323574f2f4079619ffaf5dddb4b65d00ea29d` | `6fc24e5409928d98a1228c7e23b350677184157f0f93016d4877d987b842ae46` | 136,292 |

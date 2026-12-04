@@ -10,7 +10,10 @@ test pins:
   other block, and of each transform: the measurements WS10 D10.9 (c) to (f) report
   (``analysis/perf/NOTES.md`` section 9.7);
 - a digest of each mode's output, which an optimisation step that is bit-identical on the
-  host must keep.
+  host must keep;
+- D10.9 (d): the hand-scheduled butterfly kernel ``wnr_bfly`` (``dsp/kernels/src/wnr_fft.c``)
+  run on symbolic data, whose stores must be the very operation graphs of the C
+  definition (translation validation, as for D10.1), for every run shape the FFT uses.
 
 The interpreter models RCPSP as the correctly rounded reciprocal (TI specifies 8 bits), and
 no memory or cache stalls. Needs tic6x binutils (skipped otherwise); no firmware.
@@ -42,6 +45,8 @@ SCRATCH = (0x11A00000, 0x11A40000)  # state, buffers, I/O and stack: unused by t
 STATE, BUFFERS, INPUT, OUTPUT = 0x11A00000, 0x11A08000, 0x11A30000, 0x11A31000
 STACK = 0x11A3FFF0
 RETURN = 0x0BADF00C  # a return address no code occupies
+SIGN_BIT = 0x80000000
+IMAGES = ("dnr_v2b", "dnr_v2b_canary", "dnr_v2b_noborrow", "placement")
 
 
 def _assembler_driver() -> ModuleType:
@@ -75,15 +80,15 @@ class Pin:
 
 
 PINS = (
-    Pin(0, 512, 64, 213_028, 1_636, 49_949, 54_955, "9fdd1e248dbd77a9"),
-    Pin(1, 256, 40, 103_646, 1_636, 23_003, 25_511, "60131da9814102bf"),
+    Pin(0, 512, 64, 153_584, 1_636, 20_227, 25_233, "9fdd1e248dbd77a9"),
+    Pin(1, 256, 40, 78_570, 1_636, 10_465, 12_973, "60131da9814102bf"),
 )
 
 
-def symbols() -> dict[str, int]:
-    """Symbol addresses from the image's committed layout file."""
+def symbols(layout: Path = LAYOUT) -> dict[str, int]:
+    """Symbol addresses from an image's committed layout file."""
     found = {}
-    for line in LAYOUT.read_text(encoding="utf-8").splitlines():
+    for line in layout.read_text(encoding="utf-8").splitlines():
         fields = line.split()
         if not line.startswith("#") and not fields[0].startswith("."):
             found[fields[0]] = int(fields[1], 16)
@@ -200,3 +205,67 @@ def test_transform_cycles(pin: Pin) -> None:
         for i in range(pin.frame + 2):
             dsp.written[INPUT + 4 * i] = bits(rng.uniform(-1.0, 1.0))
         assert dsp.call(name, INPUT, pin.frame)[0] == want
+
+
+def butterflies(
+    pool: Pool,
+    memory: dict[int, Value],
+    run: tuple[int, int, int, int, int, int, int, int],
+) -> dict[int, Value]:
+    """The stores of ``wnr_bfly(za, zb, count, zstep, wr_at, tstep, mask, ws_at)`` by its C
+    definition (wnr_fft.c): butterfly n with wr = wr_at[2 n tstep], wi = ws_at[...] ^ mask."""
+    za, zb, count, zstep, wr_at, tstep, mask, ws_at = run
+    out: dict[int, Value] = {}
+    for n in range(count):
+        a, b, t = za + 8 * n * zstep, zb + 8 * n * zstep, 8 * n * tstep
+        wr, ws = memory[wr_at + t], memory[ws_at + t]
+        assert isinstance(ws, int)
+        wi = ws ^ mask
+        zbr, zbi, zar, zai = memory[b], memory[b + 4], memory[a], memory[a + 4]
+        br = pool.fop("subsp", pool.fop("mpysp", zbr, wr), pool.fop("mpysp", zbi, wi))
+        bi = pool.fop("addsp", pool.fop("mpysp", zbr, wi), pool.fop("mpysp", zbi, wr))
+        out[b], out[b + 4] = pool.fop("subsp", zar, br), pool.fop("subsp", zai, bi)
+        out[a], out[a + 4] = pool.fop("addsp", zar, br), pool.fop("addsp", zai, bi)
+    return out
+
+
+# (count, zstep, tstep, half): one butterfly; a twiddle's run over every group (tstep 0,
+# early stages); a group's run over its twiddles (late stages); and the largest of each
+RUNS = ((1, 1, 1, 1), (2, 4, 0, 2), (3, 1, 2, 4), (5, 1, 1, 8), (128, 2, 0, 1), (64, 1, 1, 128))
+
+
+@pytest.mark.parametrize("quarter", [False, True], ids=["direct", "quarter"])
+@pytest.mark.parametrize("mask", [0, SIGN_BIT], ids=["forward", "inverse"])
+@pytest.mark.parametrize("shape", RUNS, ids=[f"count{r[0]}-zstep{r[1]}-tstep{r[2]}" for r in RUNS])
+def test_butterfly_kernel_is_the_c_definition(
+    shape: tuple[int, int, int, int], mask: int, *, quarter: bool
+) -> None:
+    count, zstep, tstep, half = shape
+    dsp = Dsp()
+    pool = Pool()
+    za, table = STATE, BUFFERS
+    zb = za + 8 * half
+    memory: dict[int, Value] = {za + 4 * i: pool.symbol("z", i) for i in range(1100)}
+    # distinct concrete twiddle bits, so a wrong table address changes the graph
+    memory.update({table + 4 * i: 0x3F000000 + 977 * i for i in range(300)})
+    wr_at, ws_at = (table + 12, table + 8) if quarter else (table + 8, table + 12)
+    run = (za, zb, count, zstep, wr_at, tstep, mask, ws_at)
+    regs: dict[str, Value] = dict.fromkeys(REGISTERS, 0)
+    regs.update(zip(("a4", "b4", "a6", "b6", "a8", "b8", "a10", "b10"), run, strict=True))
+    regs.update(b15=STACK, b3=RETURN)
+    machine = Machine(
+        dsp.packets, pool, dict(regs), memory.__getitem__, lambda a: za <= a < za + 4 * 1100
+    )
+    cycles = machine.call(dsp.symbols["wnr_bfly"], RETURN)
+    assert machine.stores == butterflies(pool, memory, run)
+    assert cycles == 4 * count + 31
+    # it uses only A16-A31 and B16-B29: A0-A15 and B0-B15 (arguments included) are kept
+    assert all(machine.regs[r] == regs[r] for r in REGISTERS if int(r[1:]) < 16)
+
+
+@pytest.mark.parametrize("image", IMAGES)
+def test_the_fft_operands_are_doubleword_aligned(image: str) -> None:
+    """LDDW/STDW need 8-byte alignment: the state holding work[] (whose offset wnr.c checks
+    at compile time) must be placed at a multiple of 8 in every image."""
+    layout = REPO_ROOT / "dsp" / "target" / image / f"{image}.layout"
+    assert symbols(layout)["wnr"] % 8 == 0
