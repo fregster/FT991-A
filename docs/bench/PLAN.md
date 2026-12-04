@@ -143,6 +143,7 @@ with what has landed (the checklists mark the steps of a missing part "not in im
 
 | part | chip | PR |
 |---|---|---|
+| spectrum-only layout, TFT side (draws menu 158 value 5; the MAIN side is in MF) | TFT | none yet |
 | New-layout status line (PR 3a) and painter (PR 3b); the meter and VFO-A digits are in TF (#215), checked in C-T 5.5 and C-M 5.8 | TFT | none yet |
 | `perf-lms` / `perf-lms-dnroff` and `perf-idle` in DF (merged as patch sets; added once P1 passes) | DSP | none yet |
 | NLMS as a patch set, with the nlms-refined kernel (maintainer, #196; not the ftdx10 kernel). Maintainer decision: AUTO DNR uses NLMS on CW and data once it lands; WS2 files the round-C step | DSP | none yet |
