@@ -278,10 +278,22 @@ def test_noise_that_fits_no_cluster_prints_nothing() -> None:
     dec._warm = True  # noqa: SLF001
     for mark in (60.0, 180.0) * 4:
         dec.timing.learn_mark(mark)
-    for mark in (100.0, 30.0, 300.0, 110.0) * 3:
+    for mark in (120.0, 40.0, 500.0, 10.0) * 3:
         dec._mark_ended(mark)  # noqa: SLF001
         dec._gap_ended(25.0)  # noqa: SLF001
     assert dec.quality < dec.config.quality_min
     dec._elements = elements(".-")  # noqa: SLF001
     assert dec._emit_char() == []  # noqa: SLF001
     assert d.CwDecoder().quality == d.QUALITY_START
+
+
+def test_an_onset_is_dated_from_the_usual_level() -> None:
+    dec = d.CwDecoder()
+    dec._crossed = 4  # noqa: SLF001
+    assert dec._onset_shift() == 4.0  # noqa: SLF001
+    dec._crossed = -1  # noqa: SLF001
+    dec._peak, dec._noise = 0.0, 0.0  # noqa: SLF001
+    assert dec._onset_shift() == 0.0  # noqa: SLF001
+    dec._peak, dec._noise, dec._onset, dec._smooth_ms = 1.0, 0.0, 0.25, 10  # noqa: SLF001
+    usual = dec.config.threshold + 0.5 * dec.config.hysteresis
+    assert dec._onset_shift() == pytest.approx((usual - 0.25) * 10.0)  # noqa: SLF001
