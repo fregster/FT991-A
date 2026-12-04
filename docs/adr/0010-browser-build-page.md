@@ -126,4 +126,10 @@ different image that the page accepts: the user sees the refusal, not a bad imag
 2. Clone mode: may the page build products that have no passing bench log, behind a
    banner, or released products only?
 3. Is Playwright acceptable as a dev dependency for the browser byte-identity test?
-4. Hosting: GitHub Pages on this repository, or a separate repository?
+
+## Decisions taken with this ADR (maintainer, 2026-12-04)
+
+- **Hosting:** GitHub Pages on this repository. Pages is free for public repositories.
+  GitHub's documented limits are 1 GB per published site and a soft 100 GB per month of
+  bandwidth. The deploy carries only Pyodide's core runtime and our files, not the full
+  Pyodide package distribution.
