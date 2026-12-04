@@ -1403,7 +1403,7 @@ rows still to resolve.
 | Scope tap | TFT-local, the S1 catch [verified §5] | Classic: the four (five) tap states | toggles SPLIT / SPECTRUM ONLY in receive; a no-op in transmit (§7.13) |
 | Span labels | 0x21 bytes 0x53–54 [verified] | (10,187), (280,187) | status line from x 128 outside memory states (§7.5), and at the frame corners |
 | RX / TX markers and off-span arrows | 0x21 frequencies [verified / TX inferred] | R/T at y 129, lines, edge arrows | markers at y 92; the **off-span arrows are kept** at the frame edges |
-| No scope before the first 0x21 | 0x0C008A04 guard [verified] | area blank | same guard |
+| Before the first 0x21 | **no guard** [verified, corrected 2026-12-04]: 0x0C019D02(0x21) always returns 0x0C31D920, so the test at 0x0C008A96 never skips; the scope draws from the BSS-zero record (`layout_state2.md` §21) | scope drawn from a zero record | same: a power-on state must be set on receipt of the frame (§21), not at the first draw |
 | Frozen in TX / ATAS tune | 0x21 suppressed (0x2C0D2) [verified MAIN] | last trace stays | same; optional "TX" over the scope on the TX bit |
 | Scope HOLD / off | does not exist in stock [verified absence] | — | nothing needed |
 | **Soft keys and lower pages** | | | |

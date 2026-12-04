@@ -931,3 +931,89 @@ address = 0x0C0B2C10
 data = { arch = "sh2a", asm = "\t.long 0x0089003C\n\t.long 0x0089003C\n\t.long 0x00600069\n\t.long 0x00600069\n\t.long 0x00600069\n", bytes = "0089003c0089003c006000690060006900600069", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
 reason = "Tap areas (tools/display/layouts.py touch_areas): y and h per engine index, states 1-2 stock (137, 60), states 3-5 the full-screen frame (96, 105); the hit test is inclusive."
 evidence = "analysis/tft/layout_state2.md#19-s3b-states-3-4-and-5-full-verified"
+
+# Start state from menu 158 (layout_state2.md §21): the frame-0x21 and frame-'p' scope-byte copies call START.
+
+[[region]]
+name = "start-frame-21-dest-load"
+start = 0x0C01A16C
+size = 2
+evidence = "analysis/tft/layout_state2.md#21-start-state-from-menu-158-verified"
+
+[[region]]
+name = "start-frame-21-copy-load"
+start = 0x0C01A17A
+size = 2
+evidence = "analysis/tft/layout_state2.md#21-start-state-from-menu-158-verified"
+
+[[region]]
+name = "start-frame-21-dest-pool"
+start = 0x0C01A294
+size = 4
+evidence = "analysis/tft/layout_state2.md#21-start-state-from-menu-158-verified"
+
+[[patch]]
+address = 0x0C01A16C
+expected = "d449"
+replacement = { arch = "sh2a", asm = "\t.word 0xD349\n", bytes = "d349", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "frame-21: the scope-byte copy's destination load (mov.l @(disp,pc),r4) now loads r3 from the same pool word, which holds START"
+evidence = "analysis/tft/layout_state2.md#21-start-state-from-menu-158-verified"
+
+[[patch]]
+address = 0x0C01A17A
+expected = "d337"
+replacement = { arch = "sh2a", asm = "\tnop\n", bytes = "0009", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "frame-21: the load of the copy routine 0x0C01DEFC into r3 becomes a nop, so the stock jsr/n @r3 calls START, which does the copy"
+evidence = "analysis/tft/layout_state2.md#21-start-state-from-menu-158-verified"
+
+[[patch]]
+address = 0x0C01A294
+expected = "0c31cfc9"
+replacement = { u32_be = 0x0C0B2C40 }
+reason = "frame-21: the pool word read only by the destination load above (0x0C01A16C): START, the start-state routine"
+evidence = "analysis/tft/layout_state2.md#21-start-state-from-menu-158-verified"
+
+[[region]]
+name = "start-frame-p-dest-load"
+start = 0x0C01A396
+size = 2
+evidence = "analysis/tft/layout_state2.md#21-start-state-from-menu-158-verified"
+
+[[region]]
+name = "start-frame-p-copy-load"
+start = 0x0C01A3A2
+size = 2
+evidence = "analysis/tft/layout_state2.md#21-start-state-from-menu-158-verified"
+
+[[region]]
+name = "start-frame-p-dest-pool"
+start = 0x0C01A53C
+size = 4
+evidence = "analysis/tft/layout_state2.md#21-start-state-from-menu-158-verified"
+
+[[patch]]
+address = 0x0C01A396
+expected = "d469"
+replacement = { arch = "sh2a", asm = "\t.word 0xD369\n", bytes = "d369", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "frame-p: the scope-byte copy's destination load (mov.l @(disp,pc),r4) now loads r3 from the same pool word, which holds START"
+evidence = "analysis/tft/layout_state2.md#21-start-state-from-menu-158-verified"
+
+[[patch]]
+address = 0x0C01A3A2
+expected = "d360"
+replacement = { arch = "sh2a", asm = "\tnop\n", bytes = "0009", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "frame-p: the load of the copy routine 0x0C01DEFC into r3 becomes a nop, so the stock jsr/n @r3 calls START, which does the copy"
+evidence = "analysis/tft/layout_state2.md#21-start-state-from-menu-158-verified"
+
+[[patch]]
+address = 0x0C01A53C
+expected = "0c31cfc9"
+replacement = { u32_be = 0x0C0B2C40 }
+reason = "frame-p: the pool word read only by the destination load above (0x0C01A396): START, the start-state routine"
+evidence = "analysis/tft/layout_state2.md#21-start-state-from-menu-158-verified"
+
+[[section]]
+address = 0x0C0B2C40
+data = { arch = "sh2a", asm = "\tsts.l pr,@-r15\n\tmov.l r8,@-r15\n\tmov.l 91f,r4\n\tmov.b @r4,r8\n\tmov.l 92f,r3\n\tjsr/n @r3\n\tmov.l 91f,r1\n\tmov.b @r1,r1\n\tmov r1,r2\n\txor r8,r2\n\tmov #30,r3\n\ttst r3,r2\n\tbt 9f\n\tmov #8,r3\n\ttst r3,r1\n\tbf 9f\n\tmov r1,r2\n\tshlr r2\n\tmov #3,r3\n\tand r3,r2\n\tshlr2 r1\n\tmov #4,r3\n\tand r3,r1\n\tor r1,r2\n\tmov #5,r3\n\tcmp/hs r3,r2\n\tbf 1f\n\tmov #0,r2\n\t1:\tmov.l 93f,r1\n\tmov.b r2,@r1\n\t9:\tmov.l @r15+,r8\n\tlds.l @r15+,pr\n\trts/n\n\t.align 2\n\t91:\t.long 0x0C31CFC9\n\t92:\t.long 0x0C01DEFC\n\t93:\t.long 0x0C001B80\n", bytes = "4f222f86d40f6840d30f434bd10d61106213228ae31e22388910e30821388b0d62134201e30322394109e3042139221be30532328b00e200d104212068f64f26006b00090c31cfc90c01defc0c001b80", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Start-state routine (tools/display/layouts.py start_asm): copies the 19 scope bytes as stock, then, in Classic (byte 0x52 bit 3 clear) and when bits 1-4 changed, sets the state byte 0x0C001B80 to menu 158 - 1 (bits 1-2 and 4)."
+evidence = "analysis/tft/layout_state2.md#21-start-state-from-menu-158-verified"
