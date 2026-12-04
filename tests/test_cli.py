@@ -1,10 +1,12 @@
 import hashlib
 import json
+import runpy
+import sys
 from pathlib import Path
 
 import pytest
 
-from builders import make_dat, make_sfl, patch_set_toml
+from builders import make_dat, make_sfl, make_tft, patch_set_toml
 from ft991a import __version__, cli, known_files, sfl2
 from ft991a.dsp_fw import L2_END, L2_START
 from ft991a.main_fw import IMAGE_SIZE, MainFirmware
@@ -77,6 +79,30 @@ def test_verify_a_newer_sfl(
     path.write_bytes(raw[:-1] + b"\x00")
     assert cli.main(["verify", str(path)]) == 2
     assert "no known salt gives the stored CRC" in capsys.readouterr().err
+
+
+def test_verify_a_tft_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    raw = make_tft([])
+    path = tmp_path / "TFT.bin"
+    path.write_bytes(raw)
+    assert cli.main(["verify", str(path)]) == 0
+    assert capsys.readouterr().out == (
+        f"{path}: TFT ok, {len(raw)} bytes, PC 0x0C000800 SP 0xFFF80400 (stock vectors), no "
+        "checksum to verify (the image has none), not a pinned file (a built image: check it "
+        "with `ft991a preflight` and its manifest)\n"
+    )
+    pinned = next(k for k in known_files.KNOWN_FILES if k.kind is known_files.Kind.DISPLAY)
+    monkeypatch.setattr(known_files, "_BY_HASH", {known_files.sha256(raw): pinned})
+    assert cli.main(["verify", str(path)]) == 0
+    assert capsys.readouterr().out.endswith(f", pinned {pinned.name} {pinned.version}\n")
+    path.write_bytes(raw[:4] + b"\x00" * 4 + raw[8:])  # SP changed
+    assert cli.main(["verify", str(path)]) == 1
+    assert "(NOT the stock vectors)" in capsys.readouterr().out
+    path.write_bytes(raw[:6])
+    assert cli.main(["verify", str(path)]) == 2
+    assert "a TFT image is a multiple of 4 bytes" in capsys.readouterr().err
 
 
 def test_extract_main_and_dsp(sfl_path: Path, dat_path: Path, tmp_path: Path) -> None:
@@ -273,3 +299,17 @@ def test_preflight_help(capsys: pytest.CaptureFixture[str]) -> None:
     assert sub.endswith(
         " --root ROOT repository root that evidence links and fonts resolve against (default: .)"
     )
+
+
+def test_python_dash_m_runs_the_cli(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["python -m ft991a", "--version"])
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_module("ft991a", run_name="__main__", alter_sys=True)
+    assert stopped.value.code == 0
+    assert capsys.readouterr().out == f"ft991a {__version__}\n"
+    monkeypatch.setattr(sys, "argv", ["python -m ft991a", "verify", "/nonexistent/x.bin"])
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_module("ft991a", run_name="__main__", alter_sys=True)
+    assert stopped.value.code == 2  # the CLI's own error status reaches the process

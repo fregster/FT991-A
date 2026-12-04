@@ -84,10 +84,10 @@ data area, 0x11835FC0–0x11837FFF (8,256 B); both are verified free (static, NO
 | Range | Bytes | Contents | Kind | Region |
 |---|---:|---|---|---|
 | 0x1181EB24–0x1181EBFF | 220 | v2a's wrapper range (padding in stage B) | loaded | A's lead-in |
-| 0x1181EC00–0x11820F3F | 9,024 | code: the five entry points, Wiener NR, DNF, `rt/`, libgcc | loaded | A |
-| 0x11820F40–0x11821803 | 2,244 | Wiener tables (`.const`), then the `ready` flag | loaded | A |
-| 0x11821808–0x11821C87 | 1,152 | `wnr_buffers` (output ring) | state | A |
-| 0x11821C88–0x11821FFF | 888 | spare | — | A |
+| 0x1181EC00–0x1182105F | 9,312 | code: the five entry points, Wiener NR, DNF, `rt/`, libgcc | loaded | A |
+| 0x11821060–0x11821923 | 2,244 | Wiener tables (`.const`), then the `ready` flag | loaded | A |
+| 0x11821928–0x11821DA7 | 1,152 | `wnr_buffers` (output ring) | state | A |
+| 0x11821DA8–0x11821FFF | 600 | spare | — | A |
 | 0x11835FC0–0x1183648F | 1,232 | `dnf_state` | state | B |
 | 0x11836490–0x11837CDF | 6,224 | `wnr_state` (core) | state | B |
 | 0x11837CE0–0x11837CE7 | 8 | `dnf_reset_pending`, `in_wiener` | state | B |
@@ -100,12 +100,12 @@ which WS2 found safe to borrow once all three calls into the stock DNF are redir
 0x11836497), leaving 7,016 B spare there and 9,256 B in the stock DNF's RAM.
 
 **Canary image** (`dnr_v2b_canary`): the no-borrow layout with 544 more bytes of code (to
-0x11821A23), `wnr_buffers` at 0x11821A28, 344 B spare in A and 784 B in B. The whole stock
+0x11821B43), `wnr_buffers` at 0x11821B48, 56 B spare in A and 784 B in B. The whole stock
 DNF RAM is reserved for the canary.
 
 **NLMS image** (`dnr_v2b_nlms`, WS11 D11.3): the no-borrow layout with
-`-DDNR_V2B_NLMS`. It has 512 more bytes of code (loaded to 0x11821A04), `wnr_buffers` at
-0x11821A08 and 376 B spare in A. In B, `lms_last`, `nlms_power` and `lms_select` follow
+`-DDNR_V2B_NLMS`. It has 576 more bytes of code (loaded to 0x11821B64), `wnr_buffers` at
+0x11821B68 and only 24 B spare in A. In B, `lms_last`, `nlms_power` and `lms_select` follow
 `wnr`, leaving 780 B spare. The NLMS kernel's 1,472 B of scratch is the start of `wnr`. The kernel and
 `lms_entry.s` sit in the stock DNF's dead code at 0x11806B00, outside these regions
 (`patches/dnr-v2b/README.md`, "NLMS").
@@ -116,12 +116,13 @@ bytes extend the record that loads at 0x1181EAC4, as v2a and the no-op hook do. 
 scripts refuse anything past a region's end.
 
 **Stack**, inferred from `-fstack-usage`: the deepest chain is the entry (24 B), then
-`wnr_process` (88 B), then `wnr_rfft` or `wnr_irfft` (24 B), then `cfft` (8 B): 144 B on
-the stock stack below the DNR call site. The stock stack's headroom is not known
+`wnr_process` (88 B), then `wnr_irfft` (32 B), then `cfft` (56 B), then `runs` (72 B; the
+butterfly kernel `wnr_bfly` uses none): 272 B on the stock stack below the DNR call site
+(152 B before D10.9 (d)). The stock stack's headroom is not known
 (unverified). The bench run will show if it is short.
 
 **Which layout.** The no-borrow layout needs nothing from the stock image's RAM, so WS2's
 residual risk for the stock DNF RAM (an address formed in a way the static scan did not
-model) cannot reach our state; its margins (888 B in A, 792 B in B) are enough for the
+model) cannot reach our state; its margins (600 B in A, 792 B in B) are enough for the
 current kernels. The borrow layout is kept, built and pinned for growth. The canary image
 tests that residual risk on the bench, which is what would let the borrow layout be used.

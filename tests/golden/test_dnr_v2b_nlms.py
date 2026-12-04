@@ -42,6 +42,7 @@ from ft991a import evidence, known_files
 from ft991a.build import apply_patch_sets
 from ft991a.dsp_fw import DspFirmware
 from ft991a.patchset import Entry, PatchSet
+from ft991a_lab import nlms
 
 Loader = Callable[[str, str], bytes]
 REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "patches").is_dir())
@@ -54,8 +55,11 @@ DOUBLE = Path(__file__).with_name("dnr_process_double.s")
 
 CODE_ADDRESS = 0x1181EC00  # the C image (stage B's address)
 ENTRY = 0x11806B00  # lms_entry
-KERNEL = 0x11806B20  # nlms_lms, the next fetch packet
-PLACED = 0x580  # lms_entry (32 B) + the kernel (1,312 B of code, then its 64 B K table)
+KTABLE = 0x11806B60  # nlms_ktable, the two fetch packets after lms_entry's 96 B
+KTABLE_BYTES = 64
+KERNEL = KTABLE + KTABLE_BYTES  # nlms_lms, last, so it assembles as it does alone
+PLACED = 0x6E0  # lms_entry (96 B) + nlms_ktable (64 B) + the kernel (1,600 B)
+LATCHED = 0x1182F5C4  # u16 latched DNR level; A11 at the call [verified, perf NOTES 3.1]
 STOCK_LMS = 0x1180D900
 LMS_CALL = 0x1180DC90  # dnr_process's only call to lms() [verified, NOTES 8.1]
 DNR_PROCESS = 0x1180DA0C
@@ -73,13 +77,13 @@ CALLS = {
     LMS_CALL: (STOCK_LMS, "lms_entry"),
 }
 #: Built on stock V01.12: (SHA-256, size) alone, with dnr-v2a-params, with each perf-lms set.
-IMAGE = ("feb9dd8065325d712764a8c2c6a32b50d8a33ce7a15b95c5d251ef2c8be2c286", 135_972)
-WITH_PARAMS = ("8dabe4ab2f959fa71e78f52d800a93dd2b5b3811c178cea60439c0427d7e152a", 135_972)
+IMAGE = ("f51a97f0fc80bd1e0bdc84f0bb39d9a38a4767987d41ee7b2d6f40921d1f2686", 136_324)
+WITH_PARAMS = ("fb64c2387d796c2489964038499ae9f4d62c9314816db1c56a0b89e7aed743cb", 136_324)
 WITH_PERF = {
-    "perf-lms.toml": ("a70afee8f64abfb554d21e577073fc62d14b80602b8246b077dee063ffbc0143", 135_972),
+    "perf-lms.toml": ("7cb0e5aec99e0380e1aecdcd4d900f09c44bbe7868bfe029e003a54bfe315ada", 136_324),
     "perf-lms-dnroff.toml": (
-        "6cea2b6ae0bc1e262836ae3dab836ff2fa6c10a8605bd2a169ad8bbc36d5427a",
-        135_972,
+        "067706eeb87050bf62e3c4aef446ac6717a8267431d8434d439915c519e6abec",
+        136_324,
     ),
 }
 
@@ -179,7 +183,7 @@ def test_the_stock_dnf_code_is_dead_in_this_set() -> None:
     """The placement's dependency: all three calls into the DNF family leave it."""
     found = entries()
     placed = found[ENTRY]
-    assert placed.expected is None  # 1,408 stock bytes: pinned by SHA-256
+    assert placed.expected is None  # 1,760 stock bytes: pinned by SHA-256
     assert len(placed.replacement) == PLACED
     assert FAMILY[0] <= ENTRY
     assert FAMILY[1] >= ENTRY + PLACED
@@ -234,9 +238,10 @@ def test_evidence_resolves() -> None:
 
 # --------------------------------------------------------------------------- the tools
 def placed_source() -> str:
-    """``lms_entry.s`` then the kernel, as the patch set links them."""
+    """``lms_entry.s``, ``nlms_ktable.s``, then the kernel, as the patch set links them."""
     entry = (TARGET / "lms_entry.s").read_text(encoding="utf-8")
-    return entry + "\n" + feat.source()
+    table = (TARGET / "nlms_ktable.s").read_text(encoding="utf-8")
+    return entry + "\n" + table + "\n" + feat.source()
 
 
 def placed_symbols() -> dict[str, int]:
@@ -245,8 +250,13 @@ def placed_symbols() -> dict[str, int]:
         "lms_select": address_of("lms_select"),
         "lms_stock": STOCK_LMS,
         "nlms_scratch": address_of("wnr"),
-        "nlms_power": address_of("nlms_power"),
     }
+
+
+def ktable() -> tuple[int, ...]:
+    """The K table the patch set places between lms_entry and the kernel."""
+    table = entries()[ENTRY].replacement[KTABLE - ENTRY : KERNEL - ENTRY]
+    return tuple(int.from_bytes(table[i : i + 4], "little") for i in range(0, KTABLE_BYTES, 4))
 
 
 def listing(data: bytes, address: int) -> str:
@@ -266,31 +276,71 @@ def listing(data: bytes, address: int) -> str:
 def test_placed_bytes_are_the_sources() -> None:
     placed = entries()[ENTRY].replacement
     assert asm.assemble("tic6x", placed_source(), ENTRY, placed_symbols()) == placed
-    # the kernel part is D11.2's source linked alone at its address
-    kernel = feat.assemble(KERNEL, address_of("wnr"), address_of("nlms_power"))
-    assert placed[KERNEL - ENTRY :] == kernel
+    # the kernel part is D11.2's source linked alone at its address, byte for byte
+    assert placed[KERNEL - ENTRY :] == feat.assemble(KERNEL, address_of("wnr"))
+    assert len(placed) == PLACED
+
+
+def test_the_k_table_is_the_specification() -> None:
+    """K[level] = NLMS_REFINED.scale(level) for levels 0..15 (the kernel's K input)."""
+    spec = nlms.NLMS_REFINED
+    assert ktable() == tuple(feat.f32_bits(spec.scale(lv)) for lv in range(16))
+
+
+def _lms_entry(select: int, level: int) -> tuple[feat.NlmsMachine, dict[str, Value], int]:
+    """Run lms_entry with ``lms_select = select`` and ``level`` latched; return the machine,
+    the initial registers and the cycles to the target."""
+    pool = Pool()
+    regs: dict[str, Value] = {name: pool.symbol(name) for name in REGISTERS}
+    regs["a11"] = LATCHED
+    initial = dict(regs)
+    flag = address_of("lms_select")
+    placed = entries()[ENTRY].replacement
+    image = {
+        ENTRY + i: int.from_bytes(placed[i : i + 4], "little") for i in range(0, len(placed), 4)
+    }
+
+    def memory(address: int) -> Value:
+        if address == flag:
+            return select
+        if address == LATCHED:
+            return level & 0xFFFF  # prev, the upper half, is 0
+        return image.get(address, pool.symbol("mem", address))
+
+    machine = feat.NlmsMachine(
+        parse_listing(listing(placed[: KTABLE - ENTRY], ENTRY)),
+        pool,
+        regs,
+        memory=memory,
+        writable=lambda a: a == address_of("wnr"),
+    )
+    cycles = machine.call(ENTRY, STOCK_LMS if select == 0 else KERNEL)
+    return machine, initial, cycles
 
 
 @needs_tic6x
-@pytest.mark.parametrize(("select", "target", "cycles"), [(0, STOCK_LMS, 19), (1, KERNEL, 13)])
-def test_lms_entry_reaches_its_target_with_every_register_kept(
-    select: int, target: int, cycles: int
-) -> None:
-    pool = Pool()
-    regs: dict[str, Value] = {name: pool.symbol(name) for name in REGISTERS}
-    initial = dict(regs)
-    flag = address_of("lms_select")
-    machine = feat.NlmsMachine(
-        parse_listing(listing(entries()[ENTRY].replacement[: KERNEL - ENTRY], ENTRY)),
-        pool,
-        regs,
-        memory=lambda a: select if a == flag else pool.symbol("mem", a),
-        writable=lambda _: False,
-    )
-    assert machine.call(ENTRY, target) == cycles
+def test_lms_entry_reaches_the_stock_lms_with_every_register_kept() -> None:
+    machine, initial, cycles = _lms_entry(0, 9)
+    assert cycles == 13
     changed = {n for n in REGISTERS if machine.regs[n] is not initial[n]}
     assert changed == {"a0"}  # every target writes A0 before reading it (lms_entry.s)
     assert machine.stores == {}
+
+
+ARGUMENTS = ("a4", "b4", "a6", "b6", "a8", "b8", "a10", "b10", "a11", "a12", "b3", "b14", "b15")
+
+
+@needs_tic6x
+@pytest.mark.parametrize("level", [*range(16), 16, 999, 0x7FFF, 0xFFFF])
+def test_lms_entry_sets_k_for_the_latched_level(level: int) -> None:
+    """The kernel's K input (nlms_scratch+0) is K[min(level, 15)], as process_block clamps;
+    only scratch registers change, and the kernel is entered with every argument kept."""
+    machine, initial, cycles = _lms_entry(1, level)
+    assert cycles == 26
+    assert machine.stores == {address_of("wnr"): ktable()[min(level, 15)]}
+    assert all(machine.regs[n] is initial[n] for n in ARGUMENTS)
+    changed = {n for n in REGISTERS if machine.regs[n] is not initial[n]}
+    assert changed <= {"a0", "a1", "a2", "a3", "b0"}  # the kernel's scratch (feat_nlms.s)
 
 
 @needs_tic6x
@@ -300,12 +350,12 @@ def test_the_placed_kernel_equals_the_specification(
 ) -> None:
     monkeypatch.setattr(feat, "CODE", KERNEL)
     monkeypatch.setattr(feat, "SCRATCH", address_of("wnr"))
-    monkeypatch.setattr(feat, "POWER", address_of("nlms_power"))
+    monkeypatch.setattr(feat, "K_ADDR", address_of("wnr"))
+    monkeypatch.setattr(feat, "PS_ADDR", address_of("wnr") + 4)
     kernel = entries()[ENTRY].replacement[KERNEL - ENTRY :]
     pool = feat.NlmsPool()
     block = feat.symbolic(pool, taps, samples)
-    text = listing(feat.code_of(kernel), KERNEL)
-    outcome = feat.run(text, pool, taps, samples, block, image=(KERNEL, kernel))
+    outcome = feat.run(listing(kernel, KERNEL), pool, taps, samples, block)
     result, written = feat.reference(pool, taps, samples, feat.symbolic(pool, taps, samples))
     assert outcome.result is result
     assert outcome.memory.keys() == written.keys()
@@ -326,13 +376,7 @@ VOICE, CW, DATA = 1, 2, 3
 
 
 class ChainMachine(feat.NlmsMachine):
-    """D11.2's machine; its stricter ILC-to-SPLOOP packet rule applies to the kernel only."""
-
-    def sploop(self, packet: Packet) -> int:
-        """GCC's loops are checked by the base rules (4 cycles), the kernel by D11.2's."""
-        if not KERNEL <= packet.address < ENTRY + PLACED:
-            self.packets_since_ilc = 3
-        return super().sploop(packet)
+    """D11.2's machine for the whole chain: our C, the double, lms() and the kernel."""
 
     def issue(self, insn: Insn) -> None:
         """Shifts and ADDK as the shared interpreter has them (GCC shifts by a register)."""
@@ -356,21 +400,21 @@ def _code(nlms: bool) -> tuple[dict[int, Packet], dict[int, int], frozenset[int]
         {"lms_call": ENTRY if nlms else STOCK_LMS, "BETA": BETA},
     )
     pieces = [(CODE_ADDRESS, image), (STOCK_LMS, lms.replacement), (DNR_PROCESS & ~0x1F, double)]
-    if nlms:
-        pieces.append((ENTRY, entries()[ENTRY].replacement))
+    placed = entries()[ENTRY].replacement
+    if nlms:  # the code around the K table, which is data
+        pieces += [(ENTRY, placed[: KTABLE - ENTRY]), (KERNEL, placed[KERNEL - ENTRY :])]
     text = []
     words: dict[int, int] = {}
     code_words: set[int] = set()
     for address, data in pieces:
-        code = data
-        if address == CODE_ADDRESS:
-            code = data[: _text_size(path)]
-        elif address == ENTRY:
-            code = feat.code_of(data)  # the K table is data
+        code = data[: _text_size(path)] if address == CODE_ADDRESS else data
         text.append(listing(code, address))
         code_words.update(range(address, address + len(code), 4))
         for i in range(0, len(data), 4):
             words[address + i] = int.from_bytes(data[i : i + 4], "little")
+    if nlms:
+        for i, k in enumerate(ktable()):
+            words[KTABLE + 4 * i] = k
     return parse_listing("\n".join(text)), words, frozenset(code_words)
 
 
@@ -545,6 +589,32 @@ def power(chain: Chain) -> int:
 
 
 @needs_tic6x
+def test_ps_survives_wiener_blocks_that_overwrite_the_scratch() -> None:
+    """The kernel's ps lives at nlms_scratch+4, inside wnr. Wiener blocks between NLMS
+    blocks overwrite it there, but dnr_v2b restores it from nlms_power, so NLMS resumes
+    exactly as if the Wiener blocks had not happened. (Wiener does not touch the stock DNR
+    state, nor the line, which only dnr_process moves.)"""
+    data = signal(12)
+    chain = Chain(nlms=True)
+    chain.set_params(level=8, mode_class=CW, algo=NLMS)
+    chain.run(data[:3])
+    kept = power(chain)
+    assert kept != 0
+    straight = Chain(nlms=True)
+    straight.written = dict(chain.written)
+    chain.set_params(level=8, mode_class=VOICE, algo=AUTO)  # Wiener
+    chain.run(data[3:11])
+    assert chain.word(address_of("wnr") + 4) != kept  # Wiener overwrote the scratch's ps
+    assert power(chain) == kept
+    chain.set_params(level=8, mode_class=CW, algo=AUTO)  # NLMS again
+    after = chain.block(data[11])
+    straight.set_params(level=8, mode_class=CW, algo=AUTO)
+    assert after == straight.block(data[11])
+    assert power(chain) == power(straight)
+    assert lms_state(chain) == lms_state(straight)
+
+
+@needs_tic6x
 def test_nlms_power_is_zeroed_where_the_model_resets_it() -> None:
     """ps is carried across NLMS blocks and zeroed, as by ``NlmsDnr._full_reset``, after
     stock's OFF->ON reset and whenever the weights are cleared for a kernel change."""
@@ -617,8 +687,8 @@ def test_nlms_with_dnr_off_runs_stage_a() -> None:
 def test_an_nlms_block_costs_less_than_a_wiener_frame() -> None:
     """NLMS replaces lms() in non-Wiener blocks only, so the worst block is still Wiener's.
 
-    With the double for dnr_process (not stock's cost): an NLMS block is 18,304 cycles and
-    a stage-A block, with D10.1's lms(), 30,833."""
+    With the double for dnr_process (not stock's cost): an NLMS block is 16,128 cycles and
+    a stage-A block, with D10.1's lms(), 30,827."""
     data = signal(1)
     chain = Chain(nlms=True)
     chain.set_params(level=8, mode_class=CW, algo=NLMS)
@@ -626,7 +696,7 @@ def test_an_nlms_block_costs_less_than_a_wiener_frame() -> None:
     nlms = chain.cycles
     chain.set_params(level=8, mode_class=CW, algo=LMS)
     chain.block(data[0])
-    assert (nlms, chain.cycles) == (18_304, 30_833)
+    assert (nlms, chain.cycles) == (16_128, 30_827)
     assert nlms < 103_646  # D10.9's 256-point Wiener frame block (test_wnr_cycles.py)
 
 

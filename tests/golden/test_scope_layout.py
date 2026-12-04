@@ -10,6 +10,7 @@ matches code 0xF0, and no other table changes. The pins are in the README.
 from collections.abc import Callable
 from pathlib import Path
 
+import combined_pins
 import pytest
 
 from ft991a import evidence, known_files
@@ -36,12 +37,8 @@ BENCH_OVERLAYS = [
     REPO_ROOT / "patches" / "tft-waterfall" / f"bench-{n}.toml" for n in ("window", "averaged")
 ]
 
-#: patch-set files built together -> output SHA-256
-PINS = {
-    (SCOPE_LAYOUT,): "a012af96e07f4400515c4147717165eac3e6a9f1b1b89643be78d8aef8c58451",
-    (SCOPE_LAYOUT, WATERFALL): "7a200702466cc8f2c6961cdb69821f2f453ac6ee2a2badef5cef0bbd483b3f10",
-    (BENCH_TRACE, WATERFALL): "ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617",
-}
+#: patch-set files built together -> output SHA-256 (tests/golden/combined_pins.toml)
+PINS = combined_pins.section("scope-layout")
 
 
 def _u16(image: bytes, address: int) -> int:
@@ -120,10 +117,10 @@ def test_no_other_table_changes_or_uses_code_f0(images: tuple[bytes, bytes]) -> 
 
 
 def test_state_byte_starts_at_zero_and_pad_tail_stays_free(images: tuple[bytes, bytes]) -> None:
-    """State 1 at power-on; the tap cycle table (c2: 1 -> 2 -> 5) follows the state byte."""
+    """State 1 at power-on; the tap cycle table (S3b: 1 -> 2 -> 3 -> 4 -> 5) follows it."""
     _, patched = images
     assert patched[0x1B80] == 0
-    assert patched[0x1B81:0x1B86] == bytes((1, 4, 0, 0, 0))
+    assert patched[0x1B81:0x1B86] == bytes((1, 2, 3, 4, 0))
     assert patched[0x1B86:0x1C00] == bytes(0x7A)
     assert patched[0x1C40:0x2000] == bytes(0x3C0)
 

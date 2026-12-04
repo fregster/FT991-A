@@ -14,7 +14,14 @@ def _read(path: str) -> bytes | None:
 
 
 def test_products_are_listed() -> None:
-    assert {p.name for p in PRODUCTS} >= {"dnr-v2a", "scope-spans", "tft-waterfall"}
+    assert {p.name for p in PRODUCTS} == {
+        "main-bundle",
+        "dsp-bundle",
+        "tft-bundle",
+        "main-final",
+        "dsp-final",
+        "tft-final",
+    }
 
 
 def test_every_product_names_a_bench_procedure_whose_section_2_pins_its_image() -> None:
@@ -35,32 +42,29 @@ def test_documents_exist() -> None:
         assert (ROOT / document).is_file(), document
 
 
-BUNDLES = [p for p in PRODUCTS if "-bundle" in p.name]
-#: Products that ship in no bundle: nothing visible until its menu items 155-157 exist.
-NO_BUNDLE = frozenset({"scope-frame"})
+RELEASE_1 = frozenset({"main-bundle", "dsp-bundle", "tft-bundle"})
+EXT_TX = "patches/ext-tx/ext-tx-core.toml"
 
 
-def test_release_1_has_a_bundle_per_chip_that_needs_no_other_product() -> None:
-    release_1 = {"main-bundle", "dsp-bundle", "tft-bundle"}
-    assert {p.name for p in BUNDLES} >= release_1
-    first = [p for p in BUNDLES if p.name in release_1]
-    assert len({p.target for p in first}) == len(first)
-    assert not any(p.requires for p in first)
+def test_one_product_per_chip_in_each_configuration() -> None:
+    for names in (RELEASE_1, {p.name for p in PRODUCTS} - RELEASE_1):
+        chosen = [p for p in PRODUCTS if p.name in names]
+        assert len({p.target for p in chosen}) == len(chosen) == 3
 
 
-def test_every_bundle_has_its_own_bench_procedure() -> None:
-    for bundle in BUNDLES:
-        procedure = "bundle-" + bundle.name.replace("-bundle", "")
-        assert procedure in bundle.bench, bundle.name
+def test_release_1_needs_no_other_product() -> None:
+    assert not any(p.requires for p in PRODUCTS if p.name in RELEASE_1)
 
 
-def test_every_feature_ships_in_a_bundle_of_its_chip() -> None:
+def test_every_product_is_gated_on_the_stock_baseline_and_its_round_checklist() -> None:
     for product in PRODUCTS:
-        if product in BUNDLES or product.name in NO_BUNDLE:
-            continue
-        assert any(
-            b.target is product.target
-            and set(product.patch_sets) <= set(b.patch_sets)
-            and set(product.bench) <= set(b.bench)
-            for b in BUNDLES
-        ), product.name
+        config = "b" if product.name in RELEASE_1 else "c"
+        chip = {"main": "main", "dsp": "dsp", "display": "tft"}[product.target.value]
+        assert product.bench == ("round-a-stock", f"round-{config}-{chip}"), product.name
+
+
+def test_extended_tx_ships_only_with_a_tft_product() -> None:
+    for product in PRODUCTS:
+        if EXT_TX in product.patch_sets:
+            required = [p for p in PRODUCTS if p.name in product.requires]
+            assert any(p.target.value == "display" for p in required), product.name

@@ -1,12 +1,13 @@
-- Done: D11.3 step 2, the NLMS DNR in stage B (`patches/dnr-v2b/dnr-v2b-nlms.toml`, PR #<n>), on the `nlms-refined` kernel (#218). It is not for release.
-  - `lms_entry` sits behind the retargeted `callp` at 0x1180DC90.
+- Done: D11.3 step 2, the NLMS DNR in stage B (`patches/dnr-v2b/dnr-v2b-nlms.toml`, PR #<n>), on the `nlms-refined` kernel of #205, merged with integration (#212's Wiener FFT included). It is not for release.
+  - `lms_entry` sits behind the retargeted `callp` at 0x1180DC90. On the NLMS path it stores the kernel's `K` input, `K[min(level, 15)]` from the latched level.
   - `lms_select`, and the path chosen from ID 0x7B, are in `dnr_v2b` under `-DDNR_V2B_NLMS`: AUTO gives NLMS on CW and data (maintainer's decision), and 3 gives NLMS.
-  - The kernel (`nlms-refined`, with its K table) sits in the stock DNF's dead code. Its scratch overlays `wnr`; its smoothed power `nlms_power` is in the C image, zeroed with the weights on a kernel change and after stock's OFF->ON reset.
+  - The kernel sits in the stock DNF's dead code, byte for byte its `feat_nlms.pin`. Its scratch overlays `wnr`. Its `ps` persists in `nlms_power` (region B), copied into and out of the scratch around each NLMS call, and zeroed with the weights on a kernel change and after stock's OFF->ON reset.
   - Verified in the C674x model:
     - the kernel at its placement equals the `nlms-refined` specification;
-    - `lms_entry` keeps every register but A0;
-    - running against a `dnr_process` double, mode switches carry nothing across, `nlms_power` is zeroed where the model resets it, AUTO routes by class, and explicit WIENER/LMS equals stage B bit for bit.
-  - Without the flag, the stage-B pins are unchanged.
+    - `lms_entry` keeps every argument register and sets `K` for levels 0-15, 16, 999, 0x7FFF and 0xFFFF;
+    - against a `dnr_process` double: mode switches carry nothing across; Wiener blocks that overwrite `ps` in the scratch leave NLMS exactly as without them; `nlms_power` is zeroed where the model resets it; AUTO routes by class; explicit WIENER/LMS equals stage B bit for bit.
+  - Without the flag, the stage-B pins are unchanged (integration's, after #212).
+  - Region A has 24 B left in this image.
 - Next: D11.3 step 3, naming and pins. WS7 sends ID 0x7B value 3 (#192).
 - Blocked: WS7 #192, for the menu value. The bench needs WS9 #193 (round C).
-- Bench: add a round-C row for `dnr-v2b-nlms` (#193): strong signal against stage A, AUTO against LMS on CW and data, and mode-switch listening.
+- Bench: add a round-C row for `dnr-v2b-nlms` (#193): strong signal against stage A, AUTO against LMS on CW and data, a sudden level jump, and mode-switch listening.

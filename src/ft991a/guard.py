@@ -32,7 +32,7 @@ _HEX_RUN: Final = re.compile(rb"(?:[0-9A-Fa-f]{2}[ \t]?){%d}" % HEX_RUN_BYTES)
 #: from its asm where binutils is installed. The exemption is capped, so a record cannot
 #: smuggle a firmware-sized blob past the hex rule where that test is skipped (as in CI).
 _ASSEMBLED: Final = re.compile(rb'(\basm = "[^\n]*?\bbytes = ")([0-9A-Fa-f]*)"')
-#: The largest assembly record the exemption covers (dnr-v2b-nlms's 1,408 bytes is the largest now).
+#: The largest assembly record the exemption covers (dnr-v2b-nlms's 1,760 bytes is the largest now).
 ASM_BYTES_MAX: Final = 4096
 #: And a new section's ``data = "<hex>"`` in a patch set: our own compiled C (ADR 0007), whose
 #: bytes ``dsp/target/build.sh`` re-derives against a pinned SHA-256. Capped the same way.

@@ -55,5 +55,7 @@ already in the buffer. It checks:
 uv run ft991a build path/to/AH067_V0207.SFL patches/rx-state-bits/rx-state-bits.toml -o build-R
 ```
 
-Bench: the draft procedure `bench.md` here (stock TFT: nothing changes); it moves to `docs/bench/` when the coordinator folds the status note. The values themselves are
-checked by WS8's tile procedure, with the TFT image that reads them.
+Bench: [`docs/bench/rx-state-bits.md`](../../docs/bench/rx-state-bits.md) (stock TFT: nothing
+changes). In the bench round it runs as `round-a-stock` 5.1 step 7 (the stock reference)
+and `round-c-main` 5.4 step 4 (the final MAIN). The values themselves are checked by WS8's
+tile procedure, with the TFT image that reads them.

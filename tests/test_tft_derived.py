@@ -114,11 +114,13 @@ def a_set(
     regions: list[tuple[int, int]] | None = None,
     target: str = "display",
     entries: list[tuple[int, str, str]] | None = None,
+    name: str = "test-set",
 ) -> PatchSet:
     return PatchSet.from_bytes(
         patch_set_toml(
             base=known_files.sha256(BASE),
             target=target,
+            name=name,
             regions=regions if regions is not None else [(BLOCK, BLOCK_END - BLOCK), TABLE_REGION],
             entries=entries if entries is not None else [],
             extra=extra,
@@ -530,6 +532,34 @@ def test_build_refuses_overlaps() -> None:
         build.apply_patch_sets(BASE, [a_set(repack_toml(), entries=entry)])
 
 
+def test_identical_repacks_in_several_sets_are_applied_once() -> None:
+    """The same [[repack]] in two sets (each buildable alone) is one repack in a build."""
+    alone = build.apply_patch_sets(BASE, [good_set(more="slot = 900\n")])
+    first = good_set(more="slot = 900\n")
+    second = a_set(repack_toml(), name="other-set")
+    both = build.apply_patch_sets(BASE, [first, second])
+    assert both.image == alone.image
+    manifest = json.loads(both.manifest)
+    assert [r["patch_set"] for r in manifest["images"]["repacks"]] == ["test-set"]
+    reversed_order = build.apply_patch_sets(BASE, [second, first])
+    assert reversed_order.image == alone.image
+    assert build.layout(BASE, [first, second]) == build.layout(BASE, [first])
+
+
+def test_differing_overlapping_repacks_are_refused() -> None:
+    """A second repack of part of the same block is a different record: still refused."""
+    tail = t.table_entry(BASE, 30) + 20  # images 31 and 32 follow image 30's 20-byte header
+    part = a_set(repack_toml(images="[31, 32]", start=tail, size=BLOCK_END - tail), name="other")
+    with pytest.raises(
+        PatchError,
+        match=(
+            rf"^table entry 0x{t.TABLE + 4 * 31:X} \(repack other image 31\) overlaps "
+            rf"table entry 0x{t.TABLE + 4 * 31:X} \(repack test-set image 31\)$"
+        ),
+    ):
+        build.apply_patch_sets(BASE, [a_set(repack_toml()), part])
+
+
 def test_build_refuses_a_bad_repack() -> None:
     with pytest.raises(PatchError, match=f"^test-set: repack 0x{BLOCK:X}: the images end at"):
         build.apply_patch_sets(BASE, [a_set(repack_toml(images="[30, 31]"))])
@@ -594,6 +624,20 @@ def test_t7_passes_a_clean_build() -> None:
             "references into freed space land only on derived cells and headers"
         ),
     )
+
+
+def test_t7_checks_a_shared_repack_once() -> None:
+    """Two sets sharing a [[repack]], or one set repeating it, report what one set does."""
+    first = good_set(more="slot = 900\n")
+    image, _ = built(first)
+    alone = preflight._Inputs(image, BASE, [first], b"", Kind.DISPLAY, ())  # noqa: SLF001
+    shared = [first, a_set(repack_toml(), name="other-set")]
+    both = preflight._Inputs(image, BASE, shared, b"", Kind.DISPLAY, ())  # noqa: SLF001
+    assert preflight._tft_images(both) == preflight._tft_images(alone)  # noqa: SLF001
+    assert preflight._tft_images(alone)[1].startswith("3 repacked image(s)")  # noqa: SLF001
+    twice = a_set(repack_toml() + repack_toml())
+    assert build.apply_patch_sets(BASE, [twice]).image == built(a_set(repack_toml()))[0]
+    assert t7_of(built(twice)[0], twice)[1].startswith("3 repacked image(s)")
 
 
 def test_t7_allows_code_that_points_at_a_cell_or_header() -> None:

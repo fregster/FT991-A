@@ -1,11 +1,12 @@
 r"""Host model of WS8's scope layout records (``analysis/tft/scope_layouts.md`` §6, §7.1).
 
 The SH-2A layout engine (stage S2b) draws the main screen from a 20-byte **layout record**,
-never from per-state code. This module holds the four tap states as Python data, encodes
+never from per-state code. This module holds the five tap states as Python data, encodes
 them to the exact bytes the engine reads, and checks the geometric rules every record must
 keep:
 
-* :data:`STATES` are the four records of §6, in state-byte order (state byte 0 = state 1);
+* :data:`STATES` are the five records of §6 and §14, in state-byte order (state byte 0 =
+  state 1);
 * :func:`encode` / :func:`decode` convert one record to and from its 20 bytes (§7.1 table);
 * :func:`violations` lists every rule a record breaks (an empty list means it is valid);
 * :func:`site_values` gives, for a record, the value of every stock geometry immediate that
@@ -14,7 +15,7 @@ keep:
 
 Usage::
 
-    # print the four records as hex, one per line, with their field values
+    # print the five records as hex, one per line, with their field values
     uv run python tools/display/layouts.py
 """
 
@@ -25,7 +26,7 @@ from dataclasses import astuple, dataclass, fields
 from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
 #: Record size in bytes: 19 one-byte fields and one pad byte, a multiple of 4.
 RECORD_SIZE: Final = 20
@@ -68,8 +69,9 @@ class Layout:
 
 FIELDS: Final = tuple(f.name for f in fields(Layout))
 
-#: The four tap states of §6. ``tx_layout`` is a record index (state - 1): states 3 and 4
-#: show states 1 and 2 while transmitting.
+#: The five tap states of §6 and §14. ``tx_layout`` is a record index (state - 1): states 3
+#: and 4 show states 1 and 2 while transmitting, and state 5 shows state 1 (its SPECTRUM path
+#: stays forced, so it is 5-lite in transmit).
 STATES: Final = (
     # 1 Original (stock): every value read in the stock image.
     Layout(STOCK_BAR, 90, 38, 87, 115, 129, 137, 61, 138, 29, 168, 29, 138, 59, 187, 137, 60, 0, 0),
@@ -78,10 +80,13 @@ STATES: Final = (
     Layout(
         COMPACT_BAR, 90, 30, 87, 118, 121, 129, 73, 130, 20, 151, 50, 142, 59, 191, 129, 72, 1, 0
     ),
-    # 3 Full screen, original proportions (design, S3).
+    # 3 Full screen, original proportions (S3b).
     Layout(HIDDEN, 0, 0, 87, 118, 88, 96, 106, 97, 51, 149, 52, 97, 104, 191, 96, 105, 0, 0),
-    # 4 Full screen, compact proportions (design, S3).
+    # 4 Full screen, compact proportions (S3b).
     Layout(HIDDEN, 0, 0, 87, 118, 88, 96, 106, 97, 29, 127, 74, 97, 104, 191, 96, 105, 1, 0),
+    # 5 SPECTRUM ONLY, full screen (5-full, S3b): state 3's record; its path is forced to
+    # SPECTRUM, so the WATER FALL fields are never drawn.
+    Layout(HIDDEN, 0, 0, 87, 118, 88, 96, 106, 97, 51, 149, 52, 97, 104, 191, 96, 105, 0, 0),
 )
 
 
@@ -218,7 +223,7 @@ def site_values(layout: Layout) -> dict[int, int]:
 OVERLAY_SITES: Final = (0x0C014EF8, 0x0C014EFC, 0x0C014F08, 0x0C014F4C, 0x0C014F50, 0x0C014F5C)
 BAR_CLEAR_SITES: Final = (0x0C015144, 0x0C01513C)
 #: Stock meter art: 38 rows at y 90; overlays 36 x 14 from source rows 4 and 20; the bar
-#: zone is rows 16-21 (cleared as y 106 up to 112).
+#: zone is rows 16-21; the clear (106, 112) covers y 106-112, both edges inclusive (§18).
 METER_ROWS, METER_Y = 38, 90
 OVERLAY_SOURCES: Final = (4, 20)
 OVERLAY_H, OVERLAY_W = 14, 36
@@ -381,8 +386,10 @@ def all_site_values(layout: Layout) -> dict[int, int]:
 
 #: What a hook entry's per-state word means (piece c2): nothing; the buffer the call's RAM
 #: descriptor must point at (written with the h at blit time); or the cell map, a list of
-#: (stock cell, derived cell) pairs ending in a zero word, searched for r5.
-KIND_NONE, KIND_BUFFER, KIND_CELLS = 0, 1, 2
+#: (stock cell, derived cell) pairs ending in a zero word, searched for r5. Kind 3 (S3a,
+#: :data:`KIND_EXTRA`) adds a blit; kind 4 (S3b) skips the call: the hook returns to the
+#: caller without drawing (no caller of a skipped blit reads r0 after it).
+KIND_NONE, KIND_BUFFER, KIND_CELLS, KIND_SKIP = 0, 1, 2, 4
 #: The current screen frame's ID (read by 0x0C01A66C). Rule P0: the hook treats every state
 #: as state 1 unless it is 0x20 or 0x21, the two IDs the main-screen redraw serves (§6).
 FRAME_ID: Final = 0x0C37D30C
@@ -399,10 +406,25 @@ BUFFER_CALLS: Final = {
     0x0C015974: (BUFFER_A, BUFFER_A),  # waterfall, cell 0x0C37D2A8
     0x0C0159D8: (BUFFER_C, BUFFER_C),  # SPECTRUM, cell 0x0C37D2A4
 }
-#: The image blits whose art state 2 replaces through the cell map (frames, meter, box).
+#: The image blits whose art a state replaces through its cell map (frames, meter, box,
+#: and from S3b the two SPECTRUM-mode centre lines, which state 2 leaves stock).
 IMAGE_CALLS: Final = frozenset(
-    {0x0C015924, 0x0C0159AE, 0x0C00ADA0, 0x0C00ACB2, 0x0C014FEC, 0x0C0150F8, 0x0C014F14, 0x0C014F68}
+    {
+        0x0C015924,
+        0x0C0159AE,
+        0x0C00ADA0,
+        0x0C00ACB2,
+        0x0C014FEC,
+        0x0C0150F8,
+        0x0C014F14,
+        0x0C014F68,
+        0x0C01560E,
+        0x0C015654,
+    }
 )
+#: The meter's own blits (background, two bar paths, two scale overlays): a hidden meter
+#: (states 3-5) skips them (kind 4). Box 124 is not among them: it is the background.
+METER_CALLS: Final = frozenset({0x0C00ADA0, 0x0C014FEC, 0x0C0150F8, 0x0C014F14, 0x0C014F68})
 
 
 def hook_entry_size(states: int) -> int:
@@ -410,55 +432,138 @@ def hook_entry_size(states: int) -> int:
     return 4 + 12 * states
 
 
-def call_word(ret: int, state: int, cell_map: int) -> tuple[int, int]:
-    """``(kind, word)`` of the call returning at ``ret`` in state index ``state``.
+def buffer_plan(ret: int, state: int) -> tuple[int, int, int | None, int | None]:
+    """``(kind, word, y, h)`` of buffer call ``ret`` in state index ``state`` (§15).
+
+    ``y`` and ``h`` replace the record's values when not None (a split's first part).
+    States 1 and 2 as c2. States 3-5: the WATER FALL spectrum in C; the waterfall in A (52
+    rows), or for state 4 A + B (58 rows) and the tail in C rows 29-44 by an extra blit
+    through the idle SPECTRUM cell; the SPECTRUM path as two parts, A + B rows 1-45 (an
+    extra blit through the idle waterfall cell, first) and C rows 0-58 (the main blit).
+    """
+    layout = STATES[state]
+    if layout.meter_style != HIDDEN:
+        return KIND_BUFFER, BUFFER_CALLS[ret][state], None, None
+    if ret == SPECTRUM_CALL:
+        return (
+            KIND_EXTRA,
+            EXTRA_SPECTRUM,
+            layout.full_y + SPECTRUM_TOP,
+            layout.full_h - SPECTRUM_TOP,
+        )
+    if ret == WATERFALL_CALL and layout.wf_h > AB_ROWS:
+        return KIND_EXTRA, EXTRA_WATERFALL, None, AB_ROWS
+    return KIND_BUFFER, BUFFER_CALLS[ret][1], None, None
+
+
+def call_entry(ret: int, params: dict[str, int], state: int) -> tuple[int, ...]:
+    """``(y, w, h, kind, word)`` of the call returning at ``ret`` in state index ``state``.
 
     State 1 (index 0) keeps every stock cell, so only its buffer calls carry a word: the
-    stock buffer, which the descriptor already holds.
+    stock buffer, which the descriptor already holds. A hidden meter's calls are skipped.
     """
+    layout = STATES[state]
+    hidden = layout.meter_style == HIDDEN
+    if hidden and ret in METER_CALLS:
+        return KEEP, KEEP, KEEP, KIND_SKIP, 0
+    values = site_values(layout) if hidden else all_site_values(layout)
+    y, w, h = (KEEP if params.get(p) is None else values[params[p]] for p in PARAMS)
     if ret in BUFFER_CALLS:
-        return KIND_BUFFER, BUFFER_CALLS[ret][state]
+        kind, word, new_y, new_h = buffer_plan(ret, state)
+        return new_y or y, w, new_h or h, kind, word
     if state and ret in IMAGE_CALLS:
-        return KIND_CELLS, cell_map
-    return KIND_NONE, 0
+        return y, w, h, KIND_CELLS, CELL_MAPS[state]
+    return y, w, h, KIND_NONE, 0
 
 
-def hook_table(layouts: Sequence[Layout], cell_map: int) -> bytes:
+def hook_table(states: int) -> bytes:
     """The hook's table: one entry per :data:`BLIT_CALLS` call, then a zero word.
 
-    An entry is the return address (u32), then for each layout in state order y, w, h
-    (u16 each, :data:`KEEP` = leave the stock argument), the kind (u16) and its word (u32).
+    An entry is the return address (u32), then for each state index y, w, h (u16 each,
+    :data:`KEEP` = leave the stock argument), the kind (u16) and its word (u32).
     """
-    values = [all_site_values(layout) for layout in layouts]
     out = bytearray()
     for ret, params in BLIT_CALLS:
         out += ret.to_bytes(4, "big")
-        for state, by_site in enumerate(values):
-            for param in PARAMS:
-                site = params.get(param)
-                out += (KEEP if site is None else by_site[site]).to_bytes(2, "big")
-            kind, word = call_word(ret, state, cell_map)
-            out += kind.to_bytes(2, "big") + word.to_bytes(4, "big")
+        for state in range(states):
+            *values, word = call_entry(ret, params, state)
+            out += b"".join(v.to_bytes(2, "big") for v in values) + word.to_bytes(4, "big")
     return bytes(out + bytes(4))
 
 
-def cell_map(cells: dict[int, int]) -> bytes:
-    """(stock cell, derived cell) pairs for ``{stock image index: derived cell}``, then 0."""
+def cell_pairs(cells: dict[int, int]) -> bytes:
+    """(stock cell, derived cell) pairs for ``{stock image index: derived cell}``, sorted."""
     pairs = sorted((IMAGE_TABLE + 4 * index, cell) for index, cell in cells.items())
-    return b"".join(a.to_bytes(4, "big") + b.to_bytes(4, "big") for a, b in pairs) + bytes(4)
+    return b"".join(a.to_bytes(4, "big") + b.to_bytes(4, "big") for a, b in pairs)
 
 
-def state_asm(states: int) -> tuple[str, ...]:
+def cell_map(cells: dict[int, int]) -> bytes:
+    """:func:`cell_pairs`, then the zero word that ends the map."""
+    return cell_pairs(cells) + bytes(4)
+
+
+#: The transmit flag (S3b): bit 1 of frame byte 2, which ``patches/tx-status-bit`` (#85)
+#: makes MAIN set while it transmits, in the TFT's record of the latest common block
+#: (``analysis/tft/tx_status_bit.md`` §1-§2: 0x0C31CF78 + 1; no stock TFT code reads it).
+TX_BYTE: Final = 0x0C31CF79
+TX_BIT: Final = 1
+#: Map-table entries per transmit flag: state bytes 0-7 (8 and above count as state 1).
+MAP_STRIDE: Final = 8
+
+
+def state_map(layouts: Sequence[Layout]) -> bytes:
+    """The engine's state index for each state byte 0-7, receiving then transmitting.
+
+    Receiving, state byte s is index s; transmitting, it is the record's ``tx_layout``
+    (states 3 and 4 show 1 and 2, state 5 shows 1). Unknown bytes are state 1 both ways.
+    """
+    rx = [s if s < len(layouts) else 0 for s in range(MAP_STRIDE)]
+    tx = [layouts[s].tx_layout if s < len(layouts) else 0 for s in range(MAP_STRIDE)]
+    return bytes(rx + tx)
+
+
+def index_asm(dst: str, scratch: str, label: str) -> tuple[str, ...]:
+    """``dst`` = the engine's state index from the map table; ``scratch`` is clobbered.
+
+    It reads the state byte (8 or more counts as 0) and the transmit bit, then the map
+    entry ``byte + 8 x TX`` (:func:`state_map`). The routine must define the literals 86
+    (:data:`STATE_BYTE`), 87 (:data:`TX_BYTE`) and 88 (the map table).
+    """
+    return (
+        f"\tmov.l 86f,{dst}",
+        f"\tmov.b @{dst},{dst}",
+        f"\textu.b {dst},{dst}",
+        f"\tmov #{MAP_STRIDE},{scratch}",
+        f"\tcmp/hs {scratch},{dst}",
+        f"\tbf {label}f",
+        f"\tmov #0,{dst}",
+        f"{label}:\tmov.l 87f,{scratch}",
+        f"\tmov.b @{scratch},{scratch}",
+        *(f"\tshlr {scratch}",) * (TX_BIT + 1),
+        f"\tmovt {scratch}",
+        f"\tshll2 {scratch}",
+        f"\tshll {scratch}",
+        f"\tadd {scratch},{dst}",
+        f"\tmov.l 88f,{scratch}",
+        f"\tadd {scratch},{dst}",
+        f"\tmov.b @{dst},{dst}",
+    )
+
+
+def index_literals() -> tuple[str, ...]:
+    """The three literals :func:`index_asm` loads (after an ``.align 2``)."""
+    return (
+        f"86:\t.long 0x{STATE_BYTE:08X}",
+        f"87:\t.long 0x{TX_BYTE:08X}",
+        f"88:\t.long 0x{STATE_MAP:08X}",
+    )
+
+
+def state_asm() -> tuple[str, ...]:
     """r2 = the state index, under rule P0; r3 is scratch. Labels 81-82 are used."""
     return (
-        "\tmov.l 92f,r2",
-        "\tmov.b @r2,r2",
-        "\textu.b r2,r2",
-        f"\tmov #{states},r3",
-        "\tcmp/hs r3,r2",
-        "\tbf 81f",
-        "\tmov #0,r2",
-        "81:\tmov.l 93f,r3",
+        *index_asm("r2", "r3", "81"),
+        "\tmov.l 93f,r3",
         "\tmov.b @r3,r3",
         "\textu.b r3,r3",
         f"\tadd #-{SCOPE_FRAME_IDS[0]},r3",
@@ -467,6 +572,81 @@ def state_asm(states: int) -> tuple[str, ...]:
         "\tbt 82f",
         "\tmov #0,r2",
         "82:",
+    )
+
+
+def extra_asm() -> tuple[str, ...]:
+    """Kind 3 (S3a, §15.2): the main call's descriptor from the record, then one more blit.
+
+    Entered at label 30 with r1 = the record (:func:`extra_record`). It writes the main
+    buffer and h into r5's descriptor, saves PR, r0 and r4-r7, pushes the flag, the extra
+    h and w, points the extra cell's descriptor at the extra buffer and h, calls the blit
+    with r5 = the extra cell and r7 = the extra y (r4 and r6 as the caller set them), then
+    pops all of it and falls through to the main call's jump at label 9.
+    """
+    return (
+        "30:\tmov.l @r5,r3",
+        "\tmov.l @r1,r2",
+        "\tmov.l r2,@(16,r3)",
+        "\tmov.l @(4,r15),r2",
+        "\tadd #4,r3",
+        "\tmov.w r2,@r3",
+        "\tsts.l pr,@-r15",
+        "\tmov.l r0,@-r15",
+        "\tmov.l r4,@-r15",
+        "\tmov.l r5,@-r15",
+        "\tmov.l r6,@-r15",
+        "\tmov.l r7,@-r15",
+        "\tmov.l @(32,r15),r2",
+        "\tmov.l r2,@-r15",
+        "\tmov r1,r3",
+        "\tadd #10,r3",
+        "\tmov.w @r3,r2",
+        "\tmov.l r2,@-r15",
+        "\tmov.l @(32,r15),r2",
+        "\tmov.l r2,@-r15",
+        "\tmov.l @(4,r1),r5",
+        "\tmov r1,r3",
+        "\tadd #8,r3",
+        "\tmov.w @r3,r7",
+        "\tmov.l @r5,r3",
+        "\tmov.l @(12,r1),r2",
+        "\tmov.l r2,@(16,r3)",
+        "\tmov.l @(4,r15),r2",
+        "\tadd #4,r3",
+        "\tmov.w r2,@r3",
+        "\tmov.l 94f,r3",
+        "\tjsr/n @r3",
+        "\tadd #12,r15",
+        "\tmov.l @r15+,r7",
+        "\tmov.l @r15+,r6",
+        "\tmov.l @r15+,r5",
+        "\tmov.l @r15+,r4",
+        "\tmov.l @r15+,r0",
+        "\tlds.l @r15+,pr",
+    )
+
+
+#: Kind 3: a buffer call with one more blit (S3a): its word points at an extra record.
+KIND_EXTRA: Final = 3
+#: The three buffer calls by role, and the cells the extra blits borrow (§15.1): the idle
+#: SPECTRUM cell in WATER FALL mode, the idle waterfall cell in SPECTRUM mode.
+SPECTRUM_CALL, WATERFALL_CALL = 0x0C0159D8, 0x0C015974
+SPECTRUM_CELL, WATERFALL_CELL = 0x0C37D2A4, 0x0C37D2A8
+
+
+def extra_record(main: int, cell: int, y: int, h: int, buffer: int) -> bytes:
+    """Kind 3's record: the main buffer, then the extra blit's cell, y, h and buffer.
+
+    The main call's buffer (u32), the extra cell (u32), y and h (u16) and buffer (u32). The
+    extra blit uses the main call's x, w and flag.
+    """
+    return (
+        b"".join(
+            (main.to_bytes(4, "big"), cell.to_bytes(4, "big"), y.to_bytes(2, "big")),
+        )
+        + h.to_bytes(2, "big")
+        + buffer.to_bytes(4, "big")
     )
 
 
@@ -493,7 +673,7 @@ def hook_asm(table: int, states: int) -> str:
             "\tcmp/eq r2,r3",
             "\tbf/s 1b",
             f"\tadd #{entry},r1",
-            *state_asm(states),
+            *state_asm(),
             "\tmov r2,r3",
             "\tshll r3",
             "\tadd r2,r3",
@@ -518,6 +698,8 @@ def hook_asm(table: int, states: int) -> str:
             "\tbt 7f",
             "\ttst r2,r2",
             "\tbt 9f",
+            "\tshlr r2",
+            "\tbf 29f",
             "6:\tmov.l @r1+,r2",
             "\ttst r2,r2",
             "\tbt 9f",
@@ -526,19 +708,25 @@ def hook_asm(table: int, states: int) -> str:
             "\tmov.l @r1+,r2",
             "\tbra 9f",
             "\tmov r2,r5",
-            "7:\tmov.l @r5,r3",
+            "29:\trts/n",
+            "7:\ttst r2,r2",
+            "\tbf 30f",
+            "\tmov.l @r5,r3",
             "\tmov.l r1,@(16,r3)",
             "\tmov.l @(4,r15),r2",
             "\tadd #4,r3",
             "\tmov.w r2,@r3",
+            "\tbra 9f",
+            "\tnop",
+            *extra_asm(),
             "9:\tmov.l 94f,r3",
             "\tjmp @r3",
             "\tnop",
             "\t.align 2",
             f"91:\t.long 0x{table:08X}",
-            f"92:\t.long 0x{STATE_BYTE:08X}",
             f"93:\t.long 0x{FRAME_ID:08X}",
             f"94:\t.long 0x{BLIT:08X}",
+            *index_literals(),
             "",
         )
     )
@@ -614,8 +802,9 @@ def trace_call(image: bytes, start: int, sites: Sequence[int]) -> tuple[int, dic
 # to it with r1 = that painter's block for state 1, so every caller, including
 # tft-waterfall's ISR hook, reaches it unchanged.
 
-#: Our painter and its two parameter tables, in the pad after the hook table.
-PAINT: Final = 0x0C001D90
+#: Our painter: in the pad up to c2; from S3a (412 bytes, with the split and fill path) in
+#: the frame block's freed tail, read only, at a fixed address after the engine's tables.
+PAINT: Final = 0x0C0B3000
 #: The parameter blocks, moved in piece c1 to the end of the pad so the painter can grow:
 #: the SPECTRUM painter's blocks, then the WATER FALL painter's (state 1: 48 bytes each).
 BLOCKS: Final = 0x0C001F84
@@ -625,6 +814,8 @@ BLOCKS: Final = 0x0C001F84
 PARAMS_SIZE: Final = 60
 #: The column limit both painters wrap at.
 COLUMNS: Final = 299
+#: The sprites' colour key: the painters write it as 0 (black).
+KEY: Final = 0xF81F
 #: Painter modes, the high byte of a block's row count (piece c1): paint always (state 1),
 #: only while the scope shows WATER FALL mode (frame-0x21 record byte 0 bit 6 set), or only
 #: in SPECTRUM mode (bit 6 clear). A gated block paints nothing without a frame record.
@@ -692,28 +883,57 @@ WF_SPRITE_CELLS: Final = (
 )
 
 
-def painter_params(painter: Painter, layout: Layout, column_map_at: int = 0) -> bytes:
-    """The parameter block of ``painter`` under ``layout`` (state 1 or state 2).
+def painter_params(painter: Painter, state: int) -> bytes:
+    """The parameter block of ``painter`` in state index ``state`` (§15).
 
-    State 1 is the stock painter in every mode. In state 2 the SPECTRUM painter keeps its
-    stock constants but paints only in SPECTRUM mode, and the WATER FALL painter paints
-    ``spec_h`` rows into C from the derived sprites, through the column map at
-    ``column_map_at``, only in WATER FALL mode (§12.2, §13.1).
-
-    Raises:
-        ValueError: a layout other than states 1 and 2 (S3 adds the others).
+    State 1 is the stock painter in every mode. State 2 as c2: the SPECTRUM painter keeps
+    its stock constants but paints only in SPECTRUM mode, and the WATER FALL painter paints
+    ``spec_h`` rows into C from the derived sprites, through the column map, only in WATER
+    FALL mode. States 3-5: the SPECTRUM painter paints 104 rows split at 45 (A + B rows
+    1-45, then C) from the stock sprites through a row map and a column map, in SPECTRUM
+    mode (always in state 5); the WATER FALL painter paints ``spec_h`` rows into C from the
+    stock sprites (through maps when ``spec_h`` is not 29) in WATER FALL mode, never in
+    state 5.
     """
+    layout = STATES[state]
     words = (painter.buffer, painter.column, painter.level, painter.default, *painter.sprites)
-    if layout == STATES[0]:
+    forced = PATHS[state] == PATH_SPECTRUM
+    if state == 0:
         return params_block(ALWAYS, painter.rows, painter.rows, words, 0)
-    if layout != STATES[1]:
-        msg = "only states 1 and 2 have painter parameters so far"
-        raise ValueError(msg)
-    if painter.mode == SPECTRUM_ONLY:
+    if layout.meter_style != HIDDEN and painter.mode == SPECTRUM_ONLY:
         return params_block(SPECTRUM_ONLY, layout.full_h, painter.rows, words, 0)
-    data = tuple(cell + 4 for cell in WF_SPRITE_CELLS)
-    derived = (BUFFER_C, painter.column, painter.level, *data)
-    return params_block(WATERFALL_ONLY, layout.spec_h, painter.rows, derived, column_map_at)
+    if layout.meter_style != HIDDEN:
+        data = tuple(cell + 4 for cell in WF_SPRITE_CELLS)
+        derived = (BUFFER_C, painter.column, painter.level, *data)
+        return params_block(WATERFALL_ONLY, layout.spec_h, painter.rows, derived, COLUMN_MAP)
+    if painter.mode == SPECTRUM_ONLY:
+        split = (SPECTRUM_TOP_BUFFER, *words[1:])
+        return params_block(
+            ALWAYS if forced else SPECTRUM_ONLY,
+            layout.full_h,
+            painter.rows,
+            split,
+            FULL_COLUMNS,
+            split=SPECTRUM_TOP,
+            source_rows=painter.rows,
+            second=BUFFER_C,
+            row_map=FULL_ROWS,
+        )
+    rows = layout.spec_h
+    maps = (WF3_COLUMNS, WF3_ROWS) if rows != painter.rows else (0, 0)
+    return params_block(
+        NEVER if forced else WATERFALL_ONLY,
+        rows,
+        painter.rows,
+        (BUFFER_C, *words[1:]),
+        maps[0],
+        source_rows=painter.rows,
+        row_map=maps[1],
+    )
+
+
+#: Fill modes (§15.2): sprite (as c1), or the row table (level-coloured fill).
+FILL_SPRITE, FILL_TABLE = 0, 1
 
 
 def params_block(  # noqa: PLR0913 - one argument per block field
@@ -724,18 +944,21 @@ def params_block(  # noqa: PLR0913 - one argument per block field
     column_map: int,
     *,
     split: int = 0,
-    fill: int = 0,
+    fill: int = FILL_SPRITE,
+    source_rows: int = 0,
+    second: int = 0,
+    row_map: int = 0,
 ) -> bytes:
     """One 60-byte parameter block.
 
-    ``mode`` (u8) and the row count (u8), the sprite stride (u16), then ``words``: buffer,
+    ``mode`` (u8) and the row count N (u8), the sprite stride (u16), then ``words``: buffer,
     column and level variables, default sprite and six sprites (u32 each), then the column
-    map's address (0 = none), then split and fill (u8), the sprites' rows (u16, = rows: no
-    row map), the second part and the row map (u32, 0).
+    map's address (0 = none), then the split k and the fill mode (u8), the sprites' rows
+    (u16; 0 means N, no row map), the second part's address and the row map's (u32).
 
     Raises:
-        ValueError: a field does not fit, ``words`` is not 10 words, or a split or fill
-            other than 0 (the split painter comes with S3).
+        ValueError: a field does not fit, ``words`` is not 10 words, or the split, fill,
+            second part and row map do not agree (§15.2).
     """
     if len(words) != len(("buffer", "X", "L", "default")) + 6:
         msg = "a block holds buffer, X, L, the default and six sprites"
@@ -744,12 +967,48 @@ def params_block(  # noqa: PLR0913 - one argument per block field
     if not (0 <= mode <= NEVER and 0 < rows <= byte and 0 < stride <= byte):
         msg = f"mode {mode}, rows {rows} or stride {stride} out of range"
         raise ValueError(msg)
-    if split or fill:
-        msg = "piece c2 builds split 0 and fill 0 only"
+    source_rows = source_rows or rows
+    if not (0 <= split < rows and (split == 0) == (second == 0)):
+        msg = f"split {split} needs 0 < k < N and a second part, or k = 0 and none"
+        raise ValueError(msg)
+    if fill not in {FILL_SPRITE, FILL_TABLE} or (fill == FILL_TABLE and row_map):
+        msg = f"fill {fill}: 0 (sprite) or 1 (row table, no row map)"
+        raise ValueError(msg)
+    if (source_rows != rows) != bool(row_map) and fill == FILL_SPRITE:
+        msg = f"{source_rows} sprite rows for N = {rows} need a row map, and only then"
         raise ValueError(msg)
     out = bytes((mode, rows)) + stride.to_bytes(2, "big")
     out += b"".join(w.to_bytes(4, "big") for w in (*words, column_map))
-    return out + bytes((split, fill)) + rows.to_bytes(2, "big") + bytes(8)
+    out += bytes((split, fill)) + source_rows.to_bytes(2, "big")
+    return out + second.to_bytes(4, "big") + row_map.to_bytes(4, "big")
+
+
+def paint_column(  # noqa: PLR0913 - the block's fields
+    rows: int,
+    level: int,
+    pixel: Callable[[int], int],
+    *,
+    split: int = 0,
+    fill: int = FILL_SPRITE,
+    row_map: Sequence[int] | None = None,
+    table: Sequence[int] = (),
+) -> list[tuple[int, int, int]]:
+    """Host model of one painted column: ``(part, row in part, value)`` for r = 0..N-1.
+
+    ``pixel(s)`` is the sprite's pixel in sprite row s at the level's column; part 0 is the
+    buffer, part 1 the second part (rows from k on).
+    """
+    out = []
+    for r in range(rows):
+        part, row = (0, r) if not split or r < split else (1, r - split)
+        if fill == FILL_TABLE:
+            h = rows - 1 - r
+            value = table[h] if h <= level else 0
+        else:
+            value = pixel(row_map[r] if row_map else r)
+            value = 0 if value == KEY else value
+        out.append((part, row, value))
+    return out
 
 
 def nearest(index: int, source: int, target: int) -> int:
@@ -774,9 +1033,9 @@ def column_map(levels: int, columns: int) -> bytes:
     return bytes(nearest(level, columns, levels) for level in range(levels))
 
 
-def params_table(painter: Painter, layouts: Sequence[Layout], column_map_at: int = 0) -> bytes:
-    """The painter's blocks in state order."""
-    return b"".join(painter_params(painter, layout, column_map_at) for layout in layouts)
+def params_table(painter: Painter, states: int) -> bytes:
+    """The painter's blocks in state-index order."""
+    return b"".join(painter_params(painter, state) for state in range(states))
 
 
 def entry_asm(params: int) -> str:
@@ -798,7 +1057,7 @@ def entry_asm(params: int) -> str:
     )
 
 
-def paint_asm(states: int) -> str:
+def paint_asm() -> str:
     """SH-2A source of our painter (our own code), linked at :data:`PAINT`.
 
     Called with r1 = the painter's state-1 block, r4 = the level bytes and r5 = the
@@ -821,14 +1080,8 @@ def paint_asm(states: int) -> str:
             "\tmov r5,r0",
             "\tmov.b @(r0,r4),r8",
             "\textu.b r8,r8",
-            "\tmov.l 91f,r1",
-            "\tmov.b @r1,r1",
-            "\textu.b r1,r1",
-            f"\tmov #{states},r2",
-            "\tcmp/hs r2,r1",
-            "\tbf 1f",
-            "\tmov #0,r1",
-            f"1:\tmov #{PARAMS_SIZE},r0",
+            *index_asm("r1", "r2", "85"),
+            f"\tmov #{PARAMS_SIZE},r0",
             "\tmulr r0,r1",
             "\tadd r1,r14",
             "\tmov #33,r4",
@@ -926,6 +1179,14 @@ def paint_asm(states: int) -> str:
             "8:\tmov.l @r9,r1",
             "\tshll r1",
             "\tadd r8,r1",
+            "\tmov r14,r7",
+            "\tadd #48,r7",
+            "\tmov.w @r7,r7",
+            "\ttst r7,r7",
+            "\tbf 20f",
+            "\tmov.l @(56,r14),r7",
+            "\ttst r7,r7",
+            "\tbf 20f",
             "\tmov r12,r2",
             "\tmov r10,r3",
             "\tmovi20 #0xF81F,r4",
@@ -940,17 +1201,87 @@ def paint_asm(states: int) -> str:
             "\tdt r3",
             "\tbf/s 10b",
             "\tadd r5,r1",
-            "\tmov.l @r9,r1",
+            "19:\tmov.l @r9,r1",
             "\tadd #1,r1",
             "\trts",
             "\tmov.l r1,@r9",
+            *split_asm(),
             "\t.align 2",
-            f"91:\t.long 0x{STATE_BYTE:08X}",
             "92:\t.long 0x0C019D02",
             "93:\t.long 0xFFE7FFFF",
             "94:\t.long 0x80808081",
+            *index_literals(),
             "",
         )
+    )
+
+
+def split_asm() -> tuple[str, ...]:
+    """The painter's general column (S3a, §15.2): split, row map and fill mode.
+
+    Entered from the column subroutine with r1 = buffer + 2X, r12 = the sprite at its
+    column, r11 = 2 x stride, r10 = N, r9 = &X, r14 = the block; ends at label 19 (the
+    column advance). Logical row r (0 = top) goes to buffer + 598 r below the split k and
+    to second + 2X + 598 (r - k) from it. Fill 0 reads sprite row ``row_map[r]`` (r without
+    a map), the colour key 0xF81F as 0; fill 1 writes table[h] with h = N - 1 - r when
+    h <= the level, else 0 (the table is the default-sprite word). Uses r0-r7.
+    """
+    return (
+        "20:\tmov #0,r3",
+        "\tmov r1,r6",
+        "21:\tmov r14,r7",
+        "\tadd #48,r7",
+        "\tmov.b @r7,r7",
+        "\textu.b r7,r7",
+        "\ttst r7,r7",
+        "\tbt 22f",
+        "\tcmp/eq r3,r7",
+        "\tbf 22f",
+        "\tmov.l @(52,r14),r6",
+        "\tmov.l @r9,r0",
+        "\tshll r0",
+        "\tadd r0,r6",
+        "22:\tmov r14,r7",
+        "\tadd #49,r7",
+        "\tmov.b @r7,r7",
+        "\ttst r7,r7",
+        "\tbf 25f",
+        "\tmov.l @(56,r14),r7",
+        "\tmov r3,r0",
+        "\ttst r7,r7",
+        "\tbt 23f",
+        "\tmov.b @(r0,r7),r0",
+        "\textu.b r0,r0",
+        "23:\tmov r11,r7",
+        "\tmulr r0,r7",
+        "\tadd r12,r7",
+        "\tmov.w @r7,r0",
+        "\textu.w r0,r0",
+        "\tmovi20 #0xF81F,r7",
+        "\tcmp/eq r7,r0",
+        "\tbf 26f",
+        "\tbra 26f",
+        "\tmov #0,r0",
+        "25:\tmov r10,r7",
+        "\tadd #-1,r7",
+        "\tsub r3,r7",
+        "\tmov.l @(12,r14),r0",
+        "\tmov.l @r0,r0",
+        "\tcmp/gt r0,r7",
+        "\tbt/s 26f",
+        "\tmov #0,r0",
+        "\tmov.l @(16,r14),r0",
+        "\tshll r7",
+        "\tadd r7,r0",
+        "\tmov.w @r0,r0",
+        "26:\tmov.w r0,@r6",
+        f"\tmovi20 #{ROW_BYTES},r7",
+        "\tadd r7,r6",
+        "\tadd #1,r3",
+        "\tcmp/ge r10,r3",
+        "\tbf 21b",
+        "\tbra 19b",
+        "\tnop",
     )
 
 
@@ -964,7 +1295,8 @@ def paint_asm(states: int) -> str:
 # height and, for another height, does the whole scroll on the first call and skips the
 # rest (layout_state2.md §9).
 
-SCROLL: Final = 0x0C001EF0
+#: The scroll hook: in the pad up to S3a; from S3b in the freed tail, after the painter.
+SCROLL: Final = 0x0C0B3200
 COPY: Final = 0x0C01DEFC
 COPY_LITERAL: Final = 0x0C016004
 LINE_PAINTER: Final = 0x0C015E98
@@ -973,40 +1305,101 @@ COPY_RETURN: Final = 0x0C015F78
 WATERFALL_BUFFER: Final = 0x0C3146B8
 ROW_BYTES: Final = 598
 STOCK_WATERFALL_ROWS: Final = 29
+#: Rows of A + B together (A = 29 rows, then B): the most a waterfall's top part can use.
+AB_ROWS: Final = 58
 
 
-def scroll_rows(layouts: Sequence[Layout]) -> bytes:
-    """The scroll hook's table: each state's waterfall rows, as u32, in state order."""
-    return b"".join(layout.wf_h.to_bytes(4, "big") for layout in layouts)
+def scroll_record(rows: int, split: int = 0, tail: int = 0, *, gated: bool = False) -> bytes:
+    """One state's scroll record (§15.2): W (u16), the split k (u8), the gate (u8), Q (u32).
+
+    Logical waterfall row j is A + 598 j below k and Q + 598 (j - k) from k (k = 0: all in
+    A). The stock height with no split passes every copy through. W = 0 never scrolls (a
+    state that shows no waterfall, S3b). A gated record scrolls only while the scope shows
+    WATER FALL mode (frame-0x21 record byte 0 bit 6), so an auto state whose SPECTRUM mode
+    uses A + B for its spectrum (states 3 and 4) does not move those rows.
+
+    Raises:
+        ValueError: k is not below W, the split and the tail disagree, the top part does
+            not fit A + B (58 rows), or a split or gated waterfall has the stock height.
+    """
+    if not rows and (split or tail or gated):
+        msg = "a state that never scrolls has no split, tail or gate"
+        raise ValueError(msg)
+    if rows and not (
+        0 <= split < rows and (split == 0) == (tail == 0) and (split or rows) <= AB_ROWS
+    ):
+        msg = f"waterfall {rows} rows split at {split}: need k < W, k <= 58, a tail iff k > 0"
+        raise ValueError(msg)
+    if (split or gated) and rows == STOCK_WATERFALL_ROWS:
+        msg = "a split or gated waterfall cannot have the stock height (it would pass through)"
+        raise ValueError(msg)
+    head = rows.to_bytes(2, "big") + bytes((split, int(gated)))
+    return head + tail.to_bytes(4, "big")
 
 
-def scroll_asm(states: int, rows_table: int) -> str:
+def scroll_moves(rows: int, split: int = 0, tail: int = 0) -> list[tuple[int, int]]:
+    """Host model of one scroll: the (dst, src) row copies, in order, for W rows.
+
+    Logical rows W - 2 down to 0 move one row down; W <= 1 moves nothing.
+    """
+
+    def row(j: int) -> int:
+        return (
+            WATERFALL_BUFFER + ROW_BYTES * j
+            if not split or j < split
+            else tail + ROW_BYTES * (j - split)
+        )
+
+    return [(row(j + 1), row(j)) for j in range(rows - 2, -1, -1)]
+
+
+def scroll_plan(state: int) -> bytes:
+    """State index ``state``'s scroll record (§15).
+
+    States 1 and 2 as c2; state 3 its 52 rows in A + B, gated; state 4 74 rows split at 58
+    with the tail in C rows 29-44, gated; a forced-SPECTRUM state (5) never scrolls.
+    """
+    layout = STATES[state]
+    if PATHS[state] == PATH_SPECTRUM:
+        return scroll_record(0)
+    if layout.meter_style != HIDDEN:
+        return scroll_record(layout.wf_h)
+    if layout.wf_h <= AB_ROWS:
+        return scroll_record(layout.wf_h, gated=True)
+    return scroll_record(layout.wf_h, AB_ROWS, WATERFALL_TAIL, gated=True)
+
+
+def scroll_rows(states: int) -> bytes:
+    """The scroll hook's table: each state index's record, in order."""
+    return b"".join(scroll_plan(state) for state in range(states))
+
+
+def scroll_asm(rows_table: int) -> str:
     """SH-2A source of the scroll hook (our own code), linked at :data:`SCROLL`.
 
     Entered instead of the copy routine with r4 = dst, r5 = src, r6 = length. For the
     stock height it uses only r3 and r7 (r3 = the copy routine, as the caller left it; the
     copy routine writes r7 before reading it) and jumps to the copy routine. For another
     height it recognises the line painter's call (PR, length 598, src = dst - 598, dst a
-    row of the buffer): on the first, bottom call (dst = row 28) it copies rows N-2 down to
-    0 one row down, bottom-up like stock; later calls return at once. Anything else goes to
-    the copy routine.
+    row of the buffer): on the first, bottom call (dst = row 28) it moves logical rows
+    W-2 down to 0 one row down, bottom-up like stock, each row in A below the split k and
+    in the tail Q from k (S3a), so the join loses nothing; later calls return at once.
+    W <= 1 (the count is tested before the loop), or a gated record while frame 0x21 is
+    missing or shows SPECTRUM mode, moves nothing (S3b). Anything else goes to the copy
+    routine. The state is the engine's index
+    (:func:`index_asm`, transmit included).
     """
     first = (STOCK_WATERFALL_ROWS - 1) * ROW_BYTES
     return "\n".join(
         (
-            "\tmov.l 91f,r3",
-            "\tmov.b @r3,r3",
-            "\textu.b r3,r3",
-            f"\tmov #{states},r7",
-            "\tcmp/hs r7,r3",
-            "\tbf 1f",
-            "\tmov #0,r3",
-            "1:\tshll2 r3",
+            *index_asm("r3", "r7", "85"),
+            "\tshll2 r3",
+            "\tshll r3",
             "\tmov.l 92f,r7",
             "\tadd r7,r3",
-            "\tmov.l @r3,r3",
-            f"\tmov #{STOCK_WATERFALL_ROWS},r7",
-            "\tcmp/eq r7,r3",
+            "\tmov.w @r3,r7",
+            f"\tadd #-{STOCK_WATERFALL_ROWS},r7",
+            "\ttst r7,r7",
             "\tbf 2f",
             "9:\tmov.l 94f,r3",
             "\tjmp @r3",
@@ -1034,31 +1427,69 @@ def scroll_asm(states: int, rows_table: int) -> str:
             "\tbt 9b",
             "\trts",
             "\tnop",
-            "3:\tmovmu.l r12,@-r15",
-            "\tmov r3,r14",
+            "3:\tmovmu.l r10,@-r15",
+            "\tmov r3,r10",
+            "\tmov.w @r10,r14",
             "\tadd #-2,r14",
-            "\tmov r1,r13",
-            f"4:\tmovi20 #{ROW_BYTES},r0",
-            "\tmov r14,r12",
-            "\tmulr r0,r12",
-            "\tadd r13,r12",
-            "\tmov r12,r5",
-            "\tmov r12,r4",
-            "\tadd r0,r4",
-            "\tmov r0,r6",
+            "\tcmp/pz r14",
+            "\tbf 28f",
+            "\tmov.b @(3,r10),r0",
+            "\ttst r0,r0",
+            "\tbt 27f",
+            "\tmov #33,r4",
+            "\tmov.l 96f,r3",
+            "\tjsr/n @r3",
+            "\tsts fpscr,r2",
+            "\tmov.l 97f,r1",
+            "\tand r1,r2",
+            "\tlds r2,fpscr",
+            "\ttst r0,r0",
+            "\tbt 28f",
+            "\tmov.b @r0,r0",
+            "\ttst #64,r0",
+            "\tbt 28f",
+            "27:\tmov.b @(2,r10),r0",
+            "\textu.b r0,r11",
+            "\tmov.l @(4,r10),r12",
+            "\tmov.l 93f,r13",
+            "4:\tmov r14,r0",
+            "\tbsr 5f",
+            "\tnop",
+            "\tmov r10,r5",
+            "\tmov r14,r0",
+            "\tadd #1,r0",
+            "\tbsr 5f",
+            "\tnop",
+            "\tmov r10,r4",
+            f"\tmovi20 #{ROW_BYTES},r6",
             "\tmov.l 94f,r3",
             "\tjsr/n @r3",
             "\tadd #-1,r14",
             "\tcmp/pz r14",
             "\tbt 4b",
-            "\tmovmu.l @r15+,r12",
+            "28:\tmovmu.l @r15+,r10",
             "\trts/n",
+            "5:\ttst r11,r11",
+            "\tbt 6f",
+            "\tcmp/hs r11,r0",
+            "\tbf 6f",
+            "\tsub r11,r0",
+            f"\tmovi20 #{ROW_BYTES},r10",
+            "\tmulr r0,r10",
+            "\trts",
+            "\tadd r12,r10",
+            f"6:\tmovi20 #{ROW_BYTES},r10",
+            "\tmulr r0,r10",
+            "\trts",
+            "\tadd r13,r10",
             "\t.align 2",
-            f"91:\t.long 0x{STATE_BYTE:08X}",
             f"92:\t.long 0x{rows_table:08X}",
             f"93:\t.long 0x{WATERFALL_BUFFER:08X}",
             f"94:\t.long 0x{COPY:08X}",
             f"95:\t.long 0x{COPY_RETURN:08X}",
+            "96:\t.long 0x0C019D02",
+            "97:\t.long 0xFFE7FFFF",
+            *index_literals(),
             "",
         )
     )
@@ -1158,11 +1589,11 @@ def path_asm() -> str:
 
 # ------------------------------------------------------------- piece c2: state 2 is live
 
-#: The engine's state count from piece c2: states 1 and 2. State byte 4 (state 5, 5-lite)
-#: counts as state 1 everywhere except the path byte.
-ENGINE_STATES: Final = 2
-#: The tap cycle 1 -> 2 -> 5 -> 1 (state bytes) and each state byte's path.
-CYCLE: Final = (0, 1, 4)
+#: The engine's state count (S3b): all five states. A state byte of 5 or more is state 1;
+#: transmitting, :func:`state_map` sends states 3-5 to the records' ``tx_layout``.
+ENGINE_STATES: Final = 5
+#: The tap cycle 1 -> 2 -> 3 -> 4 -> 5 -> 1 (state bytes) and each state byte's path.
+CYCLE: Final = (0, 1, 2, 3, 4)
 PATHS: Final = (PATH_AUTO, PATH_AUTO, PATH_AUTO, PATH_AUTO, PATH_SPECTRUM)
 #: The bar-zone clear: the meter routine calls the rectangle routine 0x0C03740C (r4 = the
 #: rectangle, r5 = x0, r6 = top, r7 = x1, @r15 = bottom) through the literal-pool word
@@ -1171,13 +1602,24 @@ RECT: Final = 0x0C03740C
 RECT_LITERAL: Final = 0x0C015348
 #: Return address of the bar-zone clear's call (``jsr/n`` at 0x0C01514A).
 RECT_RETURN: Final = 0x0C01514C
+#: A hidden meter's bar-zone clear (S3b): the routine still sets a clip from the rectangle
+#: and fills it (0x0C0287BC, 0x0C0288B0, 0x0C025B1C), so the rectangle moves to row 205
+#: alone (top = bottom = 205: both far edges are inclusive, §18), which 0x0C00AC28 clears on
+#: every redraw anyway. Row 206 is the soft-key bar's top row and is not touched.
+HIDDEN_BAR_ROWS: Final = (205, 205)
+#: S3b's split parts (§15): the SPECTRUM path's top part is A + B rows 1-45 (A row 0 is the
+#: line painter's), its bottom part C rows 0-58; state 4's waterfall tail is C rows 29-44.
+SPECTRUM_TOP: Final = 45
+SPECTRUM_TOP_BUFFER: Final = BUFFER_A + ROW_BYTES
+WATERFALL_TAIL: Final = BUFFER_C + STATES[3].spec_h * ROW_BYTES
 #: Our tables and the rectangle hook live in the frame block's freed tail (a ``[[section]]``
 #: after the derived images, read only). Each table's address follows from the sizes.
 TAIL: Final = 0x0C0B2000
 RECT_HOOK: Final = TAIL
-HOOK_TABLE: Final = TAIL + 0x60
+HOOK_TABLE: Final = TAIL + 0xA0
 HOOK_TABLE_SIZE: Final = len(BLIT_CALLS) * hook_entry_size(ENGINE_STATES) + 4
-CELL_MAP: Final = HOOK_TABLE + HOOK_TABLE_SIZE
+STATE_MAP: Final = HOOK_TABLE + HOOK_TABLE_SIZE
+CELL_MAP: Final = STATE_MAP + 2 * MAP_STRIDE
 #: The derived cells state 2 draws instead of the stock images (``scope-layout-s2.toml``).
 DERIVED_CELLS: Final = {
     136: 0x0C09E9DC,
@@ -1205,25 +1647,92 @@ DERIVED_CELLS: Final = {
     832: 0x0C0AD2E0,
     159: 0x0C0ADEC8,
 }
+#: S3b's derived cells: the 106-row WATER FALL frames of states 3 and 4, and what states
+#: 3-5 share: box 124 at 118 rows (state 2's), the 106-row SPECTRUM frame and the 104-row
+#: centre lines.
+S3_FRAMES: Final = {
+    825: 0x0C0B3800,
+    826: 0x0C0B4CDC,
+    827: 0x0C0B61B8,
+    828: 0x0C0B7690,
+    829: 0x0C0B8B6C,
+    830: 0x0C0BA048,
+    831: 0x0C0BB524,
+    832: 0x0C0BCA00,
+}
+S4_FRAMES: Final = {
+    825: 0x0C0BDEDC,
+    826: 0x0C0BF01C,
+    827: 0x0C0C015C,
+    828: 0x0C0C1298,
+    829: 0x0C0C23D8,
+    830: 0x0C0C3518,
+    831: 0x0C0C4658,
+    832: 0x0C0C5798,
+}
+FULL_CELLS: Final = {124: DERIVED_CELLS[124], 159: 0x0C0C68D8, 152: 0x0C0C8684, 167: 0x0C0C8910}
 CELL_MAP_SIZE: Final = 8 * len(DERIVED_CELLS) + 4
-BLOCKS_C2: Final = CELL_MAP + CELL_MAP_SIZE
+#: State 3's map is its frames, then the shared cells; state 5's is that shared suffix.
+CELL_MAP_3: Final = CELL_MAP + CELL_MAP_SIZE
+CELL_MAP_5: Final = CELL_MAP_3 + 8 * len(S3_FRAMES)
+CELL_MAP_4: Final = CELL_MAP_5 + 8 * len(FULL_CELLS) + 4
+CELL_MAPS: Final = (0, CELL_MAP, CELL_MAP_3, CELL_MAP_4, CELL_MAP_5)
+BLOCKS_C2: Final = CELL_MAP_4 + 8 * (len(S4_FRAMES) + len(FULL_CELLS)) + 4
 BLOCKS_SIZE: Final = PARAMS_SIZE * ENGINE_STATES
-COLUMN_MAP: Final = BLOCKS_C2 + len(PAINTERS) * BLOCKS_SIZE
-SCROLL_ROWS: Final = COLUMN_MAP + STATES[1].spec_h
-RECT_TABLE: Final = SCROLL_ROWS + 4 * ENGINE_STATES
+#: The extra-blit records (kind 3): states 3-5's SPECTRUM top part, state 4's tail.
+EXTRA_SPECTRUM: Final = BLOCKS_C2 + len(PAINTERS) * BLOCKS_SIZE
+EXTRA_WATERFALL: Final = EXTRA_SPECTRUM + 16
+SCROLL_ROWS: Final = EXTRA_WATERFALL + 16
+RECT_TABLE: Final = SCROLL_ROWS + 8 * ENGINE_STATES
+#: Byte tables (column and row maps), each padded to 4 bytes: state 2's column map (20
+#: levels -> 29 columns), state 3's WATER FALL maps (51 rows from 29), states 3-5's
+#: SPECTRUM maps (104 rows from 59).
+COLUMN_MAP: Final = RECT_TABLE + 4 * ENGINE_STATES
+WF3_COLUMNS: Final = COLUMN_MAP + 20
+WF3_ROWS: Final = WF3_COLUMNS + 52
+FULL_COLUMNS: Final = WF3_ROWS + 52
+FULL_ROWS: Final = FULL_COLUMNS + 104
+TAIL_END: Final = FULL_ROWS + 104
 
 
-def rect_table(layouts: Sequence[Layout]) -> bytes:
-    """Per state the bar-zone clear's top and bottom (u16 each), from the meter style."""
+def byte_tables() -> bytes:
+    """The column and row maps, each padded to a multiple of 4 bytes."""
+    tables = (
+        column_map(STATES[1].spec_h, PAINTERS[1].rows),
+        column_map(STATES[2].spec_h, PAINTERS[1].rows),
+        bytes(sprite_rows(PAINTERS[1].rows, STATES[2].spec_h)),
+        column_map(STATES[2].full_h, PAINTERS[0].rows),
+        bytes(sprite_rows(PAINTERS[0].rows, STATES[2].full_h)),
+    )
+    return b"".join(t + bytes(-len(t) % 4) for t in tables)
+
+
+def extra_records() -> bytes:
+    """The two extra-blit records (§15.2): SPECTRUM top part, then state 4's tail."""
+    s3, s4 = STATES[2], STATES[3]
+    top = extra_record(BUFFER_C, WATERFALL_CELL, s3.full_y, SPECTRUM_TOP, SPECTRUM_TOP_BUFFER)
+    tail_rows = s4.wf_h - AB_ROWS
+    tail = extra_record(BUFFER_A, SPECTRUM_CELL, s4.wf_y + AB_ROWS, tail_rows, WATERFALL_TAIL)
+    return top + tail
+
+
+def rect_table(states: int) -> bytes:
+    """Per state index the bar-zone clear's top and bottom (u16 each), from the meter style.
+
+    A hidden meter's clear goes to :data:`HIDDEN_BAR_ROWS`.
+    """
     out = bytearray()
-    for layout in layouts:
-        sites = meter_style_sites(*STYLE_DROPS[layout.meter_style])
-        top, bottom = (sites[a] for a in BAR_CLEAR_SITES)
+    for layout in STATES[:states]:
+        if layout.meter_style == HIDDEN:
+            top, bottom = HIDDEN_BAR_ROWS
+        else:
+            sites = meter_style_sites(*STYLE_DROPS[layout.meter_style])
+            top, bottom = (sites[a] for a in BAR_CLEAR_SITES)
         out += top.to_bytes(2, "big") + bottom.to_bytes(2, "big")
     return bytes(out)
 
 
-def rect_asm(table: int, states: int) -> str:
+def rect_asm(table: int) -> str:
     """SH-2A source of the rectangle hook (our code), linked at :data:`RECT_HOOK`.
 
     The literal-pool word :data:`RECT_LITERAL` points here. For the bar-zone clear (PR =
@@ -1237,7 +1746,7 @@ def rect_asm(table: int, states: int) -> str:
             "\tmov.l 91f,r2",
             "\tcmp/eq r1,r2",
             "\tbf 9f",
-            *state_asm(states),
+            *state_asm(),
             "\ttst r2,r2",
             "\tbt 9f",
             "\tshll2 r2",
@@ -1251,31 +1760,148 @@ def rect_asm(table: int, states: int) -> str:
             "\tnop",
             "\t.align 2",
             f"91:\t.long 0x{RECT_RETURN:08X}",
-            f"92:\t.long 0x{STATE_BYTE:08X}",
             f"93:\t.long 0x{FRAME_ID:08X}",
             f"94:\t.long 0x{RECT:08X}",
             f"95:\t.long 0x{table:08X}",
+            *index_literals(),
+            "",
+        )
+    )
+
+
+#: The stock hit test 0x0C01D9F0 (S3b's tap areas). At 0x0C01DA20 it points r6 at the
+#: current screen's table (:data:`TOUCH_TABLES` + 408 x the screen word at
+#: :data:`SCREEN_WORD`) before it scans the entries; 20 bytes there call :func:`touch_asm`.
+HIT_HOOK: Final = 0x0C01DA20
+HIT_RESUME: Final = 0x0C01DA34
+TOUCH_TABLES: Final = 0x0C258E50
+SCREEN_WORD: Final = 0x0C37FED4
+SCREEN_STRIDE: Final = 408
+#: Table 0's entry count and S1's entry 4 (code 0xF0, x, y, w, h as u16).
+TOUCH_COUNT: Final = TOUCH_TABLES + 4
+TOUCH_ENTRY: Final = TOUCH_TABLES + 8 + 4 * 10
+S1_ENTRIES: Final = 5
+#: The tap-area routine and its table, after the engine tables in the freed tail.
+TOUCH: Final = 0x0C0B2B80
+TOUCH_AREAS: Final = TOUCH + 0x90
+
+
+def touch_areas(layouts: Sequence[Layout] = STATES) -> bytes:
+    """Per engine index: the tap area's (y, h) as u16.
+
+    A state that shows the meter keeps stock's area (S1's entry, y 137-197, maintainer
+    decision 2026-12-03); a full-screen state (hidden meter) takes its own frame
+    (``touch_y``, ``touch_h``).
+    """
+    stock = layouts[0]
+    out = b""
+    for lay in layouts:
+        area = lay if lay.meter_style == HIDDEN else stock
+        out += area.touch_y.to_bytes(2, "big") + area.touch_h.to_bytes(2, "big")
+    return out
+
+
+def hit_hook_asm() -> str:
+    """The 20 bytes at :data:`HIT_HOOK`.
+
+    They save PR (the hit test is a leaf), call :data:`TOUCH`, restore PR and resume at
+    :data:`HIT_RESUME` with the stock registers.
+    """
+    return "\n".join(
+        (
+            "\tsts.l pr,@-r15",
+            "\tmov.l 9f,r1",
+            "\tjsr/n @r1",
+            "\tlds.l @r15+,pr",
+            f"\tbra .+0x{HIT_RESUME - HIT_HOOK - 8:X}",
+            "\tnop",
+            "\t.align 2",
+            f"9:\t.long 0x{TOUCH:08X}",
+            "\tnop",
+            "\tnop",
+            "",
+        )
+    )
+
+
+def touch_asm(areas: int) -> str:
+    """SH-2A source of the tap-area routine (our code), linked at :data:`TOUCH`.
+
+    When table 0 has S1's five entries it writes entry 4's y and h: the area of the
+    engine's state index (transmit included, :func:`index_asm`) on the scope screens (frame
+    ID 0x20 or 0x21, rule P0), else stock's (index 0). It then sets r0, r1, r2, r5, r6 and
+    r7 exactly as the stock instructions it replaces, and keeps r3, r4 and r8-r15.
+    """
+    return "\n".join(
+        (
+            "\tmov.l r3,@-r15",
+            "\tmov.l 92f,r1",
+            "\tmov.l @r1,r0",
+            f"\tcmp/eq #{S1_ENTRIES},r0",
+            "\tbf 8f",
+            "\tmov #0,r2",
+            "\tmov.l 93f,r1",
+            "\tmov.b @r1,r0",
+            "\tcmp/eq #0x20,r0",
+            "\tbt 1f",
+            "\tcmp/eq #0x21,r0",
+            "\tbf 2f",
+            "1:",
+            *index_asm("r2", "r3", "81"),
+            "2:\tshll2 r2",
+            "\tmov.l 95f,r1",
+            "\tadd r2,r1",
+            "\tmov.w @r1+,r0",
+            "\tmov.w @r1,r3",
+            "\tmov.l 94f,r1",
+            "\tmov.w r0,@(4,r1)",
+            "\tmov r3,r0",
+            "\tmov.w r0,@(8,r1)",
+            "8:\tmov.l @r15+,r3",
+            "\tmov.l 96f,r1",
+            "\tmov.l @r1,r7",
+            "\tmov r7,r5",
+            f"\tmovi20 #{SCREEN_STRIDE},r1",
+            "\tmov r1,r0",
+            "\tmov r5,r2",
+            "\tmulr r0,r2",
+            "\tmov.l 97f,r6",
+            "\trts",
+            "\tadd r2,r6",
+            "\t.align 2",
+            f"92:\t.long 0x{TOUCH_COUNT:08X}",
+            f"93:\t.long 0x{FRAME_ID:08X}",
+            f"94:\t.long 0x{TOUCH_ENTRY:08X}",
+            f"95:\t.long 0x{areas:08X}",
+            f"96:\t.long 0x{SCREEN_WORD:08X}",
+            f"97:\t.long 0x{TOUCH_TABLES:08X}",
+            *index_literals(),
             "",
         )
     )
 
 
 def engine_tail() -> bytes:
-    """The data part of the tail, from :data:`HOOK_TABLE` to the end of :data:`RECT_TABLE`."""
-    layouts = STATES[:ENGINE_STATES]
+    """The data part of the tail, from :data:`HOOK_TABLE` to :data:`TAIL_END`."""
     parts = (
-        hook_table(layouts, CELL_MAP),
+        hook_table(ENGINE_STATES),
+        state_map(STATES),
         cell_map(DERIVED_CELLS),
-        *(params_table(p, layouts, COLUMN_MAP) for p in PAINTERS),
-        column_map(STATES[1].spec_h, PAINTERS[1].rows),
-        scroll_rows(layouts),
-        rect_table(layouts),
+        cell_pairs(S3_FRAMES),
+        cell_map(FULL_CELLS),
+        cell_pairs(S4_FRAMES),
+        cell_map(FULL_CELLS),
+        *(params_table(p, ENGINE_STATES) for p in PAINTERS),
+        extra_records(),
+        scroll_rows(ENGINE_STATES),
+        rect_table(ENGINE_STATES),
+        byte_tables(),
     )
     return b"".join(parts)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Command-line entry point: print the four records."""
+    """Command-line entry point: print the five records."""
     del argv
     print("state  bytes                                     " + " ".join(FIELDS))
     for state, layout in enumerate(STATES, start=1):
