@@ -18,7 +18,7 @@ session C-M, last of the round. It merges the checks of every feature procedure 
 this page is all you work from for this image. The feature procedures stay as the
 reference for why each check exists; their own steps are not run separately.
 
-Covers: `menu-dsp`, `dnr-v2b` (5.7), `scope-frame` (with 5.5, menu items 155–157), `ext-tx`, `ext-tx-label` (5.2–5.5), `tx-status-bit`, `po-in-tx` (5.3–5.5), `new-layout` (5.2 in transmit, 5.3, 5.4), `tile-keys` (5.4–5.7, when TF sends tile codes 5–9), `rx-state-bits` (5.3), `cat-build-id`, `scope-spans`, `cat-conformance` (5.2–5.3), `tx-sanity`, `scope-layout` (5.9), the display-menu and layout procedures (when they land).
+Covers: `menu-dsp`, `dnr-v2b` (5.7), `scope-frame` (with 5.5, menu items 155–157), `ext-tx`, `ext-tx-label` (5.2–5.5), `tx-status-bit`, `po-in-tx` (5.3–5.5), `new-layout` (5.2 in transmit, 5.3, 5.4), `tile-keys` (5.4–5.7, when TF sends tile codes 5–9), `rx-state-bits` (5.3), `cat-build-id`, `cat-dnr`, `scope-spans`, `cat-conformance` (5.2–5.3), `tx-sanity`, `scope-layout` (5.9), the display-menu and layout procedures (when they land).
 
 ## Safety
 
@@ -69,7 +69,7 @@ official file of the chip.
 | label | CPU | what | how to get it | expected SHA-256 |
 |---|---|---|---|---|
 | **S-MAIN** | MAIN | stock `AH067_V0207.SFL` | official download | `17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd` |
-| **MF** | MAIN | final: release 1 plus DNR menus 160–162, scope settings to the TFT, display menus 158–159, extended TX (item 154), TX flag, New-layout tile keys, PO in TX, waterfall menus 155–157, AGC/NB/DNR state bits | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/scope-spans/scope-spans.toml patches/cat-build-id/cat-build-id.toml patches/menu-dsp/menu-dsp.toml patches/scope-frame/scope-frame.toml patches/menu-display/menu-display.toml patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml patches/tx-status-bit/tx-status-bit.toml patches/tile-keys/tile-keys.toml patches/po-in-tx/po-in-tx.toml patches/menu-waterfall/menu-waterfall.toml patches/rx-state-bits/rx-state-bits.toml -o build-MF` | `2d63a704a6d742e78a0acd3ce390a59d3b36d87809436b8448da9cc39eb2f19e` |
+| **MF** | MAIN | final: release 1 plus DNR menus 160–162, scope settings to the TFT, display menus 158–159, extended TX (item 154), TX flag, New-layout tile keys, PO in TX, waterfall menus 155–157, AGC/NB/DNR state bits | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/scope-spans/scope-spans.toml patches/cat-build-id/cat-build-id.toml patches/menu-dsp/menu-dsp.toml patches/scope-frame/scope-frame.toml patches/menu-display/menu-display.toml patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml patches/tx-status-bit/tx-status-bit.toml patches/tile-keys/tile-keys.toml patches/po-in-tx/po-in-tx.toml patches/menu-waterfall/menu-waterfall.toml patches/rx-state-bits/rx-state-bits.toml patches/cat-ext/cat-ext.toml patches/cat-dnr/cat-dnr.toml -o build-MF` | `b94184831fb19a7f21fbd549b24d0ca87438736622b03a65bd3d2fb44695b230` |
 
 Updater, MAIN: the official `YFSW024.exe`, SHA-256
 `039f6b51e2ea71465a0e6be5346b867fa057450fed440a85110bc4b1075bbb24`, on your own Windows PC.
@@ -114,12 +114,16 @@ dummy load, analyser and fixed settings, so every result compares with round A.
    `162` `AUTO`. The last item wraps to 001 and back. Every item 001–153 is unchanged.
 2. CAT reads: `EX154;` `EX1540;`; `YX;` `YX0;`; `EX158;` `EX1581;`; `EX159;` `EX1590;`;
    `EX160;` `EX1600;`; `EX161;` `EX1611;`; `EX162;` `EX1620;`; `EX155;` `EX1550;`; `EX156;` `EX1560;`; `EX157;` `EX1570;`;
-   `YI;` `YI01CATID001;`.
+   `YI;` `YI01CATID001;`; `YN;` `YN0;`; `YL;` the level `RL0;` answers, as `YLnn;`.
 3. Menu 116 reaches 5 kHz (as round B 5.3 steps 1–2).
 4. `cat-conformance` 5.2–5.3: `MF.json` against `stock.json`, everything at defaults.
    **Expect:** `fail 0`; `0 difference(s)`.
 5. Power-cycle with 155–162 changed; **expect** kept; menu reset: **expect**
    every new item back to its default.
+6. YN and YL (`cat-dnr` sections 4–7, with DF and TF in place). Work through `cat-dnr`
+   5.1–5.8 and restore the settings as its section 7 says. **Expect:** every answer as its
+   tables give; `YN` follows menu 162 both ways and the DSP follows `YN` as it follows the
+   menu; `YL` acts exactly as `RL0` and never switches DNR on or off; `YN3;` answers `?;`.
 
 ### 5.3 Wiener and the DNR menus (`menu-dsp`, `dnr-v2b` 5.7 session 2)
 
@@ -260,6 +264,7 @@ Stop, do not continue, and roll back (section 7) if any of these happens:
 - after 159 goes from NEW back to CLASSIC, the stock bar or peak hold stays wrong for more
   than a few seconds (`new-layout` 5.4: record it, it disproves the inferred redraw);
 - Wiener or any menu change gives silence, howl or a reset;
+- `YN` or `YL` answers other than `cat-dnr` gives, or `YL` switches DNR on or off;
 - a stock CAT answer or menu item changes.
 
 ## 7. Rollback
@@ -278,7 +283,7 @@ Copy into `docs/bench/logs/round-c-main-<YYYY-MM-DD>.md`, under the common heade
 | field | value |
 |---|---|
 | 5.1 boot, `smoke-test`, SHA-256 | |
-| 5.2 menu list; CAT answers; `cat-conformance` summary and diff; keeps and reset | |
+| 5.2 menu list; CAT answers; `cat-conformance` summary and diff; keeps and reset; `cat-dnr` table, sounds and AI notes | |
 | 5.3 Wiener recordings; menus 160–162; 30 min | |
 | 5.4 layouts, style, tiles, waterfall settings 155–157, AGC/NB/DNR changes | |
 | 5.5 TX video; PO in TX video at changing power and 20 W; TUNER-tile holds and slide (or not in TF) | |

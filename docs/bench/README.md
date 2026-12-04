@@ -49,6 +49,7 @@ blocks from `TEMPLATE.md` and each image's build command and pin from
 | [`dsp-noop-hook`](dsp-noop-hook.md) | WS6 D6.3 | Whether our compiled C runs in the DSP audio chain identically to stock (before any real kernel) |
 | [`dnr-v2b`](dnr-v2b.md) | WS6 stage B | Phase 1: whether DNR v2b (our C at the DNR and DNF call sites; WS5's DNF) is safe with MAIN stock. Runs only after `dsp-noop-hook` passes |
 | [`cat-build-id`](cat-build-id.md) | WS7 D7.2 | Whether new MAIN code in unused flash is programmed and runs: vendor CAT `YI` answers, stock answers unchanged |
+| [`cat-dnr`](cat-dnr.md) | WS7 D7.3 | Whether vendor CAT `YN` (DNR engine, menu 162) and `YL` (DNR level, alias of `RL0`) work as registered and leave every stock answer unchanged (inside C-M) |
 | [`tx-status-bit`](tx-status-bit.md) | WS8 D8.3 | Whether the MAIN TX flag in status frame byte 2 can be released (frame 0x20 keeps flowing in TX) |
 | [`po-in-tx`](po-in-tx.md) | WS8 §7.8 N3 | Whether MAIN can carry PO in TX in the unread frequency nibbles with no visible change on the stock TFT. Runs after `tx-status-bit` |
 | [`rx-state-bits`](rx-state-bits.md) | WS7, issue #99 | Whether MAIN can carry AGC, NB and DNR state in status-frame bits the stock TFT never reads, with no visible change on the stock TFT (receive only) |
