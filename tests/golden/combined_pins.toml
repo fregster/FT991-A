@@ -23,6 +23,10 @@
 "scope-layout/new-layout" = "e406a39f99d033a4156393a1530ba9830bfcf180d2c84286bc26a385ba822bf9"
 "scope-layout/new-layout + tft-waterfall/tft-waterfall" = "172107b21ee92f2343d813af93aa2b37ccf07f71769b5fe2132e874189e0a6ff"
 
+[perf-tft-paint]
+"ext-tx-label/ext-tx-label + scope-layout/new-layout + scope-layout/scope-layout + scope-layout/scope-layout-s2 + tft-waterfall/tft-waterfall + perf-tft-paint/perf-tft-paint" = "dd4bb799728f175fc1fbb21fe3754ae8d1336a0a365d5735bf3f4dfa69c4bab8"
+"tft-waterfall/tft-waterfall + perf-tft-paint/perf-tft-paint" = "7d6d5e8b83a31a8f32a59c37197c08511adf9ae4cec3b5465e7a18597c3601dd"
+
 [scope-frame]
 "scope-frame/scope-frame" = "eaa6fb05333452c2e867c9adb8fcb9409ec46e9c947b7a08a0b373cf0451886d"
 "scope-frame/scope-frame + scope-frame/bench-defaults" = "94c62790f862d76c1ce7492b318c20a9d9f3ea55589bb89b0413fd85aab51083"

@@ -81,6 +81,7 @@ a round image.
 |---|---|---|---|---|---|
 | P1 | DSP | `flash-dsp`, `smoke-test`, `perf-dsp` | A-D | WS10: the DSP performance sets (L `perf-lms`, I `perf-idle`, IL, D `perf-lms-dnroff`, ID) sound like stock, lose no link bytes, and I/IL lower supply current; then `tx-sanity` once per passing image, in a later DSP sitting | 6 h |
 | P2 | MAIN | `flash-main`, `smoke-test`, `perf-main-pass-time` | none | WS10: the MAIN super-loop pass time on stock, measured passively on the DSP and TFT links; whether MAIN or TFT pass-time work is worth doing | 2.5 h |
+| P3 | TFT | `flash-tft`, `smoke-test`, `perf-tft-paint` | B-T | WS10: the faster scope painters (P `perf-tft-paint`, PW with `tft-waterfall`) draw as stock and as W, and the sweep rate does not drop | 2 h |
 
 - **P1 (DSP).** It needs A-D passed and logged, so the DSP rollback path is proven. MAIN
   and TFT are stock. None of these images adds or grows a `.dat` record: each is the stock
@@ -95,6 +96,10 @@ a round image.
 - **P2 (MAIN).** Nothing is flashed except the drill. `perf-main-pass-time` is passive:
   a logic analyser on the links, no CAT, on the stock radio. It can run in any MAIN
   sitting with stock MAIN, for example straight after A-M's drill.
+- **P3 (TFT).** It needs B-T passed, so the TFT rollback path and W are proven. MAIN and
+  DSP are stock. Images and pins are in `perf-tft-paint` section 2. No round image
+  carries `perf-tft-paint` (tft-final reaches WS8's painter instead), so P3 gates no
+  round session.
 
 ## Before the round
 
