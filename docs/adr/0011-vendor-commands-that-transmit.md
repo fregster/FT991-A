@@ -45,12 +45,15 @@ command must add a capability, not a second way to key.
 
 ### Controls every transmitting vendor command must meet
 
-1. **Armed on the radio, not over CAT.** A menu item (for the sweep, SWR SCAN, default
-   OFF) must be on before the command does anything. CAT can read the item but not set
-   it, as for extended TX. While it is off, the command answers `?;`.
+1. **Deliberate start, no menu arming.** The command needs no menu item (maintainer,
+   2026-12-04). To stop line noise or a misbehaving program starting it by accident, a
+   start is two-step: a "prepare" form returns a one-time token, and the "start" form
+   must echo that token within 2 s. Anything else between them cancels the prepare.
 2. **Low, fixed power.** The command transmits at no more than 10 W, or the stored power
-   setting if that is lower. It applies the cap at the stock power path, the routine that
-   already forces 10 W while the ATU tunes. It never changes the stored setting.
+   setting if that is lower, and never more than the SWR protection curve allows at the
+   measured SWR (the SWR protection ADR). It applies the cap at the stock power path, the
+   routine that already forces 10 W while the ATU tunes. It never changes the stored
+   setting.
 3. **A carrier mode the radio chooses.** For the sweep this is AM or FM carrier. The mode
    is restored afterwards.
 4. **Stock limits, always.** Every frequency the command transmits on must be inside the
@@ -73,8 +76,8 @@ command must add a capability, not a second way to key.
    - SWR above the trip level (the SWR protection ADR, when accepted, provides the
      level).
 8. **Never resumes.** After a stop, a fault, a reset or a power cycle, the radio stays in
-   receive. State is RAM-only. Nothing restarts a transmission except a new command from
-   the host while the menu item is armed.
+   receive. State is RAM-only. Nothing restarts a transmission except a new
+   prepare/start pair from the host.
 9. **Restore after receive is confirmed.** Frequency, mode, power, split and meter
    selection return to what they were, and only once the radio is confirmed back in
    receive. A timeout alone is not taken as confirmation.
@@ -94,19 +97,19 @@ service commands.
 
 ### Tests and release
 
-- A golden test shows that a build with the menu item OFF behaves as stock: the command
-  answers `?;` and no transmit path is reachable.
+- A golden test shows that no transmit path is reachable without a valid
+  prepare/start pair, and that every other CAT command behaves as stock.
 - Each control above has a host-model test, through the WS9 CAT simulator, before the
   firmware patch is written.
 - A dummy-load bench procedure (`docs/bench/`) covers every stop condition, the dead man,
   restore, and power-cycle behaviour. No release without a PASS log (ADR 0008).
-- `SAFETY.md` gains a section for the SWR scan before it ships, in the same PR as its
-  menu item.
+- `SAFETY.md` gains a section for the SWR scan before it ships, in the same PR as the
+  command.
 
 ## Consequences
 
 - An on-radio SWR sweep (tiers B and C of the investigation) is now allowed, behind a
-  default-off menu item and twelve controls.
+  two-step start and twelve controls.
 - The PC-only sweep with stock commands (tier A) needs no ADR and stays available; it
   should apply the same data rules (item 10) on the PC side.
 - WS7's registry (`docs/cat/vendor-commands.md`) gains a **transmits** column. Its tests
@@ -114,9 +117,12 @@ service commands.
 - Each new transmitting command needs its own registry entry and review against these
   controls. A command that needs to break one needs a new ADR.
 
+## Decisions taken with this ADR (maintainer, 2026-12-04)
+
+- **No menu arming:** the sweep is available without a menu item; control 1 is a
+  two-step start instead.
+
 ## Open questions for the maintainer
 
-1. Arming: is a default-OFF menu item right, or should the sweep be available without
-   one?
-2. Power cap: 10 W (the stock ATU tuning level), or lower, such as 5 W?
-3. Dead-man interval: 500 ms, or longer (for example 1 s) to suit slower host programs?
+1. Power cap: 10 W (the stock ATU tuning level), or lower, such as 5 W?
+2. Dead-man interval: 500 ms, or longer (for example 1 s) to suit slower host programs?
