@@ -17,8 +17,14 @@ every step, which is what made the stock ``lms()`` tap cost 28 cycles):
 - ``call``: function entry, exit and loop set-up, 20 cycles per call (40 serial).
 
 The worst block is the one where everything coincides: the AFC frame completes (every 8th
-block), a key transition re-clusters a 12-entry history, and a character is emitted. A
-4 ms block cannot hold two key transitions, because the debounce is at least 5 ms.
+block), a key transition re-clusters a 12-entry history, a character is emitted (with the
+split of an undefined run), and a slice of the cold-start replay runs. A 4 ms block cannot
+hold two key transitions, because the debounce is at least 5 ms.
+
+The model replays its cold-start buffer (up to :data:`ft991a_lab.cwdec.MAX_EVENTS`
+events, graded once and then decoded) in one go. A C version replays
+:data:`REPLAY_PER_BLOCK` events per block instead, so the buffer is done within 12 blocks
+(48 ms); the text is the same and only its emission is up to 48 ms later.
 
 The budget is WS2's: 1,474,560 cycles per block (``analysis/dsp/NOTES.md`` §11).
 """
@@ -37,6 +43,10 @@ SERIAL: Final = {"mac": 4, "flop": 7, "sqrt": 30, "div": 30, "butterfly": 8, "ca
 BLOCK_BUDGET: Final = 1_474_560
 FLOAT_BYTES: Final = 4
 OUTPUTS_PER_BLOCK: Final = BLOCK_SIZE // d.DECIMATION
+REPLAY_PER_BLOCK: Final = 8
+"""Cold-start events a C version replays per block (each is graded, then decoded)."""
+GRADE_FLOPS: Final = 8
+"""Quality grade of one mark or gap: two bounds, two compares, one smoothing step."""
 TEXT_RING: Final = 64
 """Characters of decoded text the DSP holds for MAIN to collect (plan C3)."""
 
@@ -90,12 +100,21 @@ def stages() -> tuple[Stage, ...]:
         Stage("AFC peak search, parabola, squelch decision", flop=2 * d.AFC_FFT + 40, div=2),
         Stage(
             "key transition: history update, two-means (or median) re-cluster",
-            flop=_two_means_flops() + d.HISTORY * d.HISTORY // 4,
+            flop=_two_means_flops() + d.HISTORY * d.HISTORY // 4 + GRADE_FLOPS,
             div=6,
             sqrt=2,
             calls=2,
         ),
-        Stage("character: tree lookup, text ring push", flop=12, calls=1),
+        Stage(
+            "character: tree lookup, split of an undefined run, text ring push",
+            flop=12 + d.MAX_PATTERN + (d.MAX_ELEMENTS - 1) + d.MAX_ELEMENTS,
+            calls=1,
+        ),
+        Stage(
+            "cold-start replay slice (8 events: grade, then classify and decode)",
+            flop=REPLAY_PER_BLOCK * (GRADE_FLOPS + 4),
+            calls=1,
+        ),
     )
 
 
@@ -142,7 +161,10 @@ def state_layout() -> tuple[Item, ...]:
         Item("timing: dot, dash, element gap, word gap", 4 * f),
         Item("mark, short-gap and long-gap histories (12 x uint16 each)", 3 * d.HISTORY * 2),
         Item("history indices and counts", 6 * 2),
-        Item("pattern index, length, flags", 4),
+        Item("character: elements (16 bits), count, flags", 4),
+        Item("character: element gaps (15 x uint16)", (d.MAX_ELEMENTS - 1) * 2),
+        Item("cold-start event buffer (48 x int16)", d.MAX_EVENTS * 2),
+        Item("decode quality", f),
         Item("decoded text ring and its indices (plan C3)", TEXT_RING + 4),
         Item("settings: pitch, bandwidth, AFC, squelch", 4 * f),
     )

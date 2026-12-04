@@ -12,6 +12,7 @@ def test_block_estimates_fit_the_budget() -> None:
     serial_typical, serial_worst = c.block_cycles(c.SERIAL)
     assert serial_typical > typical
     assert serial_worst > worst
+    assert serial_worst <= 10_000  # G15 as set: the serial basis
     assert c.setting_change_cycles() > 0
 
 

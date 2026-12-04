@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pytest
 
-from ft991a_lab import SAMPLE_RATE_HZ, morse, signals
+from ft991a_lab import SAMPLE_RATE_HZ, signals
 from ft991a_lab import cw_metrics as m
 from ft991a_lab import cw_signals as s
 from ft991a_lab import cwdec as d
@@ -121,7 +121,8 @@ def test_timing_gaps_and_word_threshold() -> None:
     assert t.word_gap == pytest.approx(300.0)  # one cluster: 5/3 of the character gap
     t.learn_gap(420.0)
     t.learn_gap(420.0)
-    assert t.word_gap == pytest.approx(math.sqrt(180.0 * 420.0))
+    assert t.word_gap == pytest.approx(d.harmonic(180.0, 420.0))
+    assert d.harmonic(1.0, 3.0) == pytest.approx(1.5)
     # Before warm-up a dash is a mark longer than two element gaps.
     assert t.is_dash(130.0)
     assert not t.is_dash(110.0)
@@ -173,14 +174,30 @@ def test_noise_and_a_carrier_print_nothing() -> None:
     assert d.decode(carrier.audio) == []
 
 
+def elements(pattern: str) -> list[bool]:
+    return [e == "-" for e in pattern]
+
+
+def test_split_decode() -> None:
+    assert d.split_decode(elements("." * 8), [60.0] * 7) == ["<HH>"]
+    # "0M" run together (seven dashes): split at the longest gap.
+    gaps = [60.0, 60.0, 60.0, 60.0, 110.0, 60.0]
+    assert d.split_decode(elements("-------"), gaps) == ["0", "M"]
+    # Undefined, and a part is still undefined after the split.
+    # Nine dashes split into "-----" (0) and "----" (undefined).
+    assert d.split_decode(elements("-" * 9), [60.0] * 4 + [100.0] + [60.0] * 3) == []
+    # Undefined, and no gaps to split at (the cold-start replay of a reset pattern).
+    assert d.split_decode(elements("......"), []) == []
+    assert d.split_decode(elements("." * 9), [60.0] * 8) == ["E", "<HH>"]
+
+
 def test_unknown_and_overlong_patterns_are_dropped() -> None:
-    dec = d.CwDecoder()
-    dec._pattern, dec._length = morse.tree_index("......"), 6  # noqa: SLF001
+    dec = d.CwDecoder(d.Config(quality_min=0.0))
+    dec._elements = elements("......")  # noqa: SLF001
     assert dec._emit_char() == []  # noqa: SLF001
-    dec._pattern, dec._length = 1 << 9, 9  # noqa: SLF001
-    assert dec._emit_char() == []  # noqa: SLF001
-    dec._pattern, dec._length = morse.tree_index("." * 8), 8  # noqa: SLF001
-    assert dec._emit_char() == ["<HH>"]  # noqa: SLF001
+    for _ in range(d.MAX_ELEMENTS + 1):
+        dec._add_element(True)  # noqa: SLF001, FBT003
+    assert len(dec._elements) == 1  # noqa: SLF001
 
 
 def test_a_long_mark_resets_and_a_moderately_long_one_is_learnt() -> None:
@@ -195,7 +212,7 @@ def test_a_long_mark_resets_and_a_moderately_long_one_is_learnt() -> None:
 
 def test_a_full_buffer_forces_warm_up(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(d, "MAX_EVENTS", 3)
-    dec = d.CwDecoder()
+    dec = d.CwDecoder(d.Config(quality_min=0.0))
     dec._reset_pattern()  # noqa: SLF001
     assert dec._mark_ended(40.0) == []  # noqa: SLF001
     assert dec._gap_ended(150.0) == ["E"]  # noqa: SLF001
@@ -207,10 +224,10 @@ def test_squelch_cut_mark_and_cool_down() -> None:
     dec._samples = d.SETTLE_MS  # noqa: SLF001
     dec._noise, dec._peak = 1.0, 10.0  # noqa: SLF001
     dec._warm, dec._open, dec._key = True, True, True  # noqa: SLF001
-    dec._pattern, dec._length = 5, 2  # noqa: SLF001
+    dec._elements = elements("-.")  # noqa: SLF001
     dec.spectral_open = False
     assert dec._sample(10.0) == []  # noqa: SLF001
-    assert (dec._key, dec._length) == (False, 0)  # noqa: SLF001
+    assert (dec._key, dec._elements) == (False, [])  # noqa: SLF001
     for _ in range(d.COOL_MS + 1):
         dec._sample(1.0)  # noqa: SLF001
     assert not dec._warm  # noqa: SLF001
@@ -228,3 +245,43 @@ def test_fast_cw_after_acquisition() -> None:
     out = text_of(dec.process(clean("PARIS PARIS PARIS PARIS", wpm=40.0)))
     assert out.endswith("ARIS PARIS PARIS PARIS")
     assert dec.wpm == pytest.approx(40.0, rel=0.1)
+
+
+def test_one_short_gap_does_not_lock_the_element_gap() -> None:
+    # A noise dropout of 24 ms at the start must not lock 60 ms element gaps out.
+    t = d._Timing()  # noqa: SLF001
+    for mark in (60.0, 180.0, 60.0, 180.0):
+        t.learn_mark(mark)
+    for gap in (24.0, 60.0, 60.0, 60.0, 60.0):
+        t.learn_gap(gap)
+    assert t.element_gap == 60.0
+    assert t.char_gap == 120.0
+
+
+def test_an_overlong_mark_is_clipped_once_warm() -> None:
+    t = d._Timing()  # noqa: SLF001
+    for mark in (60.0, 180.0) * 4:
+        t.learn_mark(mark)
+    t.learn_mark(400.0)
+    assert t.marks[-1] == pytest.approx(d.MARK_STEP * 180.0)
+
+
+def test_speed_is_free_of_a_threshold_bias() -> None:
+    dec = d.CwDecoder()
+    # 20 WPM (60 ms units) seen through a threshold that adds 10 ms to every mark.
+    dec.timing.dot, dec.timing.dash, dec.timing.element_gap = 70.0, 190.0, 50.0
+    assert dec.wpm == pytest.approx(20.0)
+
+
+def test_noise_that_fits_no_cluster_prints_nothing() -> None:
+    dec = d.CwDecoder()
+    dec._warm = True  # noqa: SLF001
+    for mark in (60.0, 180.0) * 4:
+        dec.timing.learn_mark(mark)
+    for mark in (100.0, 30.0, 300.0, 110.0) * 3:
+        dec._mark_ended(mark)  # noqa: SLF001
+        dec._gap_ended(25.0)  # noqa: SLF001
+    assert dec.quality < dec.config.quality_min
+    dec._elements = elements(".-")  # noqa: SLF001
+    assert dec._emit_char() == []  # noqa: SLF001
+    assert d.CwDecoder().quality == d.QUALITY_START

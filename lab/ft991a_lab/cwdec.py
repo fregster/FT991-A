@@ -43,19 +43,38 @@ it has lasted ``debounce`` of a dot (5 to 12 ms) and is dated back to where it b
 
 **5. Timing.** Marks go into a 12-entry history; two-means clustering gives the dot and
 dash when the centres differ by 1.8 times or more, otherwise the single centre updates the
-nearer one. A mark is a dash above the geometric mean of the two (during warm-up, above two
-element gaps). Gaps shorter than the character threshold give the element gap (their
-median); the character threshold is twice that. Longer gaps go into a second history whose
-two-means split places the word threshold (geometric mean of the centres), so Farnsworth
-spacing is followed. The speed is ``1200 / u`` WPM with ``u = (dot + dash / 3) / 2``. A
-mark over 2.5 dashes clears the character (a carrier, a tune-up).
+nearer one. Once warm, a mark is learnt as at most 1.5 dashes, so one overlong mark (two
+dashes run together) cannot become the dash cluster. A mark is a dash above the geometric
+mean of the two (during warm-up, above two element gaps). A gap shorter than the character
+threshold, or than two units, is an element gap; their median (once there are three) is
+the element gap, and the character threshold is twice that. The two-unit escape lets a
+too-short element gap (learnt from one noise dropout) recover, instead of locking every
+real element gap out of the history. Longer gaps go into a second history whose two-means
+split places the word threshold at the harmonic mean of the centres (with a jitter
+proportional to the gap, as in a hand-sent fist, both sides are then equally likely to be
+misread), so Farnsworth spacing is followed. A mark over 2.5 dashes clears the character
+(a carrier, a tune-up).
+
+The speed is ``1200 / u`` WPM with ``u = (dot + dash / 2 + 1.5 element gap) / 4``: a
+threshold that sits low lengthens every mark and shortens every gap by the same amount,
+and ``dot + gap`` and ``dash + gap`` (2 and 4 units) are free of it.
 
 **6. Acquisition and characters.** A new signal is decoded *cold*: elements and gaps are
 buffered until 8 marks and 3 long gaps have been learnt, then the buffer is decoded with
-the settled timing in one go. After that each element moves down the Morse tree
-(:func:`morse.tree_index`); a character is emitted as soon as the gap reaches the
-character threshold, and a space once it reaches the word threshold. An undefined pattern
-is dropped. After 3 s of closed squelch the next signal is acquired cold again.
+the settled timing in one go. After that each element is added to the current character
+(at most 16); a character is emitted as soon as the gap reaches the character threshold,
+and a space once it reaches the word threshold. A run that defines no character (two
+characters whose gap was misread) is split once at its longest element gap
+(:func:`split_decode`); if a part is still undefined, nothing is printed. After 3 s of
+closed squelch the next signal is acquired cold again.
+
+**7. Decode quality.** Every mark is graded against its cluster centre (dot or dash) and
+every element gap against the element gap: within a factor ``quality_tolerance`` it fits.
+:attr:`CwDecoder.quality` is a running average of the fits (weight ``quality_rate``), and
+characters are printed only while it is at least ``quality_min``. Real CW keeps it near 1;
+noise that has opened the squelch near the decoding threshold gives durations that fit no
+cluster, so the decoder stays silent instead of printing garbage. The cold-start buffer is
+graded as a whole before it is decoded, so its first characters are judged too.
 """
 
 from __future__ import annotations
@@ -103,6 +122,8 @@ MAX_DEBOUNCE_MS: Final = 12
 WARM_MARKS: Final = 8
 """Marks learnt before warm-up; until then a dash is longer than two element gaps."""
 WARM_LONG_GAPS: Final = 3
+MIN_SHORT_GAPS: Final = 3
+"""Short gaps before the element gap moves from its initial estimate."""
 MAX_EVENTS: Final = 48
 """Elements and gaps buffered while cold; a full buffer forces the decoder warm."""
 RESET: Final = 0.0
@@ -112,7 +133,12 @@ COOL_MS: Final = 3000
 TWO_CLUSTER_RATIO: Final = 1.8
 GAP_CLUSTER_RATIO: Final = 1.6
 MAX_PATTERN: Final = 8
+MAX_ELEMENTS: Final = 2 * MAX_PATTERN
+"""Elements held for one character; a longer run (a stuck or noisy key) is dropped."""
 MAX_MARK_DASHES: Final = 2.5
+QUALITY_START: Final = 0.5
+MARK_STEP: Final = 1.5
+"""Once warm, a mark is learnt as at most this many dashes."""
 LONG_GAP_CAP_UNITS: Final = 20.0
 """Gaps longer than this many units (pauses) are not added to the gap history."""
 
@@ -137,6 +163,9 @@ class Config:
     debounce: float = 0.25
     afc_span_hz: float = 150.0
     afc_margin_db: float = 6.0
+    quality_min: float = 0.7
+    quality_tolerance: float = 1.4
+    quality_rate: float = 0.1
 
 
 @dataclass(frozen=True)
@@ -212,6 +241,16 @@ def median(values: list[float]) -> float:
     return ordered[mid] if len(ordered) % 2 else 0.5 * (ordered[mid - 1] + ordered[mid])
 
 
+def harmonic(low: float, high: float) -> float:
+    """Threshold between two clusters whose spread is proportional to their size.
+
+    With a relative jitter ``s`` on both, ``(x - low) / (s low) = (high - x) / (s high)``
+    gives ``x = 2 low high / (low + high)``: a hand-sent gap is as likely to be misread
+    from either side.
+    """
+    return 2.0 * low * high / (low + high)
+
+
 def two_means(values: list[float]) -> tuple[float, float]:
     """Centres of a two-cluster split of ``values`` (three iterations from min and max).
 
@@ -254,6 +293,10 @@ class _Timing:
         return mark > math.sqrt(self.dot * self.dash)
 
     def learn_mark(self, mark: float) -> None:
+        if len(self.marks) >= WARM_MARKS:
+            # One overlong mark (two dashes run together) must not become the dash
+            # cluster; a real speed change still gets through in a few marks.
+            mark = min(mark, MARK_STEP * self.dash)
         self.marks = [*self.marks[-(HISTORY - 1) :], mark]
         low, high = two_means(self.marks)
         if high >= TWO_CLUSTER_RATIO * low:
@@ -269,10 +312,11 @@ class _Timing:
         self.dash = min(max(self.dash, 2.0 * self.dot), 5.0 * self.dot)
 
     def learn_gap(self, gap: float) -> None:
-        if gap < self.char_gap:
+        if gap < max(self.char_gap, 2.0 * self.unit):
             self.short_gaps = [*self.short_gaps[-(HISTORY - 1) :], gap]
-            lo, hi = DOT_RANGE_MS
-            self.element_gap = min(max(median(self.short_gaps), lo), hi)
+            if len(self.short_gaps) >= MIN_SHORT_GAPS:
+                lo, hi = DOT_RANGE_MS
+                self.element_gap = min(max(median(self.short_gaps), lo), hi)
         elif gap <= LONG_GAP_CAP_UNITS * self.element_gap:
             self.long_gaps = [*self.long_gaps[-(HISTORY - 1) :], gap]
         self._update_word_gap()
@@ -284,7 +328,7 @@ class _Timing:
             return
         low, high = two_means(self.long_gaps)
         if high >= GAP_CLUSTER_RATIO * low:
-            self.word_gap = max(math.sqrt(low * high), self.char_gap + self.element_gap)
+            self.word_gap = max(harmonic(low, high), self.char_gap + self.element_gap)
         else:
             self.word_gap = max(floor, 5.0 / 3.0 * low)
 
@@ -317,14 +361,15 @@ class CwDecoder:
         self._key = False
         self._pending = 0
         self._run = 0
-        self._pattern = 1
-        self._length = 0
+        self._elements: list[bool] = []  # the current character: True for a dash
+        self._inner: list[float] = []  # its element gaps, in ms
         self._need_space = False
         self._after_mark = False
         self._warm = False
         self._events: list[float] = []
         self._closed = 0
         self.timing = _Timing()
+        self.quality = QUALITY_START
         self._noise_space = _coef(cfg.noise_space_s * RATE_HZ)
         self._noise_mark = _coef(cfg.noise_mark_s * RATE_HZ)
         self._peak_mark = _coef(cfg.mark_ms * RATE_HZ / 1000.0)
@@ -336,7 +381,10 @@ class CwDecoder:
     @property
     def wpm(self) -> float:
         """Current speed estimate (PARIS) from the dot and dash clusters."""
-        return 1200.0 / self.timing.unit
+        t = self.timing
+        # A threshold that sits low lengthens every mark and shortens every gap by the
+        # same amount; dot + gap and dash + gap are free of it (2 and 4 units).
+        return 1200.0 / ((t.dot + 0.5 * t.dash + 1.5 * t.element_gap) / 4.0)
 
     def process(self, block: Signal) -> list[Emission]:
         """Decode one block of 12 kHz audio (any length) and return what it emitted."""
@@ -438,7 +486,7 @@ class CwDecoder:
         self._events = []
 
     def _reset_pattern(self) -> None:
-        self._pattern, self._length = 1, 0
+        self._elements, self._inner = [], []
         if not self._warm:
             self._events.append(RESET)
 
@@ -465,7 +513,7 @@ class CwDecoder:
         t = self.timing
         if not self._warm:
             return []
-        if self._length and space >= t.char_gap:
+        if self._elements and space >= t.char_gap:
             return self._emit_char()
         if self._need_space and space >= t.word_gap:
             self._need_space = False
@@ -477,6 +525,9 @@ class CwDecoder:
             return []
         self.timing.learn_gap(gap)
         if self._warm:
+            if self._elements and gap < self.timing.char_gap:  # within the character
+                self._grade(gap, self.timing.element_gap)
+                self._inner.append(gap)
             return []
         self._events.append(gap)
         return self._try_warm()
@@ -490,13 +541,25 @@ class CwDecoder:
                 t.learn_mark(mark)  # so that a dash estimate that is far too short recovers
             return []
         dash = t.is_dash(mark)
-        t.learn_mark(mark)
         if not self._warm:
+            t.learn_mark(mark)
             self._events.append(-mark)
             return self._try_warm()
-        self._pattern = 2 * self._pattern + dash
-        self._length += 1
+        self._grade(mark, t.dash if dash else t.dot)
+        t.learn_mark(mark)
+        self._add_element(dash)
         return []
+
+    def _grade(self, value: float, centre: float) -> None:
+        """Move :attr:`quality` towards 1 if ``value`` fits its cluster, else towards 0."""
+        cfg = self.config
+        fits = centre / cfg.quality_tolerance <= value <= centre * cfg.quality_tolerance
+        self.quality += cfg.quality_rate * (fits - self.quality)
+
+    def _add_element(self, dash: bool) -> None:  # noqa: FBT001 (internal)
+        if len(self._elements) == MAX_ELEMENTS:
+            self._elements, self._inner = [], []
+        self._elements.append(dash)
 
     def _try_warm(self) -> list[str]:
         """Once the timing has settled, decode the buffered elements with it."""
@@ -505,15 +568,17 @@ class CwDecoder:
         if not enough and len(self._events) < MAX_EVENTS:
             return []
         self._warm = True
+        self._grade_buffer()
         out: list[str] = []
         for event in self._events:
             if event == RESET:
-                self._pattern, self._length = 1, 0
+                self._elements, self._inner = [], []
             elif event < 0.0:
-                self._pattern = 2 * self._pattern + t.is_dash(-event)
-                self._length += 1
+                self._add_element(t.is_dash(-event))
+            elif self._elements and event < t.char_gap:
+                self._inner.append(event)
             else:
-                if self._length and event >= t.char_gap:
+                if self._elements:
                     out += self._emit_char()
                 if self._need_space and event >= t.word_gap:
                     self._need_space = False
@@ -521,13 +586,50 @@ class CwDecoder:
         self._events = []
         return out
 
+    def _grade_buffer(self) -> None:
+        """Grade the whole cold-start buffer, so that its first characters are judged too."""
+        t = self.timing
+        for event in self._events:
+            if event < 0.0:
+                self._grade(-event, t.dash if t.is_dash(-event) else t.dot)
+            elif RESET < event < t.char_gap:
+                self._grade(event, t.element_gap)
+
     def _emit_char(self) -> list[str]:
-        token = morse.decode_index(self._pattern) if self._length <= MAX_PATTERN else None
-        self._pattern, self._length = 1, 0
-        if token is None:
-            return []
-        self._need_space = True
-        return [token]
+        tokens = split_decode(self._elements, self._inner)
+        if self.quality < self.config.quality_min:
+            tokens = []
+        self._elements, self._inner = [], []
+        self._need_space = self._need_space or bool(tokens)
+        return tokens
+
+
+def split_decode(elements: list[bool], gaps: list[float]) -> list[str]:
+    """Tokens for one character's elements, splitting a run that defines none.
+
+    Two characters whose gap was misread as an element gap (a hand-sent fist, a noise
+    burst) usually form an undefined pattern. Such a run is split once, at its longest
+    element gap, and kept only if both parts decode; otherwise nothing is printed.
+    ``gaps[i]`` lies between ``elements[i]`` and ``elements[i + 1]``.
+    """
+    whole = _lookup(elements)
+    if whole is not None:
+        return [whole]
+    if len(gaps) != len(elements) - 1 or not gaps:
+        return []
+    cut = max(range(len(gaps)), key=gaps.__getitem__) + 1
+    left, right = _lookup(elements[:cut]), _lookup(elements[cut:])
+    return [left, right] if left is not None and right is not None else []
+
+
+def _lookup(elements: list[bool]) -> str | None:
+    """The token for a pattern of at most :data:`MAX_PATTERN` elements, if defined."""
+    if len(elements) > MAX_PATTERN:
+        return None
+    index = 1
+    for dash in elements:
+        index = 2 * index + dash
+    return morse.decode_index(index)
 
 
 def decode(audio: Signal, config: Config | None = None, block: int = 0) -> list[Emission]:
