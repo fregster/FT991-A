@@ -1112,6 +1112,19 @@ def test_t7_allows_a_pointer_at_a_derived_images_pixel_data_only() -> None:
     )
 
 
+def test_t7_refuses_a_header_whose_data_pointer_was_moved() -> None:
+    """Rule 1 takes the pixel-data address from the layout (``place``: the cell + 4), not
+    from the image under test, so a header +16 word moved off it fails."""
+    patch_set = good_set()
+    image, _ = built(patch_set)
+    header = int.from_bytes(image[FREE - t.LOAD_ADDRESS :][:4], "big")
+    data = FREE + t.CELL
+    assert t.Header.read(image, header).data == data
+    status, detail = t7_of(poke(image, header + 16, (data + 4).to_bytes(4, "big")), patch_set)
+    assert status is Status.FAIL
+    assert f"header data 0x{data + 4:08X} is not 0x{data:08X}" in detail
+
+
 def _bytes_set(table: int, data: str, kind: str | None) -> PatchSet:
     sha = pinned_sha(image_toml())
     return a_set(repack_toml() + image_toml(sha256=sha) + section_toml(table, data, kind=kind))
@@ -1126,7 +1139,12 @@ def test_t7_skips_the_words_of_a_bytes_section() -> None:
     as_bytes = _bytes_set(table, looks_like, "bytes")
     assert as_bytes.sections[0].kind == "bytes"
     image, _ = built(as_bytes)
-    assert t7_of(image, as_bytes)[0] is Status.PASS
+    status, detail = t7_of(image, as_bytes)
+    assert status is Status.PASS
+    assert detail.endswith(
+        f"; bytes section 0x{table:08X} (4 bytes): 1 word(s) read as freed-space addresses, "
+        "not checked"
+    )
     as_table = _bytes_set(table, looks_like, None)
     image, _ = built(as_table)
     assert t7_of(image, as_table) == (

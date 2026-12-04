@@ -582,14 +582,19 @@ def _tft_images(inputs: _Inputs) -> tuple[Status, str]:
     allowed: set[int] = set()
     for item in derived:
         header = _word(image, item.address)
-        built = tft_images.read_image(image, header)
-        if built.pixmap() != tft_images.decode(*_expected(stock, item, inputs.fonts)):
+        # the cell, the header, and the pixel data, which tft_images.place puts right after
+        # the cell: stock painters keep sprite data addresses in their literal pools
+        # (images.md §2). The header's +16 word must say the same (checked before decoding).
+        data = item.address + tft_images.CELL
+        if (pointer := _word(image, header + 16)) != data:
+            problems.append(f"image {item.name}: header data 0x{pointer:08X} is not 0x{data:08X}")
+        elif tft_images.read_image(image, header).pixmap() != tft_images.decode(
+            *_expected(stock, item, inputs.fonts)
+        ):
             problems.append(f"image {item.name} at 0x{item.address:08X} does not decode as derived")
         if item.table_word is not None and _word(image, item.table_word) != header:
             problems.append(f"image {item.name}: table entry 0x{item.table_word:08X} is not set")
-        # the cell, the header, and the pixel data its +16 word points at: stock painters keep
-        # sprite data addresses in their literal pools (images.md §2)
-        targets |= {item.address, header, _word(image, header + 16)}
+        targets |= {item.address, header, data}
         allowed |= {item.address, header + 16} | {w for w in (item.table_word,) if w is not None}
     declared = [
         s for p in inputs.patch_sets if p.target is known_files.Kind.DISPLAY for s in p.sections
@@ -604,11 +609,13 @@ def _tft_images(inputs: _Inputs) -> tuple[Status, str]:
     allowed |= {
         word for s in declared if s.kind == SECTION_BYTES for word in range(s.address, s.end - 3, 4)
     }
-    for r in repacks:
-        free = tft_images.repack(stock, r.images, r.start, r.end).free_start
+    freed = [
+        (tft_images.repack(stock, r.images, r.start, r.end).free_start, r.end) for r in repacks
+    ]
+    for free, end in freed:
         stray = [
             word
-            for word in tft_images.references(image, free, r.end, allowed)
+            for word in tft_images.references(image, free, end, allowed)
             if (value := _word(image, word)) not in targets
             and not any(start <= value < end for start, end in sections)
         ]
@@ -623,7 +630,25 @@ def _tft_images(inputs: _Inputs) -> tuple[Status, str]:
         f"{len(derived)} derived image(s) decode as derived; references into freed space "
         "land only on derived cells, headers and pixel data"
         + (f" or {len(sections)} declared section(s)" if sections else "")
+        + "".join(_skipped(image, declared, freed))
     )
+
+
+def _skipped(
+    image: bytes, declared: Sequence[NewSection], freed: Sequence[tuple[int, int]]
+) -> list[str]:
+    """What T7 did not check: per bytes section, its words that read as freed-space addresses."""
+    return [
+        f"; bytes section 0x{s.address:08X} ({len(s.data)} bytes): "
+        f"{_in_freed(image, s, freed)} word(s) read as freed-space addresses, not checked"
+        for s in declared
+        if s.kind == SECTION_BYTES
+    ]
+
+
+def _in_freed(image: bytes, section: NewSection, freed: Sequence[tuple[int, int]]) -> int:
+    words = range(section.address, section.end - 3, 4)
+    return sum(any(free <= _word(image, w) < end for free, end in freed) for w in words)
 
 
 def _bytes_sections(image: bytes, declared: Sequence[NewSection], known: set[int]) -> list[str]:
