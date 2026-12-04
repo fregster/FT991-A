@@ -89,7 +89,7 @@ patch_sets = [
   "patches/perf-idle/perf-idle.toml",
   "patches/perf-lms/perf-lms.toml",
 ]
-output_sha256 = "4d8092261794b4284c3975732a16ae442495c55b72135f7866e98621377b2c5c"
+output_sha256 = "06f4e8001d21e50dc186516110c1aea69f1e2b5e4c6861909c2153f30bd6c6ed"
 bench = ["round-a-stock", "round-c-dsp"]
 requires = ["main-final"]
 

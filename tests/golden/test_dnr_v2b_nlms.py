@@ -77,13 +77,13 @@ CALLS = {
     LMS_CALL: (STOCK_LMS, "lms_entry"),
 }
 #: Built on stock V01.12: (SHA-256, size) alone, with dnr-v2a-params, with each perf-lms set.
-IMAGE = ("f51a97f0fc80bd1e0bdc84f0bb39d9a38a4767987d41ee7b2d6f40921d1f2686", 136_324)
-WITH_PARAMS = ("fb64c2387d796c2489964038499ae9f4d62c9314816db1c56a0b89e7aed743cb", 136_324)
+IMAGE = ("d540efee76faa377647e72b028c9d7fa13de8686eebe203bb7ab7f82a91853ec", 136_332)
+WITH_PARAMS = ("a2bdd10d713b5eef6c2dc7dc07e2e679e2628f70ddee67fd6aee5bf304a2839e", 136_332)
 WITH_PERF = {
-    "perf-lms.toml": ("7cb0e5aec99e0380e1aecdcd4d900f09c44bbe7868bfe029e003a54bfe315ada", 136_324),
+    "perf-lms.toml": ("b5d734664c265fa51419374613a7e6bb3fc72bc3df4839477cfcfc19c54c8d4e", 136_332),
     "perf-lms-dnroff.toml": (
-        "067706eeb87050bf62e3c4aef446ac6717a8267431d8434d439915c519e6abec",
-        136_324,
+        "4ac613025fc6c44f784f9c29d265c5f0949e6652a0ae3da1e74c1af99dd3791f",
+        136_332,
     ),
 }
 
