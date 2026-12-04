@@ -114,11 +114,11 @@ flashing. Never commit images. `<stock>` is the official `AH067_V0112.dat`.
 |---|---|---|---|
 | **S** | stock DSP V01.12 | official download | `56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5` |
 | **V** | v2a complete (from `dnr-v2a`) | `uv run ft991a build <stock> patches/dnr-v2a/dnr-v2a.toml -o build-V` | `f7bbffbfcfbd75f8d1052a7bfd32ff483705dd19aac04f70dbd6acc034e47072` (124,192 bytes) |
-| **B** | v2b, no-borrow layout, with the v2a parameter rows (**not for release**) | `uv run ft991a build <stock> patches/dnr-v2b/dnr-v2b-noborrow.toml patches/dnr-v2a/dnr-v2a-params.toml -o build-B` | `6171dcc506a393d7a75f2cac478e6dd04b2f4249cd73955ba152573b3b9644cb` (135,580 bytes) |
-| **C** | B's code plus the canary over the stock DNF's RAM (**bench only**; session 2, step 9) | `uv run ft991a build <stock> patches/dnr-v2b/dnr-v2b-canary.toml patches/dnr-v2a/dnr-v2a-params.toml -o build-C` | `9b8799d215f8403fd94e88cba2ecfcfe764a1575e3b40c4c37d99b3d656b0ca8` (136,124 bytes) |
+| **B** | v2b, no-borrow layout, with the v2a parameter rows (**not for release**) | `uv run ft991a build <stock> patches/dnr-v2b/dnr-v2b-noborrow.toml patches/dnr-v2a/dnr-v2a-params.toml -o build-B` | `6aae622dea707026dd095318356b605dedecb788c38e1a7121fb209f7195970a` (135,300 bytes) |
+| **C** | B's code plus the canary over the stock DNF's RAM (**bench only**; session 2, step 9) | `uv run ft991a build <stock> patches/dnr-v2b/dnr-v2b-canary.toml patches/dnr-v2a/dnr-v2a-params.toml -o build-C` | `966ac734613769548c1bca95740fbde8aca50801c464a732857e4d6f73dc0aca` (135,844 bytes) |
 
 The borrow layout (`patches/dnr-v2b/dnr-v2b.toml`, with the parameter rows
-`6553d93c0f60cfee4462d5e0652d7c5fdb13ae6b5260b176a8a4181f6ea87424`) is not run in this
+`07867444905719f91398e4162e129b4218a689eb6445740dac8d997affd87df5`) is not run in this
 version; C decides whether a later version may use it.
 
 Updater: the official `FW-DSP.exe` 2.1.0.3, SHA-256
