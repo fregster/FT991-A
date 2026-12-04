@@ -1,6 +1,6 @@
 # WS7: ADR 0013, SWR PROTECT
 
-- In review: ADR 0013 (proposed). A default-on MAIN backstop:
+- In review: ADR 0013 (accepted by the maintainer, 2026-12-04; straight into `main-final` after its bench). A default-on MAIN backstop:
   `cap = min(user power, 12 W / rho^2, tail)`, with the tail at 33/10/5 W at 4/5/6:1 and a
   trip at 9:1. Fast attack, release at key-up, and invalid readings hold. OFF is identical
   to stock.

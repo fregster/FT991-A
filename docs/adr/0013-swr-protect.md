@@ -1,6 +1,6 @@
 # ADR 0013: SWR PROTECT: a reflected-power cap in MAIN, on by default
 
-- Status: proposed
+- Status: accepted (2026-12-04, maintainer)
 - Date: 2026-12-04
 
 ## Context
@@ -133,3 +133,9 @@ a different curve is a data change.
   the thresholds are provisional.
 - About 0.6–1 KB of MAIN free flash, 4 bytes of RAM, one persistent bit and one menu item
   (WS3 estimate). Placement follows the WS7 allocation registry.
+
+## Decisions taken with this ADR (maintainer, 2026-12-04)
+
+- **Curve:** the hybrid, as above.
+- **Release:** SWR PROTECT goes straight into `main-final` once its bench procedure
+  passes, with no separate product first.
