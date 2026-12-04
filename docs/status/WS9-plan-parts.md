@@ -15,3 +15,6 @@
   `dnr-v2a-params` + `perf-lms` + `perf-idle` (pin 4d809226…, reproduced from a local
   build; WS2's endorsed set). `dnr-v2b-noborrow` is excluded as superseded. NLMS cannot run
   in C-D (MB sends no mode class), so C-M 5.3 now checks it on CW and data under AUTO.
+- Merged #222 and #224: `main-final` keeps integration's `cat-ext` + `cat-dnr` (pin
+  b9418483…, reproduced locally), and the menu-158 start-state row leaves "Parts still to
+  land" (#222 landed it).

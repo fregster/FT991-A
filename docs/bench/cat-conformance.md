@@ -89,7 +89,7 @@ the flash procedure that installed it; copy that hash into the log.
    TFT V02.00.
 2. Run `uv run python -m ft991a.cat run --port <Enhanced port> --record stock.json --label S`.
    **Expect:** exit status 0. The summary line shows `fail 0`; `denied 2` (menu 039 and
-   087, refused by the client, never sent); `skipped 2` (`YI;` and `YX;`: a stock radio
+   087, refused by the client, never sent); `skipped 4` (`YI;`, `YL;`, `YN;` and `YX;`: a stock radio
    answers `?;`, which means "not in this build"); `empty` only for memory channels you
    have not stored.
    **Record:** the summary line, the SHA-256 of `stock.json`, and every `fail` line.

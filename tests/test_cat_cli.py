@@ -14,7 +14,7 @@ from ft991a.cat.transport import CatClient
 def test_simulate(capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["simulate"]) == 0
     out = capsys.readouterr().out
-    assert "summary: pass 476, fail 0, empty 0, denied 2, skipped 2" in out
+    assert "summary: pass 476, fail 0, empty 0, denied 2, skipped 4" in out
     assert "denied  EX087; 'EX087;' refused: menu 087 RADIO ID: identity" in out
     assert "pass    FA;" not in out
 
@@ -190,7 +190,7 @@ def test_deny_list(capsys: pytest.CaptureFixture[str]) -> None:
     assert "E8 (every form): bulk EEPROM transfer" in out
     assert "any code not in the official CAT manual: undocumented\n" in out
     assert "TX: keys the transmitter\n" in out
-    assert "vendor codes YI, YX: every form except the plain read (YI;)\n" in out
+    assert "vendor codes YI, YL, YN, YX: every form except the plain read (YI;)\n" in out
 
 
 def test_module_entry_point(
