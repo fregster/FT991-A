@@ -349,8 +349,12 @@ def buffer_map(scope: str) -> tuple[Segment, ...]:
 PATH_AUTO, PATH_WATERFALL, PATH_SPECTRUM = 0, 1, 2
 #: The painter's fill mode 1: the row table (level-coloured fill, h = N - 1 - r).
 FILL_TABLE: Final = 1
-#: The idle SPECTRUM cell the engine's extra blit (hook kind 3) draws through [inferred].
-EXTRA_CELL: Final = 0x0C37D2A4
+#: The cell each sub-state's extra blit (hook kind 3) borrows: the one its forced path leaves
+#: idle (layout_state2.md §15.1). SPLIT forces WATER FALL, whose blits use the waterfall and
+#: WATER FALL spectrum cells, so the SPECTRUM cell 0x0C37D2A4 is idle. SPECTRUM ONLY forces
+#: SPECTRUM, whose main blit itself goes through 0x0C37D2A4, so its extra part must borrow
+#: the idle waterfall cell 0x0C37D2A8 [verified by emulation, test_new_layout_kind3.py].
+EXTRA_CELLS: Final = {SPLIT: 0x0C37D2A4, SPECTRUM_ONLY: 0x0C37D2A8}
 #: The rows the stock line painter scrolls (A only), and the most a split head may use.
 STOCK_WATERFALL_ROWS, SPLIT_HEAD_MAX = 29, 58
 #: A scroll record of W = 0 moves nothing (S3a: W 0 and 1 are explicit no-ops, the count

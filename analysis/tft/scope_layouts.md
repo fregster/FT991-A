@@ -1717,7 +1717,7 @@ S2b piece (c2) / S3. Its interface is `layout_state2.md` §15–§15.2 on branch
 |---|---|---|---|
 | SPLIT, spectrum (1, force WATER FALL) | N 40, k 0, buffer C row 0, table C row 56 + 226 | — | spectrum call (kind 1): C rows 0–39 at y 90 |
 | SPLIT, waterfall | the stock line painter | 71, 58, C + 40·598 | waterfall call (kind 3): A+B 0–57 at y 131, extra C 40–52 at y 189 through 0x0C37D2A4 |
-| SPECTRUM ONLY (2, force SPECTRUM) | N 113, k 57, buffer A + 598, second C, table C row 56 | 0, 0, 0 (no scroll, below) | spectrum call (kind 3): A+B 1–57 at y 90, extra C 0–55 at y 147 through 0x0C37D2A4 |
+| SPECTRUM ONLY (2, force SPECTRUM) | N 113, k 57, buffer A + 598, second C, table C row 56 | 0, 0, 0 (no scroll, below) | spectrum call (kind 3): A+B 1–57 at y 90, extra C 0–55 at y 147 through 0x0C37D2A8 (corrected, below) |
 | either | the other painters off (mode 3) | | |
 
 The host model derives this table from the buffer map (`engine_data`), and
@@ -1765,7 +1765,15 @@ colour tables.
   - Also: static checks of the stock bytes and immediates it relies on.
   - Also: build diffs confined to the declared regions.
 
-  The descriptor reuse stays **inferred** until that emulation test proves it.
+  **Result (PR 3b) [verified, `tests/golden/test_new_layout_kind3.py`].** The test runs the
+  stock scope routine 0x0C01584C with S1, S2 and the waterfall applied, and gives one state a
+  kind-3 entry carrying the New layout's data. SPLIT (WATER FALL path) blits the tail through
+  0x0C37D2A4, then makes the main call unchanged, and every other blit is unchanged.
+  SPECTRUM ONLY may **not** use 0x0C37D2A4: on the SPECTRUM path it is the main call's own
+  cell, so the main blit would draw the extra part again (the test pins this failure). Its
+  extra part borrows the waterfall cell 0x0C37D2A8, which that path leaves idle, and passes.
+  The earlier table row naming 0x0C37D2A4 for SPECTRUM ONLY was wrong and is corrected above
+  (`new_layout.EXTRA_CELLS`).
 - **Rejected:** painting the fill per column with no stored rows. It would need writes to
   the compose surface or the display RAM, which are not verified.
 
