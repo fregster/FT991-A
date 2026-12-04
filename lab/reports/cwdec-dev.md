@@ -1,27 +1,224 @@
-# CW decoder lab: development report and held-out verdict (WS5 D5.6)
+# CW decoder lab: development report and held-out verdicts (WS5 D5.6)
 
-Plan item C1 (`docs/plans/swr-and-cw-decode.md`).
+Plan item C1 (`docs/plans/swr-and-cw-decode.md`). The gates are in
+`lab/reports/cwdec-gates.md`; they were set on 2026-12-04 and have not been changed.
 
-The maintainer set the gates on 2026-12-04 (`lab/reports/cwdec-gates.md`). G15 is now
-≤ 10,000 serial-basis cycles; every other gate is as proposed.
+There have been two rounds.
 
-After that the model was tuned on the **development set only** (sections 3–5). It was
-then committed (`f1aef89`), and the **held-out set was run once**, with no change
-afterwards (section 6).
+- **Round 1** (part B below): tuned on the development set, then judged once on the
+  held-out set (seeds 70,000 onward). It failed G1, G4 and G5. The maintainer declined
+  to accept it and chose one more lab round.
+- **Round 2** (part A):
+  1. A fresh held-out seed range (130,000 onward, same cells and run counts) was
+     committed first (`34ede6f`), before any model change. The commit order is the
+     record.
+  2. The round-1 held-out set joined the development set, which now has 726 runs.
+  3. The model was rebuilt and tuned on that development set, then committed
+     (`2c73993`).
+  4. The new held-out set was run once (`cbe42fd`). Nothing has been tuned since.
 
-The numbers below come from two generated reports, which are not edited by hand:
+Generated reports (do not edit by hand):
 
-- `lab/reports/cwdec-dev-results.md` (development, 240 runs, about 50 s);
-- `lab/reports/cwdec-heldout1-results.md` (held-out, 486 runs, about 2 min).
+| report | set | runs | time |
+|---|---|---|---|
+| `cwdec-dev-results.md` | development (round 2) | 726 | about 3 min |
+| `cwdec-heldout2-results.md` | held-out, round 2 | 486 | about 2 min |
+| `cwdec-heldout1-results.md` | held-out, round 1 (seen; now development) | 486 | |
 
 To reproduce them:
 
 ```sh
 PYTHONPATH=lab uv run python -m ft991a_lab.cwdec_eval --out lab/reports/cwdec-dev-results.md
-PYTHONPATH=lab uv run python -m ft991a_lab.cwdec_eval --set held-out --out lab/reports/cwdec-heldout1-results.md
+PYTHONPATH=lab uv run python -m ft991a_lab.cwdec_eval --set held-out --out lab/reports/cwdec-heldout2-results.md
 ```
 
-## 1. What was built
+# Part A: round 2
+
+## A1. Why the detector changed
+
+The round-1 detector was a moving-average envelope with noise and mark trackers, and a
+threshold at mid-level. The round-1 misses had one root cause: marks near the noise were
+detected late or not at all. There are two cases.
+
+- **Fades.** At 0.5 Hz, the mark-level tracker cannot follow the fade. A mark at the
+  bottom of a fade falls under a threshold set from the level at the top.
+- **Weak marks.** At +3 dB, the moving average turns each edge into a ramp. A threshold
+  at half the mark level dates the edge late, so the mark comes out short and the gap
+  before it long. This is what pushed G1 (30 WPM, +3 dB) and G4 over their limits.
+
+Some diagnostics (development set, round-1 model):
+
+- 28 % of the marks at +3..6 dB local SNR were missed under fading, against about 9 %
+  in steady signals at the same SNR.
+- 28 % of the characters in the QSB 0.5 Hz, +10 dB mean cell contain an element whose
+  local SNR is below 0 dB.
+
+**A bound on G5.** Steady CW at 0 dB decodes at about 10–25 % CER. If every element is
+decoded with the error rate that steady CW has at its local SNR, the G5 cell comes out
+at about **11 % CER**. That is a bound for any detector of this class: one that decides
+element by element, without a language model or a look-ahead across the fade. So
+G5 ≤ 10 % is probably out of reach for this design, whatever it is tuned to. This was
+recorded before the held-out run, and the round-2 aim was to approach it, not to beat it.
+
+## A2. The round-2 detector
+
+The module docstring (section 4) is the specification. In summary:
+
+1. **Coherent one-pole.** A complex one-pole on the channel output, with τ = 0.15
+   reference dots, is applied before the magnitude. It averages the tone coherently
+   while the AFC holds it, before the noise is rectified (the gain was measured only
+   through the gates, not on its own). It is then followed by a short moving average (0.6 reference dots,
+   at most 40 ms).
+2. **Separate noise and mark trackers.**
+   - The noise tracker learns only in a confirmed space: a gap longer than the average
+     window plus a 5 ms guard. The tail of the previous mark is therefore never learnt as
+     noise.
+   - The noise tracker creeps upward under a key-down only when the key has been down for
+     more than the longest legal run of dashes. That is a carrier, not a mark.
+   - The mark tracker is a rise 5 ms / fall 30 ms / release 1 s tracker, as before.
+3. **Onset threshold.** With the key up, the threshold for the next key-down is the
+   lower of:
+   - the usual relative threshold (0.55 of the noise-to-mark span); and
+   - twice the noise level.
+
+   This catches a mark at the bottom of a fade.
+4. **Edge re-dating.** A mark caught low on its ramp is dated from the point where it
+   crosses the usual level, if it does so later. Otherwise its start is moved back by
+   the linear-ramp estimate `(usual − height) × window`. The gap before it is held and
+   reported together with the mark, so both are corrected together. This is what keeps
+   the mark and gap lengths unbiased, and keeps Farnsworth timing (G3) intact.
+5. **Timing.** Long gaps are kept in units of the current speed, so a drifting fist no
+   longer smears the word-gap clusters. Everything else is as in round 1.
+
+**Rejected in round 2** (development set):
+
+- An IIR (one-pole) envelope in place of the moving average: unstable at the short
+  dot lengths, and the decay tail polluted the noise estimate.
+- A matched-filter envelope with a separate time constant.
+- An SNR cap on the onset threshold.
+- Several onset-dating modes: a settle window, and a model shift with no crossing check.
+  The latter made hand-sent CW worse for marks that do cross the usual level; this is why
+  the actual crossing is used when there is one.
+- A rise-time estimator, a second moving average, guard lengths scaled with the window,
+  and an adaptive noise gate.
+
+None of these helped the gated cells, and all were removed from the code.
+
+## A3. Development results (726 runs)
+
+| gate | limit | round-1 model | round-2 model | meets |
+|---|---|---|---|---|
+| G1 | CER ≤ 2 % | 3.4 % | 1.1 % | yes |
+| G2 | CER ≤ 5 % | | 0.3 % | yes |
+| G3 | CER ≤ 3 % | | 0.0 % | yes |
+| G4 | CER ≤ 8 % | 8.3 % | 6.5 % | yes |
+| G5 | CER ≤ 10 % | 39.3 % | 20.9 % | **no** |
+| G6 | CER ≤ 3 % | | 1.2 % | yes |
+| G7 | CER ≤ 3 % | | 0.6 % | yes |
+| G8 / G9 | ≤ 1 false character per minute | | 0.00 / 0.00 | yes |
+| G10 / G11 | acquisition ≤ 10 / median ≤ 5 characters | | 5 / 0 | yes |
+| G12 | WPM ±10 % | | 4.3 % | yes |
+| G13 | median latency ≤ 3 dots + 50 ms | | −19.5 ms | yes |
+| G14 | level spread ≤ 1 % | | 0.3 % | yes |
+| G15 | ≤ 10,000 serial cycles | | 9,715 | yes |
+| G16 | ≤ 1,536 B | | 1,438 B | yes |
+
+- On the development set, the round-2 model meets 15 of the 16 gates.
+- G1 and G4 now pass with margin.
+- G5 roughly halves, but stays about twice the limit.
+- Weak signals improved: CER at 0 dB fell from about 26 % to about 14 %.
+
+The development work was stopped at this point. G5 is about twice the limit, and the
+bound in A1 puts the limit out of reach for this class of detector. The next gains would
+have come from fitting to the development seeds.
+
+## A4. Cost and state (C674x model, `cwdec_cost.py`)
+
+| | nominal | serial |
+|---|---|---|
+| typical block | 1,460 cycles | 3,694 cycles |
+| worst block | 3,626 cycles | **9,715 cycles** (G15 ≤ 10,000) |
+
+State is **1,438 B** (G16 ≤ 1,536 B), and the constants take 480 B.
+
+The new detector adds the following state:
+
+- the coherent state and its coefficient: 12 B;
+- the onset level, usual threshold, smoothed value and window length: 16 B;
+- the counters, the crossing offset and the held gap: 16 B.
+
+Two changes keep the worst block within budget.
+
+- **Replay.** The cold-start replay is costed as a C version would run it: a slice of
+  4 events per block, spread over 24 blocks (96 ms). It is not a replay of the whole
+  buffer in one go.
+- **History.** The history copy is the block's last 33 samples, not the whole block.
+
+Even so, G15 has only 2.9 % to spare.
+
+## A5. Held-out verdict, round 2 (run once after `2c73993`; no tuning since)
+
+Seeds 130,000 onward; 486 runs. These seeds were never used during development.
+
+| gate | limit | held-out | worst cell | verdict |
+|---|---|---|---|---|
+| G1 | CER ≤ 2 % | 2.02 % (5 / 247) | machine 15 WPM, +6 dB | **FAIL** |
+| G2 | CER ≤ 5 % | 0.0 % | | PASS |
+| G3 | CER ≤ 3 % | 5.3 % | Farnsworth 25/12 WPM, +6 dB | **FAIL** |
+| G4 | CER ≤ 8 % | 5.9 % | hand 15 WPM, +10 dB | PASS |
+| G5 | CER ≤ 10 % | 19.6 % | QSB 0.5 Hz, +10 dB mean | **FAIL** |
+| G6 | CER ≤ 3 % | 1.7 % | off-pitch −100 Hz, +6 dB | PASS |
+| G7 | CER ≤ 3 % | 0.4 % | QRM carrier −250 Hz | PASS |
+| G8 | ≤ 1 false character per minute | 0.00 | | PASS |
+| G9 | ≤ 1 false character per minute | 0.00 | | PASS |
+| G10 | ≤ 10 characters | 5 | | PASS |
+| G11 | ≤ 5 characters | 0 | | PASS |
+| G12 | ±10 % | 7.3 % | machine 40 WPM, +3 dB | PASS |
+| G13 | ≤ 3 dots + 50 ms | −20 ms | | PASS |
+| G14 | ≤ 1 % | 0.0 % | | PASS |
+| G15 | ≤ 10,000 serial cycles | 9,715 | | PASS |
+| G16 | ≤ 1,536 B | 1,438 B | | PASS |
+
+**The model passes 13 of the 16 gates and fails G1, G3 and G5.**
+
+- **G4** now passes (5.9 %; it was 8.8 % in round 1).
+- **G1** is much better than round 1 (4.1 % → 2.02 %), but misses by one error in 247
+  characters.
+  - Every other G1 cell is at most 1.6 %, including 30 WPM at +3 dB, which failed in
+    round 1.
+  - The five errors all fall in one run, at acquisition: its first word `HW` was read
+    as `EIEET` before the timing had settled.
+- **G3** (Farnsworth 25/12 WPM, +6 dB, 5.3 %) is a new failure.
+  - Three of the four runs are perfect, and the neighbouring cells are 1.2 % (+3 dB)
+    and 0.0 % (+10 dB).
+  - All 13 errors are in one run, at acquisition: a space was printed after every
+    character of the first three groups. Farnsworth character gaps are long, so the
+    long gaps form a single cluster until enough word gaps are seen. Until then, the
+    word threshold sits below the character gap (inferred from the decoded text).
+  - The development set had no such run. This is a cold-start weakness, not a detector
+    one.
+- **G5** fails as expected (19.6 %), below the 20.9 % seen in development.
+
+The three failures above were diagnosed after the verdict was committed, for this
+report only. Nothing was changed. The round-2 held-out set has now been seen.
+
+**Unresolved.**
+
+- **G5** needs either a different gate or a different class of decoder, one with
+  look-ahead or character-level inference across the fade.
+- **G1 and G3** both fail at acquisition, in a single run each. A cold-start word
+  threshold suited to Farnsworth is the obvious next step. Any such change needs
+  another fresh held-out range before it can be judged.
+- **G15** has 2.9 % of headroom on the serial basis.
+
+# Part B: round 1 (kept for reference)
+
+Round-1 model `f1aef89`, judged on the held-out seeds from 70,000 onward
+(`cwdec-heldout1-results.md`). Sections B1–B6 are the round-1 report as it stood.
+Their development figures are for the round-1 development set (240 runs), and their
+section numbers refer to B1–B6.
+
+## B1. What was built
 
 | piece | module | notes |
 |---|---|---|
@@ -35,7 +232,7 @@ PYTHONPATH=lab uv run python -m ft991a_lab.cwdec_eval --set held-out --out lab/r
 
 SNR is the power of the tone with the key down, over the noise power in 500 Hz.
 
-## 2. Model design (summary; the module docstring is the specification)
+## B2. Model design (summary; the module docstring is the specification)
 
 1. **Decimating band-pass.** A 34-tap boxcar³ FIR, rotated to the pitch, decimates from
    12 kHz to 1 kHz.
@@ -61,7 +258,7 @@ SNR is the power of the tone with the key down, over the noise power in 500 Hz.
    - Every mark and element gap is graded against its cluster (within a factor of 1.4).
    - Characters print only while the running grade is at least 0.7.
 
-## 3. Development-set results (final model, 240 runs)
+## B3. Development-set results (final model, 240 runs)
 
 | gate | limit | development | worst cell | meets |
 |---|---|---|---|---|
@@ -102,7 +299,7 @@ about 40 % of the characters, but its CER is below 100 %: much of what it prints
 right, rather than garbage. The SNR at 50 % CER (20 WPM) is −2.1, −2.1, −1.5 and −0.5 dB
 for 25, 50, 100 and 250 Hz.
 
-## 4. Tuning log (development set only)
+## B4. Tuning log (development set only)
 
 **Before the gates were set** (model version `3598b63`):
 
@@ -147,7 +344,7 @@ for 25, 50, 100 and 250 Hz.
   stayed at 27–36 %. It also broke Farnsworth (G3: 26–38 % at +6 dB), because the long
   gaps let the mark level fall to the noise. None of these were kept.
 
-## 5. Known limitations
+## B5. Known limitations
 
 - **QSB (G5).** At 0.5 Hz Rayleigh fading with a +10 dB mean, about 18 % of the time is
   spent below +3 dB, where even steady CW decodes poorly. The trackers cannot follow
@@ -163,7 +360,7 @@ for 25, 50, 100 and 250 Hz.
     (48 ms in all); the model replays it in one go.
   - The character split is limited to one cut, so its cost has a fixed bound.
 
-## 6. Held-out verdict (run once, after `f1aef89`; no tuning since)
+## B6. Held-out verdict (run once, after `f1aef89`; no tuning since)
 
 Held-out set: 486 runs, four per gated cell, 50 characters each.
 
