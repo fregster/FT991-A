@@ -137,15 +137,23 @@ evidence = "analysis/tft/images.md#5-frame-image-block-0x0c098a20-to-0x0c0e3f80-
   freed space writable at run time; that is unverified (`analysis/tft/scope_layouts.md`
   §7.4).
 - Preflight T7 checks that each section holds its bytes. It accepts a reference into freed
-  space that lands on a derived image's cell, header or pixel data (the address its
-  header's +16 word holds, as stock painters keep sprite data addresses in their literal
-  pools), or anywhere inside a declared section. Any other reference fails.
+  space that lands on a derived image's cell, header or pixel data (the
+  cell + 4, where the builder places it, as stock painters keep sprite data addresses in
+  their literal pools; T7 fails if the header's +16 word says otherwise), or anywhere inside a declared section. Any other reference fails.
 - `kind = "bytes"` (optional) marks a section of byte tables, such as row and column maps,
   that holds no addresses. T7 does not read its words as pointers, so four map bytes that
   happen to spell an address in freed space do not fail. To keep it from hiding a real
   pointer, T7 fails if any aligned word in it equals a derived image's cell, header or
-  pixel-data address or a section's start. Put code and pointer tables in sections
-  without `kind`.
+  pixel-data address or a section's start, and its PASS line reports, per bytes section,
+  how many words read as freed-space addresses and were not checked. T6 likewise does not
+  read its halfwords as `mov.l` loads, and its line reports, per bytes section, how many
+  `mov.l`-shaped halfwords were not checked; the same halfword in any other section still
+  warns. So bytes sections are exempt from T6 and T7 only. Put code and pointer tables in
+  sections without `kind`.
+  **A bytes section is never written by hand.** Its bytes must be the output of a model
+  (for example `tools/display/layouts.py`), and a test must regenerate and compare them:
+  `tests/test_patch_set_files.py` holds the allow-list of every bytes section (patch-set
+  file and address) with its generator, so a new one cannot land without that pin.
 - The manifest lists them under `images.sections`.
 
 ## Derived TFT images
