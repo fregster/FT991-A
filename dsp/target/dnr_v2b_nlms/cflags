@@ -1,0 +1,2 @@
+# Extra compiler flags for this image, one per line (dsp/target/build.sh).
+-DDNR_V2B_NLMS

@@ -57,6 +57,9 @@ class Cpu:
     mach: int = 0
     macl: int = 0
     fpscr: int = 0x00040001
+    sr: int = 0
+    gbr: int = 0
+    vbr: int = 0
     stubs: dict[int, Callable[[Cpu], None]] = field(default_factory=dict)
     steps: int = 0
 
@@ -475,8 +478,94 @@ class Cpu:
         if top == 0xE:  # mov #imm,Rn
             r[n] = _s8(op & 0xFF) & MASK
             return None
+        if self._system(op, pc, in_slot=in_slot):
+            return None
         msg = f"0x{op:04X} at 0x{pc:08X} is outside the model"
         raise ModelError(msg)
+
+    def _system(self, op: int, pc: int, *, in_slot: bool) -> bool:  # noqa: C901, PLR0911, PLR0912, PLR0915
+        """The forms stock start-up code uses (reset to the drawing context, §21 of
+        ``layout_state2.md``): system registers, GBR-relative moves, bit operations,
+        ``movi20s`` and the carry arithmetic. Return whether ``op`` was one of them."""
+        r = self.r
+        top, n, m, low = op >> 12, (op >> 8) & 15, (op >> 4) & 15, op & 15
+        sub = op & 0xFF
+        if (top, low) in {(0, 1), (3, 9)}:  # movi20s; the @(disp12,Rn) bit operations
+            if in_slot:
+                msg = f"32-bit instruction in a delay slot at 0x{pc:08X}"
+                raise ModelError(msg)
+            second = self.read(pc + 2, 2)
+            self.pc = pc + 4
+            if top == 0:  # movi20s #imm20,Rn: the sign-extended imm20, shifted left 8
+                value = (m << 16) | second
+                r[n] = ((value - 0x100000 if value & 0x80000 else value) << 8) & MASK
+                return True
+            return self._bit_disp12(n, m & 7, second, pc)
+        system = {0x02: "sr", 0x12: "gbr", 0x22: "vbr"}
+        if top == 0 and sub in system:  # stc sr/gbr/vbr,Rn
+            r[n] = getattr(self, system[sub])
+            return True
+        if top == 4 and sub - 0x0C in system:  # ldc Rm,sr/gbr/vbr
+            setattr(self, system[sub - 0x0C], r[n])
+            return True
+        if top == 4 and sub == 0x13:  # stc.l gbr,@-Rn
+            r[n] = (r[n] - 4) & MASK
+            self.write(r[n], self.gbr, 4)
+            return True
+        if top == 4 and sub == 0x17:  # ldc.l @Rm+,gbr
+            self.gbr = self.read(r[n], 4)
+            r[n] = (r[n] + 4) & MASK
+            return True
+        if top == 3 and low in {0xA, 0xE}:  # subc / addc Rm,Rn: T is the borrow / carry
+            total = r[n] - r[m] - self.t if low == 0xA else r[n] + r[m] + self.t
+            self.t = int(not 0 <= total <= MASK)
+            r[n] = total & MASK
+            return True
+        if top == 6 and low == 0xA:  # negc Rm,Rn
+            total = -r[m] - self.t
+            self.t = int(total < 0)
+            r[n] = total & MASK
+            return True
+        if top == 8 and (n == 6 or (n == 7 and not low & 8)):  # bclr/bset/bst #imm3,Rn
+            bit = 1 << (low & 7)
+            if n == 7:
+                r[m] = (r[m] & ~bit) | (bit if self.t else 0)
+            else:
+                r[m] = r[m] | bit if low & 8 else r[m] & ~bit
+            return True
+        if top == 0xC and n in {0, 1, 2, 4, 5, 6}:  # mov.x r0,@(disp,gbr) and back
+            size = 1 << (n & 3)
+            address = (self.gbr + size * (op & 0xFF)) & MASK
+            if n < 4:
+                self.write(address, r[0], size)
+            else:
+                r[0] = self._extend(self.read(address, size), size)
+            return True
+        if top == 0xC and n >= 0xC:  # tst.b / and.b / xor.b / or.b #imm,@(r0,gbr)
+            address, imm = (self.gbr + r[0]) & MASK, op & 0xFF
+            byte = self.read(address, 1)
+            if n == 0xC:
+                self.t = int(byte & imm == 0)
+            else:
+                self.write(address, {0xD: byte & imm, 0xE: byte ^ imm, 0xF: byte | imm}[n], 1)
+            return True
+        return False
+
+    def _bit_disp12(self, n: int, imm: int, second: int, pc: int) -> bool:
+        """SH-2A ``0011nnnn0iii1001 kkkkdddddddddddd``: k = 0 ``bclr.b``, 1 ``bset.b``,
+        2 ``bst.b``, 3 ``bld.b`` of bit iii of the byte at Rn + disp (unscaled)."""
+        kind, address = second >> 12, (self.r[n] + (second & 0xFFF)) & MASK
+        byte, bit = self.read(address, 1), 1 << imm
+        if kind == 3:
+            self.t = int(bool(byte & bit))
+        elif kind in {0, 1, 2}:
+            on = kind == 1 or (kind == 2 and self.t)
+            self.write(address, byte | bit if on else byte & ~bit, 1)
+        else:
+            first = 0x3009 | n << 8 | imm << 4
+            msg = f"0x{first:04X} {second:04X} at 0x{pc:08X} is outside the model"
+            raise ModelError(msg)
+        return True
 
     def _disp12(self, n: int, m: int, second: int, pc: int) -> None:
         """SH-2A ``0011nnnnmmmm0001 kkkkdddddddddddd``: k = 0-2 ``mov.b/w/l Rm,@(disp,Rn)``,
