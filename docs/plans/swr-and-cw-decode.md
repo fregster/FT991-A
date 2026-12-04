@@ -72,7 +72,7 @@ graph LR
 | F0.6 | `FT3` + `FB` while keyed: does the carrier move, and is the band-edge recheck honoured? Filter and relay switching points and timing | sweep | WS3 (static), then bench B0 |
 | F0.7 | MAIN reply ISR (0x69EC) routing for a new DSP query type; the 0x56A2 hook design | CW | WS3 |
 | F0.8 | DSP: meaning of 0x11832050 (zero-in result) and of the ID 0x42 high byte; space left in the dead stock DNF code (0x11806B00) after NLMS | CW | WS2 |
-| F0.9 | TFT: font-4 glyph coverage (punctuation); whether frame bytes 20–29 draw outside C4FM | CW | WS8 |
+| F0.9 | TFT: font-4 glyph coverage (punctuation); where and when the 12-character header field draws (frame bytes 44–55; bytes 20–29 are the C4FM station field) | CW | WS8 |
 
 **Gate:** notes merged, with every fact a patch relies on tagged **verified**.
 
@@ -105,6 +105,21 @@ about one main-loop pass later and does not restore the frequency, so the stock 
 and retune" sweep is **not** available. W3 must retune itself under the ADR 0012
 controls. `FT3` is accepted in TX, and LPF relays can switch while keyed (bench B-F0.6).
 
+**Wave 1 results for the CW decoder (WS2 D2.6, WS8 D8.5):**
+
+- The header ticker uses frame bytes **44–55**. The TFT draws them on every page with the
+  header, in every state, whenever byte 44 is non-zero, so no TFT patch is needed
+  [verified].
+- Font 4 has all the planned CW punctuation except `;`, and a byte with no glyph draws
+  blank [verified].
+- The zero-in result 0x11832050 is the tone offset in 10 Hz units (±99), refreshed every
+  128 ms. A 0 can mean "on pitch" or "no tone" [verified, with the second meaning
+  inferred].
+- **DSP placement is open:** the decoder's code (about 3 KB) fits in no current free
+  region. NLMS leaves 1,472 B of dead DNF code; the borrow layout leaves 7,016 B (region B)
+  and 9,256 B (DNF RAM). Code needs a longer loaded record (unverified) or WS11 D11.13.
+  **WS6 decides, in C3.**
+
 ## SWR PROTECT (ADR 0013)
 
 | id | deliverable | WS | gate |
@@ -133,7 +148,7 @@ controls. `FT3` is accepted in TX, and LPF relays can switch while keyed (bench 
 | C1 | **Lab:** test signals (noise, QSB, 15–40 WPM, hand-sent jitter, off-pitch ±100 Hz, QRM), a host model (decimate to about 1 kHz, a narrow filter at the CW pitch, an envelope and adaptive threshold, two-cluster timing, a Morse tree generated from ITU-R M.1677-1), metrics (character error rate against SNR, false characters per minute on noise, acquisition time). **Gates frozen before tuning** | WS5 | gates met on held-out sets; maintainer decides to build |
 | C2 | **C kernel** under ADR 0007, with host identity against C1 and emulator cycles and size | WS5, WS10 reviews | ≤ 6k cycles per block, ≤ 3 KB code, identity proven |
 | C3 | **DSP patch:** the wrapper at the CW zero-in call 0x11809258, enable and bandwidth via a new DSP ID, the text ring and query/acknowledge. Decoder off is bit-identical. Placement decided by WS6 (borrow layout region B for state, dead DNF code or DNF RAM for code) | WS6 (WS10 measures) | golden image pinned; translation validation |
-| C4 | **MAIN text path:** query/reply hooks (F0.7), poller, ring, the `YC` read and menu items 163/164 | WS7 | interpreter tests: off is stock; poll and ack against a model DSP; a 0x15 first byte is never possible |
+| C4 | **MAIN text path:** query/reply hooks (F0.7), poller, ring, the `YC` read and menu items 163/164. DSP IDs 0x73 `C`, 0x74 `Q` and 0x75 `A` (WS2 D2.6). A reply's first byte stays in 0x20–0x7E or is 0, never 0x15 (MAIN restarts on it, D3.7), so no raw WPM value goes there | WS7 | interpreter tests: off is stock; poll and ack against a model DSP; a 0x15 first byte is never possible |
 | C5 | **Header ticker:** decoded text in the 12-character header field in VFO mode (MAIN only, no TFT patch) | WS7, WS8 reviews | interpreter test of the frame bytes; TFT draw path unchanged |
 | C6 | **Bench `cw-decode`:** the seven procedures in `analysis/dsp/cw_decode.md` §6 (decoder-off image, known-WPM signals, link stress, TX/RX edges, mixed install orders, memory and C4FM, a 30-minute soak) | WS9 | PASS log |
 | C7 | **CW text in the shared panel** (see "Shared panel" below): several lines of decoded text, beyond the 12-character header ticker | WS8 | build decision after W4 and C6 pass; paired MAIN+TFT release |
