@@ -49,7 +49,8 @@ STACK = 0x11A3FFF0
 RETURN = 0x0BADF00C  # a return address no code occupies
 SIGN_BIT = 0x80000000
 WMAC_CYCLES, COPY_CYCLES, EMPTY_CALL = 28, 18, 7  # kernel cycles: 2 n + these, or none to do
-IMAGES = ("dnr_v2b", "dnr_v2b_canary", "dnr_v2b_noborrow", "placement")
+RPOST_CYCLES, IPRE_CYCLES, BITREV_CYCLES = 42, 39, 19  # 4 n + these (rpost, ipre), 2 n + this
+IMAGES = ("dnr_v2b", "dnr_v2b_canary", "dnr_v2b_nlms", "dnr_v2b_noborrow", "placement")
 
 
 def _assembler_driver() -> ModuleType:
@@ -83,8 +84,8 @@ class Pin:
 
 
 PINS = (
-    Pin(0, 512, 64, 137_638, 303, 20_227, 25_233, "9fdd1e248dbd77a9"),
-    Pin(1, 256, 40, 70_048, 303, 10_465, 12_973, "60131da9814102bf"),
+    Pin(0, 512, 64, 110_072, 303, 8_413, 9_481, "9fdd1e248dbd77a9"),
+    Pin(1, 256, 40, 56_488, 303, 4_661, 5_217, "60131da9814102bf"),
 )
 
 
@@ -368,3 +369,100 @@ def test_the_fft_operands_are_doubleword_aligned(image: str) -> None:
     at compile time) must be placed at a multiple of 8 in every image."""
     layout = REPO_ROOT / "dsp" / "target" / image / f"{image}.layout"
     assert symbols(layout)["wnr"] % 8 == 0
+
+
+HALF, MINUS_HALF = 0x3F000000, 0xBF000000  # 0.5f and -0.5f
+
+
+def real_split(
+    pool: Pool, memory: dict[int, Value], run: tuple[int, int, int, int, int], *, inverse: bool
+) -> dict[int, Value]:
+    """The stores of ``wnr_rpost`` (or, ``inverse``, ``wnr_ipre``) by its C definition
+    (wnr_fft.c), for run = (lo, hi, count, tw, tstep)."""
+    lo, hi, count, tw, tstep = run
+    out: dict[int, Value] = {}
+
+    def mpy(x: Value, y: Value) -> Value:
+        return pool.fop("mpysp", x, y)
+
+    def add(x: Value, y: Value) -> Value:
+        return pool.fop("addsp", x, y)
+
+    def sub(x: Value, y: Value) -> Value:
+        return pool.fop("subsp", x, y)
+
+    for n in range(count):
+        a, c, w = lo + 8 * n, hi - 8 * n, tw + 8 * n * tstep
+        ar, ai, cr, ci = memory[a], memory[a + 4], memory[c], memory[c + 4]
+        wr, wi = memory[w], memory[w + 4]
+        if inverse:
+            ci = pool.xor(ci, SIGN_BIT)
+            er, ei = mpy(HALF, add(ar, cr)), mpy(HALF, add(ai, ci))
+            dr, di = sub(ar, cr), sub(ai, ci)
+            or_ = mpy(HALF, add(mpy(dr, wr), mpy(di, wi)))
+            oi = mpy(HALF, sub(mpy(di, wr), mpy(dr, wi)))
+            out[a], out[a + 4] = sub(er, oi), add(ei, or_)
+            out[c], out[c + 4] = add(er, oi), sub(or_, ei)
+        else:
+            er, ei = mpy(HALF, add(ar, cr)), mpy(HALF, sub(ai, ci))
+            or_, oi = mpy(HALF, add(ai, ci)), mpy(MINUS_HALF, sub(ar, cr))
+            tr = sub(mpy(wr, or_), mpy(wi, oi))
+            ti = add(mpy(wr, oi), mpy(wi, or_))
+            out[a], out[a + 4] = add(er, tr), add(ei, ti)
+            out[c], out[c + 4] = sub(er, tr), pool.xor(sub(ei, ti), SIGN_BIT)
+    return out
+
+
+# (count, tstep): one; a few; FAST (frame 256) and NORMAL (512) as wnr_rfft calls them
+SPLITS = ((1, 1), (2, 2), (3, 1), (63, 2), (127, 1))
+
+
+@pytest.mark.parametrize("inverse", [False, True], ids=["rpost", "ipre"])
+@pytest.mark.parametrize("shape", SPLITS, ids=[f"count{s[0]}-tstep{s[1]}" for s in SPLITS])
+def test_real_split_kernels_are_the_c_definition(shape: tuple[int, int], *, inverse: bool) -> None:
+    """WS10 D10.9 FFT: ``wnr_rpost`` and ``wnr_ipre`` (wnr_fft.c) on symbolic spectra store
+    the C definitions' operation graphs, one n every 4 cycles."""
+    count, tstep = shape
+    pool = Pool()
+    buf, table = STATE, BUFFERS
+    points = 2 * (count + 1)
+    memory: dict[int, Value] = {buf + 4 * i: pool.symbol("z", i) for i in range(2 * points)}
+    # distinct concrete twiddle bits, so a wrong table address changes the graph
+    memory.update({table + 4 * i: 0x3F000000 + 977 * i for i in range(520)})
+    run = (buf + 8, buf + 8 * (points - 1), count, table + 8 * tstep, tstep)
+    name = "wnr_ipre" if inverse else "wnr_rpost"
+    machine, cycles = run_kernel(name, pool, memory, run, range(buf, buf + 8 * points))
+    assert machine.stores == real_split(pool, memory, run, inverse=inverse)
+    assert cycles == 4 * count + (IPRE_CYCLES if inverse else RPOST_CYCLES)
+
+
+@pytest.mark.parametrize("points", [2, 4, 8, 128, 256])
+def test_bit_reversal_kernel_swaps_each_pair_once(points: int) -> None:
+    """WS10 D10.9 FFT: ``wnr_bitrev`` swaps z[i] and z[j], j the log2(points)-bit reversal
+    of i, for each i < j, and stores nothing else, one index every 2 cycles."""
+    pool = Pool()
+    z = STATE
+    bits_ = points.bit_length() - 1
+    memory: dict[int, Value] = {z + 4 * i: pool.symbol("z", i) for i in range(2 * points)}
+    machine, cycles = run_kernel(
+        "wnr_bitrev", pool, memory, (z, points, 32 - bits_), range(z, z + 8 * points)
+    )
+    want: dict[int, Value] = {}
+    for i in range(points):
+        j = int(f"{i:0{bits_}b}"[::-1], 2) if bits_ else 0
+        if i < j:
+            for k in (0, 4):
+                want[z + 8 * i + k], want[z + 8 * j + k] = (
+                    memory[z + 8 * j + k],
+                    memory[z + 8 * i + k],
+                )
+    assert machine.stores == want
+    assert cycles == 2 * points + BITREV_CYCLES
+
+
+@pytest.mark.parametrize("image", IMAGES)
+def test_the_twiddle_table_is_doubleword_aligned(image: str) -> None:
+    """wnr_rpost and wnr_ipre read twiddle pairs with LDDW: the table must be at a
+    multiple of 8 in every image."""
+    layout = REPO_ROOT / "dsp" / "target" / image / f"{image}.layout"
+    assert symbols(layout)["wnr_tw512"] % 8 == 0

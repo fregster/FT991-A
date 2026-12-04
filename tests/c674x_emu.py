@@ -56,6 +56,7 @@ FLOAT_DELAY: Final = 3
 ILC_LATENCY: Final = 4
 MAX_READS: Final = 4  # reads of one register in one cycle (SPRUFE8B)
 PROT_STALL: Final = 4
+BITR_DELAY: Final = 1
 CALLEE_SAVED: Final = tuple(f"a{n}" for n in range(10, 16)) + tuple(f"b{n}" for n in range(10, 16))
 REGISTERS: Final = tuple(f"{side}{n}" for side in "ab" for n in range(32))
 
@@ -104,6 +105,17 @@ class Pool:
         if self.concrete and isinstance(a, int) and isinstance(b, int):
             return _FLOAT_OPS[op](a, b)
         return self.node(op, a, b)
+
+    def xor(self, a: Value, b: Value) -> Value:
+        """XOR of a symbolic value and a concrete mask (a float negation is XOR with the sign
+        bit), as one node with the symbolic operand first; XOR is commutative, so the
+        operand order of the instruction does not matter."""
+        if isinstance(a, int):
+            a, b = b, a
+        if not isinstance(b, int):
+            msg = f"xor of two symbolic values: {a!r}, {b!r}"
+            raise ModelError(msg)
+        return self.node("xor", a, b)
 
     def ite(self, cond: Value, then: Value, other: Value) -> Value:
         if isinstance(cond, int):
@@ -526,6 +538,10 @@ class Machine:
         elif op in {"b", "bnop"}:
             target = int(ops[0], 16) if ops[0].startswith("0x") else self.integer(ops[0])
             self.issue_branch(insn, target)
+        elif op == "xor" and not all(isinstance(self.operand(o), int) for o in ops[:2]):
+            self.schedule(
+                insn, ops[2], self.pool.xor(self.operand(ops[0]), self.operand(ops[1])), 0
+            )
         elif op in _INTEGER_OPS:
             value = _INTEGER_OPS[op](self.integer(ops[0]), self.integer(ops[1])) & MASK32
             self.schedule(insn, ops[2], value, 0)
@@ -535,6 +551,9 @@ class Machine:
             self.schedule(insn, ops[2], (self.integer(ops[0]) + sign * scaled) & MASK32, 0)
         elif op == "addk":  # ADDK cst,dst: dst += the signed constant
             self.schedule(insn, ops[1], (self.integer(ops[1]) + int(ops[0])) & MASK32, 0)
+        elif op == "bitr":  # BITR src2,dst: the 32 bits reversed; 1 delay slot (SPRUFE8B)
+            value = int(f"{self.integer(ops[0]):032b}"[::-1], 2)
+            self.schedule(insn, ops[1], value, BITR_DELAY)
         elif op == "mpy32":  # MPY32: the low 32 bits of a 32 x 32 product; 3 delay slots
             value = (self.integer(ops[0]) * self.integer(ops[1])) & MASK32
             self.schedule(insn, ops[2], value, FLOAT_DELAY)
