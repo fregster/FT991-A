@@ -1,4 +1,4 @@
-- Done: D11.3 step 2, the NLMS DNR in stage B (`patches/dnr-v2b/dnr-v2b-nlms.toml`, PR #<n>), on the `nlms-refined` kernel of #205, merged with integration (#212's Wiener FFT included). It is not for release.
+- Done: D11.3 step 2, the NLMS DNR in stage B (`patches/dnr-v2b/dnr-v2b-nlms.toml`, PR #223), on the `nlms-refined` kernel of #205, merged with integration (#212's Wiener FFT included). It is not for release.
   - `lms_entry` sits behind the retargeted `callp` at 0x1180DC90. On the NLMS path it stores the kernel's `K` input, `K[min(level, 15)]` from the latched level.
   - `lms_select`, and the path chosen from ID 0x7B, are in `dnr_v2b` under `-DDNR_V2B_NLMS`: AUTO gives NLMS on CW and data (maintainer's decision), and 3 gives NLMS.
   - The kernel sits in the stock DNF's dead code, byte for byte its `feat_nlms.pin`. Its scratch overlays `wnr`. Its `ps` persists in `nlms_power` (region B), copied into and out of the scratch around each NLMS call, and zeroed with the weights on a kernel change and after stock's OFF->ON reset.
