@@ -213,14 +213,16 @@ class _Screen:
             for x in range(max(x0, cx0), min(x1, cx1) + 1):
                 self.pixels[x, y] = word
         self.calls.append(("fill", (x0, y0, x1, y1)))
+        for k in range(0, nl.CTX_BYTES, 2):  # the real fill writes ctx + 50 (and a wide pen
+            c.write(CTX + k, k ^ 0x5A5A ^ len(self.calls), 2)  # its scratch): scribble it all
         self._done(c)
 
 
 def _run(frame: bytes, frame_id: int = 0x20, record: int | None = 0x08) -> tuple[Cpu, _Screen]:
     cpu = Cpu(_cached_image())
     cpu.write(nl.CTX_CELL, CTX, 4)
-    for field in nl.CTX_SAVED:  # as the stock sub display left them
-        cpu.write(CTX + field, STOCK_CTX + field, 4)
+    for k in range(0, nl.CTX_BYTES, 4):  # the whole context as the stock sub display left it
+        cpu.write(CTX + k, STOCK_CTX + k, 4)
     cpu.write(nl.FRAME_ID_ADDRESS, frame_id, 1)
     for i, byte in enumerate(frame[1:]):
         cpu.write(COMMON + i, byte, 1)
@@ -242,12 +244,41 @@ def _run(frame: bytes, frame_id: int = 0x20, record: int | None = 0x08) -> tuple
     assert cpu.r[15] == Cpu(b"").r[15]
     if screen.pixels:  # a tail call to stock returns with stock's FPSCR
         assert not cpu.fpscr & 0x00180000
-    for field in nl.CTX_SAVED:  # the clip and colour exactly as the stock routine left them
-        assert cpu.read(CTX + field, 4) == STOCK_CTX + field
-    assert sorted(a for a in cpu.ram if CTX <= a < CTX + 0x400) == sorted(
-        CTX + f + i for f in nl.CTX_SAVED for i in range(4)
-    )  # and no other ctx byte written
+    for k in range(0, nl.CTX_BYTES, 4):  # every ctx byte exactly as the stock routine left it
+        assert cpu.read(CTX + k, 4) == STOCK_CTX + k
+    assert not [a for a in cpu.ram if CTX + nl.CTX_BYTES <= a < CTX + 0x1000]  # none past it
+    if screen.pixels:  # the save area holds that copy
+        assert cpu.read(nl.CTX_SAVE_AT + nl.CTX_BYTES - 4, 4) == STOCK_CTX + nl.CTX_BYTES - 4
     return cpu, screen
+
+
+class _ReadOnlySave(Cpu):
+    """A CPU whose save area ignores writes, as an image that is not writable would."""
+
+    def write(self, address: int, value: int, size: int) -> None:
+        if not nl.CTX_SAVE_AT <= address < nl.CTX_SAVE_AT + nl.CTX_BYTES:
+            super().write(address, value, size)
+
+
+def test_hook_draws_nothing_when_the_save_area_does_not_keep_a_word() -> None:
+    """If the loaded image were not writable (inferred that it is), the hook returns after
+    the stock call, before any clip, colour or fill, with the context untouched."""
+    cpu = _ReadOnlySave(_cached_image())
+    cpu.write(nl.CTX_CELL, CTX, 4)
+    for k in range(0, nl.CTX_BYTES, 4):
+        cpu.write(CTX + k, STOCK_CTX + k, 4)
+    cpu.write(nl.FRAME_ID_ADDRESS, 0x20, 1)
+    cpu.write(RECORD_AT, 0x08, 1)
+    screen = _Screen(0x08)
+    cpu.stubs = {nl.RECORD: screen.lookup, nl.STOCK_SUB: screen.stock}
+    for n in SAVED:
+        cpu.r[n] = 0x1000 + n
+    cpu.r[4] = COMMON
+    cpu.call(nl.STATUS_AT)
+    assert [c[0] for c in screen.calls] == ["record", "stock"]
+    assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
+    assert cpu.r[15] == Cpu(b"").r[15]
+    assert all(cpu.read(CTX + k, 4) == STOCK_CTX + k for k in range(0, nl.CTX_BYTES, 4))
 
 
 def _frames() -> list[tuple[str, bytes]]:
@@ -341,6 +372,9 @@ def test_patch_set_places_the_model_status_hook() -> None:
     sections = {s["address"]: s["data"] for s in raw["section"]}
     assert sections[nl.STATUS_AT]["asm"] == nl.status_asm(ART)
     assert sections[nl.FONT9_AT]["asm"] == nl.font_words(STRIP)
+    assert sections[nl.CTX_SAVE_AT]["asm"] == nl.ctx_save_asm()
+    assert bytes.fromhex(sections[nl.CTX_SAVE_AT]["bytes"]) == bytes(nl.CTX_BYTES)
+    assert nl.CTX_SAVE_AT + nl.CTX_BYTES <= nl.FONT9_AT
     assert len(bytes.fromhex(sections[nl.STATUS_AT]["bytes"])) <= nl.STATUS_CODE_MAX
     assert len(bytes.fromhex(sections[nl.FONT9_AT]["bytes"])) <= nl.FONT9_MAX
     assert nl.FONT9_AT + nl.FONT9_MAX == nl.STATUS_AT

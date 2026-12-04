@@ -597,20 +597,21 @@ inclusive pixel ranges on the 320×240 screen.
     - That the pass draws to a back buffer, which 0x0C0279E4 / 0x0C0279C0 present, is
       **inferred** (`layout_state2.md` §6). Bench `new-layout` 5.6 step 7 watches for
       flicker, and a failure there is a stop condition.
-  - **Drawing context [verified, code of 0x0C0287BC, 0x0C0288B0 and 0x0C056B48].**
+  - **Drawing context [verified, `layout_state2.md` §21].**
     - SET_CLIP stores only the clip rect at ctx + 24 (8 bytes, through the copy
-      0x0C056B48).
-    - SET_COLOUR stores only ctx + 640 (the colour as given) and ctx + 36 (the colour, or
-      its converted form).
-    - The hook saves those four words after the stock call and writes them back before it
-      returns. The soft keys and the meter box therefore inherit exactly the clip and
-      colour the stock sub display left, and no proof about their own colour setup is
-      needed.
-    - That the stock fill 0x0C025B1C writes nothing in the ctx is **inferred**: its first
-      calls only read ctx + 24, 54, 56 and 66. The stock sub display and the PR 2 hooks
-      call it the same way. The emulator test stubs the fill (and SET_CLIP / SET_COLOUR,
-      whose ctx stores the stubs reproduce). Its "no other ctx byte" assertion therefore
-      covers our code only, not the stock fill.
+      0x0C056B48). SET_COLOUR stores only ctx + 640 (the colour as given) and ctx + 36 (the
+      colour, or its converted form).
+    - The fill 0x0C025B1C writes the context too: its outline step clears ctx + 50, and a
+      wide pen uses ctx + 452 to + 604 as scratch. (An earlier version of this note said
+      the fill writes nothing in the context, tagged inferred. That was wrong.)
+    - The context is 684 bytes. After the stock call the hook copies all of it to a save
+      area at 0x0C0D5D00 and copies it back after the overdraw, so the context ends exactly
+      as the stock sub display left it, whatever our calls write inside it. The soft keys
+      and the meter box therefore inherit the stock state, and no proof about their own
+      setup is needed. This makes the fill's own context writes irrelevant [verified].
+    - The hook reads each saved word back. If one did not stick (an image that is not
+      writable at run time, which is **inferred** not to happen, as for the scope state
+      byte), it returns before drawing, so the stock sub display stays.
   - **Text.** The `nl-text-9` strip becomes a mask font (`mask_font`): per glyph, its
     advance and its ink as rects relative to the pen and the baseline. Each rect is one
     stock fill in the colour of the moment, so one table serves every text colour and the
@@ -644,8 +645,10 @@ inclusive pixel ranges on the 320×240 screen.
     182 frames, each as frame 0x20 and 0x21, with the stock calls stubbed and a fill that
     paints. Every pixel of y 76–86 must equal the model's `render`, and y 59–75 must be
     black. Other pages and Classic must reach the stock routine with r4 unchanged, without
-    drawing. The ctx words must come back as the stock routine left them, with no other
-    ctx byte written. The callee-saved registers and the stack must be preserved.
+    drawing. The fill stub scribbles on all 684 context bytes, and every one must come back
+    as the stock routine left them; a save area that does not keep its words must leave the
+    stock sub display. The callee-saved registers and the stack must be preserved.
+    `tests/golden/test_stock_fill_ctx.py` runs the real stock fill (`layout_state2.md` §21).
 
 - **The stock clear of y 201–205 must go.** The routine 0x0C00AC28 clears those rows
   (`status_block.md` §3). In v2 they hold waterfall rows 201 and the frame, so ending the

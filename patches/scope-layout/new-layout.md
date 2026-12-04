@@ -44,10 +44,12 @@ layout engine (PR #141) has merged.
     DG-ID tag comes with the memory tag.
   - `tests/test_new_layout_digits.py` runs the hook in the emulator against the model.
 
-- **2 `[[section]]`s and 1 `[[patch]]`, the status line (§7.5, PR 3a):**
+- **3 `[[section]]`s and 1 `[[patch]]`, the status line (§7.5, PR 3a):**
+  - the drawing-context save area at 0x0C0D5D00 (684 zero bytes; the hook's run-time copy
+    of the context, `layout_state2.md` §21);
   - the mask font at 0x0C0D6000 (1994 bytes, 0x1C00 reserved): `nl-text-9`'s advances and
     per-glyph ink rects, so text is painted in any colour with one stock fill per rect;
-  - the status-line hook at 0x0C0D7C00 (2316 bytes, 0x1200 reserved), with its bar tables,
+  - the status-line hook at 0x0C0D7C00 (2332 bytes, 0x1200 reserved), with its bar tables,
     badge strings and label pens;
   - the literal-pool word 0x0C008BEC, read by the five `jsr/n` calls to the stock sub display
     0x0C00A082 (four main-screen calls, one MENU call), now holds the hook.
@@ -56,8 +58,10 @@ layout engine (PR #141) has merged.
       status line as `_status_line` in the model: the accent rule, RF/MLT and the
       32-segment bar with its zones and ticks; the AGC/NB/DNR badges, or the VFO-B text in
       memory states; HI-SWR or tone/REC; VOX; GPS; and the clock, or magenta `EXT TX`.
-      Last, it writes the drawing context's clip and colour words back as the stock
-      routine left them.
+      Around the overdraw it copies the whole 684-byte drawing context to a save area at
+      0x0C0D5D00 and back, so the context ends as the
+      stock routine left it. If the save area does not keep a word, it leaves the stock
+      sub display (`layout_state2.md` §21).
     - On every other page, or with 159 = CLASSIC, it jumps to the stock routine with r4
       unchanged.
     - `ext-tx-label`'s header literal (0x0C009C1C) is untouched, so in tft-final the
@@ -136,8 +140,8 @@ seven accent colours. The soft keys show as placeholders: the stock routine draw
 
 | build | SHA-256 |
 |---|---|
-| `new-layout.toml` | `7573a210aab65a6b5f8ce55ce96eb174ed8bd97e01430dab35df220d87765869` |
-| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `b37b2c63c0cc0e16b4d357fe6474eb23417e7dc3785d1bee3a1c3c3fa381b38c` |
+| `new-layout.toml` | `284e2a41a94711f17025b29d35fd1d98709b04a5e2a8e1e6301273079ecda658` |
+| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `5c6e810eb24045c422c84c17d89f2b9ba7e769ae2af1864bddf3193f1436daa8` |
 
 Preflight T6 warns on about 20 `mov.l`-shaped halfwords inside the generated pixel data
 (T6 skips the pixel data of images in the table, and these images have no table slot).

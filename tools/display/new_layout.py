@@ -1527,14 +1527,33 @@ BAR_ENTRY: Final = 8
 #: into the freed block (0x0C0C0C0C would; preflight T7). The hook subtracts it.
 LIT_BIAS: Final = 0x80
 OTHER_FUNCTION: Final = 4
-#: The drawing-context words our calls change (verified, TFT code): the clip rect at
-#: ctx + 24 (SET_CLIP copies it through 0x0C056B48) and the colour at ctx + 36 and ctx + 640
-#: (SET_COLOUR's only stores). The hook saves them after the stock call and puts them back.
-CTX_SAVED: Final = (24, 28, 36, 640)
-CTX_SLOTS: Final = (48, 52, 56, 60)
+#: The drawing context is 684 bytes [verified: 0x0C0557C2 allocates it with
+#: 0x0C02F280(1, 0, 684) and clears 684 bytes; layout_state2.md §21]. Our calls change more
+#: than the clip (ctx + 24) and colour (ctx + 36, + 640): the fill's outline step 0x0C053644
+#: also clears ctx + 50, and a wide pen uses ctx + 452 to + 604 as scratch [verified]. So
+#: the hook copies the whole context, as the stock routine left it, to CTX_SAVE_AT, and
+#: copies it back after the overdraw. The context is 4-aligned (stock reads ctx + 36 with
+#: mov.l), so the copy is 171 long words.
+CTX_BYTES: Final = 684
+#: The save area, in the New layout's part of the freed block (layout_state2.md §20). That
+#: the loaded image is writable at run time is inferred, as for the scope state byte; the
+#: bench writability gate covers it. The hook reads every saved word back, and if one did
+#: not stick it returns at once, so the stock sub display stays: a safe failure.
+CTX_SAVE_AT: Final = 0x0C0D5D00
+
+
+def ctx_save_asm() -> str:
+    """The save area's section: 684 zero bytes at build time, the context copy at run time.
+
+    A section, so the hook's pointer to it lands on declared bytes (preflight T7) and the
+    allocation is in the patch set, not only in the notes.
+    """
+    return f"\t.space {CTX_BYTES}\n"
+
+
 #: The hook's stack scratch: rect (0-7), ctx (8), advance (12), count (16), last colour
-#: (20), pen x (24), saved pointer (28), text buffer (32-47), saved ctx words (48-63).
-SCRATCH: Final = 64
+#: (20), pen x (24), saved pointer (28), text buffer (32-47).
+SCRATCH: Final = 48
 TEXT_BUFFER: Final = 32
 
 
@@ -1679,6 +1698,8 @@ def status_asm(art: Art) -> str:
     stock routine first, so every stock side effect happens as in Classic, and then paints
     over x 0-319, y 59-86 in the same pass: black, then ``_status_line`` of the model. Text
     is the nl-text-9 mask font (:func:`mask_font`), one stock fill per rect, in any colour.
+    Around the overdraw it saves the whole drawing context (:data:`CTX_BYTES`) to
+    :data:`CTX_SAVE_AT` and copies it back, so the context ends as the stock routine left it.
     """
     fix = ("\tsts fpscr,r2", "\tmov.l a_fpscr,r1", "\tand r1,r2", "\tlds r2,fpscr")
     labels = status_labels(art)
@@ -1760,11 +1781,23 @@ def status_asm(art: Art) -> str:
         "\tmov.l a_ctx,r1",
         "\tmov.l @r1,r1",
         "\tmov.l r1,@(8,r9)",
-        *(
-            line
-            for field, slot in zip(CTX_SAVED, CTX_SLOTS, strict=True)
-            for line in (f"\tmov.l @({field},r1),r0", f"\tmov.l r0,@({slot},r9)")
-        ),
+        # the whole context, as the stock routine left it, to the save area
+        "\tmov.l a_save,r2",
+        f"\tmovi20 #{CTX_BYTES // 4},r3",
+        "ctx_out:\tmov.l @r1+,r0",
+        "\tmov.l r0,@r2",
+        "\tmov.l @r2,r5",
+        "\tcmp/eq r0,r5",
+        "\tbf ctx_bad",
+        "\tdt r3",
+        "\tbf/s ctx_out",
+        "\tadd #4,r2",
+        "\tbra ctx_ok",
+        "\tnop",
+        # the save area did not keep a word: leave the stock sub display as it is
+        "ctx_bad:\tbra ctx_done",
+        "\tnop",
+        "ctx_ok:",
         "\tmov.l a_band_rect,r4",
         *call("s_clip"),
         *colour("black"),
@@ -2073,14 +2106,16 @@ def status_asm(art: Art) -> str:
         f"\tmovi20 #{BOXES['clock'][2]},r5",
         f"\tmov #{STATUS_BASELINE},r6",
         *call("s_right"),
-        # the clip and colour words back as the stock routine left them
+        # the whole context back as the stock routine left it
         "7:\tmov.l @(8,r9),r1",
-        *(
-            line
-            for field, slot in zip(CTX_SAVED, CTX_SLOTS, strict=True)
-            for line in (f"\tmov.l @({slot},r9),r0", f"\tmov.l r0,@({field},r1)")
-        ),
-        f"\tadd #{SCRATCH},r15",
+        "\tmov.l a_save,r2",
+        f"\tmovi20 #{CTX_BYTES // 4},r3",
+        "ctx_in:\tmov.l @r2+,r0",
+        "\tmov.l r0,@r1",
+        "\tdt r3",
+        "\tbf/s ctx_in",
+        "\tadd #4,r1",
+        f"ctx_done:\tadd #{SCRATCH},r15",
         "\tmovmu.l @r15+,r8",
         "\trts/n",
         # ---- s_bcd: r1 = a BCD byte -> two characters at r10 (a nibble over 9 blank)
@@ -2254,6 +2289,7 @@ def status_asm(art: Art) -> str:
         f"a_record:\t.long 0x{RECORD:08X}",
         f"a_stock:\t.long 0x{STOCK_SUB:08X}",
         f"a_ctx:\t.long 0x{CTX_CELL:08X}",
+        f"a_save:\t.long 0x{CTX_SAVE_AT:08X}",
         f"a_set_clip:\t.long 0x{SET_CLIP:08X}",
         f"a_set_colour:\t.long 0x{SET_COLOUR:08X}",
         f"a_fill:\t.long 0x{FILL_RECT:08X}",

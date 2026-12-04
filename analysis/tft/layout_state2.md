@@ -1485,8 +1485,56 @@ engine and its art, `scope-layout-s2.toml`) grows **up** from the bottom; the Ne
 | 0x0C0B3800-0x0C0C8B9B | full-screen art (19 images) | Classic S3b |
 | 0x0C0C8B9C-0x0C0CBFFF | free, reserved for Classic | Classic |
 | 0x0C0CC000-0x0C0CCD1F | VFO-A glyphs (`nl-a-*`, 11 images) | New layout PR 2 |
-| 0x0C0CCD20-0x0C0D5FFF | free, reserved for the New layout (PR 3b: painter blocks, tiles, tag) | New layout |
+| 0x0C0CCD20-0x0C0D5CFF | free, reserved for the New layout (PR 3b: painter blocks, tiles, tag) | New layout |
+| 0x0C0D5D00-0x0C0D5FAB | drawing-context save area (`ctx_save_asm`, 684 zero bytes, written at run time, §21) | New layout PR 3a |
 | 0x0C0D6000-0x0C0D7BFF | status-line mask font (`mask_font`, 1994 bytes; 0x1C00 reserved) | New layout PR 3a |
-| 0x0C0D7C00-0x0C0D8DFF | status-line hook and its tables (`status_asm`, 2316 bytes; 0x1200 reserved) | New layout PR 3a |
+| 0x0C0D7C00-0x0C0D8DFF | status-line hook and its tables (`status_asm`, 2332 bytes; 0x1200 reserved) | New layout PR 3a |
 | 0x0C0D8E00-0x0C0DBADB | digits hook, meter hook, needle routine and span blocks | New layout PR 2 |
 | 0x0C0DBADC-0x0C0E3F7F | generated images (13, packed down from the top) | New layout |
+
+## 21. The stock drawing context and the fill [verified]
+
+The New-layout status hook (PR 3a) draws over the stock sub display with the stock calls
+SET_CLIP 0x0C0287BC, SET_COLOUR 0x0C0288B0 and the fill 0x0C025B1C, on the context whose
+pointer is at 0x0C31CEA0. An earlier note said the fill writes nothing in the context
+[inferred]. That was wrong.
+
+- **Size: 684 bytes [verified, static and emulation].** 0x0C0557C2 allocates the context
+  with 0x0C02F280(1, 0, 684) and clears 684 bytes with 0x0C01E22C before it fills in the
+  fields. Stock reads ctx + 36 with `mov.l`, so the context is 4-aligned.
+- **The fill writes the context [verified, static and emulation].** Whenever ctx + 36
+  (the pen colour that SET_COLOUR sets) is not -1, the fill ends with the outline step
+  0x0C053644. That step ends with `mov.w r1,@(50,r12)` at 0x0C0537EA, where r12 is the
+  context (copied from r4 at 0x0C05364E and not changed in between): ctx + 50 = 0. The
+  line routine it calls writes the same word (0x0C067840). With a pen wider than 1
+  (ctx + 40 / + 42 > 1 and ctx + 46 not 0), the outline also goes through 0x0C061770,
+  0x0C064ECC, 0x0C064B48 and 0x0C06C9B0, which use ctx + 452 to + 604 as scratch (stores
+  at + 452 to + 476, + 504 / + 506 and + 508 to + 604) [verified static]. All of these
+  words lie inside the 684 bytes.
+- **Emulation.** `tests/golden/test_stock_fill_ctx.py` runs the pinned stock image from
+  reset in our interpreter: `_INITSCT`, then start-up to just after the first full-screen
+  blit of 0x0C007604, which creates the context. Only the pin and clock set-up
+  (0x0C01BE90, 0x0C01BFE4, peripheral writes) is skipped. Stock builds the context at
+  0x0C2A3544 there, with its target 0x0C323B4C set up by 0x0C0496E0: the span-fill
+  callback at target + 80 is 0x0C0498D4, a plain frame-buffer span fill that does not
+  touch the context, and target + 92 is 0. The REAL SET_CLIP, SET_COLOUR and fill then
+  run with no stubs. Every byte the fill writes is on its stack, in the frame buffer, or
+  the u16 at ctx + 50, written at 0x0C0537EA. The test checks this for the hook's band
+  fill, a glyph rect, a rect clipped at the edges and one wholly outside the clip. The
+  emulated start-up reads 0 from every peripheral register, so it shows the
+  configuration that stock builds without hardware input. It is not a census of every
+  configuration; the static facts above cover the rest.
+- **Consequence for the hook [verified].** After the stock call, the hook copies all 684
+  bytes of the context to a save area at 0x0C0D5D00 (§20). It reads each word back, and
+  if one did not stick (an image that is not writable at run time) it returns at once, so
+  the stock sub display stays. After the overdraw it copies the 684 bytes back. The
+  context therefore ends exactly as the stock routine left it, whatever the fill or a
+  wide pen writes inside it. `tests/test_new_layout_status.py` has the fill stub
+  scribble over all 684 bytes on every call, and checks that every byte comes back.
+  - That the loaded image is writable at run time is **inferred**, as for the scope state
+    byte (§7). Bench `scope-layout` 5.6 step 3 (the writability gate) covers it.
+  - Writes outside the context: none in the emulated configuration (ctx + 46 = 0, so no
+    wide pen). The wide-pen path's context stores are all inside the 684 bytes, but its
+    callees (0x0C06528E and others) also store through other pointers, and where those
+    point is **unverified**. The hook never sets a pen width, so it only meets that path
+    if stock left a wide pen set.

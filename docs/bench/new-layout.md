@@ -55,7 +55,7 @@ TFT only. Build locally and check the SHA-256 before flashing. Never commit imag
 | label | what | how to get it | expected SHA-256 |
 |---|---|---|---|
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
-| **N** | New-layout art, needle routine, meter, digits and status-line hooks | `uv run ft991a build <stock> patches/scope-layout/new-layout.toml -o build-N` | `7573a210aab65a6b5f8ce55ce96eb174ed8bd97e01430dab35df220d87765869` |
+| **N** | New-layout art, needle routine, meter, digits and status-line hooks | `uv run ft991a build <stock> patches/scope-layout/new-layout.toml -o build-N` | `284e2a41a94711f17025b29d35fd1d98709b04a5e2a8e1e6301273079ecda658` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a`.
@@ -145,7 +145,10 @@ redraws them from fresh values once CLASSIC is selected again is inferred, not p
 
 The hook draws the stock sub display and then paints the status line over y 59-86 in the
 same redraw. That the screen is presented from a back buffer is **inferred**, so step 7
-looks for flicker.
+looks for flicker. Around the overdraw the hook keeps a copy of the drawing context in a
+save area in the loaded image (0x0C0D5D00). That the image is writable at run time is
+**inferred**, as for the scope state byte (`scope-layout.md` 5.6 step 3), so step 2 is
+also a writability gate.
 
 1. With menu 159 = CLASSIC, look at the sub display (VFO-B, CLAR) and the icon row in RX,
    in split, and in a memory channel. **Expect:** exactly as on **S**. Open MENU and the F
@@ -157,6 +160,10 @@ looks for flicker.
    100 W. **Expect:** the bar follows. Segments for 80-90 W are yellow and 90-100 W red.
    In AM, every segment above 25 W is red. On 144 MHz the scale is 50 W and nothing is
    yellow. **Record:** photos at 50 W and 100 W on 14 MHz, and at 100 W in AM.
+   - **Writability gate.** If in NEW the stock sub display (VFO-B, CLAR) and icon row
+     still show where the status line should be, the save area is not writable at run
+     time. The hook then leaves the stock sub display on purpose: a safe failure. Record
+     it, skip the rest of 5.6, and report it to WS8.
 3. With WS7's `rx-state-bits` MAIN, step AGC through FAST, MID, SLOW, OFF and AUTO, and
    toggle NB and DNR. **Expect:** grey `AGC-F`, `AGC-M`, `AGC-S`, `AGC-OFF` or `AGC-A*`,
    then `NB` and `DNR`, right-aligned to x 205, with nothing left over after each change.

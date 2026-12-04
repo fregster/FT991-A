@@ -64,7 +64,7 @@ bit, as a badge on the status line next to HI-SWR, from the `nl-text-9` strip
 | `ext-tx-label.toml` | `1ce7b965bd796b6b51027ce510a9bebbb8804ea6ca8ae7c210c2c15cb2ed4310` |
 | `ext-tx-label.toml` + `../tft-waterfall/tft-waterfall.toml` | `9515ad5d937db43c5ef270ae3aef960dac849b7a791b9de5993a31bbaf85ecad` |
 | `ext-tx-label.toml` + `../scope-layout/scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `8fc9b023541d234c7ac31a7fd22c3ecd48ff92f9c5d251d2c0265b06f4154981` |
-| `ext-tx-label.toml` + `../scope-layout/new-layout.toml` | `a6bea646a3d6ad0a00456b5f9894374c03aa94a04bc59a2da76133e24e97529c` |
+| `ext-tx-label.toml` + `../scope-layout/new-layout.toml` | `e5dfd1b653be324c5a1b066e439ab752826acdf14e6f4f466041c929ddea7385` |
 | `ext-tx-label.toml` + `../scope-layout/scope-layout.toml` + `../scope-layout/scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `099237aad5f7999b47380a5965ca82401a99618d2bf20e7e1ce8ee0b28793e0d` |
 
 `tests/golden/test_ext_tx_label.py` checks the pins in both orders, that only the declared
