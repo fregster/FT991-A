@@ -1671,7 +1671,8 @@ waterfall:
   drawn only in the arc and bar areas, outside the scope box, so it is the same in both
   sub-states.
 - **History is cleared on every toggle.** SPECTRUM ONLY overwrites the waterfall rows, so
-  the engine clears both buffers on a toggle and the waterfall restarts on re-show.
+  the engine clears both buffers on a toggle and the waterfall restarts on re-show (PR 3b:
+  deferred to the next sweep, below).
 - **The stock SPECTRUM / WATER FALL bit (frame 0x21 byte 0 bit 6) is ignored** in the New
   layout: the engine blits by sub-state. Parity table §7.11: an approved deviation candidate
   for the coordinator to confirm.
@@ -1699,8 +1700,61 @@ waterfall:
     158 = 1-4 powers on in SPLIT and 158 = 5 in SPECTRUM ONLY. A tap's state holds until 158
     next changes, and a 159 change re-applies 158 in both directions. This closes the gap
     #222 left, where NEW never wrote the state byte.
-  - *Still to come (step 2).* The New indices use state 1's tables until the New tables
-    land in Classic's reserve.
+  - *Tables (step 2) [verified by emulation, `tests/golden/test_new_scope.py`].* Indices
+    5 and 6 are records like Classic's (`NEW_STATES`), with their own painter blocks,
+    scroll rows, extra records (SPLIT through 0x0C37D2A4, SPECTRUM ONLY through
+    0x0C37D2A8) and tap area (the frame, y 89-203). They are derived from
+    `new_layout.engine_data`. The stock scope routine draws each sub-state's segments
+    where `buffer_map` puts them, through the forced path, whatever bit 6 says. Under NEW
+    the two centre-line calls are skipped (kind 4; r0 is not read after them
+    [verified by disassembly]); the meter and box calls keep state 1's entries.
+  - *Frame (kind 6, a call).* The hook's new kind 6 jumps to a routine of ours in place of
+    the frame blit (0x0C015924 / 0x0C0159AE), with PR = the stock caller's return. The
+    routine 0x0C0C9A00 (SPLIT) / 0x0C0C9A04 (SPECTRUM ONLY) copies the whole 684-byte
+    drawing context to its own save area 0x0C0D5A00 and reads each word back (if one
+    does not stick it hands over to the stock blit, below), clips to the frame (2,89)-(317,203), fills it black,
+    draws the accent outline (menu 006, 0x0C31CF7A bits 3-0, 7-15 as BLUE) and, for
+    SPLIT, the divider row y 130 in 0x50505A through the stock fill, then copies the
+    context back. Pixel for pixel it is the model's frame, for both sub-states and every
+    accent value, through the real stock clip, colour and fill on a context the stock
+    start-up built. Deviation from the director's (b) wording: there is no blank frame
+    image; the routine fills the interior itself, which needs no art.
+  - *Row-colour tables.* The painter calls a sweep routine (0x0C0C9B80) at column 0 of a
+    fill-1 block, which only the New blocks have. It rebuilds that block's table in C
+    rows 56-58 on every sweep, in the painter's own call, so the column it paints next
+    already uses it and nothing can race it. The palette is the one the waterfall itself
+    uses (the stock literal 0x0C015FD8 + 4 (v − 1), else 0x0C015FF4, by menu 118). If that
+    pointer lies in `tft-waterfall`'s palettes (0x0C001400-0x0C0017FF), the table is
+    `row_colours` with its (ref, k) at 0x0C001800; otherwise it is the stock 29-step
+    mapping (`row_colours_stock`), floor not round [verified by emulating the stock
+    painter for every v and every menu 118 value]. Checked against the model for every
+    (ref, k) menus 155 and 156 allow, ref = k = 0 included, and every menu 118 value, with
+    and without `tft-waterfall`.
+  - *History clear, deferred.* A New toggle sets the flag 0x0C001B86 (`layout_state2.md`
+    §13); the next sweep clears A+B rows 0-57 and C rows 0-55 and resets it, so the clear
+    runs once per toggle, in the painter's call. Classic never sets it, and a Classic
+    painter never runs the sweep, so Classic's buffers are untouched.
+  - *Frame fallback.* If a save word does not read back, the routine draws nothing and
+    jumps to the stock blit 0x0C025A00 with the caller's r4-r7 and stack arguments (it
+    reads back into r9, a saved register), so the stock frame is drawn as before
+    [verified by emulation]. That the freed block is writable at run time stays
+    **inferred** (`layout_state2.md` §21); the routine does not rely on it.
+  - *Cost in the IRQ1 path [verified by emulation, instruction counts;
+    `test_the_sweep_costs_what_the_notes_say`].* The painters run in the IRQ1 interrupt
+    (`display_options.md` §2.1), and so does the sweep routine, inside the painter's call.
+
+    | work | when | instructions | stores |
+    |---|---|---|---|
+    | stock line painter at column 0 (its 28-row scroll), for comparison | once per sweep, stock | 33 536 | 4 711 |
+    | table rebuild, SPLIT (40 rows) | once per sweep, New | 2 256 | 48 |
+    | table rebuild, SPECTRUM ONLY (113 rows) | once per sweep, New | 4 445 | 121 |
+    | history clear (68 172 bytes) plus the rebuild | once per toggle, New | about 55 600 | 17 165 |
+
+    So the per-sweep rebuild is 7-13 % of the stock scroll that already runs in that path,
+    and the clear is about 1.7 times it, once per toggle. The TFT's CPU clock is
+    **unverified** (the loader sets it; SH7264 maximum 144 MHz, `display_options.md`
+    §5), so no time is given; the counts are instructions in our emulator, not cycles.
+    The bench (`docs/bench/scope-layout.md` 5.11 step 7) checks rapid toggles.
 
 **Buffers: only RAM that stock writes [mixed; tagged per line].** Rows are 598 bytes
 (299 pixels). This replaces §7.4's run-time buffer plan for the New layout, which placed the
@@ -1748,7 +1802,8 @@ A scratch run of S3a's own `params_block`, `scroll_record`, `extra_record` and
 screen row the model draws. That run becomes a committed test once S3a merges. Each call
 needs only one extra blit, so the one idle cell is enough. Both row tables sit in C
 rows 56–58, which neither sub-state uses, so a toggle never rebuilds them. They depend on
-the waterfall colour settings (ref, k), so the run-time code rebuilds them when those change.
+the waterfall colour settings (ref, k), so the run-time code rebuilds them (PR 3b: on
+every sweep).
 
 **SPECTRUM ONLY's scroll record is W = 0.** The stock line painter still writes A row 0
 and scrolls in every mode, so SPECTRUM ONLY needs a record that moves nothing. S3a tests

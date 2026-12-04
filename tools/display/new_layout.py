@@ -717,6 +717,30 @@ def row_colours(height: int, ref: int, k: int, palette: Sequence[int]) -> tuple[
     return tuple(out)
 
 
+#: Without tft-waterfall the waterfall keeps stock's 29-colour palettes and mapping.
+STOCK_STEPS: Final = 29
+
+
+def stock_colour_index(value: int) -> int:
+    """The stock waterfall painter's palette index for the 8-bit sample ``value``.
+
+    ``28 - clamp(floor(29 v / 255) - 1, 0, 28)``: floor, not round (0x0C015F8E-0x0C016034,
+    verified by emulating the stock painter for every v and every menu 118 value).
+    """
+    last = STOCK_STEPS - 1
+    return last - min(max(STOCK_STEPS * value // 255 - 1, 0), last)
+
+
+def row_colours_stock(height: int, palette: Sequence[int]) -> tuple[int, ...]:
+    """:func:`row_colours` for a build without tft-waterfall: the stock mapping.
+
+    Its palette (29 words, strongest first) has no window and no floor colour.
+    """
+    return tuple(
+        palette[stock_colour_index(((h + 1) * 255 + height - 1) // height)] for h in range(height)
+    )
+
+
 def level_sprite(
     height: int, ref: int, k: int, palette: Sequence[int]
 ) -> tuple[tuple[int, ...], ...]:

@@ -3,7 +3,7 @@
 | field | value |
 |---|---|
 | ID | scope-layout |
-| Version | 6 |
+| Version | 7 |
 | Owner | WS8 scope layouts S1, S2, S3 |
 | Targets | TFT |
 | Radio activity | flash, transmit into a dummy load |
@@ -79,7 +79,7 @@ TFT only. Build locally and check the SHA-256 before flashing. Never commit imag
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
 | **L** | S1 scope layout alone | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml -o build-L` | `11e805f1ef14fa152eb7178999e6873a83b948d5ee098c800041120c99adc46f` |
 | **LW** | S1 with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/tft-waterfall/tft-waterfall.toml -o build-LW` | `652f8b9f358bbe449ec2e3dbd302895b24b324b748289ca936fb4a6a90e30dd0` |
-| **L2W** | S1, S2 (engine: states 1 to 5 by tap) and `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/tft-waterfall/tft-waterfall.toml -o build-L2W` | `995177611f0b1725e40c582862e3e5131f6e7fa76120873a6d02473155d1a111` |
+| **L2W** | S1, S2 (engine: states 1 to 5 by tap) and `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/tft-waterfall/tft-waterfall.toml -o build-L2W` | `1edd9f160cd086ea7d98d4930db7f8f4a26410e9b84fd6ebecb1f60c77fe50f8` |
 | **LT** | bench only, never released: S1 counter on the trace mode, with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/bench-trace.toml patches/tft-waterfall/tft-waterfall.toml -o build-LT` | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
@@ -341,6 +341,40 @@ it the TFT never receives menu 158: record "not run", not a failure. The TFT cop
 6. **Record:** the state seen after each change and each power-on, and the delay from
    leaving the menu to the new layout.
 
+### 5.11 New layout scope: SPLIT and SPECTRUM ONLY (L2W with a MAIN that has menu-display)
+
+**Needs first (this step only):** as 5.10 (menu 159 reaches the TFT only with that MAIN).
+Design: `analysis/tft/scope_layouts.md` §7.13. Under NEW the engine draws the frame itself
+and colours the spectrum fill by row; nothing in this step changes Classic.
+
+1. Classic first: with 159 = CLASSIC, photograph states 1 to 5 as in 5.6-5.8, and compare
+   them with the photos of those steps.
+   - **Expect:** identical. Any difference is a stop condition (section 6).
+2. Set 159 = NEW, receive only, WATER FALL mode, a band with signals.
+   - **Expect:** SPLIT: the frame in the accent colour (menu 006), the spectrum (y 90-129)
+     filled from the floor up in the waterfall's colours, a grey divider at y 130 and the
+     waterfall below (y 131-201). Changing menu 115 (SPECTRUM / WATER FALL) does not change
+     the layout.
+3. Tap the scope once.
+   - **Expect:** SPECTRUM ONLY: the fill takes the whole interior (y 90-202), no divider.
+     Tap again: SPLIT, and the waterfall starts again from empty (the history clear).
+4. With `tft-waterfall`, change menus 155 and 156 (ref, k) and 118 (palette).
+   - **Expect:** the fill's colours follow the waterfall's at once in both sub-states.
+5. Change menu 006 through its values.
+   - **Expect:** the frame outline takes each accent colour; values past the last take BLUE.
+6. Key into the dummy load (as 5.9) and tap the scope while transmitting.
+   - **Expect:** nothing changes; after unkeying the sub-state is the one before keying.
+7. Rapid toggles, in receive: tap the scope 10 times as fast as you can (SPLIT <-> SPECTRUM
+   ONLY) while turning the main dial.
+   - **Expect:** every tap toggles (10 taps end in the sub-state you started in), the
+     display never freezes, the frequency follows the dial throughout, and there is no
+     tearing or half-drawn frame. Each toggle clears the history once, in the interrupt
+     that paints the next sweep.
+8. Set 159 = CLASSIC.
+   - **Expect:** Classic, the state of the current menu 158 value, drawn as in step 1.
+9. **Record:** photos of each sub-state with two accent colours, the tap results, the
+   rapid-toggle result (video), and any flicker of the frame or the divider.
+
 ## 6. Stop conditions
 
 Stop and go to section 7 (rollback) if any of these happens:
@@ -357,7 +391,13 @@ Stop and go to section 7 (rollback) if any of these happens:
   within a few seconds;
 - 5.8: anything is drawn over the soft-key bar;
 - 5.9: the power, the wattmeter or the radio behaves differently from `tx-sanity`, or the
-  screen keeps the transmit layout after unkeying.
+  screen keeps the transmit layout after unkeying;
+- 5.11 step 1 or 8: any Classic state differs from its photo in 5.6-5.8 (the New layout's
+  scope must leave Classic unchanged);
+- 5.11: the frame, the divider or the fill is drawn outside the scope frame, or the screen
+  outside the scope changes on a tap;
+- 5.11 step 7: a freeze, a lost or doubled tap, the dial lagging or skipping, or display
+  tearing during the rapid toggles.
 
 ## 7. Rollback
 

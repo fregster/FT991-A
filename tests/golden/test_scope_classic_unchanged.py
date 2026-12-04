@@ -15,8 +15,13 @@ bytes 0-4 (states 1-5), receiving and transmitting, frames 0x20 and 0x21:
 - the start state from menu 158 (#222) for every Classic byte 0x52, before and after;
 - the scope path for every mode byte.
 
+S1 alone (no S2) is held to the same tap digest: the S1-alone tap grid before PR 3b
+(``scope-layout.toml`` at f4584c7) gives the very digest pinned for ``taps``.
+
 What PR 3b changes on purpose is outside this: a Classic state byte of 5 or more now taps
-back to 0 (before, it read past the cycle table), and everything under NEW.
+back to 0. Before, it read past the cycle table into the bytes after it: S1 alone turned
+0x7F into 0xD1 and left 0xFF as it was, and with S2 22 such bytes went to junk states.
+Everything under NEW is new too.
 """
 
 import hashlib
@@ -50,6 +55,13 @@ PINNED = {
     "start": "c48643d3dfc5d62d3ea2d39dec8186909935fb3af974608eff19e6af1f86c380",
     "path": "99b517304c40bd0639cf0e8491ac13ba6ce228ee78d41ec501a2a64be053ad53",
 }
+
+
+@pytest.fixture(name="s1_alone", scope="module")
+def _s1_alone(firmware_file: Loader) -> bytes:
+    """S1 with no S2."""
+    stock = firmware_file("TFT_AH067M_V02-00.bin", "V02.00")
+    return apply_patch_sets(stock, [PatchSet.from_bytes(SETS[0].read_bytes())]).image
 
 
 @pytest.fixture(name="builds", scope="module")
@@ -122,3 +134,12 @@ def digest(results: Iterator[object]) -> str:
 def test_classic_behaves_as_before_pr_3b(builds: tuple[bytes, bytes], grid: str) -> None:
     stock, image = builds
     assert digest(GRIDS[grid](stock, image)) == PINNED[grid]
+
+
+def test_s1_alone_routes_taps_to_the_classic_cycle_as_before(s1_alone: bytes) -> None:
+    """With no S2 the tap-rule word is 0, so S1's own step runs: the taps as before PR 3b."""
+    cell = lm.TAP_CELL - lm.BASE
+    assert s1_alone[cell : cell + 4] == bytes(4)
+    assert digest(_taps(b"", s1_alone)) == PINNED["taps"]
+    tap = path_tests._tap  # noqa: SLF001 - the shared tap runner
+    assert {tap(s1_alone, state)[0] for state in range(5, 256)} == {0}

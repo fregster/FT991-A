@@ -1,20 +1,21 @@
-- Done (local, PR 3b): the kind-3 proof. `tests/golden/test_new_layout_kind3.py` runs a
-  differential emulation of the stock scope routine 0x0C01584C. SPLIT borrows 0x0C37D2A4
-  [verified]. SPECTRUM ONLY must borrow 0x0C37D2A8, because 0x0C37D2A4 is the SPECTRUM path's
-  own main cell (the test pins that failure) [verified]. `scope_layouts.md` §7.13 is corrected.
-- Design (option E, approved). The engine grows to 7 state indices: New SPLIT = 5, New
-  SPECTRUM ONLY = 6.
-  - The NEW test reads bit 3 of 0x0C31CFC9 directly. 0x0C019D02(0x21) always copies those 19
-    bytes and returns 0x0C31D920, never null [verified, disassembly]. It is the same bit as
-    byte 0x52 bit 3 in #222.
-  - The S2 tail 0x0C0B2000-0x0C0B2B80 is full. So the New tables go in Classic's reserve
-    0x0C0C8B9C-0x0C0CBFFF, and each hook switches its table base when NEW. Classic's data
-    bytes stay unchanged.
-  - The path routine forces WATER FALL for SPLIT and SPECTRUM for SPECTRUM ONLY.
-  - The S1 tap rule under NEW toggles the state byte between 0 and 4. It does nothing in TX.
-  - Under NEW, menu 158 also applies: this removes #222's NEW exclusion, so 158 = 5 powers
-    on in SPECTRUM ONLY. NEW -> CLASSIC re-applies 158.
-- Waiting on: #219 and #222 merging into integration. 3b is based on integration after
-  both.
-- Next (3c): tiles with tap-to-toggle, the memory tag, the §7.11 TX parity rows, and the
-  bytes-section move after #216.
+- Done (PR 3b, the New layout's scope; `scope_layouts.md` §7.13, `layout_state2.md` §13,
+  §20):
+  - Engine with 7 state indices (Classic 0-4, New SPLIT 5, New SPECTRUM ONLY 6): the NEW
+    index (bit 3 of 0x0C31CFC9), the tap rule (NEW toggles 0 <-> 4, nothing in TX), the
+    forced path, menu 158 in both styles. The New indices have their own tables in
+    Classic's reserve, derived from `new_layout.engine_data` [verified by emulation].
+  - Frame: hook kind 6 calls our frame routine in place of the frame blit; it saves the
+    whole drawing context (its own 684-byte area 0x0C0D5A00, read back) and draws the
+    accent outline and SPLIT's divider through the stock fill. Equal to the model pixel for
+    pixel, both sub-states, every accent [verified by emulation].
+  - Row colours: rebuilt every sweep by a routine the painter calls at column 0 of a New
+    block, from the waterfall's own palette and window; the stock 29-step mapping (floor,
+    not round) without `tft-waterfall` [verified by emulation, every v and menu 118 value].
+  - History clear deferred to the next sweep (pad flag 0x0C001B86), once per toggle;
+    Classic never sets it or runs the sweep.
+  - Classic unchanged: digests of the engine before 3b (blits, meter, bar rows, taps, start
+    state, path); S1 alone taps as before; one intended change, every state byte of 5 or
+    more taps to 0.
+- Bench: `docs/bench/scope-layout.md` 5.11 (New scope) and the Classic-unchanged stop
+  condition; needs a MAIN with menu-display for menu 159.
+- Next (3c): tiles with tap-to-toggle, the memory tag, the §7.11 TX parity rows.

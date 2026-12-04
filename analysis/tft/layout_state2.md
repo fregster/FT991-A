@@ -863,6 +863,31 @@ all are zero in stock and in the S1 + S2 build) [verified]:
       and nothing loads either word as a literal.
     - 0x0C16F850 (`0c001973`) lies inside the pixel data 0x0C16F220-0x0C170030.
 
+- **Pad map beside the state byte after PR 3b** [verified, `tests/test_scope_pad_map.py`].
+  Every record a TFT release set writes in the pad (`[[patch]]`, `[[section]]`,
+  `[[reserve]]`) is checked against every other, and none overlap. The engine's records
+  after the state byte all lie in the census range 0x0C001B81-0x0C001BFF above, below S1's
+  filter at 0x0C001C00:
+
+  | range | record | set |
+  |---|---|---|
+  | 0x0C001B80 | state byte (run time) | S1 |
+  | 0x0C001B81-0x0C001B85 | wrap table (5 bytes) | S1 |
+  | 0x0C001B86 | history-clear flag (run time; zero in the image) | S2, PR 3b |
+  | 0x0C001B88-0x0C001B8C | path table (5 bytes) | S2 |
+  | 0x0C001B90-0x0C001BB1 | tap step (`advance_asm`, 34 bytes) | S1, PR 3b |
+  | 0x0C001BBC-0x0C001BBF | tap-rule word (0x0C0B20A0; 0 with S1 alone) | S2, PR 3b |
+  | 0x0C001BC0-0x0C001BEB | path routine (`path_asm`, 44 bytes) | S2 (3b: NEW term) |
+  | 0x0C001C00-0x0C001C3B | tap filter (`filter_asm`, 60 bytes) | S1 |
+
+  0x0C001B87, 0x0C001B8D-0x0C001B8F, 0x0C001BB2-0x0C001BBB and 0x0C001BEC-0x0C001BFF
+  (34 bytes) stay free. The clear flag is a run-time byte, not a record: only the tap rule
+  sets it and only the sweep routine reads and resets it. That the pad is writable is
+  **inferred**, as for the state byte (§7); if it is not, the flag stays 0 and the only
+  loss is the history clear. With S1 alone the tap-rule word is 0, so S1's
+  own step runs and its taps match the S1 of before PR 3b
+  (`tests/golden/test_scope_classic_unchanged.py`).
+
 ### 13.1 Decisions for (c2) (WS8 director, provisional pending the coordinator)
 
 - **SPECTRUM mode: option (b).**
@@ -1227,7 +1252,7 @@ All facts below come from static reading of stock TFT V02-00. The proofs are in
       `jsr/n` is safe.
     - r0, r2, r3 and r6 are set again on both paths before any use.
     - r4, the record, is kept.
-  - **The path routine** (22 bytes at 0x0C001BC0) reads the path byte of the current state
+  - **The path routine** (22 bytes at 0x0C001BC0; 44 since PR 3b, §13) reads the path byte of the current state
     from 0x0C001B88 + state byte:
     - 0 (auto) returns record byte 0 bit 6 in T, exactly the stock test (`bld #6`);
     - 1 forces WATER FALL;
@@ -1483,19 +1508,21 @@ engine and its art, `scope-layout-s2.toml`) grows **up** from the bottom; the Ne
 | 0x0C098A20-0x0C09E9DB | frames 825-832, row-RLE (the repack itself) | both (same record) |
 | 0x0C09E9DC-0x0C0B1FFF | state-2 art and WATER FALL sprites (32 images, up to 0x0C0B0EEC + its size) | Classic c1/c2 |
 | 0x0C0B2000-0x0C0B207F | bar-zone clear hook (`rect_asm`, 128 bytes) | engine (Classic c2, 3b) |
-| 0x0C0B20A0-0x0C0B20DF | tap rule (`tap_asm`, 64 bytes) | engine PR 3b |
-| 0x0C0B20E0-0x0C0B2B7F | free (the engine tables moved to the reserve in PR 3b) | engine |
+| 0x0C0B20A0-0x0C0B20E7 | tap rule (`tap_asm`, 72 bytes; sets the clear flag on a New toggle) | engine PR 3b |
+| 0x0C0B20E8-0x0C0B2B7F | free (the engine tables moved to the reserve in PR 3b) | engine |
 | 0x0C0B2B80-0x0C0B2C1B | tap-area routine (`touch_asm`, 156 bytes) | engine (Classic S3b, 3b) |
 | 0x0C0B2C40-0x0C0B2C87 | start-state routine (`start_asm`, 72 bytes, §22) | engine (Classic, 3b) |
-| 0x0C0B3000-0x0C0B31CF | painter (`paint_asm`, 464 bytes) | engine (Classic S3a, 3b) |
+| 0x0C0B3000-0x0C0B31E3 | painter (`paint_asm`, 484 bytes; calls the sweep routine at column 0 of a fill-1 block) | engine (Classic S3a, 3b) |
 | 0x0C0B3200-0x0C0B3317 | scroll hook (`scroll_asm`, 280 bytes) | engine (Classic S3b, 3b) |
 | 0x0C0B3800-0x0C0C8B9B | full-screen art (19 images) | Classic S3b |
-| 0x0C0C8B9C-0x0C0C983F | engine tables, seven states (`engine_tail`, 3236 bytes): hook table, state map (32 bytes), cell maps, painter blocks, extra records, scroll rows, bar rows | engine PR 3b |
-| 0x0C0C9840-0x0C0C998B | engine byte tables (`byte_tables`, 332 bytes, kind "bytes") | engine PR 3b |
-| 0x0C0C998C-0x0C0C99A7 | tap areas (`touch_areas`, 28 bytes) | engine PR 3b |
-| 0x0C0C99A8-0x0C0CBFFF | free, reserved for the engine (the New indices' tables in 3b step 2) | engine |
+| 0x0C0C8B9C-0x0C0C985F | engine tables, seven states (`engine_tail`, 3268 bytes): hook table, state map (32 bytes), cell maps, painter blocks, extra records (Classic and New), scroll rows, bar rows | engine PR 3b |
+| 0x0C0C9860-0x0C0C99AB | engine byte tables (`byte_tables`, 332 bytes, kind "bytes") | engine PR 3b |
+| 0x0C0C99AC-0x0C0C99C7 | tap areas (`touch_areas`, 28 bytes) | engine PR 3b |
+| 0x0C0C9A00-0x0C0C9C93 | New scope code (`new_code`, 660 bytes): frame routine 0x0C0C9A00 (`frame_asm`), sweep routine 0x0C0C9B80 (`sweep_asm`) | engine PR 3b |
+| 0x0C0C9C94-0x0C0CBFFF | free, reserved for the engine | engine |
 | 0x0C0CC000-0x0C0CCD1F | VFO-A glyphs (`nl-a-*`, 11 images) | New layout PR 2 |
-| 0x0C0CCD20-0x0C0D5CFF | free, reserved for the New layout (PR 3b: painter blocks, tiles, tag) | New layout |
+| 0x0C0CCD20-0x0C0D59FF | free, reserved for the New layout (tiles, tag) | New layout |
+| 0x0C0D5A00-0x0C0D5CAB | frame routine's drawing-context save area (684 zero bytes, written at run time, §21) | engine PR 3b |
 | 0x0C0D5D00-0x0C0D5FAB | drawing-context save area (`ctx_save_asm`, 684 zero bytes, written at run time, §21) | New layout PR 3a |
 | 0x0C0D6000-0x0C0D7BFF | status-line mask font (`mask_font`, 1994 bytes; 0x1C00 reserved) | New layout PR 3a |
 | 0x0C0D7C00-0x0C0D8DFF | status-line hook and its tables (`status_asm`, 2332 bytes; 0x1200 reserved) | New layout PR 3a |

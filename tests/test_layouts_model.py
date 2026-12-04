@@ -495,6 +495,7 @@ def test_tail_layout() -> None:
     assert lm.TOUCH_AREAS + len(lm.touch_areas()) <= lm.ENGINE_DATA_END  # Classic's reserve
     tables: list[int] = [lm.HOOK_TABLE, lm.STATE_MAP, lm.CELL_MAP, lm.CELL_MAP_3, lm.CELL_MAP_4]
     tables += [lm.CELL_MAP_5, lm.BLOCKS_C2, lm.EXTRA_SPECTRUM, lm.SCROLL_ROWS, lm.RECT_TABLE]
+    tables += [lm.NEW_EXTRA_SPLIT, lm.NEW_EXTRA_ONLY]
     tables += [lm.COLUMN_MAP, lm.WF3_COLUMNS, lm.WF3_ROWS, lm.FULL_COLUMNS, lm.FULL_ROWS]
     assert all(a % 4 == 0 for a in tables)
 
@@ -513,12 +514,15 @@ def test_tail_layout() -> None:
     blocks = at(lm.BLOCKS_C2, 2 * lm.BLOCKS_SIZE)
     assert blocks == b"".join(lm.params_table(p, lm.ENGINE_STATES) for p in lm.PAINTERS)
     assert at(lm.EXTRA_SPECTRUM, 32) == lm.extra_records()
+    assert at(lm.NEW_EXTRA_SPLIT, 32) == lm.new_extra_records()
     assert at(lm.COLUMN_MAP, 20) == lm.column_map(20, 29)
     assert at(lm.WF3_COLUMNS, 51) == lm.column_map(51, 29)
     assert at(lm.WF3_ROWS, 51) == bytes(lm.sprite_rows(29, 51))
     assert at(lm.FULL_COLUMNS, 104) == lm.column_map(104, 59)
     assert at(lm.FULL_ROWS, 104) == bytes(lm.sprite_rows(59, 104))
-    new = "001d000000000000" * 2  # the New indices: state 1's record until step 2
+    # the New indices: SPLIT 71 rows split at 58, the tail in C after 40 rows; SPECTRUM ONLY
+    # never scrolls
+    new = "0047" + "3a00" + f"{lm.BUFFER_C + 40 * 598:08x}" + "0000000000000000"
     assert at(lm.SCROLL_ROWS, 56) == bytes.fromhex(
         "001d00000000000000320000000000000034000100000000004a3a010c378c460000000000000000" + new
     )
@@ -678,7 +682,11 @@ def test_engine_patches_match_the_model() -> None:
         lm.TOUCH_AREAS,
         lm.START,
         lm.TAP,
+        lm.NEW_CODE,
+        lm.FRAME_SAVE,
     }
+    assert sections[lm.NEW_CODE]["asm"] == tabbed(lm.new_code())
+    assert sections[lm.FRAME_SAVE]["asm"] == "\t.space 684\n"
     assert sections[lm.TAP]["asm"] == tabbed(lm.tap_asm())
     cell = entries[lm.TAP_CELL]
     assert (cell.expected, cell.replacement) == (bytes(4), lm.TAP.to_bytes(4, "big"))
