@@ -41,6 +41,8 @@ _GENERATED_KEYS: Final = _PLACED_KEYS | {"generator", "params"}
 _IMAGE_OPTIONAL: Final = frozenset({"encoding", "key", "slot", "retarget"})
 _REPACK_KEYS: Final = frozenset({"images", "start", "size", "reason", "evidence"})
 _SECTION_KEYS: Final = frozenset({"address", "data", "reason", "evidence"})
+#: A display section's ``kind`` for byte tables that hold no addresses (preflight T7).
+SECTION_BYTES: Final = "bytes"
 #: Optional: RAM the set's code uses at run time but the image does not load (DSP only).
 _RESERVE_KEYS: Final = frozenset({"address", "size", "reason", "evidence"})
 #: Word alignment for new DSP bytes and reservations (as every stock section).
@@ -152,6 +154,9 @@ class NewSection:
     reason: str
     evidence: str
     assemblies: tuple[Assembly, ...] = ()
+    #: Display only: ``"bytes"`` marks byte tables that hold no addresses (preflight T7
+    #: does not read their words as pointers); ``None`` for code and pointer tables.
+    kind: str | None = None
 
     @property
     def end(self) -> int:
@@ -445,7 +450,14 @@ def _section(
     if "extends" in table and target is not known_files.Kind.DSP:
         msg = f"{where}: extends is DSP-only; MAIN and display sections always add new bytes"
         raise PatchSetError(msg)
-    _check_keys(table, _SECTION_KEYS, where, optional=frozenset({"extends"}))
+    if "kind" in table and target is not known_files.Kind.DISPLAY:
+        msg = f"{where}: kind is display-only"
+        raise PatchSetError(msg)
+    _check_keys(table, _SECTION_KEYS, where, optional=frozenset({"extends", "kind"}))
+    kind = _text(table, "kind", where) if "kind" in table else None
+    if kind not in {None, SECTION_BYTES}:
+        msg = f'{where}: kind {kind!r} is not "{SECTION_BYTES}"'
+        raise PatchSetError(msg)
     address = _address(table, "address", where)
     data, assembly = _value(table, "data", address, target, where)
     if target is known_files.Kind.DISPLAY and assembly is None:
@@ -468,6 +480,7 @@ def _section(
         _text(table, "reason", where),
         _evidence(table, where),
         () if assembly is None else (assembly,),
+        kind,
     )
 
 
