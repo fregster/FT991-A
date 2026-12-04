@@ -1,6 +1,6 @@
 # ADR 0014: The CAT client keys the transmitter only for the tier A SWR scan
 
-- Status: proposed (WS9 D9.5; for the maintainer to accept)
+- Status: accepted (2026-12-04, maintainer)
 - Date: 2026-12-04
 - Amends: ADR 0005, "The deny-list lives in the transport layer". The deny-list itself
   is unchanged.
