@@ -380,3 +380,20 @@ Proposal:
   reference; bench by watching PO when the cap applies).
 - Indexed walks over 0xFFB445 (WS3 confirmation).
 - Coordination of main-loop stage hooks among patch sets.
+
+## Corrections (WS3 D3.7, PR #252, `analysis/main/f0_facts.md`)
+
+Later static work corrected some statements above. Where they disagree, `f0_facts.md`
+wins:
+
+- **0x28324 is not the TX-request permission call.** It checks a repeater-offset
+  frequency. The SWR PROTECT inhibit hooks **0x35AE4** [verified].
+- **0x3160E sets a 5 W floor, not a cap** [verified].
+- **`FB` while keyed never reaches the 0x28EBA band-edge recheck.** 0x35BFC cuts RF about
+  one main-loop pass later and does not restore the frequency [verified]. A stock "hold
+  TX and retune with FT3 + FB" sweep is therefore not available.
+- **0xFF3800–0xFF8FF3 is not free RAM.** It is the CAT port-1 clone and service buffer
+  [verified]. Project RAM is proposed at 0xFFB500–0xFFB7FF [inferred], and SWR PROTECT
+  state moves off 0xFF2D9C.
+- **Default-ON storage (0xFFB445 bit 0, inverted) is safe.** Stock firmware writes only
+  whole-byte copies, and the resets write 0 [verified].
