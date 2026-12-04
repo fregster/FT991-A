@@ -1,0 +1,2 @@
+- Done: FTDX101 support in the newer `.SFL` codec and pins: salt `04 37 D4 95` (tags MC/PC/MD/SR/AD) and the five FTDX101 files pinned for analysis only. The ID-line CRC is now written and parsed without leading zeros (FTDX101 IFDSP stores `1A3A902`); the golden round-trip test covers all 15 other-radio files and checks the AIS magic on the C674x images. PROGRAM.md cross-radio findings and the CLAUDE.md knowledge base gain FTDX101 lines.
+- Next: nothing in WS1; the analysis itself is PR `ws2-ftdx101-re`.
