@@ -1,5 +1,5 @@
 - Done: D7.6 (plan P1), SWR PROTECT curve and host model, `src/ft991a/swr_protect.py`
-  with `tests/test_swr_protect.py`, PR #<n>. The curve follows ADR 0013 exactly (12 W
+  with `tests/test_swr_protect.py`, PR #248. The curve follows ADR 0013 exactly (12 W
   reflected budget, tail 33/10/5 W at 4:1/5:1/6:1 linear in rho, 5..100 W) in exact
   rational arithmetic; `table()` gives the 101-byte patch table (SHA-256
   `e73570eb…8824cb`, pinned by a golden test). The host model `step()` is integer-only
