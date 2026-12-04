@@ -1,4 +1,4 @@
-- Done: D2.6 (plan F0.8), CW decoder DSP facts, PR #<n>: `analysis/dsp/cw_dsp_facts.md`, NOTES §10.2 and the ID registry §12.6.
+- Done: D2.6 (plan F0.8), CW decoder DSP facts, PR #256: `analysis/dsp/cw_dsp_facts.md`, NOTES §10.2 and the ID registry §12.6.
   - Field 0x22 (0x11832050) = peak tone − pitch in 10 Hz units, s16 ±99 (±990 Hz clamp), every 128 ms; 0 also when a "> 10" count fails (meaning of that count inferred: no distinct peak; flag 0x11832FF8). Verified by `scripts/cw_zeroin_check.py`.
   - ID 0x42's 0x80 high byte: constant in MAIN's only sender; the DSP reads bits 0–11 only, so it has no effect in V01.12 (verified for direct addresses).
   - Dead stock DNF code: NLMS uses 1,760 B from 0x11806B00; 1,472 B left (0x118071E0–0x1180779F). Borrow layout: 7,016 B spare in region B, 9,256 B in the DNF RAM; the NLMS image is no-borrow (780 B in B, 192 B in A, DNF RAM unused).
