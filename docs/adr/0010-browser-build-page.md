@@ -1,6 +1,6 @@
 # ADR 0010: Browser build page: the same Python build, run locally in the browser
 
-- Status: proposed
+- Status: accepted (2026-12-04, maintainer)
 - Date: 2026-12-04
 
 ## Context
@@ -133,14 +133,11 @@ different image that the page accepts: the user sees the refusal, not a bad imag
 - Everything ADR 0008 guarantees still holds: the user can only get a bench-tested,
   byte-identical image on the hosted page.
 
-## Open questions for the maintainer
-
-1. Accept option 1 (Pyodide), or prefer option 3 (precomputed deltas, no runtime, released
-   products only)?
-2. Is Playwright acceptable as a dev dependency for the browser byte-identity test?
-
 ## Decisions taken with this ADR (maintainer, 2026-12-04)
 
+- **Approach:** option 1, the real wheel in Pyodide. Options 2 and 3 are rejected.
+- **Browser test:** Playwright is accepted as a dev dependency for the byte-identity
+  test.
 - **Hosting:** GitHub Pages on this repository. Pages is free for public repositories.
   GitHub's documented limits are 1 GB per published site and a soft 100 GB per month of
   bandwidth. The deploy carries only Pyodide's core runtime and our files, not the full
