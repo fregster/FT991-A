@@ -305,7 +305,7 @@ Code in free flash (`code_placement.md` §1):
 | 0x3F800–0x3F83F | slot table (one longword per item 154–169) |
 | 0x3F840–0x3F9FF | `ext-tx` menu item: item 154 descriptor, cases, indicator helpers and disarm hooks (uses 0x3F840–0x3F993 and 0x3F9A0–0x3F9BF) |
 | 0x3FA00–0x3FDFF | `menu-display`, items 158 and 159 (uses 0x3FA00–0x3FC7B) |
-| 0x3FE00–0x401FF | `menu-dsp`, items 160–162 and the DSP senders (uses 0x3FE00–0x401E1) |
+| 0x3FE00–0x401FF | `menu-dsp`, items 160–162 and the DSP senders (uses 0x3FE00–0x401EB) |
 | 0x40200–0x405FF | `menu-waterfall`, items 155–157 (uses 0x40200–0x405E7) |
 | 0x40600–0x406FF | `rx-state-bits` (not a menu item; uses 0x40600–0x40663) |
 | 0x40700–0x407FF | `cat-ext` vendor CAT table (not a menu item; code 0x40700–0x40797, slots 0x407C0–0x407FF) |
