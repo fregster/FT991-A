@@ -25,6 +25,11 @@ WS6 then only has to prove that integration is faithful.
   biquad); APF (three cascaded bandpass sections).
 - `analysis/dsp/NOTES.md` and `analysis/ftdx10/NOTES.md`: the stock and FTDX10 leaky
   LMS DNR.
+- `analysis/icom7300mk2/NOTES.md`: Icom IC-7300MK2. Its DSP is an ADI SHARC that cannot
+  be disassembled yet; it is a port of the original IC-7300 DSP.
+- `analysis/icom7300/NOTES.md`: Icom IC-7300 (C674x). Two-stage ~23-tap leaky LMS with a
+  ±0.999995 weight clamp, leak 0.999995 and step presets 0.05 / 0.16–0.35. Lab inputs: test a
+  weight clamp on the DNR model and a short fast stage ahead of the 128-tap LMS.
 - The audio rate is very likely 12 kHz (WS2 D2.1 confirms it).
 
 ## Owns
