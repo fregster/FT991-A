@@ -78,6 +78,7 @@ HOOKED = {
     0x0C00AF2C: (0x0C014EBE, 0x0C0D9200),
     0x0C009C24: (0x0C0136AC, 0x0C0D8E00),
     0x0C008BEC: (0x0C00A082, 0x0C0D7C00),
+    0x0C009C28: (0x0C013B86, 0x0C0D7C04),
 }
 
 
@@ -105,6 +106,25 @@ def test_the_digits_literal_is_only_called_through(stock: bytes) -> None:
     assert [BASE + s for s in sites] == [0x0C009B3C]
     register = (int.from_bytes(stock[sites[0] : sites[0] + 2], "big") >> 8) & 0xF
     assert int.from_bytes(stock[sites[0] + 2 : sites[0] + 4], "big") == 0x404B | register << 8
+
+
+def test_the_dgid_literal_is_only_called_through(stock: bytes) -> None:
+    """0x0C009C28 is the only word holding the stock DG-ID routine, read by one ``mov.l`` +
+    ``jsr/n`` in the top bar, and by no ``mova`` or PC-relative ``mov.w``."""
+    target = (0x0C013B86).to_bytes(4, "big")
+    holders = [BASE + i for i in range(0, len(stock) - 3, 2) if stock[i : i + 4] == target]
+    assert holders == [0x0C009C28]
+    sites = _pc_loads(stock, 0x0C009C28)
+    assert sites == [0x0C009B46]
+    at = sites[0] - BASE
+    register = (int.from_bytes(stock[at : at + 2], "big") >> 8) & 0xF
+    assert int.from_bytes(stock[at + 2 : at + 4], "big") == 0x404B | register << 8
+    words = []
+    for offset in range(0, len(stock) - 1, 2):
+        op = int.from_bytes(stock[offset : offset + 2], "big")
+        if op >> 12 == 0x9 and BASE + offset + 4 + 2 * (op & 0xFF) in (0x0C009C28, 0x0C009C2A):
+            words.append(BASE + offset)
+    assert words == []
 
 
 def _pc_loads(stock: bytes, word: int) -> list[int]:

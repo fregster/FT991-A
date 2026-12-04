@@ -381,9 +381,33 @@ and colours the spectrum fill by row; nothing in this step changes Classic.
 9. Set 159 = CLASSIC.
    - **Expect:** Classic, the state of the current menu 158 value, drawn as in step 1,
      with its marker lines as stock.
-10. **Record:** photos of each sub-state with two accent colours and with the RX and TX
+10. **Tiles (New, receive), with a MAIN that has `tile-keys` (round C MAIN).** With
+    159 = NEW, tap each tile once, then again.
+    - **Expect:** the four tiles at y 55-74 read ATT, IPO, TUNER and SPLIT (or RPT / VOX),
+      each value white when on and grey when off, in the accent colours; a tap on ATT
+      or IPO steps that function, a short tap on TUNER switches the tuner on or off (a
+      hold never tunes), and the tile follows. Tile 4 toggles SPLIT; with VOX on and no split or repeater shift it reads
+      VOX and toggles VOX. Nothing above y 54 changes, and the arc meter is untouched.
+11. **Tiles under Classic.** Set 159 = CLASSIC and tap where the tiles were.
+    - **Expect:** exactly the Classic touch behaviour of 5.6-5.8 (no tile codes).
+12. **Memory tag (New).** Recall a memory with a 12-character tag that uses `-` and `/`,
+    then one without a tag, then a PMS channel and a 5 MHz channel, and QMB / HOME.
+    - **Expect:** a blue channel badge at x 134-168, y 31-47 (`M-12`, `P-1L`, `5M-01`,
+      `QMB`, `HOME`); with a tag, the tag large and light blue, right-aligned to the right
+      edge in the VFO-B row, every character drawn; a long tag in the smaller font.
+13. **DG-ID (New, C4FM).** With a DG-ID memory set, wait for the 3 s alternation.
+    - **Expect:** the VFO-A digit box shows the DG-ID text in light blue, right-aligned,
+      and nothing of the stock DG-ID images at x 45-276; the digits return on the next
+      phase. With 159 = CLASSIC the stock DG-ID display is unchanged.
+14. **Meter labels (New).** Receive, then key into the dummy load (as 5.9) with METER on PO,
+    then SWR, ALC, COMP, ID and VDD.
+    - **Expect:** in receive `S` top left of the arc and `PO` in grey at its lower left; in
+      transmit the selected meter's name top left and `PO TX` in red. After unkeying,
+      grey `PO` and `S` again.
+15. **Record:** photos of each sub-state with two accent colours and with the RX and TX
     markers, the tap results, the rapid-toggle result (video), and any flicker of the
-    frame, the divider or the markers.
+    frame, the divider or the markers; photos of the tiles on and off, the memory badge
+    and tag, the DG-ID text and the meter labels in RX and TX.
 
 ## 6. Stop conditions
 
@@ -408,6 +432,9 @@ Stop and go to section 7 (rollback) if any of these happens:
   outside the scope changes on a tap;
 - 5.11 step 6: a marker line missing, at the wrong frequency, or drawn outside the
   spectrum rows;
+- 5.11 steps 10-14: a tile tap that toggles the wrong function or none, a Classic tap that
+  differs from 5.6-5.8, or a tile, badge, tag, DG-ID text or meter label drawn outside its
+  box;
 - 5.11 step 8: a freeze, a lost or doubled tap, the dial lagging or skipping, or display
   tearing during the rapid toggles.
 

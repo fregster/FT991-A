@@ -1527,12 +1527,15 @@ engine and its art, `scope-layout-s2.toml`) grows **up** from the bottom; the Ne
 | 0x0C0C9D00-0x0C0CA49F | New frequency marker lines (`centre-line-152-40`, `-167-40`, `-152-113`, `-167-113`, 4 images) | engine PR 3b |
 | 0x0C0CA4A0-0x0C0CBFFF | free, reserved for the engine | engine |
 | 0x0C0CC000-0x0C0CCD1F | VFO-A glyphs (`nl-a-*`, 11 images) | New layout PR 2 |
-| 0x0C0CCD20-0x0C0D59FF | free, reserved for the New layout (tiles, tag) | New layout |
+| 0x0C0CCD20-0x0C0CCFFF | free, reserved for the New layout | New layout |
+| 0x0C0CD000-0x0C0CDFFF | tile and channel-badge mask font (`mask_font` of `nl-text-11`, 2325 bytes, kind "bytes"; 0x1000 reserved) | New layout PR 3c |
+| 0x0C0CE000-0x0C0CEFFF | tag and DG-ID mask font (`mask_font` of `nl-tag`, 3433 bytes, kind "bytes"; 0x1000 reserved) | New layout PR 3c |
+| 0x0C0CF000-0x0C0D59FF | free, reserved for the New layout | New layout |
 | 0x0C0D5A00-0x0C0D5CAB | frame routine's drawing-context save area (684 zero bytes, written at run time, §21) | engine PR 3b |
 | 0x0C0D5D00-0x0C0D5FAB | drawing-context save area (`ctx_save_asm`, 684 zero bytes, written at run time, §21) | New layout PR 3a |
 | 0x0C0D6000-0x0C0D7BFF | status-line mask font (`mask_font`, 1994 bytes; 0x1C00 reserved) | New layout PR 3a |
-| 0x0C0D7C00-0x0C0D89FF | status-line hook and its text tables (`status_asm`, 1768 bytes; 0xE00 reserved) | New layout PR 3a |
-| 0x0C0D8A00-0x0C0D8DFF | status-line colours and bar tables (`status_tables`, 600 bytes, kind "bytes"; 0x400 reserved) | New layout PR 3c |
+| 0x0C0D7C00-0x0C0D89FF | status-line hook and its text tables (`status_asm`, 3392 bytes; 0xE00 reserved): entries +0 status line and tiles, +4 DG-ID text, +8 / +12 the meter hook's context save and labels | New layout PR 3a, 3c |
+| 0x0C0D8A00-0x0C0D8DFF | status-line colours and bar tables (`status_tables`, 672 bytes, kind "bytes": colours, accent outline and label colours, bar tables; 0x400 reserved) | New layout PR 3c |
 | 0x0C0D8E00-0x0C0DBADB | digits hook, meter hook, needle routine and span blocks | New layout PR 2 |
 | 0x0C0DBADC-0x0C0E3F7F | generated images (13, packed down from the top) | New layout |
 
