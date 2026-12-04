@@ -37,12 +37,13 @@ from ft991a import (
     tft_images,
 )
 from ft991a.errors import Ft991aError, PatchError
+from ft991a.patchset import SECTION_BYTES, distinct_repacks
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from ft991a import glyphs
-    from ft991a.patchset import DerivedImage, PatchSet, Region
+    from ft991a.patchset import DerivedImage, NewSection, PatchSet, Region
 
 
 class Status(StrEnum):
@@ -518,15 +519,31 @@ def _tft_driver(inputs: _Inputs) -> tuple[Status, str]:
 
 
 def _tft_flash_window(inputs: _Inputs) -> tuple[Status, str]:
-    new = _new(inputs, _literals, display_fw.LITERAL_TARGETS)
+    new = _new_code_literals(inputs, display_fw.LITERAL_TARGETS)
     if new:
         return Status.FAIL, "new: " + _listed(new)
     return Status.PASS, "no new mov.l literal in 0x20000000-0x23FFFFFF or the driver"
 
 
-def _code_literals(raw: bytes, targets: Sequence[display_fw.Range]) -> set[str]:
-    """:func:`_literals`, without ``mov.l`` sites in image pixel data or headers (not code)."""
+def _data_spans(raw: bytes, derived: Sequence[DerivedImage]) -> list[tuple[int, int]]:
+    """Image pixel data and headers in ``raw`` (not code): table images and derived cells."""
     spans = tft_images.pixel_spans(raw) + tft_images.header_spans(raw)
+    for item in derived:
+        address = _word(raw, item.address)
+        header = tft_images.Header.read(raw, address)
+        spans += [
+            (item.address, item.address + 4),
+            (header.data, header.data + header.size),
+            (address, address + header.length),
+        ]
+    return spans
+
+
+def _code_literals(
+    raw: bytes, targets: Sequence[display_fw.Range], derived: Sequence[DerivedImage]
+) -> set[str]:
+    """:func:`_literals`, without ``mov.l`` sites in image pixel data or headers (not code)."""
+    spans = _data_spans(raw, derived)
     return {
         site
         for site in _literals(raw, targets)
@@ -534,15 +551,43 @@ def _code_literals(raw: bytes, targets: Sequence[display_fw.Range]) -> set[str]:
     }
 
 
+def _new_code_literals(inputs: _Inputs, targets: Sequence[display_fw.Range]) -> list[str]:
+    """New :func:`_code_literals` sites; the image's derived cells exist only in the image."""
+    derived = [item for p in inputs.patch_sets for item in p.images]
+    image = _code_literals(inputs.image, targets, derived)
+    return sorted(image - _code_literals(inputs.stock, targets, ()))
+
+
 def _tft_low_window(inputs: _Inputs) -> tuple[Status, str]:
-    new = _new(inputs, _code_literals, (LOW_WINDOW,))
+    tables = [
+        s
+        for p in inputs.patch_sets
+        if p.target is known_files.Kind.DISPLAY
+        for s in p.sections
+        if s.kind == SECTION_BYTES
+    ]
+
+    def inside(site: str, section: NewSection) -> bool:
+        return section.address <= int(site.split()[2], 16) < section.end
+
+    found = _new_code_literals(inputs, (LOW_WINDOW,))
+    new = [site for site in found if not any(inside(site, s) for s in tables)]
+    # a bytes section holds byte tables, not code: its mov.l-shaped halfwords are not loads
+    skipped = "".join(
+        f"; bytes section 0x{s.address:08X} ({len(s.data)} bytes): "
+        f"{sum(inside(site, s) for site in found)} mov.l-shaped halfword(s) not checked"
+        for s in tables
+    )
     if new:
-        return LOW_WINDOW_SEVERITY, f"{len(new)} new, review each: " + ", ".join(new)
-    return Status.PASS, "no new mov.l literal in 0x00000000-0x03FFFFFF outside image data"
+        return LOW_WINDOW_SEVERITY, f"{len(new)} new, review each: " + ", ".join(new) + skipped
+    return (
+        Status.PASS,
+        "no new mov.l literal in 0x00000000-0x03FFFFFF outside image data" + skipped,
+    )
 
 
 def _tft_images(inputs: _Inputs) -> tuple[Status, str]:
-    repacks = [r for p in inputs.patch_sets for r in p.repacks]
+    repacks = [r for r, _ in distinct_repacks(inputs.patch_sets)]
     derived = [i for p in inputs.patch_sets for i in p.images]
     if not repacks and not derived:
         return Status.PASS, "no [[image]], [[generated]] or [[repack]] records"
@@ -558,30 +603,89 @@ def _tft_images(inputs: _Inputs) -> tuple[Status, str]:
     allowed: set[int] = set()
     for item in derived:
         header = _word(image, item.address)
-        built = tft_images.read_image(image, header)
-        if built.pixmap() != tft_images.decode(*_expected(stock, item, inputs.fonts)):
+        # the cell, the header, and the pixel data, which tft_images.place puts right after
+        # the cell: stock painters keep sprite data addresses in their literal pools
+        # (images.md §2). The header's +16 word must say the same (checked before decoding).
+        data = item.address + tft_images.CELL
+        if (pointer := _word(image, header + 16)) != data:
+            problems.append(f"image {item.name}: header data 0x{pointer:08X} is not 0x{data:08X}")
+        elif tft_images.read_image(image, header).pixmap() != tft_images.decode(
+            *_expected(stock, item, inputs.fonts)
+        ):
             problems.append(f"image {item.name} at 0x{item.address:08X} does not decode as derived")
         if item.table_word is not None and _word(image, item.table_word) != header:
             problems.append(f"image {item.name}: table entry 0x{item.table_word:08X} is not set")
-        targets |= {item.address, header}
+        targets |= {item.address, header, data}
         allowed |= {item.address, header + 16} | {w for w in (item.table_word,) if w is not None}
-    for r in repacks:
-        free = tft_images.repack(stock, r.images, r.start, r.end).free_start
+    declared = [
+        s for p in inputs.patch_sets if p.target is known_files.Kind.DISPLAY for s in p.sections
+    ]
+    problems += [
+        f"section 0x{s.address:08X} does not hold its {len(s.data)} declared bytes"
+        for s in declared
+        if image[s.address - tft_images.LOAD_ADDRESS : s.end - tft_images.LOAD_ADDRESS] != s.data
+    ]
+    sections = [(s.address, s.end) for s in declared]
+    problems += _bytes_sections(image, declared, targets | {s.address for s in declared})
+    allowed |= {
+        word for s in declared if s.kind == SECTION_BYTES for word in range(s.address, s.end - 3, 4)
+    }
+    freed = [
+        (tft_images.repack(stock, r.images, r.start, r.end).free_start, r.end) for r in repacks
+    ]
+    for free, end in freed:
         stray = [
             word
-            for word in tft_images.references(image, free, r.end, allowed)
-            if _word(image, word) not in targets
+            for word in tft_images.references(image, free, end, allowed)
+            if (value := _word(image, word)) not in targets
+            and not any(start <= value < end for start, end in sections)
         ]
         problems += [
-            f"0x{word:08X} points into freed space, not at a derived image" for word in stray
+            f"0x{word:08X} points into freed space, not at a derived image or a section"
+            for word in stray
         ]
     if problems:
         return Status.FAIL, _listed(problems)
     return Status.PASS, (
         f"{sum(len(r.images) for r in repacks)} repacked image(s) keep their pixels; "
         f"{len(derived)} derived image(s) decode as derived; references into freed space "
-        "land only on derived cells and headers"
+        "land only on derived cells, headers and pixel data"
+        + (f" or {len(sections)} declared section(s)" if sections else "")
+        + "".join(_skipped(image, declared, freed))
     )
+
+
+def _skipped(
+    image: bytes, declared: Sequence[NewSection], freed: Sequence[tuple[int, int]]
+) -> list[str]:
+    """What T7 did not check: per bytes section, its words that read as freed-space addresses."""
+    return [
+        f"; bytes section 0x{s.address:08X} ({len(s.data)} bytes): "
+        f"{_in_freed(image, s, freed)} word(s) read as freed-space addresses, not checked"
+        for s in declared
+        if s.kind == SECTION_BYTES
+    ]
+
+
+def _in_freed(image: bytes, section: NewSection, freed: Sequence[tuple[int, int]]) -> int:
+    words = range(section.address, section.end - 3, 4)
+    return sum(any(free <= _word(image, w) < end for free, end in freed) for w in words)
+
+
+def _bytes_sections(image: bytes, declared: Sequence[NewSection], known: set[int]) -> list[str]:
+    """Problems: a ``kind = "bytes"`` section holding a word equal to a known address.
+
+    T7 does not read a bytes section's words as pointers, so this keeps one from hiding a
+    pointer: any aligned word equal to a derived cell, header, pixel-data address or section
+    start fails.
+    """
+    return [
+        f"bytes section 0x{s.address:08X} holds the address 0x{value:08X} at 0x{word:08X}"
+        for s in declared
+        if s.kind == SECTION_BYTES
+        for word in range(s.address, s.end - 3, 4)
+        if (value := _word(image, word)) in known
+    ]
 
 
 def _word(image: bytes, address: int) -> int:

@@ -86,6 +86,9 @@ ignore = [
 "src/ft991a/cli.py" = ["T201"] # the CLI prints by design
 "src/ft991a/guard.py" = ["T201"]
 "tools/**" = ["T201", "INP001"] # standalone scripts that report to the console
+# The bench-round checklists' text, kept verbatim: typographic dashes, arrows and minus
+# signs, and Markdown lines as the documents wrap them.
+"tools/bench/gen_rounds.py" = ["T201", "INP001", "RUF001", "E501"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
@@ -160,12 +163,15 @@ forbidden_modules = ["numpy", "scipy"]
 # --------------------------------------------------------------------------- mutmut
 [tool.mutmut]
 source_paths = ["src/ft991a/"]
-# The vendored fonts that generated-image tests draw with (ADR 0009).
-also_copy = ["assets/"]
+# The vendored fonts that generated-image tests draw with (ADR 0009), and the DSP lab
+# (lab/, on pytest's pythonpath) that the NLMS golden tests import.
+also_copy = ["assets/", "lab/"]
 # Coverage gates and random ordering would make partial test runs "fail" for the wrong reason.
 pytest_add_cli_args = ["--no-cov", "-p", "no:randomly", "-x", "-q"]
 
 [tool.ft991a.mutation]
 # Ratchet only upwards. Survivors at this level are error-message wording and equivalent
 # mutants (e.g. "ascii" vs "ASCII"); see docs/adr/0003-security-and-quality-gates.md.
-min_score = 96.0
+# 96.5 from 2026-12-02: integration scored 97.04% (9677/9972) and main's batch 97.22%;
+# half a point below keeps about 50 mutants of headroom for new code.
+min_score = 96.5

@@ -19,7 +19,7 @@ from ft991a import known_files, tft_generated, tft_images, values
 from ft991a.errors import PatchSetError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Sequence
 
 #: The only patch-set format version this tool understands.
 FORMAT_VERSION: Final = 1
@@ -41,6 +41,8 @@ _GENERATED_KEYS: Final = _PLACED_KEYS | {"generator", "params"}
 _IMAGE_OPTIONAL: Final = frozenset({"encoding", "key", "slot", "retarget"})
 _REPACK_KEYS: Final = frozenset({"images", "start", "size", "reason", "evidence"})
 _SECTION_KEYS: Final = frozenset({"address", "data", "reason", "evidence"})
+#: A display section's ``kind`` for byte tables that hold no addresses (preflight T7).
+SECTION_BYTES: Final = "bytes"
 #: Optional: RAM the set's code uses at run time but the image does not load (DSP only).
 _RESERVE_KEYS: Final = frozenset({"address", "size", "reason", "evidence"})
 #: Word alignment for new DSP bytes and reservations (as every stock section).
@@ -141,7 +143,9 @@ class NewSection:
     DSP: with ``extends`` set, the record that loads at ``extends`` grows: it must end
     exactly at ``address`` in the base, which also pins its length (``address - extends``).
     Without it, a new record is added. MAIN: new S-records in unused flash (``extends`` is
-    refused). Either way the bytes may not overlap anything loaded.
+    refused). Either way the bytes may not overlap anything loaded. Display (TFT): our own
+    read-only bytes in the space a ``[[repack]]`` in the same build frees (``extends`` is
+    refused); the build writes them after the repack.
     """
 
     address: int
@@ -150,6 +154,9 @@ class NewSection:
     reason: str
     evidence: str
     assemblies: tuple[Assembly, ...] = ()
+    #: Display only: ``"bytes"`` marks byte tables that hold no addresses (preflight T7
+    #: does not read their words as pointers); ``None`` for code and pointer tables.
+    kind: str | None = None
 
     @property
     def end(self) -> int:
@@ -353,6 +360,26 @@ def find_overlap(spans: Iterable[tuple[int, int, str]]) -> tuple[str, str] | Non
     return None
 
 
+def distinct_repacks(patch_sets: Sequence[PatchSet]) -> list[tuple[Repack, str]]:
+    """Every ``[[repack]]`` of a build with its set's name, identical records counted once.
+
+    Records with the same images, start and size (in several sets, so that each set builds
+    alone, or repeated in one set) are one repack, applied and checked once under the first
+    set that names it: the result depends only on the base and those three fields, so the
+    bytes are identical too. Records that differ are all kept, and the build's overlap check
+    refuses any two whose blocks overlap.
+    """
+    seen: set[tuple[tuple[int, ...], int, int]] = set()
+    out = []
+    for p in patch_sets:
+        for repack in p.repacks:
+            key = (repack.images, repack.start, repack.size)
+            if key not in seen:
+                seen.add(key)
+                out.append((repack, p.name))
+    return out
+
+
 def _refuse_overlaps(spans: Iterable[tuple[int, int, str]], where: str) -> None:
     overlap = find_overlap(spans)
     if overlap is not None:
@@ -420,15 +447,25 @@ def _entry(
 def _section(
     table: dict[str, object], regions: tuple[Region, ...], target: known_files.Kind, where: str
 ) -> NewSection:
-    if target is known_files.Kind.DISPLAY:
-        msg = f"{where}: display patches overwrite bytes; only DSP and MAIN images have sections"
-        raise PatchSetError(msg)
     if "extends" in table and target is not known_files.Kind.DSP:
-        msg = f"{where}: extends is DSP-only; a MAIN section always adds new records"
+        msg = f"{where}: extends is DSP-only; MAIN and display sections always add new bytes"
         raise PatchSetError(msg)
-    _check_keys(table, _SECTION_KEYS, where, optional=frozenset({"extends"}))
+    if "kind" in table and target is not known_files.Kind.DISPLAY:
+        msg = f"{where}: kind is display-only"
+        raise PatchSetError(msg)
+    _check_keys(table, _SECTION_KEYS, where, optional=frozenset({"extends", "kind"}))
+    kind = _text(table, "kind", where) if "kind" in table else None
+    if kind not in {None, SECTION_BYTES}:
+        msg = f'{where}: kind {kind!r} is not "{SECTION_BYTES}"'
+        raise PatchSetError(msg)
     address = _address(table, "address", where)
     data, assembly = _value(table, "data", address, target, where)
+    if target is known_files.Kind.DISPLAY and assembly is None:
+        msg = (
+            f"{where}: display section data must be an asm value (sh2a code, or .long/.word "
+            "tables), so the Rebuild check can re-assemble every byte"
+        )
+        raise PatchSetError(msg)
     if not any(region.contains(address, len(data)) for region in regions):
         msg = f"{where}: 0x{address:X}+{len(data)} is outside every declared region"
         raise PatchSetError(msg)
@@ -443,6 +480,7 @@ def _section(
         _text(table, "reason", where),
         _evidence(table, where),
         () if assembly is None else (assembly,),
+        kind,
     )
 
 

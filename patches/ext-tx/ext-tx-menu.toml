@@ -5,8 +5,9 @@
 # from OFF, one step + shows "SURE? TURN -" (still off), and one step - from there turns
 # it ON (0xA5). Any step from ON, or + from SURE?, turns it OFF. The armed state never
 # persists: leaving edit mode, closing the menu and the start-up load all turn it OFF.
-# The default and every reset are OFF. CAT EX154 reads 0/1 and refuses every set. While it is on, MAIN sets bit 0
-# of byte 0x52 in the TFT settings frame 0x21 for the WS8 label. Details:
+# The default and every reset are OFF. CAT EX154 reads 0/1 and refuses every set. While it is on, MAIN sets bit 5
+# of byte 37 of the common status block (every frame, for WS8's header label) and bit 0 of
+# byte 0x52 in the TFT settings frame 0x21 (no longer read by the TFT). Details:
 # patches/ext-tx/README.md.
 
 format = 1
@@ -38,6 +39,12 @@ name = "frame-21-byte-52"
 start = 0x2F8C2
 size = 14
 evidence = "patches/ext-tx/README.md#indicator-bit-verified"
+
+[[region]]
+name = "status-block-byte-37"
+start = 0x2D1CA
+size = 10
+evidence = "patches/ext-tx/README.md#header-indicator-bit-frame-byte-37-bit-5-verified"
 
 [[region]]
 name = "menu-ext-slot-0"
@@ -79,6 +86,13 @@ replacement = { arch = "h8300-sx", asm = "\tjsr @indicator:24\n\tnop\n\tnop\n\tn
 reason = "Frame 0x21 byte 0x52: keep the stock bit 6 (menu 115) and set bit 0 while extended TX is on (WS8 draws the label, issue #53)"
 evidence = "patches/ext-tx/README.md#indicator-bit-verified"
 
+[[patch]]
+address = 0x2D1CA
+expected = { arch = "h8300-sx", asm = "\tinc.l\t#1,er2\n\tbclr\t#1,@state:32\n", symbols = { state = 0xFF203A }, bytes = "0b726a3800ff203a7210", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+replacement = { arch = "h8300-sx", asm = "\tjsr\t@fb37:24\n\tnop\n\tnop\n\tnop\n", symbols = { fb37 = 0x3F9A0 }, bytes = "5e03f9a0000000000000", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Status-block builder 0x2CBAA, end of frame byte 37: call the helper that writes byte 37 bit 5 = (flag == 0xA5) both ways, then does the stock inc.l and bclr. WS8 draws the EXT TX header label from this bit (issue #53)"
+evidence = "patches/ext-tx/README.md#header-indicator-bit-frame-byte-37-bit-5-verified"
+
 [[section]]
 address = 0x3F800
 data = { arch = "h8300-sx", asm = "\t.long desc\n", symbols = { desc = 0x3F840 }, bytes = "0003f840", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
@@ -90,3 +104,9 @@ address = 0x3F840
 data = { arch = "h8300-sx", asm = "desc:\n\t.ascii\t\"154 TX GNRL     EXT TX                  \"\n\t.long\tinc, dec, isdef, setdef, fmt, exset, exread\n\t.byte\t1\n\t.align\t1\ninc:\n\tmov.b\t@flag:32,r0l\n\tmov.b\t#1,r1l\n\tcmp.b\t#1,r0l\n\tbeq\t1f\n\tcmp.b\t#0xa5,r0l\n\tbne\t2f\n1:\tmov.b\t#0,r1l\n2:\tmov.b\tr1l,@flag:32\n\trts\ndec:\n\tmov.b\t@flag:32,r0l\n\tmov.b\t#0xa5,r1l\n\tcmp.b\t#1,r0l\n\tbeq\t3f\n\tmov.b\t#0,r1l\n3:\tmov.b\tr1l,@flag:32\n\trts\nisdef:\n\tmov.b\t@flag:32,r0l\n\tcmp.b\t#0xa5,r0l\n\tbeq\t4f\n\tcmp.b\t#1,r0l\n\tbeq\t4f\n\torc\t#1,ccr\n\trts\n4:\tandc\t#0xfe,ccr\n\trts\nsetdef:\n\tmov.b\t#0,r0l\n\tmov.b\tr0l,@flag:32\n\trts\nfmt:\n\tmov.l\t#t_off,er1\n\tmov.b\t@flag:32,r0l\n\tcmp.b\t#0xa5,r0l\n\tbne\t5f\n\tmov.l\t#t_on,er1\n\tbra\t6f\n5:\tcmp.b\t#1,r0l\n\tbne\t6f\n\tmov.l\t#t_sure,er1\n6:\tjmp\t@value_copy:24\nexset:\n\tandc\t#0xfe,ccr\n\trts\nexread:\n\tmov.b\t#0,r1l\n\tmov.b\t@flag:32,r0l\n\tcmp.b\t#0xa5,r0l\n\tbne\t7f\n\tmov.b\t#1,r1l\n7:\tmov.b\tr1l,r0l\n\tjmp\t@ex_digit:24\nindicator:\n\tbtst\t#7,@0xffb445:32\n\tbeq\t8f\n\tbset\t#6,@er2\n8:\tcmp.b\t#0xa5,@flag:32\n\tbne\t9f\n\tbset\t#0,@er2\n9:\trts\ndisarm:\n\tcmp.b\t#1,@flag:32\n\tbne\t10f\n\tbclr\t#0,@flag:32\n10:\trts\nload_hook:\n\tjsr\t@eeprom_read:24\n\tbra\tdisarm\nclose_hook:\n\tbclr\t#6,@menu_state:32\n\tbra\tdisarm\nleave_hook:\n\tjsr\t@disarm:24\n\tbtst\t#4,@menu_state:32\n\trts\nt_off:\n\t.ascii\t\"OFF             \"\nt_sure:\n\t.ascii\t\"SURE? TURN -    \"\nt_on:\n\t.ascii\t\"ON              \"\n", symbols = { eeprom_read = 0x94B4, ex_digit = 0x1E37A, flag = 0xFFB468, menu_state = 0xFF201D, value_copy = 0x19936 }, bytes = "31353420545820474e524c20202020204558542054582020202020202020202020202020202020200003f8860003f8a00003f8b60003f8cc0003f8d60003f8fc0003f90001006a2800ffb468f901a8014704a8a54602f9006aa900ffb46854706a2800ffb468f9a5a8014702f9006aa900ffb46854706a2800ffb468a8a54708a80147040401547006fe5470f8006aa800ffb46854707a010003f9646a2800ffb468a8a546087a010003f984400aa80146067a010003f9745a01993606fe5470f9006a2800ffb468a8a54602f9010c985a01e37a6a3000ffb445737047047d2070606a3800ffb468a0a546047d20700054706a3800ffb468a00146086a3800ffb468720054705e0094b440e66a3800ff201d726040dc5e03f9326a3000ff201d734054704f464620202020202020202020202020535552453f205455524e202d202020204f4e2020202020202020202020202020", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
 reason = "Item 154 EXT TX: descriptor, the seven cases (OFF -> + -> SURE? TURN - -> - -> ON; EX154 set refused), the indicator helper and the disarm hooks"
 evidence = "patches/ext-tx/README.md#menu-item-154-verified"
+
+[[section]]
+address = 0x3F9A0
+data = { arch = "h8300-sx", asm = "fb37:\n\tmov.b\t@flag:32,r0l\n\tcmp.b\t#0xa5,r0l\n\tbne\t1f\n\tbset\t#5,@er2\n\tbra\t2f\n1:\tbclr\t#5,@er2\n2:\tinc.l\t#1,er2\n\tbclr\t#1,@state:32\n\trts\n", symbols = { flag = 0xFFB468, state = 0xFF203A }, bytes = "6a2800ffb468a8a546067d20705040047d2072500b726a3800ff203a72105470", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Header indicator helper: frame byte 37 bit 5 = 1 exactly while the flag is 0xA5, else 0; then the stock inc.l #1,er2 and bclr #1,@0xFF203A. Uses r0l and the flags, both dead here"
+evidence = "patches/ext-tx/README.md#header-indicator-bit-frame-byte-37-bit-5-verified"

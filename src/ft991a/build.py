@@ -22,10 +22,13 @@ model. It refuses, with :class:`~ft991a.errors.PatchError`:
 * for the display image, a ``[[repack]]`` whose images do not tile its block or whose block
   something else points into, or an ``[[image]]`` that does not derive to its pinned
   SHA-256, lies outside its patch set's regions or outside space a repack freed, fills a
-  used table slot (``slot``) or retargets an empty one (:mod:`ft991a.tft_images`).
+  used table slot (``slot``) or retargets an empty one (:mod:`ft991a.tft_images`);
+* for the display image, a ``[[section]]`` that does not lie inside space a ``[[repack]]``
+  of the same build frees, or that overlaps a derived image there.
 
 Entries are applied first, then new sections in address order, then repacks and derived
-images. Derived images are always built from the stock originals in ``base``.
+images. Display sections are written last, into the freed space, after the repack that
+zeroed it. Derived images are always built from the stock originals in ``base``.
 
 Writes outside declared regions are refused earlier, when the patch set is parsed
 (:mod:`ft991a.patchset`). The result is deterministic: the same inputs always give the same
@@ -43,7 +46,7 @@ from ft991a.display_fw import DisplayFirmware
 from ft991a.dsp_fw import L2_END, L2_START, DspFirmware
 from ft991a.errors import FormatError, PatchError, PatchSetError
 from ft991a.main_fw import MainFirmware
-from ft991a.patchset import find_overlap
+from ft991a.patchset import distinct_repacks, find_overlap
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -112,13 +115,13 @@ def apply_patch_sets(
     firmware = _apply_entries(_parse(known.kind, base), entries)
 
     records: list[dict[str, object]] = []
-    for section, name in sections:
+    for section, name in sections if known.kind is not known_files.Kind.DISPLAY else ():
         if not isinstance(firmware, DspFirmware | MainFirmware):  # pragma: no cover
             raise TypeError(known.kind)
         firmware = _load_section(firmware, section, name, records)
 
     extra: dict[str, object] = {}
-    if plan.repacks or plan.derived:
+    if plan.repacks or plan.derived or plan.sections:
         if not isinstance(firmware, DisplayFirmware):  # pragma: no cover
             raise TypeError(known.kind)
         firmware = plan.apply(base, firmware)
@@ -190,6 +193,8 @@ class _TftPlan:
     derived: list[tuple[DerivedImage, PatchSet, tft_images.Placed]]
     #: ``(table word, header address, label)`` for every table entry the records write.
     table_writes: list[tuple[int, int, str]]
+    #: Display ``[[section]]`` records: our own bytes in freed space.
+    sections: list[tuple[NewSection, str]]
 
     def spans(self) -> list[tuple[int, int, str]]:
         """Every range the records write, labelled, for the overlap check.
@@ -212,12 +217,25 @@ class _TftPlan:
         repacked = [result for _, _, result in self.repacks]
         for image, patch_set, placed in self.derived:
             _check_derived(base, image, patch_set, placed, repacked)
-        for result in repacked:
-            firmware = firmware.patch(result.start, result.block)
+        # Each derived image lies in a repack's freed space (checked above), so every block is
+        # written once, with its images spliced in: image data is never read as code.
+        blocks = {result.start: bytearray(result.block) for result in repacked}
         for _, _, placed in self.derived:
-            firmware = firmware.patch(placed.cell, placed.block)
+            home = next(r for r in repacked if r.start <= placed.cell < r.end)
+            offset = placed.cell - home.start
+            blocks[home.start][offset : offset + len(placed.block)] = placed.block
+        for result in repacked:
+            firmware = firmware.patch(result.start, bytes(blocks[result.start]), code=False)
         for word, header, _ in sorted(self.table_writes):
             firmware = firmware.patch(word, header.to_bytes(4, "big"))
+        for section, name in self.sections:
+            if not any(r.free_start <= section.address and section.end <= r.end for r in repacked):
+                msg = (
+                    f"{name}: section 0x{section.address:X}..0x{section.end:X} is not inside "
+                    "space freed by a [[repack]]"
+                )
+                raise PatchError(msg)
+            firmware = firmware.patch(section.address, section.data)
         return firmware
 
     def written(self) -> list[tuple[int, bytes]]:
@@ -230,8 +248,8 @@ class _TftPlan:
         return written
 
     def records(self) -> dict[str, object]:
-        """The ``images`` part of the manifest."""
-        return {
+        """The ``images`` part of the manifest (``sections`` only when there are any)."""
+        records: dict[str, object] = {
             "repacks": [
                 {
                     "patch_set": name,
@@ -256,6 +274,12 @@ class _TftPlan:
                 for image, p, placed in self.derived
             ],
         }
+        if self.sections:
+            records["sections"] = [
+                {"patch_set": name, "address": f"0x{s.address:08X}", "size": len(s.data)}
+                for s, name in self.sections
+            ]
+        return records
 
 
 def _generator_name(generator: tft_generated.Generator | None) -> str | None:
@@ -268,9 +292,8 @@ def _tft_plan(
     base: bytes, patch_sets: Sequence[PatchSet], fonts: Mapping[str, glyphs.Font]
 ) -> _TftPlan:
     repacks = [
-        (repack, p.name, _repacked(base, repack, p.name))
-        for p in patch_sets
-        for repack in p.repacks
+        (repack, name, _repacked(base, repack, name))
+        for repack, name in distinct_repacks(patch_sets)
     ]
     derived = [
         (image, p, _derived(base, image, p.name, fonts)) for p in patch_sets for image in p.images
@@ -285,7 +308,13 @@ def _tft_plan(
         for image, p, placed in derived
         if image.table_word is not None
     ]
-    return _TftPlan(repacks, derived, table_writes)
+    sections = [
+        (section, p.name)
+        for p in patch_sets
+        if p.target is known_files.Kind.DISPLAY
+        for section in p.sections
+    ]
+    return _TftPlan(repacks, derived, table_writes, sections)
 
 
 def layout(
@@ -301,8 +330,7 @@ def layout(
     """
     free = [
         (result.free_start, result.end)
-        for p in patch_sets
-        for result in (_repacked(base, r, p.name) for r in p.repacks)
+        for result in (_repacked(base, r, name) for r, name in distinct_repacks(patch_sets))
     ]
     images = [image for p in patch_sets for image in p.images]
     encoded = [derive(base, image, fonts or {}) for image in images]

@@ -13,7 +13,7 @@ From the release page on GitHub:
 | file | what |
 |---|---|
 | `ft991a-<version>-py3-none-any.whl` | the `ft991a` tool (Python 3.12 or newer) |
-| `ft991a-patches-<version>.zip` | the bundle: `release-manifest.json`, the patch sets, this guide and `SAFETY.md` |
+| `ft991a-patches-<version>.zip` | the bundle: `release-manifest.json`, the patch sets, this guide, `SAFETY.md`, and the pinned OFL fonts that generated display images draw with, plus their licence ([ADR 0010](../adr/0010-bundle-carries-fonts.md)) |
 | `SHA256SUMS` | the SHA-256 of the two files above |
 
 From the FT-991A product page on yaesu.com (Files tab), the official firmware and
@@ -29,14 +29,12 @@ the bundles:
 | `main-bundle` | MAIN | 1 | scope spans 5/10/20 kHz, vendor CAT `YI`, the menu extension (no new item yet) |
 | `dsp-bundle` | DSP | 1 | DNR v2 stage A: the FTDX10 DNR parameters and −10/+10 dB scaling |
 | `tft-bundle` | TFT | 1 | 64-step waterfall, full-range window, averaged trace |
-| `main-bundle-dnr` | MAIN | 2 | `main-bundle` plus DNR/DNF menu items 160–162 |
-| `dsp-bundle-wiener` | DSP | 2 | DNR v2 stage B (Wiener NR for voice) and the new DNF |
+| `main-final` | MAIN | final | release 1 plus DNR/DNF menus, display menus, scope settings, opt-in extended TX, New-layout tile keys, PO in TX |
+| `dsp-final` | DSP | final | DNR v2 stage B (Wiener NR for voice) and the new DNF |
+| `tft-final` | TFT | final | release 1 plus the scope layouts and the extended-TX indicator |
 
 The release-1 bundles are safe with the stock image or a release-1 bundle in the other
-two chips. `main-bundle-dnr` and `dsp-bundle-wiener` go together: install both, or
-neither. The single-feature products (`scope-spans`, `dnr-v2a`, …) are there if you want
-only one change; `release-manifest.json` lists what each one `requires` in the other
-chips.
+two chips. The three final products go together: install all three, or none.
 
 ## 1. Check the download
 
@@ -76,6 +74,7 @@ The tool refuses, and writes nothing, unless:
 
 - your stock file has the SHA-256 the product was made for;
 - every patch set in the bundle has the SHA-256 the manifest records;
+- every font the product draws with is in the bundle and is the file the tool pins;
 - the image it builds has exactly the SHA-256 of the image the maintainer tested on the
   bench (`output_sha256`).
 
@@ -123,10 +122,12 @@ the workflow:
 why: a patch set that is missing or invalid, a bench procedure without a committed log
 saying `Result: PASS`, or a required product left out. `release bundle` refuses unless
 the products named are ready, checks every evidence link, and writes a reproducible zip
-that holds only `.toml`, `.md` and `.json` text files.
+that holds only `.toml`, `.md`, `.json` and `.txt` text files plus pinned fonts. A
+font goes in only as the exact pinned `.ttf` at its pinned path (ADR 0010).
 
 ### The bundles
 
-Each bundle ships only when its parts' bench logs and its own (`docs/bench/bundle-*.md`)
-say `Result: PASS`; `docs/bench/PLAN.md` runs them as sessions BM, BD and BT (release 1)
-and BM2 and BD2 (release 2). Release 1 does not wait for DNR v2 stage B.
+Each product ships only when the stock baseline (`docs/bench/round-a-stock.md`) and its
+own round checklist (`round-b-<chip>` or `round-c-<chip>`) have a log that says
+`Result: PASS`. `docs/bench/PLAN.md` runs them as one round: stock, release 1, final.
+Release 1 does not wait for the final round.

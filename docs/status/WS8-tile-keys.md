@@ -1,0 +1,4 @@
+- Done: MAIN `tile-keys` patch set (touch codes 5–9 toggle ATT, IPO, TUNER, SPLIT, VOX), PR #131. Key tables, handler contracts and gates verified statically; every hold slot stays `rts`, so a TUNER hold never tunes (golden test).
+- Next: New-layout TFT tiles that send codes 5–9 (WS8 S2/New layout).
+- Blocked: bench session K1 waits for a TFT image that sends codes 5–9 (WS8).
+- Bench: the `tile-keys` row in the `docs/bench/README.md` feature table and session K1 in `PLAN.md` are in the PR, because `tests/test_bench_procedures.py` and `tests/test_bench_plan.py` require every procedure file to be listed and scheduled.

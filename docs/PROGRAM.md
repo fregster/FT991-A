@@ -42,6 +42,12 @@ done when its exit gate is met.
   H8SX. Its DNR is our LMS with retuned tables, a −10/+10 dB input/output scaling, a
   15000-sample fast-start and a slower fade-in. The third-party "DNR backport" is those
   tables, copied incompletely and without the scaling.
+- **FTDX101:** its IFDSP is **byte-identical** to the FTDX10's, running on two DSPs (MAIN and
+  SUB receiver). So Yaesu's flagship DNR, notch, contour, APF, NB and AGC are the FTDX10 code,
+  and stage A already targets them. Its extra **AF DSP** (a third C674x) runs RTTY/PSK/CW
+  decoding and encoding and the AF-FFT; it has no NR. MAIN uses the FT-991A parameter-ID map.
+  Candidates it adds: a 3-band RX AF tone, built-in CW/RTTY/PSK decoders, per-mode AGC delays.
+  See `analysis/ftdx101/NOTES.md` §6.
 - **FTX-1:** completely different hardware (RX MAIN, NXP RT600 / HiFi4 DSP, Artix-7
   FPGA). It is useful as an *algorithm* source: FFT Wiener NR, an auto-notch whose step
   size is scaled by input level, AGC, contour and APF.

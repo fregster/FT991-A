@@ -114,11 +114,13 @@ def a_set(
     regions: list[tuple[int, int]] | None = None,
     target: str = "display",
     entries: list[tuple[int, str, str]] | None = None,
+    name: str = "test-set",
 ) -> PatchSet:
     return PatchSet.from_bytes(
         patch_set_toml(
             base=known_files.sha256(BASE),
             target=target,
+            name=name,
             regions=regions if regions is not None else [(BLOCK, BLOCK_END - BLOCK), TABLE_REGION],
             entries=entries if entries is not None else [],
             extra=extra,
@@ -530,6 +532,34 @@ def test_build_refuses_overlaps() -> None:
         build.apply_patch_sets(BASE, [a_set(repack_toml(), entries=entry)])
 
 
+def test_identical_repacks_in_several_sets_are_applied_once() -> None:
+    """The same [[repack]] in two sets (each buildable alone) is one repack in a build."""
+    alone = build.apply_patch_sets(BASE, [good_set(more="slot = 900\n")])
+    first = good_set(more="slot = 900\n")
+    second = a_set(repack_toml(), name="other-set")
+    both = build.apply_patch_sets(BASE, [first, second])
+    assert both.image == alone.image
+    manifest = json.loads(both.manifest)
+    assert [r["patch_set"] for r in manifest["images"]["repacks"]] == ["test-set"]
+    reversed_order = build.apply_patch_sets(BASE, [second, first])
+    assert reversed_order.image == alone.image
+    assert build.layout(BASE, [first, second]) == build.layout(BASE, [first])
+
+
+def test_differing_overlapping_repacks_are_refused() -> None:
+    """A second repack of part of the same block is a different record: still refused."""
+    tail = t.table_entry(BASE, 30) + 20  # images 31 and 32 follow image 30's 20-byte header
+    part = a_set(repack_toml(images="[31, 32]", start=tail, size=BLOCK_END - tail), name="other")
+    with pytest.raises(
+        PatchError,
+        match=(
+            rf"^table entry 0x{t.TABLE + 4 * 31:X} \(repack other image 31\) overlaps "
+            rf"table entry 0x{t.TABLE + 4 * 31:X} \(repack test-set image 31\)$"
+        ),
+    ):
+        build.apply_patch_sets(BASE, [a_set(repack_toml()), part])
+
+
 def test_build_refuses_a_bad_repack() -> None:
     with pytest.raises(PatchError, match=f"^test-set: repack 0x{BLOCK:X}: the images end at"):
         build.apply_patch_sets(BASE, [a_set(repack_toml(images="[30, 31]"))])
@@ -591,9 +621,23 @@ def test_t7_passes_a_clean_build() -> None:
         Status.PASS,
         (
             "3 repacked image(s) keep their pixels; 1 derived image(s) decode as derived; "
-            "references into freed space land only on derived cells and headers"
+            "references into freed space land only on derived cells, headers and pixel data"
         ),
     )
+
+
+def test_t7_checks_a_shared_repack_once() -> None:
+    """Two sets sharing a [[repack]], or one set repeating it, report what one set does."""
+    first = good_set(more="slot = 900\n")
+    image, _ = built(first)
+    alone = preflight._Inputs(image, BASE, [first], b"", Kind.DISPLAY, ())  # noqa: SLF001
+    shared = [first, a_set(repack_toml(), name="other-set")]
+    both = preflight._Inputs(image, BASE, shared, b"", Kind.DISPLAY, ())  # noqa: SLF001
+    assert preflight._tft_images(both) == preflight._tft_images(alone)  # noqa: SLF001
+    assert preflight._tft_images(alone)[1].startswith("3 repacked image(s)")  # noqa: SLF001
+    twice = a_set(repack_toml() + repack_toml())
+    assert build.apply_patch_sets(BASE, [twice]).image == built(a_set(repack_toml()))[0]
+    assert t7_of(built(twice)[0], twice)[1].startswith("3 repacked image(s)")
 
 
 def test_t7_allows_code_that_points_at_a_cell_or_header() -> None:
@@ -627,7 +671,7 @@ def test_t7_failures() -> None:
     status, detail = t7_of(stray, patch_set)
     assert (status, detail) == (
         Status.FAIL,
-        "0x0C000100 points into freed space, not at a derived image",
+        "0x0C000100 points into freed space, not at a derived image or a section",
     )
     frame = t.Header.read(image, t.table_entry(image, 31)).data
     status, detail = t7_of(poke(image, frame + 2 * 12 + 1, b"\x77\x77"), patch_set)
@@ -641,7 +685,7 @@ def test_t7_with_one_record_kind_and_two_images() -> None:
         Status.PASS,
         (
             "3 repacked image(s) keep their pixels; 0 derived image(s) decode as derived; "
-            "references into freed space land only on derived cells and headers"
+            "references into freed space land only on derived cells, headers and pixel data"
         ),
     )
     two = a_set(repack_toml() + image_toml() + image_toml(name="two", transforms="[]"))
@@ -668,13 +712,33 @@ def test_t6_skips_mov_l_sites_in_image_data() -> None:
     data = t.stock_image(BASE, SOURCE).header.data
     struct.pack_into(">H", raw, data - t.LOAD_ADDRESS, 0xD000)  # mov.l @(0,PC),r0 in pixels
     struct.pack_into(">H", raw, 0x200, 0xD000)  # the same in code
-    found = preflight._code_literals(bytes(raw), (preflight.LOW_WINDOW,))  # noqa: SLF001
+    found = preflight._code_literals(bytes(raw), (preflight.LOW_WINDOW,), ())  # noqa: SLF001
     assert any("0x0C000200" in site for site in found)
     assert not any(f"0x{data:08X}" in site for site in found)
     header = t.table_entry(BASE, SOURCE)
     struct.pack_into(">H", raw, header - t.LOAD_ADDRESS + 10, 0xD000)
-    found = preflight._code_literals(bytes(raw), (preflight.LOW_WINDOW,))  # noqa: SLF001
+    found = preflight._code_literals(bytes(raw), (preflight.LOW_WINDOW,), ())  # noqa: SLF001
     assert not any(f"0x{header + 10:08X}" in site for site in found)
+
+
+def test_t5_and_t6_skip_mov_l_sites_in_derived_cells_headers_and_data() -> None:
+    patch_set = good_set()
+    image, _ = built(patch_set)
+    header = int.from_bytes(image[FREE - t.LOAD_ADDRESS :][:4], "big")
+    data = t.Header.read(image, header).data
+    window = (preflight.LOW_WINDOW,)
+    for site in (data, header + 10):  # a mov.l-shaped halfword in the data, and in the header
+        poked = poke(image, site, b"\xd0\x00")
+        found = preflight._code_literals(poked, window, patch_set.images)  # noqa: SLF001
+        assert not any(f"0x{site:08X}" in s for s in found)
+        found = preflight._code_literals(poked, window, ())  # noqa: SLF001
+        assert any(f"0x{site:08X}" in s for s in found)
+    spans = preflight._data_spans(image, patch_set.images)  # noqa: SLF001
+    assert (FREE, FREE + 4) in spans
+    assert (header, header + t.Header.read(image, header).length) in spans
+    flash = poke(poke(image, data, b"\xd0\x00"), (data & ~3) + 4, b"\x20\x00\x00\x00")
+    result = report(flash, patch_set)
+    assert {c.ident: c.status for c in result.checks}["T5"] is Status.PASS
 
 
 # ------------------------------------------------------------------------------------ CLI
@@ -936,3 +1000,221 @@ def test_cli_with_generated_images(
     check += [str(out_dir / "manifest.json"), str(toml), "--root", str(tmp_path)]
     assert cli.main(check) == 0
     assert capsys.readouterr().out.startswith("## ft991a preflight: PASS\n")
+
+
+# ------------------------------------------------------------------- display sections
+
+
+def asm_value(data: str) -> str:
+    """A locked sh2a ``asm`` value whose source is the bytes as ``.byte`` data."""
+    source = ", ".join(f"0x{b:02x}" for b in bytes.fromhex(data))
+    return (
+        f'{{ arch = "sh2a", asm = "\\t.byte {source}\\n", bytes = "{data}", '
+        'assembler = "GNU assembler (GNU Binutils) 2.43.1" }'
+    )
+
+
+def section_toml(address: int, data: str, *, raw: bool = False, kind: str | None = None) -> str:
+    value = f'"{data}"' if raw else asm_value(data)
+    return (
+        f"[[section]]\naddress = {address}\ndata = {value}\n"
+        + ("" if kind is None else f'kind = "{kind}"\n')
+        + 'reason = "our table"\nevidence = "notes/N.md#verified-section"\n'
+    )
+
+
+def test_a_display_section_lands_in_freed_space_after_the_repack() -> None:
+    size = t.block_size(build.derive(BASE, a_set(image_toml()).images[0]))
+    table = FREE + size
+    sha = pinned_sha(image_toml())
+    pointer = FREE.to_bytes(4, "big").hex()  # our table points at the derived cell
+    patch_set = a_set(
+        repack_toml() + image_toml(sha256=sha) + section_toml(table, pointer + "c0ffee00")
+    )
+    image, manifest = built(patch_set)
+    offset = table - t.LOAD_ADDRESS
+    assert image[offset : offset + 8] == bytes.fromhex(pointer + "c0ffee00")
+    assert image[offset + 8 : BLOCK_END - t.LOAD_ADDRESS] == bytes(BLOCK_END - table - 8)
+    assert manifest["images"]["sections"] == [  # type: ignore[index]
+        {"patch_set": "test-set", "address": f"0x{table:08X}", "size": 8}
+    ]
+    assert manifest["sections"] == []
+    # code outside the block may point into the section, and T7 says so
+    poked = poke(image, 0x0C000100, (table + 4).to_bytes(4, "big"))
+    status, detail = t7_of(poked, patch_set)
+    assert status is Status.PASS
+    assert detail.endswith(
+        "land only on derived cells, headers and pixel data or 1 declared section(s)"
+    )
+    clobbered = poke(image, table + 4, bytes(4))
+    assert t7_of(clobbered, patch_set) == (
+        Status.FAIL,
+        f"section 0x{table:08X} does not hold its 8 declared bytes",
+    )
+    stray = poke(image, 0x0C000100, (table + 8).to_bytes(4, "big"))
+    assert t7_of(stray, patch_set) == (
+        Status.FAIL,
+        "0x0C000100 points into freed space, not at a derived image or a section",
+    )
+
+
+def test_a_section_alone_in_freed_space() -> None:
+    patch_set = a_set(repack_toml() + section_toml(FREE, "0009"))
+    image, manifest = built(patch_set)
+    assert image[FREE - t.LOAD_ADDRESS :][:2] == b"\x00\x09"
+    assert "derived" in manifest["images"]  # type: ignore[operator]
+
+
+def test_display_sections_are_refused_outside_freed_space() -> None:
+    with pytest.raises(
+        PatchError, match=rf"^repack test-set 0x{BLOCK:X} overlaps section test-set 0x{FREE - 4:X}$"
+    ):
+        build.apply_patch_sets(BASE, [a_set(repack_toml() + section_toml(FREE - 4, "00000000"))])
+    sha = pinned_sha(image_toml())
+    with pytest.raises(
+        PatchError, match=r"overlaps section test-set|section test-set .* overlaps image"
+    ):
+        build.apply_patch_sets(
+            BASE, [a_set(repack_toml() + image_toml(sha256=sha) + section_toml(FREE + 8, "00"))]
+        )
+    beyond = a_set(
+        repack_toml() + section_toml(BLOCK_END, "0009"),
+        regions=[(BLOCK, BLOCK_END - BLOCK + 2), TABLE_REGION],
+    )
+    with pytest.raises(
+        PatchError,
+        match=(
+            rf"^test-set: section 0x{BLOCK_END:X}\.\.0x{BLOCK_END + 2:X} is not inside space "
+            r"freed by a \[\[repack\]\]$"
+        ),
+    ):
+        build.apply_patch_sets(BASE, [beyond])
+    with pytest.raises(PatchSetError, match=r"display section data must be an asm value"):
+        a_set(repack_toml() + section_toml(FREE, "0009", raw=True))
+    alone = a_set(section_toml(BLOCK, "0009"), regions=[(BLOCK, 4)])
+    with pytest.raises(PatchError, match="is not inside space freed by a"):
+        build.apply_patch_sets(BASE, [alone])
+
+
+# ------------------------------------------------- T7: pixel-data pointers and byte tables
+
+
+def test_t7_allows_a_pointer_at_a_derived_images_pixel_data_only() -> None:
+    """Rule 1: a word equal to a derived image's pixel-data address (its header's +16
+    word) is a reference to that image, as stock painters' sprite literals are."""
+    patch_set = good_set()
+    image, _ = built(patch_set)
+    data = t.Header.read(image, int.from_bytes(image[FREE - t.LOAD_ADDRESS :][:4], "big")).data
+    assert t7_of(poke(image, 0x0C000100, data.to_bytes(4, "big")), patch_set)[0] is Status.PASS
+    assert t7_of(poke(image, 0x0C000100, (data + 4).to_bytes(4, "big")), patch_set) == (
+        Status.FAIL,
+        "0x0C000100 points into freed space, not at a derived image or a section",
+    )
+
+
+def test_t7_refuses_a_header_whose_data_pointer_was_moved() -> None:
+    """Rule 1 takes the pixel-data address from the layout (``place``: the cell + 4), not
+    from the image under test, so a header +16 word moved off it fails."""
+    patch_set = good_set()
+    image, _ = built(patch_set)
+    header = int.from_bytes(image[FREE - t.LOAD_ADDRESS :][:4], "big")
+    data = FREE + t.CELL
+    assert t.Header.read(image, header).data == data
+    status, detail = t7_of(poke(image, header + 16, (data + 4).to_bytes(4, "big")), patch_set)
+    assert status is Status.FAIL
+    assert f"header data 0x{data + 4:08X} is not 0x{data:08X}" in detail
+
+
+def _bytes_set(table: int, data: str, kind: str | None) -> PatchSet:
+    sha = pinned_sha(image_toml())
+    return a_set(repack_toml() + image_toml(sha256=sha) + section_toml(table, data, kind=kind))
+
+
+def test_t7_skips_the_words_of_a_bytes_section() -> None:
+    """Rule 2: a ``kind = "bytes"`` section's words are byte tables, not pointers. Bytes
+    that happen to read as an address in freed space pass there and fail in any other
+    section."""
+    table = FREE + t.block_size(build.derive(BASE, a_set(image_toml()).images[0]))
+    looks_like = (table + 12).to_bytes(4, "big").hex()  # inside freed space, past the section
+    as_bytes = _bytes_set(table, looks_like, "bytes")
+    assert as_bytes.sections[0].kind == "bytes"
+    image, _ = built(as_bytes)
+    status, detail = t7_of(image, as_bytes)
+    assert status is Status.PASS
+    assert detail.endswith(
+        f"; bytes section 0x{table:08X} (4 bytes): 1 word(s) read as freed-space addresses, "
+        "not checked"
+    )
+    as_table = _bytes_set(table, looks_like, None)
+    image, _ = built(as_table)
+    assert t7_of(image, as_table) == (
+        Status.FAIL,
+        f"0x{table:08X} points into freed space, not at a derived image or a section",
+    )
+
+
+def test_t7_refuses_a_bytes_section_that_holds_a_known_address() -> None:
+    """Rule 2 cannot hide a pointer: a bytes section's word equal to a derived cell, header,
+    pixel-data address or section start fails."""
+    table = FREE + t.block_size(build.derive(BASE, a_set(image_toml()).images[0]))
+    patch_set = _bytes_set(table, "00010203" + FREE.to_bytes(4, "big").hex(), "bytes")
+    image, _ = built(patch_set)
+    assert t7_of(image, patch_set) == (
+        Status.FAIL,
+        f"bytes section 0x{table:08X} holds the address 0x{FREE:08X} at 0x{table + 4:08X}",
+    )
+
+
+def t6_of(image: bytes, patch_set: PatchSet) -> tuple[Status, str]:
+    inputs = preflight._Inputs(image, BASE, [patch_set], b"", Kind.DISPLAY, ())  # noqa: SLF001
+    return preflight._tft_low_window(inputs)  # noqa: SLF001
+
+
+def test_t6_skips_a_bytes_section_and_says_so() -> None:
+    """A mov.l-shaped halfword whose literal lands in the low window warns in an ordinary
+    section and is skipped, and counted, in a ``kind = "bytes"`` section."""
+    table = FREE + t.block_size(build.derive(BASE, a_set(image_toml()).images[0]))
+    data = "d000000000001234"  # mov.l @(0,PC),r0; its literal 0x00001234
+    as_bytes = _bytes_set(table, data, "bytes")
+    image, _ = built(as_bytes)
+    assert t6_of(image, as_bytes) == (
+        Status.PASS,
+        (
+            "no new mov.l literal in 0x00000000-0x03FFFFFF outside image data"
+            f"; bytes section 0x{table:08X} (8 bytes): 1 mov.l-shaped halfword(s) not checked"
+        ),
+    )
+    as_code = _bytes_set(table, data, None)
+    image, _ = built(as_code)
+    assert t6_of(image, as_code) == (
+        Status.WARN,
+        (
+            f"1 new, review each: mov.l at 0x{table:08X} loads 0x00001234 "
+            f"(literal at 0x{table + 4:08X})"
+        ),
+    )
+
+
+def test_t6_still_warns_outside_a_bytes_section() -> None:
+    """The exemption covers the bytes section only: a load elsewhere still warns, and the
+    skip count is still reported."""
+    table = FREE + t.block_size(build.derive(BASE, a_set(image_toml()).images[0]))
+    as_bytes = _bytes_set(table, "00010203", "bytes")
+    image, _ = built(as_bytes)
+    poked = poke(image, 0x0C000200, bytes.fromhex("d000000000001234"))
+    assert t6_of(poked, as_bytes) == (
+        Status.WARN,
+        (
+            "1 new, review each: mov.l at 0x0C000200 loads 0x00001234 (literal at 0x0C000204)"
+            f"; bytes section 0x{table:08X} (4 bytes): 0 mov.l-shaped halfword(s) not checked"
+        ),
+    )
+
+
+def test_section_kind_is_bytes_and_display_only() -> None:
+    table = FREE + t.block_size(build.derive(BASE, a_set(image_toml()).images[0]))
+    with pytest.raises(PatchSetError, match=r"section\[0\]: kind 'code' is not \"bytes\"$"):
+        _bytes_set(table, "00", "code")
+    main = section_toml(0x1004, "00", raw=True, kind="bytes")
+    with pytest.raises(PatchSetError, match=r"section\[0\]: kind is display-only$"):
+        a_set(main, target="main", regions=[(0x1000, 0x100)])

@@ -21,7 +21,7 @@ from ft991a.cat.suite import (
 from ft991a.cat.transport import CatClient
 
 ALL_READS = [f for c in CATALOGUE.values() for f in read_frames(c)]
-VENDOR = ["YI;", "YX;"]
+VENDOR = ["YI;", "YL;", "YN;", "YX;"]
 
 
 def _sent(radio: SimulatedRadio) -> list[str]:
@@ -46,9 +46,8 @@ def test_read_only_run_passes_on_the_simulated_radio() -> None:
     assert {r.frame for r in report.results if r.status is Status.DENIED} == {"EX039;", "EX087;"}
     assert report.count(Status.PASS) == len(ALL_READS) - 2
     assert report.count(Status.FAIL) == 0
-    assert report.results[-2:] == [
-        CheckResult("YI;", Status.SKIPPED, "?;", "not in this build"),
-        CheckResult("YX;", Status.SKIPPED, "?;", "not in this build"),
+    assert report.results[-len(VENDOR) :] == [
+        CheckResult(frame, Status.SKIPPED, "?;", "not in this build") for frame in VENDOR
     ]
 
 
@@ -57,14 +56,16 @@ def test_read_only_run_sends_only_allowed_reads() -> None:
     run(CatClient(radio))
     sent = _sent(radio)
     assert sent[:2] == ["TX;", "AI;"]
-    assert sent[-2:] == VENDOR
-    for text in sent[:-2]:
+    assert sent[-len(VENDOR) :] == VENDOR
+    for text in sent[: -len(VENDOR)]:
         frame = classify(text)
         assert frame is not None
         assert frame.is_read, text
         assert is_allowed(text)
     assert all(is_allowed(text) for text in VENDOR)
-    assert sorted(sent[2:-2]) == sorted(f for f in ALL_READS if f not in {"EX039;", "EX087;"})
+    assert sorted(sent[2 : -len(VENDOR)]) == sorted(
+        f for f in ALL_READS if f not in {"EX039;", "EX087;"}
+    )
 
 
 @pytest.mark.parametrize(
@@ -291,19 +292,20 @@ def test_report() -> None:
 
 
 def test_vendor_reads_on_a_project_build() -> None:
-    radio = SimulatedRadio(answers={"YI;": "YI01CATID001;", "YX;": "YX1;"})
-    report = run(CatClient(radio))
+    answers = {"YI;": "YI01CATID001;", "YL;": "YL08;", "YN;": "YN0;", "YX;": "YX1;"}
+    report = run(CatClient(SimulatedRadio(answers=answers)))
     assert report.ok
-    assert report.results[-2:] == [
-        CheckResult("YI;", Status.PASS, "YI01CATID001;"),
-        CheckResult("YX;", Status.PASS, "YX1;"),
+    assert report.results[-len(VENDOR) :] == [
+        CheckResult(frame, Status.PASS, answer) for frame, answer in answers.items()
     ]
 
 
 def test_each_vendor_read_is_probed_on_its_own() -> None:
     report = run(CatClient(SimulatedRadio(answers={"YX;": "YX0;"})))
-    assert report.results[-2:] == [
+    assert report.results[-len(VENDOR) :] == [
         CheckResult("YI;", Status.SKIPPED, "?;", "not in this build"),
+        CheckResult("YL;", Status.SKIPPED, "?;", "not in this build"),
+        CheckResult("YN;", Status.SKIPPED, "?;", "not in this build"),
         CheckResult("YX;", Status.PASS, "YX0;"),
     ]
 

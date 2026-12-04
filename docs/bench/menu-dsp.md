@@ -14,9 +14,8 @@ Format: `docs/bench/TEMPLATE.md` (WS9 D9.1). Written by an agent; **only the hum
 maintainer runs it**.
 
 This is the procedure that proves WS7's MAIN image **M** on its own, which `dnr-v2b` step
-5.7 asks for before its phase 2 ("WS7's procedure"). It is bench session M3 in
-`PLAN.md`; `dnr-v2b` step 5.7 session 1 (the audio checks with M and the stock DSP) runs
-in the same session, straight after section 5 here.
+5.7 asks for before its phase 2 ("WS7's procedure"). Its checks now run inside
+`round-c-main` (the bench round, `PLAN.md`); this page stays as their reference.
 
 ## Safety
 
@@ -50,7 +49,7 @@ which send the DNR and DNF settings to the DSP) is safe with the stock DSP and T
 - the settings survive a power cycle and return to their defaults on a menu reset;
 - rollback to stock MAIN works.
 
-It is the MAIN half of the `dnr-v2b` and `menu-dsp` release products. With the stock DSP
+It covers the DNR menus of `main-final`. With the stock DSP
 the new items have no audible effect (the stock DSP drops IDs 0x7A–0x7D); `dnr-v2b`
 step 5.7 checks that by ear.
 
@@ -64,7 +63,7 @@ official `AH067_V0207.SFL`.
 | label | what | how to get it | expected SHA-256 |
 |---|---|---|---|
 | **S** | stock MAIN V02-07 | official download | `17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd` |
-| **M** | menu extension + DNR/DNF items 160–162 | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/menu-dsp/menu-dsp.toml -o build-M` | `9608ee5220098f85d4ce7766cae6b6b6217abd40cbbf6aa478d3fa47ed0d3eb3` (721,056 bytes) |
+| **M** | menu extension + DNR/DNF items 160–162 | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/menu-dsp/menu-dsp.toml -o build-M` | `0aca866e007ebb891ba93a802a85c6c7683d0b1185f5009bb291df3539f85f77` (721,056 bytes) |
 
 Updater: the official `YFSW024.exe`, SHA-256
 `039f6b51e2ea71465a0e6be5346b867fa057450fed440a85110bc4b1075bbb24`, on your own Windows PC.
@@ -112,8 +111,8 @@ Updater: the official `YFSW024.exe`, SHA-256
    down: `NORMAL`, then it stays.
 3. Item 161: **Expect** `NORMAL` (default); the values are `SLOW`, `NORMAL`, `FAST`, and the
    dial stops at both ends.
-4. Item 162: **Expect** `AUTO` (default); the values are `AUTO`, `WIENER`, `LMS`, and the
-   dial stops at both ends.
+4. Item 162: **Expect** `AUTO` (default); the values are `AUTO`, `WIENER`, `LMS`, `NLMS`,
+   and the dial stops at both ends.
 5. Open item 154 and turn the dial. **Expect:** nothing changes and nothing is saved.
    **Record:** pass/fail per line, and anything else you see.
 

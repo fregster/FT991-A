@@ -25,6 +25,9 @@
  * decides whether our state borrows that RAM (dnr_v2b.ld) or not (dnr_v2b_noborrow.ld).
  * Built with -DDNR_V2B_CANARY (dnr_v2b_canary), the image also fills that RAM with a
  * canary and mutes the output for good if it ever changes (bench, docs/bench/dnr-v2b.md).
+ * Built with -DDNR_V2B_NLMS (dnr_v2b_nlms, WS11 D11.3), the NLMS kernel (dsp/target/
+ * feat_nlms) can run in place of lms(): for ID 0x7B value 3, and for AUTO in CW and data
+ * (dnr_path); see "NLMS" below. Without the flag the code is byte for byte stage B's.
  *
  * Every block is 48 float32 samples at 12 kHz in A4, processed in place (NOTES 8.2).
  * MAIN's values come from the parameter array (analysis/main/dsp_link.md): the DNR level
@@ -65,6 +68,9 @@ void params_v2b(void);
 #define CLASS_VOICE 1
 #define ALGO_WIENER 1
 #define ALGO_LMS    2
+#ifdef DNR_V2B_NLMS
+#define ALGO_NLMS   3 /* WS11 D11.3; asked of WS7 in issue #192 */
+#endif
 
 #define CLIP 0.9f /* 0x3F666666, the stock chain's clip (issue #60, point 5) */
 
@@ -79,6 +85,62 @@ static dnf_state dnf __attribute__((section(".far.dnf")));
 static int in_wiener __attribute__((section(".far.hook")));
 static volatile int dnf_reset_pending __attribute__((section(".far.hook")));
 static int ready __attribute__((section(".fardata.hook"))) = 0;
+
+#ifdef DNR_V2B_NLMS
+/*
+ * NLMS (WS11 D11.3). dnr_process calls lms() once per block, at 0x1180DC90, its only call
+ * [verified, NOTES 8.1]; patches/dnr-v2b/dnr-v2b-nlms.toml retargets that callp to
+ * lms_entry, which branches to the stock lms() 0x1180D900 when lms_select is 0 and to the
+ * NLMS kernel otherwise. dnr_process is reached only through dnr_v2b, so lms_select is
+ * always written in the same block before it is read.
+ *
+ * The kernel's 1,472-byte scratch is the start of wnr (the link script sets nlms_scratch
+ * there). The two never run in the same block, and neither carries anything across a
+ * switch: the kernel writes its scratch before reading it in every call (D11.2 proof), and
+ * the first Wiener block after any other block re-initialises all of wnr (in_wiener).
+ *
+ * The weights and the previous error live in the stock DNR state that lms() and the NLMS
+ * kernel share [verified, NOTES 8.1]. They are cleared whenever the kernel about to run is
+ * not the one that adapted them last, so neither kernel inherits the other's weights.
+ * Stage B never changes kernel, so with ID 0x7B at WIENER or LMS this is stage B.
+ *
+ * nlms_power is the kernel's smoothed regressor power ps (nlms-refined), carried across
+ * blocks. The kernel takes ps at nlms_scratch+4 (dsp/target/feat_nlms/README.md), which is
+ * inside wnr, so Wiener blocks overwrite it: nlms_power is the copy that persists. The NLMS
+ * path writes it to scratch+4 before the call and reads it back after. (K, at scratch+0, is
+ * written by lms_entry on every NLMS call.) The model zeroes ps in every full reset, with
+ * the weights. The stock full reset is dnr_process's OFF->ON reset, after lms() [verified,
+ * analysis/perf/NOTES.md 3.1 step 8: prev (u16 0x1182F5C6) == 0 and latched (u16
+ * 0x1182F5C4) != 0]; it zeroes the weights and e_prev but cannot know ps, so the NLMS path
+ * reads prev before the call and latched after it, and zeroes nlms_power exactly when that
+ * reset ran. A kernel change zeroes it with the weights.
+ */
+#define DNR_WEIGHTS ((volatile float *)0x1182F7D8u) /* float[128] */
+#define DNR_E_PREV  (*(volatile float *)0x1182F5BCu)
+#define DNR_LATCHED (*(volatile unsigned short *)0x1182F5C4u) /* level used by this call */
+#define DNR_PREV    (*(volatile unsigned short *)0x1182F5C6u) /* level of the call before */
+#define DNR_TAPS    128
+#define NLMS_PS     (((volatile float *)&wnr)[1]) /* nlms_scratch+4: the kernel's ps */
+
+volatile int lms_select __attribute__((section(".far.hook")));     /* read by lms_entry */
+static float nlms_power __attribute__((section(".far.hook")));     /* ps, between calls */
+static int lms_last __attribute__((section(".far.hook")));         /* kernel that adapted last */
+
+static void select_lms(int nlms)
+{
+    int i;
+
+    if (nlms != lms_last) {
+        for (i = 0; i < DNR_TAPS; i++) {
+            DNR_WEIGHTS[i] = 0.0f;
+        }
+        DNR_E_PREV = 0.0f;
+        nlms_power = 0.0f;
+        lms_last = nlms;
+    }
+    lms_select = nlms;
+}
+#endif
 
 #ifdef DNR_V2B_CANARY
 /* The stock DNF's RAM, 0x11822000-0x11825C77 (NOTES 7.4), which this image leaves free. */
@@ -136,9 +198,42 @@ static void start(void)
     dnf_init(&dnf);
     dnf_reset_pending = 0;
     in_wiener = 0; /* the first Wiener block initialises wnr */
+#ifdef DNR_V2B_NLMS
+    lms_last = 0; /* the stock lms() is the one stock has been running */
+    lms_select = 0;
+    nlms_power = 0.0f;
+#endif
     ready = 1;
 }
 
+#ifdef DNR_V2B_NLMS
+#define PATH_STAGE_A 0
+#define PATH_NLMS    1
+#define PATH_WIENER  2
+
+/* This block's path, from one read of each ID. AUTO (maintainer's decision, D11.3): Wiener
+ * for voice, NLMS for CW and data, and stage A, as stock, while the class has not arrived.
+ * LMS (2) is stage A always, NLMS (3) is NLMS always. */
+static int dnr_path(int algo)
+{
+    int mode_class;
+
+    if (algo == ALGO_WIENER) {
+        return PATH_WIENER;
+    }
+    if (algo == ALGO_LMS) {
+        return PATH_STAGE_A;
+    }
+    if (algo == ALGO_NLMS) {
+        return PATH_NLMS;
+    }
+    mode_class = PARAM(ID_CLASS); /* AUTO, and any value we do not know */
+    if (mode_class == CLASS_VOICE) {
+        return PATH_WIENER;
+    }
+    return mode_class == 0 ? PATH_STAGE_A : PATH_NLMS;
+}
+#else
 static int use_wiener(void)
 {
     int algo = PARAM(ID_ALGO);
@@ -151,6 +246,7 @@ static int use_wiener(void)
     }
     return PARAM(ID_CLASS) == CLASS_VOICE; /* AUTO, and any value we do not know */
 }
+#endif
 
 static int wiener_mode(void)
 {
@@ -189,11 +285,32 @@ static void stage_a(float *buf)
 
 static void noise_reduction(float *buf)
 {
+#ifdef DNR_V2B_NLMS
+    int path = dnr_path(PARAM(ID_ALGO)); /* decided once: MAIN may write meanwhile */
+
+    if (path != PATH_WIENER) {
+        in_wiener = 0; /* wnr may now be overwritten by the NLMS scratch */
+        if (path == PATH_NLMS && PARAM(ID_DNR_LEVEL) != 0) {
+            unsigned prev = DNR_PREV;
+
+            select_lms(1);
+            NLMS_PS = nlms_power;
+            dnr_process(buf); /* no v2a wrapper: the kernel normalises its step */
+            nlms_power = (prev == 0 && DNR_LATCHED != 0) ? 0.0f /* stock's OFF->ON reset ran */
+                                                         : NLMS_PS;
+            return;
+        }
+        select_lms(0); /* DNR off with NLMS selected runs as stage A, which bypasses */
+        stage_a(buf);
+        return;
+    }
+#else
     if (!use_wiener()) {
         in_wiener = 0;
         stage_a(buf);
         return;
     }
+#endif
     if (!in_wiener) { /* entering Wiener: start clean, in the selected response */
         (void)wnr_init(&wnr, &wnr_buf, wiener_mode());
         in_wiener = 1;

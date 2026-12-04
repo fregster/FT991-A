@@ -54,7 +54,7 @@ evidence = "analysis/dsp/NOTES.md#4-patch-assessment"
   the symbol database (WS1 D1.4).
 - Unknown keys are errors, so a typo cannot silently drop a field.
 
-## New sections (DSP and MAIN)
+## New sections (DSP, MAIN and the display)
 
 `[[patch]]` changes bytes the stock file already has. If code or data must go where the
 stock file has nothing (L2 memory the DSP `.dat` does not load, or MAIN flash no S-record
@@ -62,7 +62,7 @@ covers), use `[[section]]` instead. A patch set needs at least one `[[patch]]`,
 `[[section]]`, `[[image]]`, `[[generated]]` or `[[repack]]` (the last three are for the
 TFT; see [Derived TFT images](#derived-tft-images) and
 [Generated TFT images](#generated-tft-images)). DSP sections are described first;
-[MAIN sections](#main-sections) follow.
+[MAIN sections](#main-sections) and [display sections](#display-sections) follow.
 
 ```toml
 [[section]]
@@ -113,6 +113,49 @@ evidence = "analysis/main/code_placement.md#1-free-flash-verified-unless-tagged"
 - In the manifest, a MAIN section's `record` is its own address and `record_size` is
   `[0, size]`.
 
+### Display sections
+
+On the display (TFT), a `[[section]]` places **our own** code or tables in the space a
+`[[repack]]` frees. Use it when the image's pad is full. A `[[patch]]` cannot go there: its
+`expected` bytes would be the stock pixels, and the build refuses any patch inside a repack
+block.
+
+```toml
+[[section]]
+address = 0x0C0B2000      # inside a [[region]] and inside a repack's freed space
+data = { arch = "sh2a", asm = "...", bytes = "...", assembler = "..." }
+reason = "Scope layout engine: state-2 tables"
+evidence = "analysis/tft/images.md#5-frame-image-block-0x0c098a20-to-0x0c0e3f80-verified"
+```
+
+- The build writes display sections **after** the repack, so they replace part of its zero
+  fill. A section that is not inside the freed space of a repack in the same build is
+  refused. So is one that overlaps the packed images or a derived image (no `extends`).
+- `data` must be an `asm` value (`arch = "sh2a"`: code, or `.long`/`.word` tables), never
+  raw hex, so the Rebuild check re-assembles every byte (`tools/toolchain/rebuild-check.sh`).
+- These bytes are code and tables that the image **reads** or runs. Nothing here makes the
+  freed space writable at run time; that is unverified (`analysis/tft/scope_layouts.md`
+  §7.4).
+- Preflight T7 checks that each section holds its bytes. It accepts a reference into freed
+  space that lands on a derived image's cell, header or pixel data (the
+  cell + 4, where the builder places it, as stock painters keep sprite data addresses in
+  their literal pools; T7 fails if the header's +16 word says otherwise), or anywhere inside a declared section. Any other reference fails.
+- `kind = "bytes"` (optional) marks a section of byte tables, such as row and column maps,
+  that holds no addresses. T7 does not read its words as pointers, so four map bytes that
+  happen to spell an address in freed space do not fail. To keep it from hiding a real
+  pointer, T7 fails if any aligned word in it equals a derived image's cell, header or
+  pixel-data address or a section's start, and its PASS line reports, per bytes section,
+  how many words read as freed-space addresses and were not checked. T6 likewise does not
+  read its halfwords as `mov.l` loads, and its line reports, per bytes section, how many
+  `mov.l`-shaped halfwords were not checked; the same halfword in any other section still
+  warns. So bytes sections are exempt from T6 and T7 only. Put code and pointer tables in
+  sections without `kind`.
+  **A bytes section is never written by hand.** Its bytes must be the output of a model
+  (for example `tools/display/layouts.py`), and a test must regenerate and compare them:
+  `tests/test_patch_set_files.py` holds the allow-list of every bytes section (patch-set
+  file and address) with its generator, so a new one cannot land without that pin.
+- The manifest lists them under `images.sections`.
+
 ## Derived TFT images
 
 Compacted or recoloured Yaesu artwork is derived from Yaesu files, so it must never be
@@ -151,6 +194,13 @@ evidence = "analysis/tft/images.md#1-image-table-verified"
   build refuses if the images do not tile the block, do not shrink enough to fit, or if any
   aligned word outside image pixel data, other than their table entries and data pointers,
   points into the block. The rest of the block is zeroed and becomes free space.
+  - **Shared repacks.** Several sets may carry the same `[[repack]]` (same `images`,
+    `start` and `size`), so that each set builds alone. In one build these count as one
+    repack, applied once and listed once in the manifest under the first set that names
+    it; the result depends only on the base and those three fields, so the bytes are the
+    same. The same holds for a `[[repack]]` repeated within one set: it is silently
+    applied once. Preflight T7 checks and counts a shared repack once too. Repacks that
+    differ in any of these fields and overlap are still refused.
 - **`[[image]]`** decodes stock image `source`, applies `transforms` in order and encodes
   the result. Transforms:
   - `row-map`: output row *i* is source row `rows[i]` (drop, repeat or reorder rows).
@@ -169,6 +219,7 @@ evidence = "analysis/tft/images.md#1-image-table-verified"
   can switch between the stock and derived images at run time.
 - Every derived image must lie inside a declared region **and** inside space a `[[repack]]`
   in the same build freed. The regions must also cover the table entries the records write.
+
 - `sha256` pins the encoded data, so a different stock file or a changed transform is
   caught at build time. Image hashes are fine to commit; image bytes are not, and the
   `ft991a-guard` hook refuses 512 or more bytes written as hex, and `.ips`/`.bps`/`.ups`
@@ -255,8 +306,9 @@ evidence = "analysis/tft/scope_layouts.md#7-layout-engine-plan-s2-s3"
   - a needle end outside the art at either end of the sweep;
   - two labels whose boxes overlap.
 - **Fonts** are vendored under `assets/fonts/` with their OFL licence and pinned by SHA-256
-  in `src/ft991a/fonts.py`: `saira-italic` and `saira-medium`. `build`, `layout` and
-  `preflight` read them under `--root` (default `.`, the repository root).
+  in `src/ft991a/fonts.py`: `saira-italic`, `saira-medium`, `saira-semicondensed-italic` and
+  `saira-condensed-italic`. `build`, `layout` and `preflight` read them under `--root`
+  (default `.`, the repository root).
 - Drawing is our own code (`src/ft991a/glyphs.py`): TrueType outlines filled with 4 x 4
   anti-aliasing and no hinting. It uses only IEEE-754 arithmetic in a fixed order, so the
   `sha256` is the same on every platform.
@@ -372,10 +424,13 @@ region, and then checks the image against stock for its target: the `.SFL` struc
 preamble, records and vectors for MAIN; the container, entry point and sections for the
 DSP; and, for the TFT, the size, the vectors, the flash driver and a census of new
 pointers, branches and `mov.l` literals (`docs/bench/flash-tft.md` section 4 step 3). The
-low-window literal census (T6) skips `mov.l`-shaped halfwords inside image pixel data and
-headers, which are not code. T7 covers derived images: every repacked image must decode to
-its stock pixels, every `[[image]]` and `[[generated]]` image must decode to what the build
-derives or draws (preflight reads the fonts under `--root`), its table entry
+flash-window and low-window literal censuses (T5, T6) skip `mov.l`-shaped halfwords inside
+image pixel data and headers, including derived images' cells, data and headers, which are
+not code. `ft991a build` likewise writes repacked and derived image bytes as data: their own
+halfwords are not read as instructions, while the pointer-word check still applies. T7
+covers derived images: every repacked image must decode to its stock pixels, every
+`[[image]]` and `[[generated]]` image must decode to what the build derives or draws
+(preflight reads the fonts under `--root`), its table entry
 must be set, and every reference into freed space must land on a derived image's cell or
 header.
 

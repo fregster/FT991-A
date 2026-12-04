@@ -144,6 +144,76 @@ Output of `cat_reconcile.py` on stock V02-07 [verified]:
     manual does not document, which is acceptable [inferred].
   - **Relocate** the three tables to free flash (D3.6), then patch the pointers at
     0x203A8, 0x25468 and the two inline switch tables.
+  - **Extend** (chosen for D7.3, §6.1): keep the stock tables, and search a vendor table
+    after the stock scan fails.
+
+### 6.1 Vendor table hook sites [verified]
+
+The stub slots run out after BG, FK and KC (ADR 0006). `patches/cat-ext/` adds a small vendor
+table that both dispatchers search **only after** the stock scan has failed. This replaces
+the relocation plan above, so the 113 stock codes and both handler tables stay exactly where
+they are.
+
+- **Port 1.** The scan loop 0x203C2–0x203D7 ends with `dec.b r0h; bne 0x203C2` at
+  0x203D4/0x203D6 and `bra 0x203FA` (`?;`) at 0x203D8 (`1a 00 46 ea 40 20`). The code
+  stays in r3 (r3h, r3l loaded at 0x203B0/0x203B6) and is not changed inside the loop. On a
+  match 0x203DA sets busy (bit 6 of 0xFF202E) and calls 0x2044E, which loads r3l from
+  0xFF9030, clears bit 0 of 0xFF202E and jumps through 0x2C38E to the handler. 0x203EC
+  clears busy and 0x203F4 returns to the main loop.
+- **Port 2.** Same shape: loop 0x25482–0x25497, `dec.b r0h; bne 0x25482; bra 0x254CA` at
+  0x25494–0x25499 (`1a 00 46 ea 40 30`). On a match it sets busy and bit 1 of 0xFF202D (the
+  port selector, §4) and calls 0x25512, which loads r3l from 0xFF3063 and jumps through
+  0x2C38E. Then it clears both bits and returns.
+- **0x2C38E** pops its return address as the table base and ends with `jmp @er1`, so the
+  handler runs with the caller's return address on the stack. A handler ends in 0x203FA or
+  0x2040C, which return with `rts`.
+- No branch targets 0x203D4–0x203D9 or 0x25494–0x25499, and no 32-bit literal in the image
+  equals any of those addresses.
+- The match index (0xFF3778 for port 1, 0xFF2DA6 for port 2) is written at 0x203DA and
+  0x2549A and never read through an absolute address anywhere in the image. The vendor path
+  leaves it unchanged [verified for absolute addressing; register-indirect reads not ruled
+  out, and they would only see the last stock index].
+- A received code of 0xFFFF is rejected before the scan (0x203BC, 0x2547C), so an erased
+  vendor slot (0xFFFF) can never match.
+
+### 6.2 Entry points for the YN and YL aliases [verified]
+
+`patches/cat-dnr/` makes two vendor commands continue in stock handlers after rewriting the
+work buffer. These are the facts that relies on (static listing of V02-07; the golden test
+`tests/golden/test_cat_dnr.py` also runs both paths in the H8SX interpreter against stock).
+
+- **RL, 0x23A42** (same entry in the port-1 and port-2 tables).
+  1. `cmp.b #0x30` on 0xFF8FF6: P1 must be `0`, else `?;`.
+  2. `jsr 0x9746`: loads the current VFO record into 0xFF206A–0xFF20C9 (0x60 bytes). The
+     record is 0xFF20CA, or 0xFF212A when bit 7 of 0xFFB313 is set; bit 3 of 0xFF200C
+     records which.
+  3. r3l = 1 is the read: the low nibble of 0xFF2070, as two decimal digits at
+     0xFF8FF7/8, `;` at 0xFF8FF9, r0l = 6, `bra 0x2040C` (`RL0nn;`).
+  4. r3l = 3 is the set: three digits checked with 0x20ABC, P2P2 converted with 0x294DE,
+     `?;` unless 1–15. The value goes into the low nibble of 0xFF2070 (high nibble kept);
+     then `jsr 0x978E` (record copy-back), `jsr 0x96A0` (EEPROM dirty bits), `jsr 0x97E8`
+     (apply flag) and `rts` with no answer.
+  5. Any other length: `?;`. The handler reads only 0xFF8FF6–0xFF8FF8 of the buffer, never
+     the code letters 0xFF8FF4/5.
+- **EX, 0x21854** (same entry on both ports).
+  1. Three digits at 0xFF8FF6–8 (0x20ABC), converted with 0x294E2; `?;` unless 1–153
+     (the bound is the `menu-ext` hook at 0x21896, `menu.md` §7.1).
+  2. r3l = 3 is the read (switch 0x1E0A6). Otherwise `jsr 0x1C948`: the length check against
+     the digit count, then the set switch 0x1C968, whose case reads its own parameter (from
+     0xFF8FF9) and returns carry.
+  3. Carry clear: `?;`. Carry set: `jsr 0x8420` (writes the 200-byte menu block to EEPROM),
+     `bset #7` of 0xFF2008, `bset #7` of 0xFF200C (the flag that runs the apply routine
+     0x27966, `patches/menu-dsp/README.md`), `bset #4` of 0xFF2027, `rts` with no answer.
+     The code letters are not read.
+- **Buffer readers.** Absolute reads of 0xFF8FF4/5 occur only in the dispatch path
+  (0x2037A dequeue, 0x203B0/0x203B6 scan, 0x20420 answer copy) and in six routines at
+  0x24654–0x247DC that take 0xFF8FF4 as a pointer. The RL and EX handler bodies call none
+  of them [verified]. Their callees were not all listed by hand, but the interpreter runs
+  every one of them except 0x8420 (the EEPROM write) on the real bytes, and the YL and YN
+  runs end with the same RAM, answer and return as the `RL0`/`EX162` runs they stand for
+  [verified for the inputs the test runs]. Routines from 0x1F136 on write code
+  letters into the buffer (a front-panel path that builds commands) [verified writes;
+  purpose inferred].
 
 ## 7. Open questions
 

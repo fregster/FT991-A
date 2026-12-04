@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 #: Registered vendor read commands: code to the full answer frame the registry defines.
 VENDOR_READS: Final[Mapping[str, re.Pattern[str]]] = {
     "YI": re.compile(r"YI\d{2}[0-9A-Z-]{8};"),
+    "YL": re.compile(r"YL(0\d|1[0-5]);"),
+    "YN": re.compile(r"YN[0-3];"),
     "YX": re.compile(r"YX[01];"),
 }
 

@@ -22,9 +22,9 @@ class Kind(StrEnum):
     DSP = "dsp"
     DISPLAY = "display"
     UPDATER = "updater"
-    #: FPGA configuration (the ``SR`` file of the FTDX10 and FTX-1).
+    #: FPGA configuration (the ``SR`` file of the FTDX10, FTDX101 and FTX-1).
     SDR = "sdr"
-    #: The FTDX10 audio CPU (``AD``).
+    #: The audio processor (``AD``): the FTDX10's Renesas RX AF CPU, the FTDX101's C674x AF DSP.
     AF_CPU = "af-cpu"
     #: The controller of an accessory such as the SPA-1 amplifier (``CR``).
     ACCESSORY = "accessory"
@@ -35,6 +35,7 @@ class Model(StrEnum):
 
     FT991A = "FT-991A"
     FTDX10 = "FTDX10"
+    FTDX101 = "FTDX101"
     FTX1 = "FTX-1"
     SPA1 = "SPA-1"
 
@@ -145,6 +146,41 @@ KNOWN_FILES: Final[tuple[KnownFile, ...]] = (
         "FTDX10 SDR FPGA configuration (Xilinx XC7A50T)."
         " From Yaesu's FTDX10 update of 2024-02; analysis only.",
         provenance_verified=False, model=Model.FTDX10,
+    ),
+    KnownFile(
+        "222e2c8062350d3227654f0d4d9bf057fe71dd34387607ed4e9117ed2c6bf2cb",
+        Kind.MAIN, Origin.YAESU, "FTDX101_MAIN_V0128.SFL", "V01.28",
+        "FTDX101 MAIN CPU firmware (S-records)."
+        " From Yaesu's FTDX101 update of 2025-11; analysis only.",
+        provenance_verified=False, model=Model.FTDX101,
+    ),
+    KnownFile(
+        "8da1fec4d4b02c4968a5c9d46546de7b5d27404e4522a6232dc1c2bd51f9de56",
+        Kind.DSP, Origin.YAESU, "FTDX101_IFDSP_V0120.SFL", "V01.20",
+        "FTDX101 IF DSP firmware (TI C674x); its body is byte-identical to FTDX10 IFDSP V01.20."
+        " From Yaesu's FTDX101 update of 2025-11; analysis only.",
+        provenance_verified=False, model=Model.FTDX101,
+    ),
+    KnownFile(
+        "ccb489d0334e42876f7d0370386bf98f822061aad1eb9021c4285d9e9570713f",
+        Kind.AF_CPU, Origin.YAESU, "FTDX101_AFDSP_V0100.SFL", "V01.00",
+        "FTDX101 AF DSP firmware (TI C674x, AIS boot image)."
+        " From Yaesu's FTDX101 update of 2025-11; analysis only.",
+        provenance_verified=False, model=Model.FTDX101,
+    ),
+    KnownFile(
+        "e147323278267cd87d46d3e19bf0ff415a379e87606fd06be819dd262cca88c4",
+        Kind.DISPLAY, Origin.YAESU, "FTDX101_DISPLAY_V0151.SFL", "V01.51",
+        "FTDX101 panel CPU firmware (ARM), runs the SD-card update."
+        " From Yaesu's FTDX101 update of 2025-11; analysis only.",
+        provenance_verified=False, model=Model.FTDX101,
+    ),
+    KnownFile(
+        "1b18fb0988de0750b5e045b77eca24a3ba2d488d0acc7e7cfd8c75009f1682d5",
+        Kind.SDR, Origin.YAESU, "FTDX101_SDR_V0208.SFL", "V02.08",
+        "FTDX101 SDR FPGA configuration (Xilinx XC7A50T)."
+        " From Yaesu's FTDX101 update of 2025-11; analysis only.",
+        provenance_verified=False, model=Model.FTDX101,
     ),
     KnownFile(
         "de02ce415b37ca6621ed0bac2f8e7bd63d45f3022a62868598950502ed033f5c",

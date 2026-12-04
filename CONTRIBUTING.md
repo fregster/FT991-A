@@ -37,10 +37,15 @@ uv run pre-commit install --install-hooks   # pre-commit and pre-push hooks
   every gate, including the mutation score and CodeQL, on the combined code. Batches
   are merge commits, so the two branches keep a shared history. `main` refuses force
   pushes and direct commits; a local hook also refuses direct commits to it.
-- Integration pull requests merge automatically (GitHub auto-merge) as soon as their
-  required checks pass. Unresolved review threads block only batches into `main`.
+- Integration pull requests merge once every check passes; the Windows test job is a
+  required check on `integration` as well as `main`. Pushes to `integration` run CI too
+  (all jobs except the mutation gate), so a squash merge that breaks the combined code
+  shows up at once. Unresolved review threads block only batches into `main`.
 - The mutation gate is not a push hook: it runs in CI on batches into `main`, and by hand
-  with `uv run pre-commit run --hook-stage manual mutation`.
+  with `uv run pre-commit run --hook-stage manual mutation`. CI splits the mutants into
+  eight parallel shards by module (`tools/mutation_gate.py patterns`), and the required
+  "mutation testing (score gate)" job scores all shards together, so the threshold is the
+  same as for one unsharded run.
 - **No stacked pull requests.** Branch every PR from `origin/integration`. If work depends
   on an unmerged PR, wait for it to merge (they merge within minutes of going green) or
   fold the two into one PR.

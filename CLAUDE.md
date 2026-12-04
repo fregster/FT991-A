@@ -12,8 +12,11 @@ before anything else.
    Yaesu files, third-party files and anything derived from them. Short excerpts (a few
    lines) in notes are fine. The `ft991a-guard` pre-commit hook enforces this; never
    bypass it (`--no-verify` is forbidden).
-2. **Never execute vendor or third-party binaries** (`.exe`, firmware). All analysis is
-   static.
+2. **Never execute vendor or third-party binaries** (`.exe`, firmware) on a real CPU.
+   Analysis is static, with one exception the maintainer approved (2026-12-02): code from
+   the **official Yaesu firmware images pinned by SHA-256** in `known_files.py` may run in
+   **our own emulators** in tests (for example to prove a rewrite is bit-identical to stock).
+   Third-party firmware is never emulated, and vendor `.exe` tools are never run.
 3. **Never flash a radio, and never send CAT commands to a real radio.** Hardware steps
    are written as procedures for the human maintainer to perform.
 4. **Never push to `main`.** Work on a branch named `ws<N>-<slug>` and open a pull
@@ -37,6 +40,7 @@ before anything else.
 | Official FT-991A firmware: MAIN V02.07, DSP V01.12, TFT V02.00 (each with its updater) | `firmware/ft991a-official/fw-{main,dsp,tfw}/extracted/` |
 | Official FT-991A manuals: operating manual, **CAT manual 1711-D**, update guides | `firmware/ft991a-official/docs/` |
 | FTX-1 and FTDX10 firmware (porting research) | `firmware/ftx1/extracted/`, `firmware/ftdx10/extracted/` |
+| FTDX101 firmware (porting research) | `firmware/FTDX101/` |
 | Third-party mods (reference only) | `YaesuFT991ACUSTOM/` |
 | Decoded images and disassembly from earlier analysis | `analysis/*/out/` |
 
@@ -53,6 +57,9 @@ which defaults to the repo root.
 - `analysis/ftdx10/NOTES.md`: FTDX10. Its IFDSP shares the FT-991A DSP code base
   (function-level comparison is possible), and its MAIN is also H8SX. Also covers the
   newer `.SFL` format and its CRC-32.
+- `analysis/ftdx101/NOTES.md`: FTDX101. Its IFDSP is byte-identical to the FTDX10's (same
+  DNR); its extra C674x AF DSP runs the RTTY/PSK/CW decoders and AF-FFT, not NR. MAIN is H8SX
+  with the FT-991A parameter IDs (two IFDSP links).
 - `analysis/ftx1/NOTES.md`: FTX-1. Its DSP is an NXP RT600 / HiFi4, so the code is
   different; the algorithm sources are its FFT Wiener NR, DNF, AGC, contour and APF.
 - `analysis/tft/`, `analysis/cat/`: the FT-991A TFT display firmware and the CAT
