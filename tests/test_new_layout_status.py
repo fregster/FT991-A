@@ -260,6 +260,7 @@ class _ReadOnlySave(Cpu):
             super().write(address, value, size)
 
 
+@needs_sh2a
 def test_hook_draws_nothing_when_the_save_area_does_not_keep_a_word() -> None:
     """If the loaded image were not writable (inferred that it is), the hook returns after
     the stock call, before any clip, colour or fill, with the context untouched."""
