@@ -90,7 +90,12 @@ jobs:
       - name: Run this shard's mutants
         env:
           SHARD: ${{ matrix.shard }}
+        # A mutant that turns a size into a huge one (for example w * h into w ** h in the
+        # image generators) used to exhaust the runner's memory and kill the runner: batch 3
+        # lost three runs that way. Capping each process's address space at 6 GiB turns that
+        # into a MemoryError, so the mutant's tests fail and it counts as killed.
         run: |
+          ulimit -v 6291456
           mapfile -t names < <(uv run python tools/mutation_gate.py patterns --shards 8 --index "$SHARD")
           uv run mutmut run --max-children 4 "${names[@]}"
       - name: Collect this shard's results
