@@ -89,13 +89,14 @@ requires = ["main-final"]
 [[product]]
 name = "tft-final"
 version = "1.0.0"
-description = "Final TFT: release 1 plus the scope-tap layout engine (S1, S2) (TFT)."
+description = "Final TFT: release 1 plus the scope-tap layout engine (S1, S2), and the New layout's meter and VFO-A digits (TFT)."
 target = "display"
 patch_sets = [
   "patches/tft-waterfall/tft-waterfall.toml",
   "patches/scope-layout/scope-layout.toml",
   "patches/scope-layout/scope-layout-s2.toml",
   "patches/ext-tx-label/ext-tx-label.toml",
+  "patches/scope-layout/new-layout.toml",
 ]
-output_sha256 = "2a6af9b7e7726df52bdb3509447ece40007344df181d90386974852838b4246c"
+output_sha256 = "d9d232a13aa07d6834b576bc5a083574e07145582725a9916f2cd26513dcfa3b"
 bench = ["round-a-stock", "round-c-tft"]

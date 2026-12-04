@@ -66,7 +66,9 @@ Call = tuple[object, ...]
 
 def _build(stock: bytes, paths: tuple[Path, ...]) -> bytes:
     sets = [PatchSet.from_bytes(p.read_bytes(), source=p.name) for p in paths]
-    loaded = dict(fonts.load(REPO_ROOT, ["saira-italic", "saira-medium"]))
+    loaded = dict(
+        fonts.load(REPO_ROOT, ["saira-italic", "saira-medium", "saira-semicondensed-italic"])
+    )
     return apply_patch_sets(stock, sets, loaded).image
 
 

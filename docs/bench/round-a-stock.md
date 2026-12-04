@@ -131,9 +131,11 @@ Updater, TFT: the official `TFW.exe` V02.00, SHA-256
 5. `ext-tx` 5.2: the stock transmit reference at each of its test points (5 W, at most
    2 s each, dummy load). **Record:** transmits or refused, per point.
 6. `tx-status-bit` 5.1 and `po-in-tx` 5.1: the reference video of the display through a
-   10 s CW carrier into the dummy load, stepping the meter selection while it runs, then
+   10 s CW carrier into the dummy load, stepping the meter selection (PO, ALC, SWR, VDD)
+   while it runs, then
    10 s SSB with PTT and no audio while the output power is turned up and down, then a
-   10 s carrier at about 20 W. Note the VFO-A digits throughout.
+   10 s carrier at about 20 W. Note the VFO-A digits throughout. Then a short video of
+   the meter on a steady received signal (the `new-layout` 4.4 reference).
 7. AGC, NB and DNR reference (receive only; `rx-state-bits` 5.1): video of the display
    while AGC steps through every setting, NB and DNR go off and on (also from the SWAP soft
    keys), and the mode goes to CW, AM and FM and back to USB. Note the soft keys, the

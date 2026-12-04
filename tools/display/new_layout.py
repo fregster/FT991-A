@@ -34,7 +34,7 @@ import importlib.util
 import math
 import sys
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -42,7 +42,7 @@ from ft991a import fonts, glyphs, tft_generated, tft_images
 from ft991a.patchset import PatchSet
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
     from types import ModuleType
 
 ROOT: Final = Path(__file__).resolve().parents[2]
@@ -88,6 +88,16 @@ BAR_SEGMENTS, BAR_X0, BAR_PITCH, BAR_W = 32, 28, 3, 2
 BAR_Y0, BAR_Y1 = 79, 84
 TICK_Y0, TICK_Y1 = 85, 86
 SPECTRUM_ROWS, WATERFALL_ROWS, SCOPE_W = 40, 71, 299
+#: SPECTRUM ONLY: the level-coloured fill takes the whole scope interior, y 90-202.
+SPECTRUM_ONLY_ROWS: Final = 113
+#: The scope sub-states of the New layout (§7.13): a scope tap toggles them.
+SPLIT, SPECTRUM_ONLY = "split", "spectrum"
+#: Menu 158's value that starts the New layout in SPECTRUM ONLY (every other value: SPLIT).
+MENU_158_SPECTRUM: Final = 5
+#: The verified-writable scope buffers (``layout_state2.md`` §12): A+B and C, 598-byte rows.
+BUFFER_A, BUFFER_A_ROWS = 0x0C3146B8, 58
+BUFFER_C, BUFFER_C_ROWS = 0x0C374888, 59
+ROW_BYTES: Final = 2 * SCOPE_W
 #: Where the two arc images go: the outer band (126 x 31) and the inner PO band (126 x 19).
 ARC_OUTER_AT: Final = (2, 2)
 ARC_INNER_AT: Final = (2, 33)
@@ -115,6 +125,8 @@ BOXES: Final[dict[str, Box]] = {
     "bar": (BAR_X0, BAR_Y0, BAR_X0 + BAR_PITCH * (BAR_SEGMENTS - 1) + BAR_W - 1, BAR_Y1),
     "vfo-b-text": (128, 77, 225, 86),
     "vox-badge": (208, 77, 225, 86),
+    #: AGC/NB/DNR (#99): right-aligned here outside memory states (maintainer, 2026-12-03).
+    "dsp-badges": (128, 77, 205, 86),
     "hi-swr": (228, 77, 265, 86),
     "tone-badge": (228, 77, 245, 86),
     "rec-badge": (248, 77, 270, 86),  # widened from 18 px for PLAY (coordinator)
@@ -123,6 +135,7 @@ BOXES: Final[dict[str, Box]] = {
     "scope-frame": (2, 89, 317, 203),
     "spectrum": (10, 90, 10 + SCOPE_W - 1, 90 + SPECTRUM_ROWS - 1),
     "waterfall": (10, 131, 10 + SCOPE_W - 1, 131 + WATERFALL_ROWS - 1),
+    "spectrum-only": (10, 90, 10 + SCOPE_W - 1, 90 + SPECTRUM_ONLY_ROWS - 1),
     "soft-keys": (0, 206, 319, 239),
 }
 DIVIDER_Y: Final = 130
@@ -252,12 +265,159 @@ class Screen:
     ref: int = 0
     k: int = 0
     palette: str = "blue"
+    scope: str = SPLIT
+    #: The meter table T (segments per ADC value); the host stand-in unless a test passes
+    #: the stock one.
+    table: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
-        """Refuse a frame of the wrong size."""
+        """Refuse a frame of the wrong size or an unknown scope sub-state."""
         if len(self.frame) != FRAME_SIZE:
             msg = f"frame 0x20 has {FRAME_SIZE} bytes, not {len(self.frame)}"
             raise ValueError(msg)
+        if self.scope not in (SPLIT, SPECTRUM_ONLY):
+            msg = f"unknown scope sub-state {self.scope!r}"
+            raise ValueError(msg)
+        if not self.table:
+            object.__setattr__(self, "table", STAND_IN_TABLE)
+
+
+# ------------------------------------------------------------------------- scope sub-states (§7.13)
+
+
+def power_on_scope(menu_158: int) -> str:
+    """The sub-state the New layout starts in: SPECTRUM ONLY for 158 = 5, else SPLIT.
+
+    The stock SPECTRUM/WATER FALL bit (frame 0x21 byte 0 bit 6) is ignored in the New layout.
+    """
+    return SPECTRUM_ONLY if menu_158 == MENU_158_SPECTRUM else SPLIT
+
+
+def after_scope_tap(scope: str, *, transmitting: bool) -> str:
+    """The sub-state after a tap on the scope: a toggle in receive, a no-op in transmit."""
+    if transmitting:
+        return scope
+    return SPECTRUM_ONLY if scope == SPLIT else SPLIT
+
+
+@dataclass(frozen=True)
+class Segment:
+    """``rows`` screen rows from ``screen_y`` held in buffer rows ``first``... of ``base``."""
+
+    what: str
+    base: int
+    first: int
+    rows: int
+    screen_y: int
+
+    @property
+    def start(self) -> int:
+        """The address of the segment's first byte."""
+        return self.base + self.first * ROW_BYTES
+
+    @property
+    def end(self) -> int:
+        """The address one past the segment's last byte."""
+        return self.start + self.rows * ROW_BYTES
+
+
+def buffer_map(scope: str) -> tuple[Segment, ...]:
+    """Where each sub-state's rows live in A+B and C (one blit per segment, §7.13).
+
+    SPLIT: the waterfall's first 58 rows in A+B (row 0 is the stock line painter's row), its
+    last 13 rows in C rows 40-52, the spectrum in C rows 0-39. SPECTRUM ONLY: A row 0 is
+    left to the stock line painter, so the fill uses A+B rows 1-57 and C rows 0-55.
+    """
+    spectrum_y, fall_y = BOXES["spectrum"][1], BOXES["waterfall"][1]
+    if scope == SPLIT:
+        head = BUFFER_A_ROWS
+        return (
+            Segment("spectrum", BUFFER_C, 0, SPECTRUM_ROWS, spectrum_y),
+            Segment("waterfall", BUFFER_A, 0, head, fall_y),
+            Segment("waterfall", BUFFER_C, SPECTRUM_ROWS, WATERFALL_ROWS - head, fall_y + head),
+        )
+    head = BUFFER_A_ROWS - 1
+    return (
+        Segment("spectrum", BUFFER_A, 1, head, spectrum_y),
+        Segment("spectrum", BUFFER_C, 0, SPECTRUM_ONLY_ROWS - head, spectrum_y + head),
+    )
+
+
+# The engine's split-buffer data for each sub-state (§7.13; layout_state2.md §15.2, §18).
+
+#: The per-state path byte: auto (bit 6), force the WATER FALL path, force the SPECTRUM path.
+PATH_AUTO, PATH_WATERFALL, PATH_SPECTRUM = 0, 1, 2
+#: The painter's fill mode 1: the row table (level-coloured fill, h = N - 1 - r).
+FILL_TABLE: Final = 1
+#: The idle SPECTRUM cell the engine's extra blit (hook kind 3) draws through [inferred].
+EXTRA_CELL: Final = 0x0C37D2A4
+#: The rows the stock line painter scrolls (A only), and the most a split head may use.
+STOCK_WATERFALL_ROWS, SPLIT_HEAD_MAX = 29, 58
+#: A scroll record of W = 0 moves nothing (S3a: W 0 and 1 are explicit no-ops, the count
+#: tested before the loop): SPECTRUM ONLY has no waterfall.
+NO_SCROLL_ROWS: Final = 0
+#: Both row tables live in C's last three rows, spare in both sub-states, so a toggle never
+#: rebuilds them: the SPECTRUM ONLY table (113 words), then the SPLIT table (40 words).
+TABLES_AT: Final = BUFFER_C + (BUFFER_C_ROWS - 3) * ROW_BYTES
+
+
+def table_address(scope: str) -> int:
+    """Where the sub-state's row table (RGB565 per row height, 0 = floor) lives."""
+    return TABLES_AT if scope == SPECTRUM_ONLY else TABLES_AT + 2 * SPECTRUM_ONLY_ROWS
+
+
+@dataclass(frozen=True)
+class Blit:
+    """One blit call: the main part, and the extra part a kind-3 entry adds (or None)."""
+
+    call: str
+    main: Segment
+    extra: Segment | None
+
+
+@dataclass(frozen=True)
+class EngineData:
+    """A sub-state's data for the engine (§7.13).
+
+    The painter block's fields (fill 1, no row map): N, buffer, split k, second part and
+    row table. The scroll record: W, k and tail Q. The blits, and the path byte.
+    """
+
+    path: int
+    rows: int
+    buffer: int
+    split: int
+    second: int
+    table: int
+    scroll: tuple[int, int, int]
+    blits: tuple[Blit, ...]
+
+
+def engine_data(scope: str) -> EngineData:
+    """The engine data of ``scope``, derived from :func:`buffer_map`."""
+    segments = buffer_map(scope)
+    parts = {what: [s for s in segments if s.what == what] for what in ("spectrum", "waterfall")}
+    blits = tuple(
+        Blit(what, found[0], found[1] if len(found) > 1 else None)
+        for what, found in parts.items()
+        if found
+    )
+    spectrum = parts["spectrum"]
+    split = spectrum[0].rows if len(spectrum) > 1 else 0
+    if fall := parts["waterfall"]:
+        scroll = (sum(s.rows for s in fall), fall[0].rows, fall[1].start)
+    else:
+        scroll = (NO_SCROLL_ROWS, 0, 0)
+    return EngineData(
+        path=PATH_WATERFALL if scope == SPLIT else PATH_SPECTRUM,
+        rows=sum(s.rows for s in spectrum),
+        buffer=spectrum[0].start,
+        split=split,
+        second=spectrum[1].start if split else 0,
+        table=table_address(scope),
+        scroll=scroll,
+        blits=blits,
+    )
 
 
 def make_frame(fields: dict[int, int | bytes]) -> bytes:
@@ -298,6 +458,11 @@ def vfo_a_text(raw: bytes) -> str:
     0xA, 0xFF2016 b6) draws as a space. The stock leading-zero rule (fb8 b6) is to be copied
     in PR 2 once the bench has settled it (§7.11).
     """
+    return vfo_a_slots(raw).lstrip()
+
+
+def vfo_a_slots(raw: bytes) -> str:
+    """The ten VFO-A slots ``MMM.kkk.hh`` before :func:`vfo_a_text` strips leading blanks."""
     nibbles = [n for byte in raw for n in (byte >> 4, byte & 0xF)][1:9]
     chars = [" " if n >= 10 else str(n) for n in nibbles]  # noqa: PLR2004
     for i in range(2):
@@ -306,7 +471,7 @@ def vfo_a_text(raw: bytes) -> str:
         else:
             break
     text = "".join(chars)
-    return f"{text[:3]}.{text[3:6]}.{text[6:]}".lstrip()
+    return f"{text[:3]}.{text[3:6]}.{text[6:]}"
 
 
 def state_badge(frame: bytes) -> str:
@@ -371,6 +536,51 @@ def tiles(frame: bytes) -> tuple[Tile, ...]:
         Tile("TUNER", ("OFF", "ON", "ATAS", "OFF")[tuner], active=tuner in (1, 2), code=TUNER_CODE),
         fourth,
     )
+
+
+#: AGC codes in frame byte 35 bits 2-0: "AGC as applied" from MAIN RAM 0xFF2044, per WS7
+#: rx-state-bits (pending merge); MAIN side verified by WS7. Code 0 means "no data" (stock
+#: MAIN), so the whole AGC/NB/DNR group is hidden; codes 1-7 index this tuple from 1.
+#: AUTO-x shows as "AGC-A" + the speed.
+AGC_CODES: Final = ("FAST", "MID", "SLOW", "OFF", "AUTO-FAST", "AUTO-MID", "AUTO-SLOW")
+AGC_TEXT: Final = {"FAST": "AGC-F", "MID": "AGC-M", "SLOW": "AGC-S", "OFF": "AGC-OFF",
+                   "AUTO-FAST": "AGC-AF", "AUTO-MID": "AGC-AM",
+                   "AUTO-SLOW": "AGC-AS"}  # fmt: skip
+#: Frame byte 37 bit 5: the extended-TX indicator, (0xFFB468 == 0xA5) written both ways,
+#: per WS7 ws7-ext-tx-label (agreed, pending merge; ``analysis/tft/ext_tx_label.md``).
+#: Safety: shown whenever set, in receive and transmit.
+EXT_TX_BIT: Final = 0x20
+EXT_TX_RGB: Final = 0xFF00FF
+
+
+@dataclass(frozen=True)
+class DspState:
+    """AGC, NB and DNR as WS7's MAIN patch sends them (rx-state-bits, #99)."""
+
+    agc: str
+    nb: bool
+    dnr: bool
+
+
+def dsp_state(frame: bytes) -> DspState | None:
+    """AGC/NB/DNR from frame 0x20, or None when AGC is 0 ("no data").
+
+    Bits (per WS7 rx-state-bits, pending merge; MAIN side verified by WS7; free in the
+    stock TFT, verified): AGC byte 35 bits 2-0, NB byte 38 bit 5, DNR byte 38 bit 4.
+    One decode for the status-line badges now and tiles later; the gate lives only here,
+    so a WS7 change touches this function alone.
+    """
+    code = frame[35] & 7
+    if code == 0:
+        return None
+    return DspState(AGC_CODES[code - 1], nb=bool(frame[38] & 0x20), dnr=bool(frame[38] & 0x10))
+
+
+def dsp_badges(state: DspState | None) -> tuple[str, ...]:
+    """The badge texts, left to right: AGC, then NB and DNR when on."""
+    if state is None:
+        return ()
+    return (AGC_TEXT[state.agc], *(["NB"] if state.nb else []), *(["DNR"] if state.dnr else []))
 
 
 @dataclass(frozen=True)
@@ -448,7 +658,7 @@ def bar_segments(frame: bytes) -> tuple[int, ...]:
     plain bar on a 0-100 scale, as stock.
     """
     function, value, mode = frame[6], frame[7], frame[9] >> 4
-    hz = frequency(frame[10:15])
+    hz = frequency(vfo_a_bytes(frame))
     if function != RF_PWR:
         lit = lit_segments(value, 100)
         return tuple(BAR_ON if k < lit else BAR_OFF for k in range(BAR_SEGMENTS))
@@ -472,7 +682,7 @@ def bar_ticks(frame: bytes) -> tuple[int, ...]:
     """The x of each tick (5, 25 and 50 W, RF PWR only), in the gap after its segment."""
     if frame[6] != RF_PWR:
         return ()
-    scale = full_scale(frequency(frame[10:15]))
+    scale = full_scale(frequency(vfo_a_bytes(frame)))
     return tuple(BAR_X0 + BAR_PITCH * (BAR_SEGMENTS * watts // scale) - 1 for watts in (5, 25, 50))
 
 
@@ -480,20 +690,24 @@ def bar_ticks(frame: bytes) -> tuple[int, ...]:
 
 
 def level(value: int, height: int) -> int:
-    """The stock painters' bar level: clamp(round(H v / 255) - 1, 0, H - 1) (§7.6)."""
-    return min(max((height * value + 127) // 255 - 1, 0), height - 1)
+    """The stock painters' bar level: clamp(floor(H v / 255) - 1, 0, H - 1).
+
+    Floor, not round: the painter divides by 255 with the magic multiply 0x80808081 and
+    ``shad`` -7 (``layout_state2.md`` §8, verified by differential emulation).
+    """
+    return min(max((height * value) // 255 - 1, 0), height - 1)
 
 
 def row_colours(height: int, ref: int, k: int, palette: Sequence[int]) -> tuple[int, ...]:
     """The RGB565 colour of each row height h (0 = floor): the waterfall colour of v_h.
 
-    v_h = round((h + 1) 255 / H) is the sample a bar of level h stands for; its colour is the
+    v_h = ceil((h + 1) 255 / H), the lowest sample that lights row h; its colour is the
     waterfall's ``palette[clamp(((4 v_h - 4 ref)(16 + k)) >> 8, 0, 63)]``, and index 0 (below
     the window) takes the stock floor colour.
     """
     out = []
     for h in range(height):
-        sample = ((h + 1) * 255 + height // 2) // height
+        sample = ((h + 1) * 255 + height - 1) // height
         index = waterfall.colour_index(4 * sample, ref, k)
         out.append(FLOOR_565 if index == 0 else palette[index])
     return tuple(out)
@@ -611,15 +825,678 @@ def load_art(root: Path = ROOT, path: Path = PATCH_SET) -> Art:
     return Art(strips, arcs, specs)
 
 
-def needle(spec: tft_generated.ArcScale, value: int) -> tuple[tuple[int, int], tuple[int, int]]:
-    """The needle's two end points in the art for meter value 0-255 (linear placeholder).
+# ------------------------------------------------------------------------- meter calibration (§7.8)
 
-    The sweep position is value / 255. The mapping from the ADC value to the scale is
-    unverified until PR 2 calibrates it against the stock bar meter.
+#: The stock meter table T (RAM, .data; ``analysis/tft/scope_layouts.md`` §7.8): the bar
+#: meter routine 0x0C014EBE lights T[v] of its 75 segments for the ADC channel 0 byte v.
+METER_TABLE: Final = 0x0C37D3C0
+#: T's initial image in ROM, copied to RAM at start-up by the section entry at 0x0C260914.
+METER_TABLE_ROM: Final = 0x0C269500
+#: The stock bar: 75 segments, 2 px wide on a 3 px pitch from art column 46 (images 129,
+#: 135, 143), clipped to 3 (T[v] - 1) + 49 columns.
+METER_SEGMENTS, METER_X0, METER_PITCH = 75, 46, 3
+#: Columns from the scale's start (46) to its last labelled tick (262): 72 pitches.
+SCALE_COLUMNS: Final = 216
+#: Needle positions: segments 1..73 map to 0..72; the last two segments (past the scale's
+#: end tick) stay at the end.
+NEEDLE_STEPS: Final = SCALE_COLUMNS // METER_PITCH + 1
+#: The labelled ticks of the stock scales (label, art column), measured on images 136-141:
+#: the S scale on every image, the lower scale on its own image.
+STOCK_SCALES: Final[dict[str, tuple[tuple[str, float], ...]]] = {
+    "S": (("1", 58), ("3", 82), ("5", 106), ("7", 130), ("9", 154), ("+20", 190), ("+40", 226),
+          ("+60", 262)),
+    "PO": (("0", 46), ("10", 100), ("50", 172), ("100", 217), ("150", 262)),
+    "SWR": (("1.0", 46), ("1.5", 91), ("2.0", 115), ("3.0", 154), ("5.0", 190)),
+    "COMP": (("0", 46), ("5", 91), ("10", 133), ("15", 175), ("20", 217)),
+    "ID": (("0", 46), ("5", 96), ("10", 146), ("15", 196), ("20", 246)),
+    "VDD": (("0", 46), ("10", 172), ("13.8", 229.5)),
+    "ALC": (("zone end", 164),),
+}  # fmt: skip
+#: The stock image that carries each lower scale (the S scale is on all six).
+STOCK_SCALE_IMAGES: Final = {"ALC": 136, "COMP": 137, "ID": 138, "PO": 139, "SWR": 140, "VDD": 141}
+#: A host stand-in for T, linear over 1..75. NOT the stock table: the previews use it when no
+#: firmware is at hand; the golden tests use the real T from the user's image.
+STAND_IN_TABLE: Final = tuple(1 + (74 * v + 127) // 255 for v in range(256))
+
+
+def fraction(column: float) -> float:
+    """Where a stock scale column sits on our arc: (column - 46) / 216."""
+    return (column - METER_X0) / SCALE_COLUMNS
+
+
+def needle_step(segments: int) -> int:
+    """The needle position 0..72 for a bar of ``segments`` lit segments (T[v])."""
+    return min(max(segments - 1, 0), NEEDLE_STEPS - 1)
+
+
+def needle(spec: tft_generated.ArcScale, step: int) -> tuple[tuple[int, int], tuple[int, int]]:
+    """The needle's two end points in the art at position ``step`` (0..72).
+
+    The sweep fraction is step / 72, so the needle points where the stock bar would end on
+    the same printed scale (every arc places its ticks at :func:`fraction` of the stock
+    columns).
     """
-    at = min(max(value, 0), 255) / 255
+    at = needle_step(step + 1) / (NEEDLE_STEPS - 1)
     (x0, y0), (x1, y1) = spec.point(spec.needle_inner, at), spec.point(spec.needle_outer, at)
     return (round(x0), round(y0)), (round(x1), round(y1))
+
+
+def line_pixels(ends: tuple[tuple[int, int], tuple[int, int]]) -> tuple[tuple[int, int], ...]:
+    """The pixels of a 1 px Bresenham line between two end points, both included."""
+    (x0, y0), (x1, y1) = ends
+    dx, dy = abs(x1 - x0), -abs(y1 - y0)
+    sx, sy = (1 if x0 < x1 else -1), (1 if y0 < y1 else -1)
+    error, out = dx + dy, [(x0, y0)]
+    while (x0, y0) != (x1, y1):
+        twice = 2 * error
+        if twice >= dy:
+            error, x0 = error + dy, x0 + sx
+        if twice <= dx:
+            error, y0 = error + dx, y0 + sy
+        out.append((x0, y0))
+    return tuple(out)
+
+
+def needle_spans(
+    ends: tuple[tuple[int, int], tuple[int, int]],
+) -> tuple[tuple[int, int, int], ...]:
+    """The needle as row spans (y, x first, x last), top row first: what the TFT code fills.
+
+    A line's pixels in one row are contiguous, so each row is one filled rectangle.
+    """
+    rows: dict[int, list[int]] = {}
+    for x, y in line_pixels(ends):
+        rows.setdefault(y, []).append(x)
+    return tuple((y, min(xs), max(xs)) for y, xs in sorted(rows.items()))
+
+
+# ------------------------------------------------------------------------- needle routine (§7.8)
+
+#: The stock drawing calls the routine uses, as the meter routine's bar clear does
+#: (0x0C015128-0x0C015182): set clip, set colour, fill rect; ctx is the word at CTX_CELL.
+CTX_CELL: Final = 0x0C31CEA0
+SET_CLIP, SET_COLOUR, FILL_RECT = 0x0C0287BC, 0x0C0288B0, 0x0C025B1C
+#: The FPSCR mask stock applies after every call (``and`` 0xFFE7FFFF).
+FPSCR_MASK: Final = 0xFFE7FFFF
+#: A rect is (x min, y min, x max, y max), s16 each. The stock fill includes its far edges
+#: (0; 1 would make them exclusive) [verified by emulation: 0x0C03740C -> 0x0C025B1C ->
+#: 0x0C053AC8 fills w = x1 - x0 + 1, h = y1 - y0 + 1; layout_state2.md §3.1, §18,
+#: test_the_stock_fill_includes_the_far_edges].
+RECT_FAR_EDGE: Final = 0
+RECT_BYTES: Final = 8
+#: Band block: clip rect (8), colour (4), then one u16 offset per needle step.
+BLOCK_HEADER: Final = 12
+
+
+def rect(x0: int, y0: int, x1: int, y1: int, far: int = RECT_FAR_EDGE) -> bytes:
+    """The stock rect covering pixels x0..x1, y0..y1 (both included)."""
+    return b"".join(v.to_bytes(2, "big", signed=True) for v in (x0, y0, x1 + far, y1 + far))
+
+
+def band_block(
+    spec: tft_generated.ArcScale, at: tuple[int, int], rgb: int, far: int = RECT_FAR_EDGE
+) -> bytes:
+    """The needle routine's data for one band, art placed at ``at`` on the screen.
+
+    Clip rect (the art's box), colour 0x00RRGGBB, then per step an offset to its span list:
+    a u16 count and that many rects (one per row of the needle).
+    """
+    x, y = at
+    head = rect(x, y, x + spec.width - 1, y + spec.height - 1, far) + rgb.to_bytes(4, "big")
+    lists = []
+    for step in range(NEEDLE_STEPS):
+        spans = needle_spans(needle(spec, step))
+        body = b"".join(rect(a + x, row + y, b + x, row + y, far) for row, a, b in spans)
+        lists.append(len(spans).to_bytes(2, "big") + body)
+    offsets, cursor = [], BLOCK_HEADER + 2 * NEEDLE_STEPS
+    for item in lists:
+        offsets.append(cursor.to_bytes(2, "big"))
+        cursor += len(item)
+    return head + b"".join(offsets) + b"".join(lists)
+
+
+def needle_asm() -> str:
+    """SH-2A source of the needle routine (our own code).
+
+    Called with r4 = a band block (:func:`band_block`) and r5 = the step (clamped to 0..72).
+    It sets the clip to the band's box and the needle colour, fills one rect per span, and
+    resets the clip to the whole surface. It saves r10-r14 and PR, and applies stock's FPSCR
+    mask after every call, as the stock meter routine does.
+    """
+    fix = ("\tsts fpscr,r2", "\tmov.l 95f,r1", "\tand r1,r2", "\tlds r2,fpscr")
+    return "\n".join(
+        (
+            "\tmovmu.l r10,@-r15",
+            "\tmov r4,r14",
+            "\tmov r5,r10",
+            f"\tmov #{NEEDLE_STEPS - 1},r1",
+            "\tcmp/hi r1,r10",
+            "\tbf 3f",
+            "\tmov r1,r10",
+            "3:\tmov.l 91f,r13",
+            "\tmov.l @r13,r13",
+            "\tmov r13,r4",
+            "\tmov r14,r5",
+            "\tmov.l 92f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            "\tmov r13,r4",
+            "\tmov.l @(8,r14),r5",
+            "\tmov.l 93f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            "\tmov r10,r0",
+            "\tadd r0,r0",
+            f"\tadd #{BLOCK_HEADER},r0",
+            "\tmov.w @(r0,r14),r12",
+            "\textu.w r12,r12",
+            "\tadd r14,r12",
+            "\tmov.w @r12+,r11",
+            "\textu.w r11,r11",
+            "\ttst r11,r11",
+            "\tbt 2f",
+            "1:\tmov r13,r4",
+            "\tmov r12,r5",
+            "\tmov.l 94f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            f"\tadd #{RECT_BYTES},r12",
+            "\tdt r11",
+            "\tbf 1b",
+            "2:\tmov r13,r4",
+            "\tmov #0,r5",
+            "\tmov.l 92f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            "\tmovmu.l @r15+,r10",
+            "\trts/n",
+            "\t.align 2",
+            f"91:\t.long 0x{CTX_CELL:08X}",
+            f"92:\t.long 0x{SET_CLIP:08X}",
+            f"93:\t.long 0x{SET_COLOUR:08X}",
+            f"94:\t.long 0x{FILL_RECT:08X}",
+            f"95:\t.long 0x{FPSCR_MASK:08X}",
+            "",
+        )
+    )
+
+
+#: Placement in the freed frame block, just below the art (lowest 0x0C0DC150): the routine,
+#: then the outer (S/TX) band block, then the inner (PO) band block, each word-aligned.
+NEEDLE_AT: Final = 0x0C0D9400
+#: The New layout's share of the freed tail starts here (layout_state2.md §20, S3b); Classic
+#: owns everything below it.
+NEW_TAIL_FLOOR: Final = 0x0C0CC000
+NEEDLE_CODE_MAX: Final = 0x100
+ART_FLOOR: Final = 0x0C0DC150
+#: The firmware guard exempts assembly records up to 4096 bytes, so a band block is placed
+#: as contiguous sections of at most this many bytes.
+SECTION_MAX: Final = 4096
+#: The bands' art positions, by art name.
+NEEDLE_BANDS: Final = (("nl-arc-s", "outer"), ("nl-arc-po-inner", "inner"))
+
+
+def needle_words(block: bytes) -> str:
+    """``block`` as SH-2A ``.word`` lines (8 per line), for a display ``[[section]]``."""
+    words = [f"0x{int.from_bytes(block[i : i + 2], 'big'):04X}" for i in range(0, len(block), 2)]
+    return "".join(f"\t.word {', '.join(words[i : i + 8])}\n" for i in range(0, len(words), 8))
+
+
+def needle_layout(art: Art) -> tuple[tuple[str, int, str], ...]:
+    """The needle sections: (name, address, asm), the routine, then each band block in parts.
+
+    Raises:
+        ValueError: the blocks run into the art above them.
+    """
+    at = {"outer": ARC_OUTER_AT, "inner": ARC_INNER_AT}
+    out = [("needle", NEEDLE_AT, needle_asm())]
+    cursor = NEEDLE_AT + NEEDLE_CODE_MAX
+    for name, where in NEEDLE_BANDS:
+        block = band_block(art.specs[name], at[where], NEEDLE)
+        for part, start in enumerate(range(0, len(block), SECTION_MAX)):
+            piece = block[start : start + SECTION_MAX]
+            out.append((f"needle-{where}-{part}", cursor + start, needle_words(piece)))
+        cursor += (len(block) + 3) & ~3
+    if cursor > ART_FLOOR:
+        msg = f"needle data ends at 0x{cursor:X}, above the art at 0x{ART_FLOOR:X}"
+        raise ValueError(msg)
+    return tuple(out)
+
+
+# ------------------------------------------------------------------------- meter hook (§7.8)
+
+#: The stock meter routine and the two literal-pool words its callers load it from (each read
+#: by one ``mov.l`` followed by ``jsr/n``, r4 = the common block). The hook replaces both.
+STOCK_METER: Final = 0x0C014EBE
+METER_LITERALS: Final = (0x0C00A704, 0x0C00AF2C)
+#: The stock calls the hook makes: the frame-record lookup, the ADC read, the blit.
+RECORD, ADC_READ, BLIT = 0x0C019D02, 0x0C0024F0, 0x0C025A00
+#: Where stock keeps the ADC byte v, and the bar table T (256 x u32, §7.8).
+METER_V: Final = 0x0C31CEA4
+METER_T: Final = 0x0C37D3C0
+#: The frame-0x21 record (the lookup's argument); its byte 0 bit 3 is menu 159 = NEW.
+FRAME_21: Final = 0x21
+STYLE_NEW_BIT: Final = 0x08
+#: The hook's place, below the needle routine in the New layout's share of the freed tail.
+METER_AT: Final = 0x0C0D9200
+METER_CODE_MAX: Final = 0x200
+#: The outer arc images in the hook's cell table: S (receive), then frame byte 3's meters.
+OUTER_ARCS: Final = ("S", *METERS)
+
+
+def band_addresses(art: Art) -> dict[str, int]:
+    """The address of each band block ("outer", "inner") in :func:`needle_layout`."""
+    cursor, out = NEEDLE_AT + NEEDLE_CODE_MAX, {}
+    at = {"outer": ARC_OUTER_AT, "inner": ARC_INNER_AT}
+    for name, where in NEEDLE_BANDS:
+        out[where] = cursor
+        cursor += (len(band_block(art.specs[name], at[where], NEEDLE)) + 3) & ~3
+    return out
+
+
+def meter_asm(art: Art, cells: Mapping[str, int]) -> str:
+    """SH-2A source of the New-layout meter hook (our code), linked at :data:`METER_AT`.
+
+    Called in place of the stock meter routine with r4 = the common block (frame byte i at
+    r4 + i - 1). Without a frame-0x21 record, or with record byte 0 bit 3 clear (Classic),
+    it jumps to the stock routine with r4 unchanged. Otherwise, as ``_meter`` in the model:
+    it reads v through the ADC routine and stores it where stock does, blits the outer arc
+    (S in receive, the selected meter in transmit; an unknown selection shows PO) and draws
+    its needle at T[v] - 1, blits the PO arc and, in transmit, draws the PO needle at
+    T[PO7 << 1] - 1 when MAIN's marker is set, else at T[v] - 1 when METER = PO. The needle
+    routine clamps the step to 0..72. ``cells`` maps image names to their pointer cells.
+    """
+    fix = ("\tsts fpscr,r2", "\tmov.l 95f,r1", "\tand r1,r2", "\tlds r2,fpscr")
+    bands = band_addresses(art)
+    outer, inner = art.specs[ARC_IMAGES["S"]], art.specs["nl-arc-po-inner"]
+
+    def blit(spec: tft_generated.ArcScale, at: tuple[int, int]) -> tuple[str, ...]:
+        return (
+            "\tmov #0,r1",
+            "\tmov.l r1,@-r15",
+            f"\tmov #{spec.height},r1",
+            "\tmov.l r1,@-r15",
+            f"\tmovi20 #{spec.width},r1",
+            "\tmov.l r1,@-r15",
+            "\tmov.l 94f,r4",
+            "\tmov.l @r4,r4",
+            f"\tmov #{at[0]},r6",
+            f"\tmov #{at[1]},r7",
+            "\tmov.l 93f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            "\tadd #12,r15",
+        )
+
+    def needle_call(block: int) -> tuple[str, ...]:
+        return (f"\tmovi20 #{block - NEEDLE_AT},r4", "\tmov.l 97f,r1", "\tadd r1,r4",
+                "\tmov r1,r3", "\tjsr/n @r3", *fix)  # fmt: skip
+
+    # r5 = T[index] - 1. T = METER_V + a 20-bit immediate: a pool literal that small would be a
+    # new low-window literal for preflight T6, and T's own address has a 0xDnxx halfword.
+    def step(index: str) -> tuple[str, ...]:
+        return (f"\tmov {index},r0", "\tshll2 r0", f"\tmovi20 #{METER_T - METER_V},r1",
+                "\tmov.l 92f,r2",
+                "\tadd r2,r1", "\tmov.l @(r0,r1),r5", "\tadd #-1,r5")  # fmt: skip
+
+    # Cells as offsets from NEEDLE_AT: no literal-pool halfword then looks like a mov.l
+    # (0xDnxx) whose slot preflight T6 would have to review (the cells are 0x0C0Dxxxx).
+    arcs = ", ".join(f"0x{cells[ARC_IMAGES[name]] - NEEDLE_AT:04X}" for name in OUTER_ARCS)
+    return "\n".join(
+        (
+            "\tmovmu.l r12,@-r15",
+            "\tmov r4,r14",
+            f"\tmov #{FRAME_21},r4",
+            "\tmov.l 90f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            "\ttst r0,r0",
+            "\tbt 8f",
+            "\tmov.b @r0,r0",
+            f"\ttst #{STYLE_NEW_BIT},r0",
+            "\tbt 8f",
+            "\tmov #0,r4",
+            "\tmov.l 91f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            "\textu.b r0,r13",
+            "\tmov.l 92f,r1",
+            "\tmov.b r13,@r1",
+            "\tmov #0,r12",
+            "\tmov.b @(1,r14),r0",
+            "\ttst #2,r0",
+            "\tbt 1f",
+            "\tmov.b @(2,r14),r0",
+            "\textu.b r0,r0",
+            "\tshlr2 r0",
+            "\tshlr2 r0",
+            f"\tmov #{len(METERS)},r1",
+            "\tcmp/hs r1,r0",
+            "\tbf 2f",
+            "\tmov #0,r0",
+            "2:\tadd #1,r0",
+            "\tmov r0,r12",
+            "1:\tmov r12,r0",
+            "\tadd r0,r0",
+            "\tmov r0,r1",
+            "\tmov.l 89f,r0",
+            "\tmov.w @(r0,r1),r5",
+            "\textu.w r5,r5",
+            "\tmov.l 97f,r1",
+            "\tadd r1,r5",
+            *blit(outer, ARC_OUTER_AT),
+            *step("r13"),
+            *needle_call(bands["outer"]),
+            "\tmov.l 89f,r0",
+            f"\tmov.w @({2 * len(OUTER_ARCS)},r0),r0",
+            "\textu.w r0,r5",
+            "\tmov.l 97f,r1",
+            "\tadd r1,r5",
+            *blit(inner, ARC_INNER_AT),
+            "\tmov.b @(1,r14),r0",
+            "\ttst #2,r0",
+            "\tbt 7f",
+            "\tmov.b @(9,r14),r0",
+            f"\ttst #{PO_MARKER},r0",
+            "\tbt 3f",
+            "\textu.b r0,r0",
+            "\tshlr2 r0",
+            "\tshlr2 r0",
+            "\tshlr r0",
+            "\tshll2 r0",
+            "\tshll2 r0",
+            "\tmov r0,r1",
+            "\tmov.b @(13,r14),r0",
+            "\tand #15,r0",
+            "\tor r1,r0",
+            "\tadd r0,r0",
+            "\tmov r0,r1",
+            *step("r1"),
+            "\tbra 4f",
+            "\tnop",
+            "3:\tmov.b @(2,r14),r0",
+            "\textu.b r0,r0",
+            "\tshlr2 r0",
+            "\tshlr2 r0",
+            "\ttst r0,r0",
+            "\tbf 7f",
+            *step("r13"),
+            f"4:{needle_call(bands['inner'])[0]}",
+            *needle_call(bands["inner"])[1:],
+            "7:\tmovmu.l @r15+,r12",
+            "\trts/n",
+            "8:\tmov r14,r4",
+            "\tmovmu.l @r15+,r12",
+            "\tmov.l 9f,r3",
+            "\tjmp @r3",
+            "\tnop",
+            "\t.align 2",
+            "89:\t.long 98f",
+            f"9:\t.long 0x{STOCK_METER:08X}",
+            f"90:\t.long 0x{RECORD:08X}",
+            f"91:\t.long 0x{ADC_READ:08X}",
+            f"92:\t.long 0x{METER_V:08X}",
+            f"93:\t.long 0x{BLIT:08X}",
+            f"94:\t.long 0x{CTX_CELL:08X}",
+            f"95:\t.long 0x{FPSCR_MASK:08X}",
+            f"97:\t.long 0x{NEEDLE_AT:08X}",
+            f"98:\t.word {arcs}, 0x{cells['nl-arc-po-inner'] - NEEDLE_AT:04X}",
+            "",
+        )
+    )
+
+
+# ------------------------------------------------------------------------- VFO-A digits
+
+#: The stock VFO-A digit routine (0x0C0136AC: eight 32 x 31 digits and two points at y 18)
+#: and the one literal-pool word its caller 0x0C009B3C loads it from (``mov.l`` + ``jsr/n``,
+#: r4 = the common block). With frame byte 2 bit 4 (DG-ID text) the caller draws 0x0C013B86
+#: instead and the hook is not called.
+STOCK_DIGITS: Final = 0x0C0136AC
+DIGITS_LITERAL: Final = 0x0C009C24
+#: The hook's place, below the meter hook, and the VFO-A glyphs' place at the floor of the
+#: New layout's share of the freed tail (layout_state2.md §20).
+DIGITS_AT: Final = 0x0C0D8E00
+DIGITS_CODE_MAX: Final = 0x400
+GLYPHS_AT: Final = NEW_TAIL_FLOOR
+#: The VFO-A characters, one keyed image each (Saira Semi Condensed Italic, 30 px/em, #169),
+#: so the hook blits a character from its own cell with the stock blit.
+VFO_A_CHARS: Final = "0123456789."
+#: Slot modes in the hook's table: the low nibble (else the high one), a point, a leading
+#: MHz digit (blank while zero, as :func:`vfo_a_slots`).
+SLOT_LOW, SLOT_POINT, SLOT_LEADING = 1, 2, 4
+#: The glyph table's entry size: cell offset, left, top row, width, height (u16 each).
+GLYPH_ENTRY: Final = 16
+
+
+def vfo_a_glyph(char: str) -> str:
+    """The image name of VFO-A character ``char``."""
+    return "nl-a-dot" if char == "." else f"nl-a-{char}"
+
+
+def vfo_a_pens(art: Art) -> tuple[int, ...]:
+    """The pen x of each of the ten slots, right-aligned to the VFO-A box (tabular digits)."""
+    pitch = max(art.strips[vfo_a_glyph(c)].advances[c] for c in "0123456789")
+    point = art.strips[vfo_a_glyph(".")].advances["."]
+    pens, x = [], BOXES["vfo-a"][2]
+    for char in reversed("MMM.kkk.hh"):
+        x -= point if char == "." else pitch
+        pens.append(x)
+    return tuple(reversed(pens))
+
+
+def vfo_a_baseline(art: Art) -> int:
+    """The VFO-A baseline: the tallest glyph's top on the box's top row."""
+    return BOXES["vfo-a"][1] + max(art.strips[vfo_a_glyph(c)].baseline_row for c in VFO_A_CHARS)
+
+
+def vfo_a_slot_table() -> tuple[tuple[int, int], ...]:
+    """Per slot: the common-block offset of its frame byte (frame byte 10 is r4 + 9) and mode."""
+    out, digit = [], 0
+    for char in "MMM.kkk.hh":
+        if char == ".":
+            out.append((0, SLOT_POINT))
+            continue
+        nibble = digit + 1  # of frame bytes 10-14, high nibble first
+        mode = (SLOT_LOW if nibble % 2 else 0) | (SLOT_LEADING if digit < 2 else 0)  # noqa: PLR2004
+        out.append((9 + nibble // 2, mode))
+        digit += 1
+    return tuple(out)
+
+
+def clear_block() -> bytes:
+    """A one-step band block for the needle routine: the VFO-A box filled black."""
+    box = rect(*BOXES["vfo-a"])
+    head = box + BLACK.to_bytes(4, "big")
+    return head + (BLOCK_HEADER + 2).to_bytes(2, "big") + (1).to_bytes(2, "big") + box
+
+
+def digits_asm(art: Art, cells: Mapping[str, int]) -> str:
+    """SH-2A source of the VFO-A digits hook (our code), linked at :data:`DIGITS_AT`.
+
+    Called in place of the stock digit routine with r4 = the common block. Without a
+    frame-0x21 record, or with record byte 0 bit 3 clear (Classic), it jumps to the stock
+    routine with r4 unchanged. Otherwise, as ``_digits`` in the model: it fills the VFO-A box
+    black through the needle routine and blits each non-blank slot's glyph (a nibble of 10 or
+    more, or a leading MHz zero, is blank; the points always draw). ``cells`` maps image
+    names to their pointer cells.
+    """
+    fix = ("\tsts fpscr,r2", "\tmov.l 95f,r1", "\tand r1,r2", "\tlds r2,fpscr")
+    baseline = vfo_a_baseline(art)
+    slots = [
+        line
+        for (offset, mode), pen in zip(vfo_a_slot_table(), vfo_a_pens(art), strict=True)
+        for line in (f"\t.byte 0x{offset:02X}, {mode}", f"\t.word {pen}")
+    ]
+    glyphs = []
+    for char in VFO_A_CHARS:
+        strip = art.strips[vfo_a_glyph(char)]
+        top = baseline - strip.baseline_row
+        glyphs.append(
+            f"\t.word 0x{cells[vfo_a_glyph(char)] - GLYPHS_AT:04X}, {strip.left & 0xFFFF}, {top}, "
+            f"{strip.pixmap.width}, {strip.pixmap.height}, 0, 0, 0"
+        )
+    return "\n".join(
+        (
+            "\tmovmu.l r8,@-r15",
+            "\tmov r4,r14",
+            f"\tmov #{FRAME_21},r4",
+            "\tmov.l 90f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            "\ttst r0,r0",
+            "\tbt 8f",
+            "\tmov.b @r0,r0",
+            f"\ttst #{STYLE_NEW_BIT},r0",
+            "\tbt 8f",
+            "\tmov.l 89f,r4",
+            "\tmov #0,r5",
+            "\tmov.l 97f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            "\tmov.l 88f,r13",
+            "\tmov.l 87f,r10",
+            "\tmov.l 86f,r9",
+            "\tmov #1,r12",
+            "\tmov #10,r11",
+            "1:\tmov.b @(1,r13),r0",
+            "\textu.b r0,r8",
+            f"\ttst #{SLOT_POINT},r0",
+            "\tbf 5f",
+            "\tmov.b @r13,r0",
+            "\textu.b r0,r0",
+            "\tmov.b @(r0,r14),r0",
+            "\textu.b r0,r1",
+            "\tmov r8,r0",
+            f"\ttst #{SLOT_LOW},r0",
+            "\tbf 2f",
+            "\tshlr2 r1",
+            "\tshlr2 r1",
+            "2:\tmov r1,r0",
+            "\tand #15,r0",
+            "\tmov r0,r1",
+            "\tmov r8,r0",
+            f"\ttst #{SLOT_LEADING},r0",
+            "\tbt 3f",
+            "\ttst r12,r12",
+            "\tbt 3f",
+            "\ttst r1,r1",
+            "\tbt 6f",
+            "\tmov #9,r2",
+            "\tcmp/hi r2,r1",
+            "\tbt 6f",
+            "\tmov #0,r12",
+            "3:\tmov #9,r2",
+            "\tcmp/hi r2,r1",
+            "\tbt 6f",
+            "\tbra 4f",
+            "\tmov r1,r0",
+            f"5:\tmov #{VFO_A_CHARS.index('.')},r0",
+            "4:\tshll2 r0",
+            "\tshll2 r0",
+            "\tadd r10,r0",
+            "\tmov r0,r8",
+            "\tmov #0,r1",
+            "\tmov.l r1,@-r15",
+            "\tmov.w @(8,r8),r0",
+            "\textu.w r0,r1",
+            "\tmov.l r1,@-r15",
+            "\tmov.w @(6,r8),r0",
+            "\textu.w r0,r1",
+            "\tmov.l r1,@-r15",
+            "\tmov.w @(2,r13),r0",
+            "\textu.w r0,r6",
+            "\tmov.w @(2,r8),r0",
+            "\tadd r0,r6",
+            "\tmov.w @(4,r8),r0",
+            "\textu.w r0,r7",
+            "\tmov.w @r8,r5",
+            "\textu.w r5,r5",
+            "\tadd r9,r5",
+            "\tmov.l 94f,r4",
+            "\tmov.l @r4,r4",
+            "\tmov.l 93f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            "\tadd #12,r15",
+            "6:\tadd #4,r13",
+            "\tdt r11",
+            "\tbf 1b",
+            "\tmovmu.l @r15+,r8",
+            "\trts/n",
+            "8:\tmov r14,r4",
+            "\tmovmu.l @r15+,r8",
+            "\tmov.l 9f,r3",
+            "\tjmp @r3",
+            "\tnop",
+            "\t.align 2",
+            "86:\t.long " + f"0x{GLYPHS_AT:08X}",
+            "87:\t.long 98f",
+            "88:\t.long 96f",
+            "89:\t.long 99f",
+            f"9:\t.long 0x{STOCK_DIGITS:08X}",
+            f"90:\t.long 0x{RECORD:08X}",
+            f"93:\t.long 0x{BLIT:08X}",
+            f"94:\t.long 0x{CTX_CELL:08X}",
+            f"95:\t.long 0x{FPSCR_MASK:08X}",
+            f"97:\t.long 0x{NEEDLE_AT:08X}",
+            "96:",
+            *slots,
+            "98:",
+            *glyphs,
+            "99:",
+            needle_words(clear_block()).rstrip("\n"),
+            "",
+        )
+    )
+
+
+#: Frame byte 10 bit 4: MAIN's po-in-tx marker (#172, ``analysis/tft/po_in_tx.md``).
+PO_MARKER: Final = 0x10
+
+
+def po7(frame: bytes) -> int | None:
+    """PO in transmit from MAIN's po-in-tx patch (#172), 0-127, or None when not sent.
+
+    Valid only with the TX bit (byte 2 bit 1) and the marker (byte 10 bit 4) both set.
+    PO7 = (byte 10 bits 7-5) << 4 | byte 14 bits 3-0, equal to MAIN's PO byte 0xFF242A >> 1,
+    the value stock sends to the D/A for METER = PO.
+    """
+    if not (frame[2] & 2 and frame[10] & PO_MARKER):
+        return None
+    return ((frame[10] >> 5) & 7) << 4 | (frame[14] & 0xF)
+
+
+def vfo_a_bytes(frame: bytes) -> bytes:
+    """Frame bytes 10-14 (VFO-A BCD) for display and band decoding.
+
+    In transmit, the po-in-tx nibbles (byte 10 bits 7-4, byte 14 bits 3-0: the 1 GHz and
+    1 Hz digits, which the New layout never shows) are masked out (#172).
+    """
+    raw = bytearray(frame[10:15])
+    if frame[2] & 2:
+        raw[0] &= 0x0F
+        raw[4] &= 0xF0
+    return bytes(raw)
+
+
+def po_step(screen: Screen) -> int | None:
+    """The inner (PO) needle position, or None when it is parked (hidden).
+
+    The single accessor for PO in transmit:
+
+    1. MAIN's po-in-tx value (#172) when sent: T[PO7 << 1], the PO bar stock would show;
+    2. otherwise stage N2: while transmitting with METER = PO, the same ADC value as the
+       outer needle;
+    3. otherwise parked.
+    """
+    frame = screen.frame
+    value = po7(frame)
+    if value is not None:
+        return needle_step(screen.table[value << 1])
+    if not frame[2] & 2 or frame[3] >> 4 != 0:
+        return None
+    return needle_step(screen.table[screen.meter])
 
 
 # ------------------------------------------------------------------------- canvas
@@ -631,7 +1508,7 @@ RED_ROLES: Final = frozenset({"tx-cue", "hi-swr", "rfp-red", "accent-outline"})
 #: Roles that never take their colour from the accent (§7.12 "never" list, and the scope).
 NEVER_ACCENT_ROLES: Final = frozenset(
     {"tx-cue", "hi-swr", "tile-value", "channel-badge", "tag", "spectrum", "waterfall", "rfp",
-     "rfp-red", "needle", "scale", "digits"}
+     "rfp-red", "needle", "scale", "digits", "dsp-badge", "ext-tx"}
 )  # fmt: skip
 
 
@@ -679,22 +1556,6 @@ class Canvas:
         for y, row in enumerate(pixmap.rows):
             for x, word in enumerate(row):
                 self.put(at[0] + x, at[1] + y, word, role)
-
-    def line(self, ends: tuple[tuple[int, int], tuple[int, int]], rgb: int, role: str) -> None:
-        """A 1 px line (Bresenham) between two end points, both included."""
-        (x0, y0), (x1, y1) = ends
-        dx, dy = abs(x1 - x0), -abs(y1 - y0)
-        sx, sy = (1 if x0 < x1 else -1), (1 if y0 < y1 else -1)
-        error, word = dx + dy, tft_images.rgb565(rgb)
-        while True:
-            self.put(x0, y0, word, role)
-            if (x0, y0) == (x1, y1):
-                return
-            twice = 2 * error
-            if twice >= dy:
-                error, x0 = error + dy, x0 + sx
-            if twice <= dx:
-                error, y0 = error + dx, y0 + sy
 
     def text(self, strip: Strip, text: str, pen: tuple[int, int], rgb: int, role: str) -> None:
         """Draw ``text`` from ``strip`` in ``rgb`` with the pen at (x, baseline)."""
@@ -748,13 +1609,15 @@ def _meter(canvas: Canvas, art: Art, screen: Screen) -> None:
     selected = METERS[frame[3] >> 4] if (frame[3] >> 4) < len(METERS) else "PO"
     outer = selected if tx else "S"
     bands = [("outer", ARC_IMAGES[outer], ARC_OUTER_AT, True)]
-    # Stage N2: the PO needle only while transmitting with METER = PO (the D/A value).
-    bands.append(("inner", "nl-arc-po-inner", ARC_INNER_AT, tx and selected == "PO"))
+    # The PO needle only in transmit, where po_step has a value (#172, else stage N2).
+    bands.append(("inner", "nl-arc-po-inner", ARC_INNER_AT, tx))
+    steps = {"outer": needle_step(screen.table[screen.meter]), "inner": po_step(screen)}
     for band, image, (x, y), needle_shown in bands:
         canvas.blit(art.arcs[image], (x, y), f"scale:{band}")
-        if needle_shown:
-            (a, b) = needle(art.specs[image], screen.meter)
-            canvas.line(((a[0] + x, a[1] + y), (b[0] + x, b[1] + y)), NEEDLE, f"needle:{band}")
+        step = steps[band]
+        if needle_shown and step is not None:
+            for row, first, last in needle_spans(needle(art.specs[image], step)):
+                canvas.fill((first + x, row + y, last + x, row + y), NEEDLE, f"needle:{band}")
     strip = art.strips["nl-text-9"]
     canvas.text(strip, outer, (4, 10), SCALE_NAME, "scale-name:outer")
     if tx:
@@ -810,9 +1673,11 @@ def _digits(canvas: Canvas, art: Art, frame: bytes) -> None:
         text = frame[72:82].decode("latin-1").rstrip()
         canvas.text_right(_fitted_tag(art, text), text, (box[2], box[3] - 4), TAG_BLUE, "tag:vfo-a")
     else:
-        strip = art.strips["nl-digits-a"]
-        pen = (box[2], box[1] + strip.baseline_row)
-        canvas.text_right(strip, vfo_a_text(frame[10:15]), pen, WHITE, "digits:vfo-a")
+        baseline = vfo_a_baseline(art)
+        for char, x in zip(vfo_a_slots(vfo_a_bytes(frame)), vfo_a_pens(art), strict=True):
+            if char != " ":
+                glyph = art.strips[vfo_a_glyph(char)]
+                canvas.text(glyph, char, (x, baseline), WHITE, "digits:vfo-a")
     sub, row = frame[8] & 0xF, BOXES["vfo-b"]
     digits_b = art.strips["nl-digits-b"]
     pen = (row[2], row[1] + digits_b.baseline_row)
@@ -848,7 +1713,11 @@ def _tiles(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> None:
 
 
 def _bar(canvas: Canvas, frame: bytes) -> None:
-    red = red_zone(frame[9] >> 4, frequency(frame[10:15])) if frame[6] == RF_PWR else frozenset()
+    red = (
+        red_zone(frame[9] >> 4, frequency(vfo_a_bytes(frame)))
+        if frame[6] == RF_PWR
+        else frozenset()
+    )
     for k, rgb in enumerate(bar_segments(frame)):
         x = BAR_X0 + BAR_PITCH * k
         role = f"rfp-red:{k}" if rgb == BAR_RED and k in red else f"rfp:{k}"
@@ -867,6 +1736,11 @@ def _status_line(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> Non
     if frame[8] & 0xF == SUB_MEMORY:
         pen = (BOXES["vfo-b-text"][2] - 20, STATUS_BASELINE)
         canvas.text_right(strip, f"B {vfo_a_text(frame[15:20])}", pen, GREY_DIGITS, "status-text")
+    else:  # memory states keep the VFO-B text here (maintainer, 2026-12-03)
+        x = BOXES["dsp-badges"][2]
+        for text in reversed(dsp_badges(dsp_state(frame))):
+            canvas.text_right(strip, text, (x, STATUS_BASELINE), MODE_B_TEXT, "dsp-badge")
+            x -= strip.width(text) + 4
     c, d, e = frame[36], frame[37], frame[38]
     secondary = (-1, MODE_B_TEXT, None)
     if c & 0x80:
@@ -885,6 +1759,11 @@ def _status_line(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> Non
         box = BOXES["gps"]
         canvas.outline(box, MODE_B_TEXT, "gps")
         canvas.fill((box[0] + 4, box[1] + 4, box[0] + 5, box[1] + 5), MODE_B_TEXT, "gps")
+    if frame[37] & EXT_TX_BIT:  # safety: in place of the clock, as Classic does
+        canvas.text_right(
+            strip, "EXT TX", (BOXES["clock"][2], STATUS_BASELINE), EXT_TX_RGB, "ext-tx"
+        )
+        return
     hours, minutes = frame[39], frame[40]
     clock = f"{hours >> 4}{hours & 0xF}:{minutes >> 4}{minutes & 0xF}"
     canvas.text_right(strip, clock, (BOXES["clock"][2], STATUS_BASELINE), MODE_B_TEXT, "clock")
@@ -894,14 +1773,18 @@ def _scope(canvas: Canvas, screen: Screen, colours: Accent) -> None:
     frame_box = BOXES["scope-frame"]
     canvas.outline(frame_box, colours.outline, "accent-outline")
     palette = palettes()[screen.palette]
-    sprite = level_sprite(SPECTRUM_ROWS, screen.ref, screen.k, palette)
-    key = tft_images.rgb565(tft_images.DEFAULT_KEY)
-    spectrum = BOXES["spectrum"]
+    only = screen.scope == SPECTRUM_ONLY
+    rows = SPECTRUM_ONLY_ROWS if only else SPECTRUM_ROWS
+    spectrum = BOXES["spectrum-only" if only else "spectrum"]
+    role = "spectrum:full" if only else "spectrum"
+    # The per-row colour table that replaces the H x H sprite (§7.7): row h is lit when h <= level.
+    colour = row_colours(rows, screen.ref, screen.k, palette)
     for x, value in enumerate(screen.trace or sample_trace()):
-        lvl = level(value, SPECTRUM_ROWS)
-        for h in range(SPECTRUM_ROWS):
-            word = sprite[h][lvl]
-            canvas.put(spectrum[0] + x, spectrum[3] - h, 0 if word == key else word, "spectrum")
+        lvl = level(value, rows)
+        for h in range(rows):
+            canvas.put(spectrum[0] + x, spectrum[3] - h, colour[h] if h <= lvl else 0, role)
+    if only:
+        return
     divider = (frame_box[0] + 1, DIVIDER_Y, frame_box[2] - 1, DIVIDER_Y)
     canvas.fill(divider, DIVIDER, "divider")
     fall = BOXES["waterfall"]
@@ -934,7 +1817,8 @@ def render(screen: Screen, art: Art | None = None) -> Canvas:
 
 RX: Final = make_frame({
     3: 0x00, 5: 1, 6: RF_PWR, 7: 100, 8: SUB_SPLIT, 9: 0x11, 10: bcd(14_074_000),
-    15: bcd(14_200_000), 36: 0x28 | 0x08, 37: 0x01, 38: 0x08, 39: 0x12, 40: 0x34,
+    15: bcd(14_200_000), 35: 0x01, 36: 0x28 | 0x08, 37: 0x01, 38: 0x08 | 0x30, 39: 0x12,
+    40: 0x34,
 })  # fmt: skip
 TX: Final = make_frame({
     2: 0x02, 3: 0x20, 5: 1, 6: RF_PWR, 7: 95, 8: SUB_CLAR, 9: 0x44, 10: bcd(7_150_000),
@@ -947,6 +1831,7 @@ MEMORY: Final = make_frame({
 })  # fmt: skip
 SAMPLES: Final = {
     "rx": Screen(RX, meter=150),
+    "rx-spectrum": Screen(RX, meter=150, scope=SPECTRUM_ONLY),
     "tx": Screen(TX, meter=60),
     "tx-po": Screen(make_frame({**dict(enumerate(TX)), 3: 0x00}), meter=200),
     "memory": Screen(MEMORY, meter=40),
@@ -957,7 +1842,7 @@ def with_accent(screen: Screen, nibble: int) -> Screen:
     """``screen`` with frame byte 3 bits 3-0 (menu 006) set to ``nibble``."""
     frame = bytearray(screen.frame)
     frame[3] = (frame[3] & 0xF0) | nibble
-    return Screen(bytes(frame), screen.meter, screen.trace, screen.ref, screen.k, screen.palette)
+    return replace(screen, frame=bytes(frame))
 
 
 # ------------------------------------------------------------------------- output
