@@ -119,8 +119,8 @@ decodes to its stock target and every new word to the symbol the pinned layout n
 Each set's section at 0x1181EC00 is the loaded output of `dsp/target/build.sh <image>`:
 
 - **Pins.** Code then constants, SHA-256 pinned in `dsp/target/<image>/<image>.sha256`,
-  layout and symbol map in `<image>.layout`. No-borrow and borrow: 11,556 bytes each (the
-  same code; only the state addresses differ). Canary: 12,100 bytes.
+  layout and symbol map in `<image>.layout`. No-borrow and borrow: 11,564 bytes each (the
+  same code; only the state addresses differ). Canary: 12,108 bytes.
 - **Sources.** `dsp/target/dnr_v2b/dnr_v2b.c` (ours; the canary image adds
   `-DDNR_V2B_CANARY` through `dnr_v2b_canary/cflags`), WS5's
   `dsp/kernels/src/{wnr,wnr_fft,wnr_tables,dnf}.c` (with the #95 state split),
@@ -137,7 +137,7 @@ Each set's section at 0x1181EC00 is the loaded output of `dsp/target/build.sh <i
 | `dnf_v2b_reset` | 0x1181F018 | 0x1181F018 | 0x1181F1E4 |
 | `dnf_v2b_int5` | 0x1181F070 | 0x1181F070 | 0x1181F28C |
 | `params_v2b` | 0x1181F088 | 0x1181F088 | 0x1181F2A4 |
-| `ready` (loaded, initialised to 0) | 0x11821920 | 0x11821920 | 0x11821B40 |
+| `ready` (loaded, initialised to 0) | 0x11821928 | 0x11821928 | 0x11821B48 |
 
 The padding section at 0x1181EB24–0x1181EBFF is 220 zero bytes, never executed. It is
 there because a record can only grow at its end.
@@ -163,24 +163,24 @@ The highest stock `.cinit` destination is 0x11835FBD, and the highest DP-relativ
 
 The memory map is `dsp/target/README.md`, "Memory map". Loaded bytes are the same range in
 every set: the padding, then the code, constants and `ready` from 0x1181EC00, carried by
-`[[section]]` (record 0x1181EAC4 grows to 11,872 B, or 12,416 B in the canary image). State
+`[[section]]` (record 0x1181EAC4 grows to 11,880 B, or 12,424 B in the canary image). State
 is NOLOAD and declared as `[[reserve]]`, so `ft991a build` refuses any set that loads or
 reserves the same bytes.
 
 | State | No-borrow | Borrow | Canary |
 |---|---|---|---|
-| `wnr_buf` (`wnr_buffers`, 1,152 B) | 0x11821928, region A | 0x11821928, region A | 0x11821B48, region A |
+| `wnr_buf` (`wnr_buffers`, 1,152 B) | 0x11821930, region A | 0x11821930, region A | 0x11821B50, region A |
 | `wnr` (`wnr_state` core, 6,224 B) | 0x11836490, region B | 0x11822000, stock DNF RAM | 0x11836490, region B |
 | `dnf` (`dnf_state`, 1,232 B) | 0x11835FC0, region B | 0x11835FC0, region B | 0x11835FC0, region B |
 | flags (`dnf_reset_pending`, `in_wiener`; canary: also `canary_bad`, `canary_pos`) | 0x11837CE0, region B | 0x11836490, region B | 0x11837CE0, region B |
 | the canary | — | — | 0x11822000–0x11825C77 (reserved) |
-| spare in A / B | 600 B / 792 B | 600 B / 7,016 B (and 9,256 B of stock DNF RAM) | 56 B / 784 B |
+| spare in A / B | 592 B / 792 B | 592 B / 7,016 B (and 9,256 B of stock DNF RAM) | 48 B / 784 B |
 
 ## Not verified
 
 These are inferred or unknown. The bench procedure covers the first four.
 
-- **The boot loader.** It must accept record 0x1181EAC4 grown to 11,872 bytes (12,416 in
+- **The boot loader.** It must accept record 0x1181EAC4 grown to 11,880 bytes (12,424 in
   the canary image); the no-op hook proves at most 412.
 - **Run-time access.** Nothing may reach the stock DNF RAM (borrow layout) or the top of the
   data area through an address the static scans did not model (NOTES §7.4, residual risk).
@@ -283,7 +283,7 @@ by SHA-256.
   (0x1180928C, 0x11804118, 0x11814FE8; NOTES §7.4, verified static). The test checks this.
 - No other spare space fits. Region B is not loaded: a new record is unverified with the
   boot loader. Region A's 888 B sit behind `wnr_buffers` and are smaller than the kernel.
-- The C grows by 576 B, which leaves **24 B** spare in region A: any further growth of
+- The C grows by 576 B, which leaves **16 B** spare in region A (24 B before WS10 D10.9 (e)): any further growth of
   the NLMS image's C must move something out of region A first. `lms_select`, `lms_last`
   and `nlms_power` take 12 B of region B, which leaves 780 B.
 
@@ -321,7 +321,7 @@ the earlier `nlms-ftdx10`. It uses the FTDX10 step and leak tables, so it needs
 | Stock bytes replaced (1,760 B at 0x11806B00) | `expected_sha256` `7c73e72d1e23bf03c21c3bcee42cb575c19984a6d5f41b134e9d6c3943d15c4b` | the patch engine, at build |
 | K table | `NLMS_REFINED.scale(0..15)` | `tests/golden/test_dnr_v2b_nlms.py` |
 | Leak and step tables under `dnr-v2a-params.toml` | `FTDX10_TABLES_UNSCALED`, all 17 levels, patched or already stock | `tests/golden/test_dnr_v2b_nlms.py` |
-| Stage-B C with the flag (12,132 B) | `dsp/target/dnr_v2b_nlms/dnr_v2b_nlms.sha256`: `a289c452f8464fa20d7cc62ceca7d3b123c6bb18f381f00b78719838d9a0b6e5` | `rebuild committed code` (CI) |
+| Stage-B C with the flag (12,140 B) | `dsp/target/dnr_v2b_nlms/dnr_v2b_nlms.sha256`: `b09f6bce7a9e045f9331425c173d05d674b616efeb722849f00c2820c23edf6e` | `rebuild committed code` (CI) |
 | DSP images | the `dnr-v2b-nlms` rows under "Image pins" below | `tests/golden/test_dnr_v2b_nlms.py` |
 
 The set keeps `not-for-release` in its name until bench round C (#193) passes, as the
@@ -374,11 +374,11 @@ Built on stock DSP V01.12 (`tests/golden/test_dnr_v2b.py` pins all six):
 
 | Set | Alone | With `dnr-v2a-params.toml` | Bytes |
 |---|---|---|---:|
-| `dnr-v2b-noborrow` | `ff8a3f5644ce04b01e614c280d9b0465c2504515743208b45ac4d79fdc8133e6` | `97a55e27fe1a2dc41e0a1712c5311b99c8313e8a5037d2c01cf3563781a78ee5` | 135,748 |
-| `dnr-v2b` | `b862dac313e7239bb7c25c7359fc2b2b12d1459bad80a9f79502a3245c43608c` | `01498515bec34671cf5313793393cade8a0a204b6fb06b05a0ea924349e469f2` | 135,748 |
-| `dnr-v2b-canary` | `a813099df50054902b922b31a16323574f2f4079619ffaf5dddb4b65d00ea29d` | `6fc24e5409928d98a1228c7e23b350677184157f0f93016d4877d987b842ae46` | 136,292 |
-| `dnr-v2b-nlms` | `f51a97f0fc80bd1e0bdc84f0bb39d9a38a4767987d41ee7b2d6f40921d1f2686` | `fb64c2387d796c2489964038499ae9f4d62c9314816db1c56a0b89e7aed743cb` | 136,324 |
+| `dnr-v2b-noborrow` | `c52ca17c19992eecf0c8c3b26c4bf1c523c63c3358455c372f11fd4f61180380` | `74e98c1dac850fa05ca5c94e93a8de442543f78559bdeaa9b2916e7dcdd2914f` | 135,756 |
+| `dnr-v2b` | `d64ae60b25df1f14344d6cc80621e0a58a4fa45cf0fd8eef10d3d934dc8ae44f` | `acb978034744c8c59f1dbfe9a4629ff4e83c838a47a8e96c2324a8d5cd564cc4` | 135,756 |
+| `dnr-v2b-canary` | `70c66c54618158ded3bf8d45b6049310d41f3fa7f3fc455e2b925afe3dae952f` | `6b1e42e6a20ea8e253771de19920e0ddf781ab6463737a92f9d55a80732ed5c8` | 136,300 |
+| `dnr-v2b-nlms` | `d540efee76faa377647e72b028c9d7fa13de8686eebe203bb7ab7f82a91853ec` | `a2bdd10d713b5eef6c2dc7dc07e2e679e2628f70ddee67fd6aee5bf304a2839e` | 136,332 |
 
-`dnr-v2b-nlms` with `perf-lms.toml`: `7cb0e5aec99e0380e1aecdcd4d900f09c44bbe7868bfe029e003a54bfe315ada`;
-with `perf-lms-dnroff.toml`: `067706eeb87050bf62e3c4aef446ac6717a8267431d8434d439915c519e6abec`
+`dnr-v2b-nlms` with `perf-lms.toml`: `b5d734664c265fa51419374613a7e6bb3fc72bc3df4839477cfcfc19c54c8d4e`;
+with `perf-lms-dnroff.toml`: `4ac613025fc6c44f784f9c29d265c5f0949e6652a0ae3da1e74c1af99dd3791f`
 (`tests/golden/test_dnr_v2b_nlms.py`).
