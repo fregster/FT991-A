@@ -24,7 +24,7 @@ rows, menu items, CAT codes, settings bits). The deliverables are in the workstr
 | W1 | WS9 D9.5 |
 | W2 | WS7 D7.8 |
 | W3 | WS7 D7.9 |
-| W5, C7 | WS8 D8.6 (for discussion) |
+| W5, C7 | WS8 D8.6 (shared panel) |
 | C1, C2 | WS5 D5.6, D5.7 |
 | C3 | WS6 D6.5 |
 | C4 | WS7 D7.10 |
@@ -56,8 +56,8 @@ graph LR
   ADR13[ADR 0013 accepted] --> P2
   P2 --> W3 --> W4[W4 sweep bench]
   C1[C1 CW lab] --> C2[C2 C kernel] --> C3 --> C4[C4 MAIN text path] --> C5[C5 header ticker] --> C6[C6 CW bench]
-  W3 -.optional.-> W5[W5 TFT sweep plot]
-  C5 -.optional.-> C7[C7 TFT decode line]
+  W3 -.later.-> W5[W5 sweep plot in the shared panel]
+  C5 -.later.-> C7[C7 CW text in the shared panel]
 ```
 
 ## F0: shared static facts (WS3, WS2; can start now)
@@ -109,7 +109,7 @@ WS7 confirms or moves them.
 | W2 | **`YW` command design:** the prepare/start token, point and result paging, the dead man, stop and abort forms; registry entry marked **transmits** | WS7 | registry PR; conformance cases written; ADR 0012 accepted |
 | W3 | **MAIN sweep state machine** `patches/swr-sweep/`: holds one TX request, steps the frequency (via the F0.6 path or the stock retune), forces the meter to SWR, applies the ADR 0012 controls and the PROTECT cap, and restores after receive is confirmed | WS7 (WS3 reviews) | Golden: no `YW` gives stock. Interpreter tests for each of the twelve controls. Needs P2 |
 | W4 | **Bench `swr-sweep`** (dummy load): every stop condition, the dead man (pull the cable), restore, power cycle mid-sweep, band-edge refusal | WS9 | PASS log |
-| W5 | *Optional:* the sweep plot on the TFT (result transfer, then a plot in the scope area through the layout engine) | WS8 | separate decision; paired MAIN+TFT release only |
+| W5 | **Sweep plot in the shared panel** (see "Shared panel" below): the sweep results drawn as SWR against frequency. Until then, W3 shows its result MAIN-only: the meter is forced to SWR, and the VFO is parked on the minimum | WS8 | build decision after W4 and C6 pass; paired MAIN+TFT release |
 
 ## CW decoder
 
@@ -121,7 +121,21 @@ WS7 confirms or moves them.
 | C4 | **MAIN text path:** query/reply hooks (F0.7), poller, ring, the `YC` read and menu items 163/164 | WS7 | interpreter tests: off is stock; poll and ack against a model DSP; a 0x15 first byte is never possible |
 | C5 | **Header ticker:** decoded text in the 12-character header field in VFO mode (MAIN only, no TFT patch) | WS7, WS8 reviews | interpreter test of the frame bytes; TFT draw path unchanged |
 | C6 | **Bench `cw-decode`:** the seven procedures in `analysis/dsp/cw_decode.md` §6 (decoder-off image, known-WPM signals, link stress, TX/RX edges, mixed install orders, memory and C4FM, a 30-minute soak) | WS9 | PASS log |
-| C7 | **CW text area, for discussion against the layouts:** beyond the header ticker, a multi-line text panel, for example in half of the waterfall height (maintainer, 2026-12-04: dropping half the waterfall is acceptable if required), offered as a layout state | WS8 | maintainer picks a design; paired MAIN+TFT release |
+| C7 | **CW text in the shared panel** (see "Shared panel" below): several lines of decoded text, beyond the 12-character header ticker | WS8 | build decision after W4 and C6 pass; paired MAIN+TFT release |
+
+## Shared panel (WS8 D8.6; working design, maintainer 2026-12-04)
+
+- **What:** a panel in the lower half of the waterfall area, as a layout state in the
+  scope-layout engine. It has two contents: decoded CW text (C7) or the latest SWR sweep
+  plot (W5).
+- **Why one panel:** both need the same three things the stock display lacks: a way to
+  send data from MAIN to the TFT (no meter values or text cross the link today, and the
+  frame that carries display settings stops during transmit); a reserved screen area; and
+  a paired MAIN+TFT release.
+- **Content selection:** CW text while CW decode is on in CW mode; the sweep plot after a
+  sweep, until it is dismissed. Exact rules are part of the D8.6 design.
+- **Not before:** W4 and C6 pass, so screen space only goes to features proven on the
+  bench. The build decision is the maintainer's.
 
 ## Waves
 
@@ -131,7 +145,7 @@ WS7 confirms or moves them.
 | 2 | P2, P3; B0 (bench); W2; C2 | ADR 0013 and ADR 0012 accepted; F0.1–F0.4 |
 | 3 | P4, P5; W3; C3, C4 | B0; P2; F0.5–F0.8; C2 gate |
 | 4 | W4; C5, C6 | W3; C3, C4 |
-| 5 (optional) | W5; C7 | maintainer decision |
+| 5 (later) | the shared panel: W5, C7 | W4 and C6 pass; maintainer's build decision |
 
 ## Bench
 
@@ -151,10 +165,14 @@ radio's keyer into a dummy load with a sniffer, or a signal generator) for C6.
 1. ADR 0012 and ADR 0013 accepted; the dead-man interval is 500 ms.
 2. Plan approved; deliverables folded into the briefs.
 3. SWR PROTECT goes straight into `main-final` after its bench.
-4. **Open, for discussion against the layouts:** where decoded CW text lives. Dropping
-   half of the waterfall for a text panel is acceptable if required (C7, WS8 D8.6).
-5. **Open:** whether to build W5 (sweep plot on the TFT) at all; the maintainer wants the
-   trade-offs explained first.
+4. **The shared panel (working design for WS8 D8.6):** one panel in the lower half of
+   the waterfall area, offered as a layout state, that shows either decoded CW text (C7)
+   or the SWR sweep plot (W5). It is built once: one MAIN→TFT data path, one layout
+   reservation, one paired MAIN+TFT release. Dropping half of the waterfall height is
+   acceptable. The **build decision waits** until the on-radio sweep (W4) and the CW
+   decoder (C6) pass their bench procedures.
+5. Until then, the MAIN-only outputs stand: the CW header ticker (C5), and for the sweep
+   a meter forced to SWR plus a VFO parked on the minimum (W3).
 6. CW lab gate values: WS5 proposes in D5.6, and the maintainer sets them before tuning.
 
 ## Risks
@@ -170,5 +188,5 @@ radio's keyer into a dummy load with a sniffer, or a signal generator) for C6.
 - **Tier A wear and hang risk.** The PC tool cycles the T/R relay twice per point, and a
   PC crash leaves TX1 held until TOT. W1 keeps points few, sends TX0 on every exit path,
   and the docs tell users to enable TOT.
-- **Coupled releases.** W5 and C7 need MAIN and TFT released together, so they are
-  optional and last.
+- **Coupled releases.** The shared panel needs MAIN and TFT released together (a new
+  frame type hangs a stock TFT), so it comes last and is built once for both features.
