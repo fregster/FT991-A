@@ -81,21 +81,36 @@ graph LR
 | resource | SWR PROTECT | SWR sweep | CW decoder |
 |---|---|---|---|
 | MAIN flash row | 0x40900–0x40BFF | 0x40C00–0x413FF (≤ 2 KB) | 0x41400–0x417FF |
-| MAIN RAM | 0xFF2D9C–0xFF2D9F | about 250 B after F0.5 | 64 B ring after F0.5 |
+| MAIN RAM | about 9 B (5-sample window, D7.6) | about 250 B | 64 B ring |
 | settings bits | 0xFFB445 bit 0, inverted (1 = OFF), subject to F0.1 | none (RAM-only, ADR 0012) | 0xFFB46D bits 5–7 (ON, BW ×4) |
 | menu items | SWR PROTECT | none | CW DECODE, CW DEC BW (163/164 suggested) |
 | CAT codes (proposed; WS7 registers) | `YS` read-only status | `YW` sweep (marked **transmits**) | `YC` read decoded text |
 | DSP | none | none | IDs `C`/`Q`/`A` (WS2 allocates); placement per WS6 |
+| shared | main-loop stage slots: `main-loop-ext` table at flash row 0x41800 (D3.7 F0.4 design; WS7 registers) | | |
 
 The flash rows follow the allocations on the current worktrees, which go up to 0x408FF.
 WS7 confirms or moves them.
+
+**RAM (WS3 D3.7):** 0xFF3800–0xFF8FF3 is **not** free; it is the CAT port-1 clone and
+service buffer [verified]. The proposed project RAM area is **0xFFB500–0xFFB7FF** (no
+reference found [inferred]), and all three features allocate from it. SWR PROTECT moves
+off 0xFF2D9C, which a corrupt menu-cursor value from EEPROM could overwrite.
+
+**F0.1 settled [verified]:** stock firmware writes bits 0–6 of 0xFFB445 only by copying the
+whole byte, and both resets write 0. The inverted bit 0 (1 = OFF) is safe, so no
+reset-defaults patch is needed.
+
+**F0.6 (code) [verified]:** `FB` while keyed does not retune the carrier. 0x35BFC cuts RF
+about one main-loop pass later and does not restore the frequency, so the stock "hold TX
+and retune" sweep is **not** available. W3 must retune itself under the ADR 0012
+controls. `FT3` is accepted in TX, and LPF relays can switch while keyed (bench B-F0.6).
 
 ## SWR PROTECT (ADR 0013)
 
 | id | deliverable | WS | gate |
 |---|---|---|---|
 | P1 | **Curve and host model.** A production function in `src/ft991a/` that generates the 101-byte table from the ADR parameters (12 W budget, tail anchors). A host model of the dynamics: smoothing, hold on invalid, release at key-up, trip | WS7 | 100 % branch and mutation gates. Property tests: monotone, continuous at 4:1, within 5–100 W. Model tests on SSB, CW, FM and AM envelopes, the ATU tune window, an open feeder and a slowly rising SWR |
-| P2 | **MAIN patch set** `patches/swr-protect/`: the stage hook, the cap at 0x31542, the unkey at 0x355C6, the inhibit at 0x28324, the HI-SWR bit, the menu item and the `YS` read | WS7 (WS3 reviews) | Golden: OFF identical to stock. H8SX interpreter tests drive the stage with modelled FWD/REF and check the cap, trip and release against P1. Needs F0.1–F0.4 and ADR 0013 accepted |
+| P2 | **MAIN patch set** `patches/swr-protect/`: the stage hook, the cap at 0x31542, the unkey at 0x355C6, the inhibit at 0x35AE4 (not 0x28324; corrected by WS3 D3.7, `analysis/main/f0_facts.md`), the HI-SWR bit, the menu item and the `YS` read | WS7 (WS3 reviews) | Golden: OFF identical to stock. H8SX interpreter tests drive the stage with modelled FWD/REF and check the cap, trip and release against P1. Needs F0.1–F0.4 and ADR 0013 accepted |
 | P3 | **`SAFETY.md` section** and user-guide text | WS7, WS9 | maintainer approval, in the same PR as P2 |
 | P4 | **Bench `swr-protect`** (dummy load and resistive loads only), after B0 | WS9 | PASS log: cap values at 2:1, 3:1 and 6:1 within tolerance; trip on a 9:1 or open load; no trip on SSB voice into 1:1; ATU tune unaffected; reaction time recorded |
 | P5 | **Release:** straight into `main-final` (maintainer, 2026-12-04: no separate product first) | WS9 | P4 PASS; ADR 0008 checks |
