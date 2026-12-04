@@ -666,9 +666,8 @@ Signal generator on the antenna socket. Recordings `MF-<what>.wav`.
 3. USB → CW → USB at level 8. **Expect:** a gap of up to about 41 ms, then normal audio.
 4. Menu 160 FAST, then NORMAL. **Expect:** less delay at FAST; no reset.
 5. Menu 162 LMS in USB: as DV. WIENER in CW for 10 minutes (heaviest load): no crackle or
-   dropout. NLMS in USB and in CW: with a DF that has no NLMS it sounds exactly as AUTO
-   (the DSP treats the value as AUTO); *(when DF carries `dnr-v2b-nlms`:* NLMS in every
-   mode, as WS2's NLMS checks say*)*. Back to AUTO.
+   dropout. Menu 162 NLMS in USB, then in CW: **Expect:** NLMS in every mode, voice
+   included: in USB it sounds as in CW under AUTO (step 2), not as Wiener. Back to AUTO.
 6. Menu 161 SLOW, NORMAL, FAST with the DNF tone. **Expect:** the tone falls slower at SLOW,
    faster at FAST.
 7. 30 minutes in USB, Wiener, level 8, DNF on (`MF-long`). **Expect:** no change.

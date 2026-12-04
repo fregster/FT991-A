@@ -110,8 +110,8 @@ the TFT. Their build commands and SHA-256 are in section 2 of `round-c-main`,
    for about 10 s after each of `YN1;` (LMS), `YN2;` (Wiener) and `YN0;` (AUTO).
    **Expect:** the same change in sound as turning menu 162 to `LMS`, `WIENER` and `AUTO`
    (`round-c-main` 5.3 step 5): Wiener a steadier background without LMS's "watery"
-   artefacts, and AUTO in USB sounds like Wiener. Then `YN3;` (NLMS): with a DF that has no
-   NLMS it sounds exactly as AUTO; with `dnr-v2b-nlms` in DF, as menu 162 `NLMS`. Each change
+   artefacts, and AUTO in USB sounds like Wiener. Then `YN3;` (NLMS): as menu 162 `NLMS`
+   (`round-c-main` 5.3 step 5), NLMS in USB too. Each change
    takes effect within about a
    second, with at most a short gap; no click, howl or reset.
    **Record:** what you hear for each, and any gap or noise at the switch.
