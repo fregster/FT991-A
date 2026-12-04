@@ -43,6 +43,12 @@ def test_every_division_model_agrees_with_the_model(mode: int) -> None:
         assert all(a.passes for a in results), (v.name, max(a.rms_db for a in results))
 
 
+# Not shortened: the metric deltas are the assertion, and they are measured after the 4 s
+# settle, so shorter signals would change them. About 25 s of CPU per mode (11 target
+# variants x 6 scenarios x 3 levels through the C kernel, one ctypes call per 48-sample
+# block), 34-40 s seen at load 20. 300 s allows a CI runner or a busy machine about 12x
+# the unloaded time.
+@pytest.mark.timeout(300)
 @pytest.mark.parametrize("mode", wnr_report.MODES)
 def test_quality_metrics_do_not_move(mode: int) -> None:
     """The rule's second half: the D5.3 metrics stay within measurement noise."""

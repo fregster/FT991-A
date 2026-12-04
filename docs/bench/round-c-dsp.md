@@ -65,7 +65,7 @@ official file of the chip.
 | label | CPU | what | how to get it | expected SHA-256 |
 |---|---|---|---|---|
 | **S-DSP** | DSP | stock `AH067_V0112.dat` | official download | `56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5` |
-| **DF** | DSP | final: DNR v2 stage B (Wiener) with the v2a parameter rows | `uv run ft991a build <stock> patches/dnr-v2b/dnr-v2b-noborrow.toml patches/dnr-v2a/dnr-v2a-params.toml -o build-DF` | `6171dcc506a393d7a75f2cac478e6dd04b2f4249cd73955ba152573b3b9644cb` |
+| **DF** | DSP | final: DNR v2 stage B (under AUTO, Wiener for voice and NLMS for CW and data) with the v2a parameter rows, the bit-identical LMS kernel and the idle wait | `uv run ft991a build <stock> patches/dnr-v2b/dnr-v2b-nlms.toml patches/dnr-v2a/dnr-v2a-params.toml patches/perf-idle/perf-idle.toml patches/perf-lms/perf-lms.toml -o build-DF` | `ab5397878570285bfc2bc1a4a4afb240bee81fa2e2ef3f1d984c70e12cfb3d61` |
 
 Updater, DSP: the official `FW-DSP.exe` 2.1.0.3, SHA-256
 `07ca8d4d1627548dab2d66aa7f0e1f138a8dacdaac030fad42d8856a330c6a95`, on your own Windows PC.
@@ -132,11 +132,13 @@ as round A 5.2.
 1. CW, DNR level 8, DNF on, weak tone, 30 minutes (`DF-long`). **Expect:** no change in
    sound, no reset, lock-up or dropout.
 
-### 5.7 DSP extras *(when they land)*
+### 5.7 DSP extras
 
-1. *(perf-lms, perf-idle: WS10 #115, #118, #119)* DNR off and on as 5.2 and 5.3.
+1. `perf-lms` and `perf-idle` (in DF; P1 has passed): DNR off and on as 5.2 and 5.3.
    **Expect:** identical to the recordings above (they change timing, not sound).
-2. *(NLMS, WS11 #149; APF, WS11)* the checks their procedures add, here.
+2. NLMS (`dnr-v2b-nlms`) is in DF but does not run in this session: MB sends no mode
+   class, so every mode takes stage A (5.3). C-M 5.3 checks NLMS on CW and data.
+3. *(APF, WS11)* the checks its procedure adds, here.
 
 ### Transmit sanity (`tx-sanity` on DF)
 

@@ -81,10 +81,15 @@ requires = ["dsp-final", "tft-final"]
 [[product]]
 name = "dsp-final"
 version = "1.0.0"
-description = "Final DSP: DNR v2 stage B, Wiener NR for voice and stage-A LMS for CW and data, and the new DNF (DSP). Needs main-final for the menus."
+description = "Final DSP: DNR v2 stage B with NLMS: under AUTO, Wiener NR for voice and NLMS for CW and data; stage-A LMS on request; the new DNF; the bit-identical LMS kernel and idle wait (DSP). Needs main-final for the menus."
 target = "dsp"
-patch_sets = ["patches/dnr-v2b/dnr-v2b-noborrow.toml", "patches/dnr-v2a/dnr-v2a-params.toml"]
-output_sha256 = "6171dcc506a393d7a75f2cac478e6dd04b2f4249cd73955ba152573b3b9644cb"
+patch_sets = [
+  "patches/dnr-v2b/dnr-v2b-nlms.toml",
+  "patches/dnr-v2a/dnr-v2a-params.toml",
+  "patches/perf-idle/perf-idle.toml",
+  "patches/perf-lms/perf-lms.toml",
+]
+output_sha256 = "ab5397878570285bfc2bc1a4a4afb240bee81fa2e2ef3f1d984c70e12cfb3d61"
 bench = ["round-a-stock", "round-c-dsp"]
 requires = ["main-final"]
 
@@ -100,5 +105,5 @@ patch_sets = [
   "patches/ext-tx-label/ext-tx-label.toml",
   "patches/scope-layout/new-layout.toml",
 ]
-output_sha256 = "6522cc5d80153e7b48eb51a5ff5fc85ef6875ef83b4caccba22b380bf261d662"
+output_sha256 = "e3a28e8e740b2f423aa33d2d5d8d2db3f6d06a1ca5447ea0ac37ac568b1fd7b2"
 bench = ["round-a-stock", "round-c-tft"]

@@ -60,7 +60,7 @@ checklist; and every `ft991a build` command below matches a checklist's section 
 | B-D | DSP | `flash-dsp`, `smoke-test`, `tx-sanity`, `round-b-dsp` | B-M | `dsp-bundle` can be released | 4 h |
 | B-T | TFT | `flash-tft`, `smoke-test`, `round-b-tft` | B-D | `tft-bundle` can be released; release 1 works as a whole | 2 h |
 | C-T | TFT | `flash-tft`, `smoke-test`, `round-c-tft` | B-T | `tft-final` is safe under the release-1 MAIN and DSP | 2 h |
-| C-D | DSP | `flash-dsp`, `smoke-test`, `tx-sanity`, `round-c-dsp` | C-T | `dsp-final` is safe and correct on the LMS path | 3.5 h |
+| C-D | DSP | `flash-dsp`, `smoke-test`, `tx-sanity`, `round-c-dsp` | C-T, P1 | `dsp-final` is safe and correct on the LMS path | 3.5 h |
 | C-M | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `rx-state-bits`, `round-c-main` | C-D | `main-final` can be released, and the three final images work together, including the TFT in transmit (`scope-layout` 5.9) | 5 h |
 
 ```
@@ -90,6 +90,8 @@ a round image.
     matter most there.
   - Rollback: `perf-dsp` section 7.
   - It waits for #181 (D and ID) and #182 (I with the IER.NMIE check) to merge.
+  - **Gate:** `dsp-final` carries `perf-lms` and `perf-idle`, so P1 must pass (images L, I
+    and IL) before C-D flashes DF.
 - **P2 (MAIN).** Nothing is flashed except the drill. `perf-main-pass-time` is passive:
   a logic analyser on the links, no CAT, on the stock radio. It can run in any MAIN
   sitting with stock MAIN, for example straight after A-M's drill.
@@ -126,7 +128,7 @@ Final (configuration C), with the parts merged so far:
 
 ```sh
 uv run ft991a build <stock-tft> patches/tft-waterfall/tft-waterfall.toml patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/ext-tx-label/ext-tx-label.toml patches/scope-layout/new-layout.toml -o build/C-TF
-uv run ft991a build <stock-dsp> patches/dnr-v2b/dnr-v2b-noborrow.toml patches/dnr-v2a/dnr-v2a-params.toml -o build/C-DF
+uv run ft991a build <stock-dsp> patches/dnr-v2b/dnr-v2b-nlms.toml patches/dnr-v2a/dnr-v2a-params.toml patches/perf-idle/perf-idle.toml patches/perf-lms/perf-lms.toml -o build/C-DF
 uv run ft991a build <stock-main> patches/menu-ext/menu-ext.toml patches/scope-spans/scope-spans.toml patches/cat-build-id/cat-build-id.toml patches/menu-dsp/menu-dsp.toml patches/scope-frame/scope-frame.toml patches/menu-display/menu-display.toml patches/ext-tx/ext-tx-core.toml patches/ext-tx/ext-tx-menu.toml patches/tx-status-bit/tx-status-bit.toml patches/tile-keys/tile-keys.toml patches/po-in-tx/po-in-tx.toml patches/menu-waterfall/menu-waterfall.toml patches/rx-state-bits/rx-state-bits.toml patches/cat-ext/cat-ext.toml patches/cat-dnr/cat-dnr.toml -o build/C-MF
 ```
 
@@ -143,10 +145,8 @@ with what has landed (the checklists mark the steps of a missing part "not in im
 
 | part | chip | PR |
 |---|---|---|
-| spectrum-only layout, TFT side (draws menu 158 value 5; the MAIN side is in MF) | TFT | none yet |
-| New-layout status line (PR 3a) and painter (PR 3b); the meter and VFO-A digits are in TF (#215), checked in C-T 5.5 and C-M 5.8 | TFT | none yet |
-| `perf-lms` / `perf-lms-dnroff` and `perf-idle` in DF (merged as patch sets; added once P1 passes) | DSP | none yet |
-| NLMS as a patch set, with the nlms-refined kernel (maintainer, #196; not the ftdx10 kernel). Maintainer decision: AUTO DNR uses NLMS on CW and data once it lands; WS2 files the round-C step | DSP | none yet |
+| New-layout status line and its badges (WS8 PR 3a); the meter and VFO-A digits are in TF (#215), checked in C-T 5.5 and C-M 5.8 | TFT | #219 |
+| New-layout painter (WS8 PR 3b), including the tiles that send touch codes 5–9; these unblock the `tile-keys` steps in C-M 5.5 | TFT | none yet |
 | APF | DSP | none yet |
 
 ## Build exclusions

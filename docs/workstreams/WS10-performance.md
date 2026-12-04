@@ -184,7 +184,7 @@ objdump listings, which only tests may produce).
   WS11's NLMS image, #223, still fits); region A keeps 592 B spare (canary image 48 B,
   NLMS image 16 B). Next: (f), the per-bin loops and `expf`
   (about 89k of the 137.6k).
-- 2026-12-04: **D10.9 (e2) done, awaiting review** (branch `ws10-d10.9fft`, stacked on (e)):
+- 2026-12-04: **D10.9 (e2) done, awaiting review** (branch `ws10-d10.9fft`):
   the FFT's remaining loops. A per-function profile showed the bit reversal (about 8.9k
   per transform), not the real-transform loops (about 4.2k each), as the largest part.
   Three hand-scheduled SPLOOPs in `wnr_fft.c`: `wnr_bitrev` (BITR, ii = 2), and
