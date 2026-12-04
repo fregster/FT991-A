@@ -1,0 +1,124 @@
+"""Classic is unchanged by PR 3b's seven-state engine: a differential emulation.
+
+Each test below runs the engine (S1 + S2 + waterfall, on the hash-pinned stock image, in our
+interpreter ``tests/sh2a_emu.py``) over a grid of Classic inputs, with menu 159 = CLASSIC
+(bit 3 of 0x0C31CFC9 clear), and hashes every observed result. The pinned digests are the
+same grid run on the engine before PR 3b: ``patches/scope-layout/scope-layout.toml`` and
+``scope-layout-s2.toml`` at commit f4584c7 (the merge of #222 into this branch). To
+reproduce one, build those two files at f4584c7 with the waterfall and pass the image to
+``digest(GRIDS[name](stock, image))``; the digests must not change. The grid covers state
+bytes 0-4 (states 1-5), receiving and transmitting, frames 0x20 and 0x21:
+
+- scope blits (every call, its arguments, stack words and descriptor) and meter blits;
+- bar-zone clear rows;
+- tap results (state byte, r2, the hit outputs), a held finger and other codes included;
+- the start state from menu 158 (#222) for every Classic byte 0x52, before and after;
+- the scope path for every mode byte.
+
+What PR 3b changes on purpose is outside this: a Classic state byte of 5 or more now taps
+back to 0 (before, it read past the cycle table), and everything under NEW.
+"""
+
+import hashlib
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import pytest
+import test_scope_path as path_tests
+import test_scope_start_state as start_tests
+import test_scope_state2 as blit_tests
+
+from ft991a.build import apply_patch_sets
+from ft991a.patchset import PatchSet
+
+pytestmark = pytest.mark.firmware
+Loader = Callable[[str, str], bytes]
+REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "patches").is_dir())
+SETS = (
+    REPO_ROOT / "patches" / "scope-layout" / "scope-layout.toml",
+    REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml",
+    REPO_ROOT / "patches" / "tft-waterfall" / "tft-waterfall.toml",
+)
+lm = blit_tests.lm
+STATES = range(5)
+FRAMES = (0x20, 0x21)
+#: SHA-256 of each grid's results on the engine before PR 3b (f4584c7).
+PINNED = {
+    "blits": "a24fbb4cbd3dd8b2765c14d4ee847be1269ebd1b68a2a3e4d6367840c3575ab5",
+    "rect": "b3a71c311e6a3f6b42ef17d333f1011ed6b52dbc2ee26dc90dc1f185a270548e",
+    "taps": "55d732dc3b84e8a2d82fc4739b377ca5565535d8caf806977de6bc5ba41ff881",
+    "start": "c48643d3dfc5d62d3ea2d39dec8186909935fb3af974608eff19e6af1f86c380",
+    "path": "99b517304c40bd0639cf0e8491ac13ba6ce228ee78d41ec501a2a64be053ad53",
+}
+
+
+@pytest.fixture(name="builds", scope="module")
+def _builds(firmware_file: Loader) -> tuple[bytes, bytes]:
+    """Stock and the engine (with the waterfall)."""
+    stock = firmware_file("TFT_AH067M_V02-00.bin", "V02.00")
+    sets = [PatchSet.from_bytes(p.read_bytes()) for p in SETS]
+    return stock, apply_patch_sets(stock, sets).image
+
+
+def _blits(stock: bytes, image: bytes) -> Iterator[object]:
+    for byte0 in (0x00, 0x0A, 0x40, 0x4A, 0xFF):
+        for state in STATES:
+            for frame in FRAMES:
+                for tx in (False, True):
+                    args = (state, byte0, frame)
+                    yield blit_tests.scope_calls((stock, image), image, *args, tx=tx)
+                    yield blit_tests.meter_calls((stock, image), image, *args, tx=tx)
+
+
+def _rect(_: bytes, image: bytes) -> Iterator[object]:
+    for state in STATES:
+        for frame in FRAMES:
+            for ret in (lm.RECT_RETURN, 0x0C0151B2):
+                cpu = blit_tests.rect_run(image, state, ret, frame)
+                yield cpu.r[6], cpu.read(cpu.r[15], 4), cpu.pc
+
+
+def _taps(_: bytes, image: bytes) -> Iterator[object]:
+    tap = path_tests._tap  # noqa: SLF001 - the shared tap runner
+    for state in STATES:
+        for kwargs in ({}, {"pressed": 1}, {"code": 0x12}, {"code": 0x00}):
+            yield tap(image, state, **kwargs)
+
+
+def _start(_: bytes, image: bytes) -> Iterator[object]:
+    classic = [b for b in (*start_tests.CLASSIC.values(), *start_tests.OLDS) if not b & 0x08]
+    for frame in start_tests.FRAMES:
+        for byte52 in classic:
+            for prior in classic:
+                for state in STATES:
+                    yield start_tests.receive(image, frame, byte52, old=prior, state=state)
+
+
+def _path(_: bytes, image: bytes) -> Iterator[object]:
+    run = path_tests._path  # noqa: SLF001 - the shared path runner
+    for state in STATES:
+        for byte0 in range(256):
+            yield run(image, state, byte0)
+
+
+GRIDS: dict[str, Callable[[bytes, bytes], Iterator[object]]] = {
+    "blits": _blits,
+    "rect": _rect,
+    "taps": _taps,
+    "start": _start,
+    "path": _path,
+}
+
+
+def digest(results: Iterator[object]) -> str:
+    """SHA-256 of the results' reprs, one per line (ints, tuples, lists and dicts only)."""
+    h = hashlib.sha256()
+    for result in results:
+        h.update(repr(result).encode() + b"\n")
+    return h.hexdigest()
+
+
+@pytest.mark.parametrize("grid", sorted(GRIDS))
+def test_classic_behaves_as_before_pr_3b(builds: tuple[bytes, bytes], grid: str) -> None:
+    stock, image = builds
+    assert digest(GRIDS[grid](stock, image)) == PINNED[grid]

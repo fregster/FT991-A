@@ -486,7 +486,7 @@ def hook_table(states: int) -> bytes:
     for ret, params in BLIT_CALLS:
         out += ret.to_bytes(4, "big")
         for state in range(states):
-            *values, word = call_entry(ret, params, state)
+            *values, word = call_entry(ret, params, source_state(state))
             out += b"".join(v.to_bytes(2, "big") for v in values) + word.to_bytes(4, "big")
     return bytes(out + bytes(4))
 
@@ -509,25 +509,37 @@ TX_BYTE: Final = 0x0C31CF79
 TX_BIT: Final = 1
 #: Map-table entries per transmit flag: state bytes 0-7 (8 and above count as state 1).
 MAP_STRIDE: Final = 8
+#: The New layout's two engine indices (§7.13): SPLIT and SPECTRUM ONLY, after Classic's 0-4.
+NEW_SPLIT, NEW_SPECTRUM = 5, 6
+#: The state byte that shows SPECTRUM ONLY under NEW (menu 158 = 5, as Classic's state 5).
+NEW_SPECTRUM_BYTE: Final = 4
+#: Menu 159 = NEW is bit 3 of the frame-0x21 record's byte 0, which stock keeps at
+#: SCOPE_RECORD (0x0C019D02(0x21) always copies it to 0x0C31D920 and returns that copy, so
+#: reading the source byte is the same test the New hooks make) [verified, §22].
+STYLE_NEW_BIT: Final = 3
 
 
 def state_map(layouts: Sequence[Layout]) -> bytes:
-    """The engine's state index for each state byte 0-7, receiving then transmitting.
+    """The engine's state index for each state byte 0-7: Classic RX, Classic TX, NEW RX, NEW TX.
 
-    Receiving, state byte s is index s; transmitting, it is the record's ``tx_layout``
-    (states 3 and 4 show 1 and 2, state 5 shows 1). Unknown bytes are state 1 both ways.
+    Classic receiving, state byte s is index s; transmitting, it is the record's
+    ``tx_layout`` (states 3 and 4 show 1 and 2, state 5 shows 1). Unknown bytes are state 1
+    both ways. Under NEW, byte 4 is SPECTRUM ONLY and every other byte SPLIT, receiving and
+    transmitting alike (the scope is frozen in TX, §7.13).
     """
     rx = [s if s < len(layouts) else 0 for s in range(MAP_STRIDE)]
     tx = [layouts[s].tx_layout if s < len(layouts) else 0 for s in range(MAP_STRIDE)]
-    return bytes(rx + tx)
+    new = [NEW_SPECTRUM if s == NEW_SPECTRUM_BYTE else NEW_SPLIT for s in range(MAP_STRIDE)]
+    return bytes(rx + tx + new + new)
 
 
 def index_asm(dst: str, scratch: str, label: str) -> tuple[str, ...]:
     """``dst`` = the engine's state index from the map table; ``scratch`` is clobbered.
 
-    It reads the state byte (8 or more counts as 0) and the transmit bit, then the map
-    entry ``byte + 8 x TX`` (:func:`state_map`). The routine must define the literals 86
-    (:data:`STATE_BYTE`), 87 (:data:`TX_BYTE`) and 88 (the map table).
+    It reads the state byte (8 or more counts as 0), the transmit bit and menu 159's NEW bit,
+    then the map entry ``byte + 8 x TX + 16 x NEW`` (:func:`state_map`). The routine must
+    define the literals 86 (:data:`STATE_BYTE`), 87 (:data:`TX_BYTE`), 88 (the map table)
+    and 89 (:data:`SCOPE_RECORD`).
     """
     return (
         f"\tmov.l 86f,{dst}",
@@ -544,6 +556,13 @@ def index_asm(dst: str, scratch: str, label: str) -> tuple[str, ...]:
         f"\tshll2 {scratch}",
         f"\tshll {scratch}",
         f"\tadd {scratch},{dst}",
+        f"\tmov.l 89f,{scratch}",
+        f"\tmov.b @{scratch},{scratch}",
+        f"\tbld #{STYLE_NEW_BIT},{scratch}",
+        f"\tmovt {scratch}",
+        f"\tshll2 {scratch}",
+        f"\tshll2 {scratch}",
+        f"\tadd {scratch},{dst}",
         f"\tmov.l 88f,{scratch}",
         f"\tadd {scratch},{dst}",
         f"\tmov.b @{dst},{dst}",
@@ -551,11 +570,12 @@ def index_asm(dst: str, scratch: str, label: str) -> tuple[str, ...]:
 
 
 def index_literals() -> tuple[str, ...]:
-    """The three literals :func:`index_asm` loads (after an ``.align 2``)."""
+    """The four literals :func:`index_asm` loads (after an ``.align 2``)."""
     return (
         f"86:\t.long 0x{STATE_BYTE:08X}",
         f"87:\t.long 0x{TX_BYTE:08X}",
         f"88:\t.long 0x{STATE_MAP:08X}",
+        f"89:\t.long 0x{SCOPE_RECORD:08X}",
     )
 
 
@@ -1035,7 +1055,7 @@ def column_map(levels: int, columns: int) -> bytes:
 
 def params_table(painter: Painter, states: int) -> bytes:
     """The painter's blocks in state-index order."""
-    return b"".join(painter_params(painter, state) for state in range(states))
+    return b"".join(painter_params(painter, source_state(state)) for state in range(states))
 
 
 def entry_asm(params: int) -> str:
@@ -1371,7 +1391,7 @@ def scroll_plan(state: int) -> bytes:
 
 def scroll_rows(states: int) -> bytes:
     """The scroll hook's table: each state index's record, in order."""
-    return b"".join(scroll_plan(state) for state in range(states))
+    return b"".join(scroll_plan(source_state(state)) for state in range(states))
 
 
 def scroll_asm(rows_table: int) -> str:
@@ -1567,12 +1587,26 @@ def path_asm() -> str:
     """The path routine at :data:`PATH_CODE` (our code): T = 1 for the WATER FALL path.
 
     Entered with r3 = :data:`PATH_CODE` and r4 = the frame-0x21 record, as the stock test had
-    it. It reads the path byte of the current state: auto takes record byte 0 bit 6, as stock
-    does; 1 forces WATER FALL; anything else forces SPECTRUM. It changes only r0, r3 and T.
+    it. Under NEW (bit 3 of :data:`SCOPE_RECORD`, the record's byte 0) the sub-state picks
+    the path: SPECTRUM for state byte :data:`NEW_SPECTRUM_BYTE`, WATER FALL for any other
+    (§7.13, the mode bit is ignored).
+    Otherwise it reads the path byte of the current state: auto takes record byte 0 bit 6,
+    as stock does; 1 forces WATER FALL; anything else forces SPECTRUM. It changes only r0,
+    r3 and T.
     """
     return "\n".join(
         (
             f"\tadd #{STATE_BYTE - PATH_CODE},r3",
+            "\tmov.l 9f,r0",
+            "\tmov.b @r0,r0",
+            f"\ttst #{1 << STYLE_NEW_BIT},r0",
+            "\tbt 2f",
+            "\tmov.b @r3,r0",
+            f"\tcmp/eq #{NEW_SPECTRUM_BYTE},r0",
+            "\tmovt r0",
+            "\ttst r0,r0",
+            "\trts/n",
+            "2:",
             "\tmov.b @r3,r0",
             f"\tadd #{PATH_TABLE - STATE_BYTE},r0",
             "\tmov.b @(r0,r3),r0",
@@ -1583,15 +1617,30 @@ def path_asm() -> str:
             "1:\tmov.b @r4,r0",
             "\tbld #6,r0",
             "\trts/n",
+            "\t.align 2",
+            f"9:\t.long 0x{SCOPE_RECORD:08X}",
+            "",
         )
     )
 
 
 # ------------------------------------------------------------- piece c2: state 2 is live
 
-#: The engine's state count (S3b): all five states. A state byte of 5 or more is state 1;
-#: transmitting, :func:`state_map` sends states 3-5 to the records' ``tx_layout``.
-ENGINE_STATES: Final = 5
+#: The engine's state count (PR 3b): Classic's five states, then the New layout's SPLIT and
+#: SPECTRUM ONLY (:data:`NEW_SPLIT`, :data:`NEW_SPECTRUM`). A Classic state byte of 5 or more
+#: is state 1; transmitting, :func:`state_map` sends states 3-5 to the records' ``tx_layout``.
+ENGINE_STATES: Final = 7
+
+
+def source_state(state: int) -> int:
+    """The Classic state index whose tables engine index ``state`` uses.
+
+    Classic indices are themselves. Engine step 1 gives the New indices state 1's entries
+    (stock drawing); the New tables replace them in step 2.
+    """
+    return state if state < len(STATES) else 0
+
+
 #: The tap cycle 1 -> 2 -> 3 -> 4 -> 5 -> 1 (state bytes) and each state byte's path.
 CYCLE: Final = (0, 1, 2, 3, 4)
 PATHS: Final = (PATH_AUTO, PATH_AUTO, PATH_AUTO, PATH_AUTO, PATH_SPECTRUM)
@@ -1616,10 +1665,16 @@ WATERFALL_TAIL: Final = BUFFER_C + STATES[3].spec_h * ROW_BYTES
 #: after the derived images, read only). Each table's address follows from the sizes.
 TAIL: Final = 0x0C0B2000
 RECT_HOOK: Final = TAIL
-HOOK_TABLE: Final = TAIL + 0xA0
+#: The tap routine (PR 3b), in the tail the engine data left.
+TAP: Final = TAIL + 0xA0
+#: The engine's data (PR 3b, seven states): Classic's reserve in the freed frame block,
+#: 0x0C0C8B9C-0x0C0CBFFF (``layout_state2.md`` §20).
+ENGINE_DATA: Final = 0x0C0C8B9C
+ENGINE_DATA_END: Final = 0x0C0CC000
+HOOK_TABLE: Final = ENGINE_DATA
 HOOK_TABLE_SIZE: Final = len(BLIT_CALLS) * hook_entry_size(ENGINE_STATES) + 4
 STATE_MAP: Final = HOOK_TABLE + HOOK_TABLE_SIZE
-CELL_MAP: Final = STATE_MAP + 2 * MAP_STRIDE
+CELL_MAP: Final = STATE_MAP + 4 * MAP_STRIDE
 #: The derived cells state 2 draws instead of the stock images (``scope-layout-s2.toml``).
 DERIVED_CELLS: Final = {
     136: 0x0C09E9DC,
@@ -1693,6 +1748,8 @@ WF3_ROWS: Final = WF3_COLUMNS + 52
 FULL_COLUMNS: Final = WF3_ROWS + 52
 FULL_ROWS: Final = FULL_COLUMNS + 104
 TAIL_END: Final = FULL_ROWS + 104
+#: The tap areas follow the byte tables (seven u16 pairs).
+TOUCH_AREAS: Final = TAIL_END
 
 
 def byte_tables() -> bytes:
@@ -1722,7 +1779,7 @@ def rect_table(states: int) -> bytes:
     A hidden meter's clear goes to :data:`HIDDEN_BAR_ROWS`.
     """
     out = bytearray()
-    for layout in STATES[:states]:
+    for layout in (STATES[source_state(state)] for state in range(states)):
         if layout.meter_style == HIDDEN:
             top, bottom = HIDDEN_BAR_ROWS
         else:
@@ -1783,19 +1840,18 @@ TOUCH_ENTRY: Final = TOUCH_TABLES + 8 + 4 * 10
 S1_ENTRIES: Final = 5
 #: The tap-area routine and its table, after the engine tables in the freed tail.
 TOUCH: Final = 0x0C0B2B80
-TOUCH_AREAS: Final = TOUCH + 0x90
 
 
-def touch_areas(layouts: Sequence[Layout] = STATES) -> bytes:
+def touch_areas(layouts: Sequence[Layout] = STATES, states: int = ENGINE_STATES) -> bytes:
     """Per engine index: the tap area's (y, h) as u16.
 
     A state that shows the meter keeps stock's area (S1's entry, y 137-197, maintainer
     decision 2026-12-03); a full-screen state (hidden meter) takes its own frame
-    (``touch_y``, ``touch_h``).
+    (``touch_y``, ``touch_h``). The New indices take state 1's until step 2.
     """
     stock = layouts[0]
     out = b""
-    for lay in layouts:
+    for lay in (layouts[s] if s < len(layouts) else stock for s in range(states)):
         area = lay if lay.meter_style == HIDDEN else stock
         out += area.touch_y.to_bytes(2, "big") + area.touch_h.to_bytes(2, "big")
     return out
@@ -1915,10 +1971,11 @@ def start_value(byte52: int) -> int:
 def start_state(old: int, new: int, state: int) -> int:
     """The state byte after a frame carrying byte 0x52 ``new`` replaces ``old``.
 
-    Classic (bit 3 clear) takes the menu-158 value when bits 1-4 changed; otherwise
-    ``state`` is kept, so an unchanged value leaves a tap's state and NEW never touches it.
+    Either style takes the menu-158 value when bits 1-4 changed (PR 3b: NEW too, so 158 = 5
+    powers on in SPECTRUM ONLY, and a 159 change re-applies 158 both ways); otherwise
+    ``state`` is kept, so an unchanged value leaves a tap's state.
     """
-    if (old ^ new) & START_BITS and not new & STYLE_NEW:
+    if (old ^ new) & START_BITS:
         return start_value(new)
     return state
 
@@ -1946,9 +2003,6 @@ def start_asm() -> str:
             f"\tmov #{START_BITS},r3",
             "\ttst r3,r2",
             "\tbt 9f",
-            f"\tmov #{STYLE_NEW},r3",
-            "\ttst r3,r1",
-            "\tbf 9f",
             "\tmov r1,r2",
             "\tshlr r2",
             "\tmov #3,r3",
@@ -1970,6 +2024,130 @@ def start_asm() -> str:
             f"91:\t.long 0x{SCOPE_RECORD:08X}",
             f"92:\t.long 0x{MEMCPY:08X}",
             f"93:\t.long 0x{STATE_BYTE:08X}",
+            "",
+        )
+    )
+
+
+# ------------------------------------------------------------------ PR 3b: the tap rule
+
+#: S1's filter (0x0C001C00, 64 bytes) and its continuation in the pad (0x0C001B90). On a
+#: touch-down in the scope area the continuation jumps to the word at :data:`TAP_CELL` when
+#: it is not 0 (S2 sets it to :data:`TAP`); otherwise it advances the state byte as S1
+#: always did, a byte of 5 or more going back to 0.
+FILTER: Final = 0x0C001C00
+ADVANCE: Final = 0x0C001B90
+TAP_CELL: Final = 0x0C001BBC
+#: The stock hit-test words the filter reads: the matched entry index and the touch record.
+HIT_INDEX, TOUCH_RECORD = 0x0C31FC0C, 0x0C31F1D4
+
+
+def filter_asm() -> str:
+    """S1's filter at :data:`FILTER` (our code), called by the hit path with r6 = the table.
+
+    Any code but 0xF0: the stock hit result (*r11 = code, *r10 = index, r2 = 0). 0xF0: the
+    stock miss result (*r11 = 0, r2 = -1), and on touch-down (touch record +16 is 0) it
+    branches to :data:`ADVANCE` with r1 = :data:`STATE_BYTE`.
+    """
+    return "\n".join(
+        (
+            "\tmov.l 9f,r1",
+            "\tmov.l @r1,r2",
+            "\tmov r2,r0",
+            "\tmov #10,r3",
+            "\tmulr r0,r3",
+            "\tadd r6,r3",
+            "\tmov.b @(8,r3),r0",
+            "\tcmp/eq #-16,r0",
+            "\tbt 1f",
+            "\tmov.b r0,@r11",
+            "\tmov.l r2,@r10",
+            "\trts",
+            "\tmov #0,r2",
+            "1:\tmov #0,r0",
+            "\tmov.b r0,@r11",
+            "\tmov #-1,r2",
+            "\tmov.l 9f+4,r1",
+            "\tmov.l @(16,r1),r0",
+            "\ttst r0,r0",
+            "\tbf 2f",
+            f"\tbra .-{FILTER + 0x28 - ADVANCE:#x}",
+            "\tmov.l 9f+8,r1",
+            "2:\trts/n",
+            "\t.align 2",
+            f"9:\t.long 0x{HIT_INDEX:08X}, 0x{TOUCH_RECORD:08X}, 0x{STATE_BYTE:08X}",
+            "",
+        )
+    )
+
+
+def advance_asm() -> str:
+    """The tap's state step at :data:`ADVANCE` (S1, our code); r1 = :data:`STATE_BYTE`.
+
+    With a non-zero word at :data:`TAP_CELL` it jumps there (r1 and r2 as given). Otherwise
+    the state byte becomes its wrap-table entry (:data:`WRAP_TABLE`), or 0 from 5 or more.
+    It returns to the filter's caller and keeps r2.
+    """
+    return "\n".join(
+        (
+            f"\tmov.l @({TAP_CELL - STATE_BYTE},r1),r3",
+            "\ttst r3,r3",
+            "\tbf 3f",
+            *_wrap_step("4"),
+            "3:\tjmp @r3",
+            "\tnop",
+            "",
+        )
+    )
+
+
+def _wrap_step(label: str) -> tuple[str, ...]:
+    """Classic's step: state byte (r1) = wrap-table entry, or 0 from 5 or more; returns."""
+    return (
+        "\tmov.b @r1,r0",
+        "\textu.b r0,r0",
+        f"\tmov #{STATE_BYTES},r3",
+        "\tcmp/hs r3,r0",
+        f"\tbt {label}f",
+        "\tadd #1,r0",
+        "\tmov.b @(r0,r1),r0",
+        "\trts",
+        "\tmov.b r0,@r1",
+        f"{label}:\tmov #0,r0",
+        "\trts",
+        "\tmov.b r0,@r1",
+    )
+
+
+def tap_asm() -> str:
+    """S2's tap rule at :data:`TAP` (our code), jumped to by :func:`advance_asm`.
+
+    Classic: S1's step. NEW (frame-0x21 record byte 0 bit 3): nothing while transmitting
+    (the scope is frozen, §7.13); otherwise the state byte toggles between 0 (SPLIT) and
+    :data:`NEW_SPECTRUM_BYTE` (SPECTRUM ONLY). It keeps r2 and returns to the filter's caller.
+    """
+    return "\n".join(
+        (
+            "\tmov.l 91f,r3",
+            "\tmov.b @r3,r0",
+            f"\ttst #{1 << STYLE_NEW_BIT},r0",
+            "\tbt 5f",
+            "\tmov.l 92f,r3",
+            "\tmov.b @r3,r0",
+            f"\ttst #{1 << TX_BIT},r0",
+            "\tbf 9f",
+            "\tmov.b @r1,r0",
+            f"\tcmp/eq #{NEW_SPECTRUM_BYTE},r0",
+            "\tmovt r0",
+            "\tadd #-1,r0",
+            f"\tand #{NEW_SPECTRUM_BYTE},r0",
+            "\tmov.b r0,@r1",
+            "9:\trts/n",
+            "5:",
+            *_wrap_step("6"),
+            "\t.align 2",
+            f"91:\t.long 0x{SCOPE_RECORD:08X}",
+            f"92:\t.long 0x{TX_BYTE:08X}",
             "",
         )
     )

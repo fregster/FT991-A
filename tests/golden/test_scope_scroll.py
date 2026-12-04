@@ -130,7 +130,8 @@ def in_state_2(image: bytes) -> bytes:
     offset = lm.STATE_BYTE - lm.BASE
     rows = lm.SCROLL_ROWS - lm.BASE
     assert image[offset] == 0
-    assert image[rows : rows + 40] == lm.scroll_rows(lm.ENGINE_STATES)
+    table = lm.scroll_rows(lm.ENGINE_STATES)
+    assert image[rows : rows + len(table)] == table
     return image[:offset] + b"\x01" + image[offset + 1 :]
 
 

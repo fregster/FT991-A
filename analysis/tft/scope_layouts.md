@@ -1680,6 +1680,27 @@ waterfall:
   values, so one 158 encoding (1–5, value 5 also being Classic's SPECTRUM ONLY state 5)
   covers both looks. The single WS7 proposal for that encoding is owned by the S2b piece (c)
   work; WS8 raises no separate WS7 issue.
+- **Built (PR 3b, engine step 1) [verified by emulation, `tests/golden/test_new_layout_engine.py`
+  and `test_scope_start_state.py`].**
+  - *Index.* The engine has seven state indices: Classic 0-4, New SPLIT 5 and New
+    SPECTRUM ONLY 6. Its map is 32 bytes: Classic RX, Classic TX, NEW RX, NEW TX. Under NEW,
+    state byte 4 maps to 6 and every other byte to 5, receiving and transmitting alike. The
+    NEW test is bit 3 of 0x0C31CFC9, the source of the frame-0x21 record [verified, §7.5 /
+    `layout_state2.md` §22: 0x0C019D02(0x21) always copies those 19 bytes to 0x0C31D920
+    and returns that copy]. It is the same bit as #222's byte 0x52 bit 3.
+  - *Tap.* S1's filter now branches to a tap step in the pad (0x0C001B90). That step jumps
+    to the word at 0x0C001BBC when it is not 0; S2 sets that word to its tap rule
+    0x0C0B20A0. Classic keeps S1's cycle, and a state byte of 5 or more now goes back to 0.
+    Under NEW a tap toggles the byte between 0 and 4, and does nothing while transmitting.
+    S1 alone never sees the New rule.
+  - *Path.* Under NEW the path routine takes SPECTRUM for byte 4 and WATER FALL for any
+    other, ignoring the mode bit.
+  - *Menu 158.* The start-state routine applies a 158 change in both styles. So under NEW,
+    158 = 1-4 powers on in SPLIT and 158 = 5 in SPECTRUM ONLY. A tap's state holds until 158
+    next changes, and a 159 change re-applies 158 in both directions. This closes the gap
+    #222 left, where NEW never wrote the state byte.
+  - *Still to come (step 2).* The New indices use state 1's tables until the New tables
+    land in Classic's reserve.
 
 **Buffers: only RAM that stock writes [mixed; tagged per line].** Rows are 598 bytes
 (299 pixels). This replaces §7.4's run-time buffer plan for the New layout, which placed the

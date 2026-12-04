@@ -302,11 +302,11 @@ the scope 104 rows (y 97-201), all in the stock buffers (`analysis/tft/layout_st
 
 | build | SHA-256 |
 |---|---|
-| `scope-layout.toml` | `ae1b6f8e02af5f55096af061a3a69976f233534e700c52db24752345185cbb03` |
-| `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `a7eca10339870c3f2e9d8336aa08085d74da4dac16a3164127e8c6143c9fa738` |
-| `scope-layout-s2.toml` | `9c4d5326c25d9ddbe01bb9857ceab156c802725f1febd3440e7bd8150d6e8ba2` |
-| `scope-layout.toml` + `scope-layout-s2.toml` | `610bb6e4673c4c7ef911253eb96b059881442c855d0172c7bae4765036e234f9` |
-| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `0e36451fbff847dc151e107cc571e990a5ff16ebf4687486f105548ee02530bc` |
+| `scope-layout.toml` | `11e805f1ef14fa152eb7178999e6873a83b948d5ee098c800041120c99adc46f` |
+| `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `652f8b9f358bbe449ec2e3dbd302895b24b324b748289ca936fb4a6a90e30dd0` |
+| `scope-layout-s2.toml` | `21603c1b02390c78b14b50b22696ba7a0291d10177d7ba218d2f823e0a201780` |
+| `scope-layout.toml` + `scope-layout-s2.toml` | `d8109a9a8e171f0770381f91ceabae3a237d8525fe0824454cbc9e7cd9d6d5ca` |
+| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `995177611f0b1725e40c582862e3e5131f6e7fa76120873a6d02473155d1a111` |
 | `bench-trace.toml` + `../tft-waterfall/tft-waterfall.toml` (bench only) | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 The golden test `tests/golden/test_scope_layout.py` checks these pins, and checks the

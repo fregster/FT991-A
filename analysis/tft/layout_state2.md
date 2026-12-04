@@ -1467,6 +1467,12 @@ rectangle, transmit), `test_scope_painters.py`, `test_scope_scroll.py`,
 
 ## 20. Freed-block allocation (one table for Classic and the New layout)
 
+The engine (`scope-layout-s2.toml`) owns its tables for every state index, Classic's 0-4 and
+the New layout's 5-6 (PR 3b, option E). Outside the freed block it also uses the pad: S1's
+tap step at 0x0C001B90-0x0C001BB1 (`advance_asm`, 34 bytes, `scope-layout.toml`), S2's
+tap-rule word at 0x0C001BBC and its path routine at 0x0C001BC0-0x0C001BEB (`path_asm`, 44
+bytes).
+
 The repack of frames 825-832 frees 0x0C098A20-0x0C0E3F80 (`images.md` §5). Classic (the
 engine and its art, `scope-layout-s2.toml`) grows **up** from the bottom; the New layout
 (`new-layout.toml`) grows **down** from the top. Each owner stays inside its range; a new
@@ -1476,15 +1482,18 @@ engine and its art, `scope-layout-s2.toml`) grows **up** from the bottom; the Ne
 |---|---|---|
 | 0x0C098A20-0x0C09E9DB | frames 825-832, row-RLE (the repack itself) | both (same record) |
 | 0x0C09E9DC-0x0C0B1FFF | state-2 art and WATER FALL sprites (32 images, up to 0x0C0B0EEC + its size) | Classic c1/c2 |
-| 0x0C0B2000-0x0C0B206F | bar-zone clear hook (`rect_asm`, 112 bytes) | Classic c2 |
-| 0x0C0B20A0-0x0C0B2B7F | engine tables (`engine_tail`, 2784 bytes) | Classic c2/S3a/S3b |
-| 0x0C0B2B80-0x0C0B2C0B | tap-area routine (`touch_asm`, 140 bytes) | Classic S3b |
-| 0x0C0B2C10-0x0C0B2C23 | tap areas (`touch_areas`, 20 bytes) | Classic S3b |
-| 0x0C0B2C40-0x0C0B2C8F | start-state routine (`start_asm`, 80 bytes, §22) | Classic |
-| 0x0C0B3000-0x0C0B31BF | painter (`paint_asm`, 448 bytes) | Classic S3a |
-| 0x0C0B3200-0x0C0B3303 | scroll hook (`scroll_asm`, 260 bytes) | Classic S3b |
+| 0x0C0B2000-0x0C0B207F | bar-zone clear hook (`rect_asm`, 128 bytes) | engine (Classic c2, 3b) |
+| 0x0C0B20A0-0x0C0B20DF | tap rule (`tap_asm`, 64 bytes) | engine PR 3b |
+| 0x0C0B20E0-0x0C0B2B7F | free (the engine tables moved to the reserve in PR 3b) | engine |
+| 0x0C0B2B80-0x0C0B2C1B | tap-area routine (`touch_asm`, 156 bytes) | engine (Classic S3b, 3b) |
+| 0x0C0B2C40-0x0C0B2C87 | start-state routine (`start_asm`, 72 bytes, §22) | engine (Classic, 3b) |
+| 0x0C0B3000-0x0C0B31CF | painter (`paint_asm`, 464 bytes) | engine (Classic S3a, 3b) |
+| 0x0C0B3200-0x0C0B3317 | scroll hook (`scroll_asm`, 280 bytes) | engine (Classic S3b, 3b) |
 | 0x0C0B3800-0x0C0C8B9B | full-screen art (19 images) | Classic S3b |
-| 0x0C0C8B9C-0x0C0CBFFF | free, reserved for Classic | Classic |
+| 0x0C0C8B9C-0x0C0C983F | engine tables, seven states (`engine_tail`, 3236 bytes): hook table, state map (32 bytes), cell maps, painter blocks, extra records, scroll rows, bar rows | engine PR 3b |
+| 0x0C0C9840-0x0C0C998B | engine byte tables (`byte_tables`, 332 bytes, kind "bytes") | engine PR 3b |
+| 0x0C0C998C-0x0C0C99A7 | tap areas (`touch_areas`, 28 bytes) | engine PR 3b |
+| 0x0C0C99A8-0x0C0CBFFF | free, reserved for the engine (the New indices' tables in 3b step 2) | engine |
 | 0x0C0CC000-0x0C0CCD1F | VFO-A glyphs (`nl-a-*`, 11 images) | New layout PR 2 |
 | 0x0C0CCD20-0x0C0D5CFF | free, reserved for the New layout (PR 3b: painter blocks, tiles, tag) | New layout |
 | 0x0C0D5D00-0x0C0D5FAB | drawing-context save area (`ctx_save_asm`, 684 zero bytes, written at run time, §21) | New layout PR 3a |
@@ -1541,6 +1550,11 @@ pointer is at 0x0C31CEA0. An earlier note said the fill writes nothing in the co
     if stock left a wide pen set.
 
 ## 22. Start state from menu 158 [verified]
+
+> **PR 3b:** the routine no longer excludes NEW. A 158 change applies in both styles (under
+> NEW, byte 4 shows SPECTRUM ONLY and any other byte SPLIT, `scope_layouts.md` §7.13), so a
+> 159 change also re-applies 158 both ways. The NEW-exclusion text below describes #222 as
+> it merged.
 
 Item 158 (`patches/menu-display/`, WS7 #164) chooses the Classic layout state at power-on;
 C-M 5.4 asks that the TFT also change layout at once when the item changes, keep it over
