@@ -40,8 +40,8 @@ Decide whether the vendor CAT commands `YN` and `YL` (`patches/cat-dnr/`,
 `docs/cat/vendor-commands.md`) can be released with `main-final`:
 
 - `YN` reads and sets the same setting as menu 162 DNR ALGORITHM, with the YN numbering
-  (0 AUTO, 1 LMS, 2 Wiener), keeps it over a power cycle, and the DSP follows it;
-- `YN3;` (NLMS, not yet in this image) and every malformed form answer `?;`;
+  (0 AUTO, 1 LMS, 2 Wiener, 3 NLMS), keeps it over a power cycle, and the DSP follows it;
+- `YN3;` selects NLMS (menu 162 `NLMS`), and every malformed form answers `?;`;
 - `YL` reads and sets the stock DNR level (01–15) exactly as `RL0` does, and never
   switches DNR on or off;
 - `RL`, `NR` and `EX162` answer exactly as before.
@@ -93,7 +93,8 @@ the TFT. Their build commands and SHA-256 are in section 2 of `round-c-main`,
 | `YN;` | `YN2;` | `EX162;` → `EX1621;`; menu 162 shows `WIENER` |
 | `YN0;` | nothing | |
 | `YN;` | `YN0;` | `EX162;` → `EX1620;`; menu 162 shows `AUTO` |
-| `YN3;` | `?;` | `YN;` still `YN0;` (NLMS is not in this image) |
+| `YN3;` | nothing | `YN;` → `YN3;`; `EX162;` → `EX1623;`; menu 162 shows `NLMS` |
+| `YN0;` | nothing | `YN;` → `YN0;` |
 | `YN4;` | `?;` | |
 | `YN00;` | `?;` | |
 | `YNA;` | `?;` | |
@@ -109,7 +110,9 @@ the TFT. Their build commands and SHA-256 are in section 2 of `round-c-main`,
    for about 10 s after each of `YN1;` (LMS), `YN2;` (Wiener) and `YN0;` (AUTO).
    **Expect:** the same change in sound as turning menu 162 to `LMS`, `WIENER` and `AUTO`
    (`round-c-main` 5.3 step 5): Wiener a steadier background without LMS's "watery"
-   artefacts, and AUTO in USB sounds like Wiener. Each change takes effect within about a
+   artefacts, and AUTO in USB sounds like Wiener. Then `YN3;` (NLMS): with a DF that has no
+   NLMS it sounds exactly as AUTO; with `dnr-v2b-nlms` in DF, as menu 162 `NLMS`. Each change
+   takes effect within about a
    second, with at most a short gap; no click, howl or reset.
    **Record:** what you hear for each, and any gap or noise at the switch.
 

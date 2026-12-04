@@ -74,7 +74,7 @@ patch_sets = [
   "patches/cat-ext/cat-ext.toml",
   "patches/cat-dnr/cat-dnr.toml",
 ]
-output_sha256 = "b94184831fb19a7f21fbd549b24d0ca87438736622b03a65bd3d2fb44695b230"
+output_sha256 = "53964b0c2633eea80423c0ec720dfc9e411abb2d4b5cfac1c47bd09961113318"
 bench = ["round-a-stock", "round-c-main"]
 requires = ["dsp-final", "tft-final"]
 

@@ -7,9 +7,9 @@
 # release/products.toml against every build both files pin).
 
 [cat-dnr]
-"cat-ext/cat-ext + cat-dnr/cat-dnr" = "3d80c714b8febdc526be2c3d172ad9c40be03f021d3f4ab58824933b71819afb"
-"menu-ext/menu-ext + menu-dsp/menu-dsp + cat-ext/cat-ext + cat-dnr/cat-dnr" = "b921e0030c14560bc951173a82d1656206f8618853bdaee42a67e1838064df9b"
-"menu-ext/menu-ext + scope-spans/scope-spans + cat-build-id/cat-build-id + menu-dsp/menu-dsp + scope-frame/scope-frame + menu-display/menu-display + ext-tx/ext-tx-core + ext-tx/ext-tx-menu + tx-status-bit/tx-status-bit + tile-keys/tile-keys + po-in-tx/po-in-tx + menu-waterfall/menu-waterfall + rx-state-bits/rx-state-bits + cat-ext/cat-ext + cat-dnr/cat-dnr" = "b94184831fb19a7f21fbd549b24d0ca87438736622b03a65bd3d2fb44695b230"
+"cat-ext/cat-ext + cat-dnr/cat-dnr" = "a772dd4745aa901ae8c9d5540e6f6016c768d1e06b697b7ae1eacd1b760af28b"
+"menu-ext/menu-ext + menu-dsp/menu-dsp + cat-ext/cat-ext + cat-dnr/cat-dnr" = "cf7960ecbf755ce5627c60648d0e3718226f5b0916d3bd367638be70ce79d347"
+"menu-ext/menu-ext + scope-spans/scope-spans + cat-build-id/cat-build-id + menu-dsp/menu-dsp + scope-frame/scope-frame + menu-display/menu-display + ext-tx/ext-tx-core + ext-tx/ext-tx-menu + tx-status-bit/tx-status-bit + tile-keys/tile-keys + po-in-tx/po-in-tx + menu-waterfall/menu-waterfall + rx-state-bits/rx-state-bits + cat-ext/cat-ext + cat-dnr/cat-dnr" = "53964b0c2633eea80423c0ec720dfc9e411abb2d4b5cfac1c47bd09961113318"
 
 [ext-tx-label]
 "ext-tx-label/ext-tx-label" = "1ce7b965bd796b6b51027ce510a9bebbb8804ea6ca8ae7c210c2c15cb2ed4310"
