@@ -1,9 +1,9 @@
-# Bench procedure: New layout meter and VFO-A digits (WS8, split needles, Saira digits and the Classic fallback)
+# Bench procedure: New layout meter, VFO-A digits and status line (WS8, split needles, Saira digits, status line and the Classic fallback)
 
 | field | value |
 |---|---|
 | ID | new-layout |
-| Version | 1 |
+| Version | 2 |
 | Owner | WS8 (scope layouts, New layout §7.8) |
 | Targets | TFT |
 | Radio activity | flash, transmit into a dummy load |
@@ -55,7 +55,7 @@ TFT only. Build locally and check the SHA-256 before flashing. Never commit imag
 | label | what | how to get it | expected SHA-256 |
 |---|---|---|---|
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
-| **N** | New-layout art, needle routine and meter hook | `uv run ft991a build <stock> patches/scope-layout/new-layout.toml -o build-N` | `79d03579b7a5eed2056be39393b465b5a30c4af08fd3ddab635c75a926b3bc3e` |
+| **N** | New-layout art, needle routine, meter, digits and status-line hooks | `uv run ft991a build <stock> patches/scope-layout/new-layout.toml -o build-N` | `7573a210aab65a6b5f8ce55ce96eb174ed8bd97e01430dab35df220d87765869` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a`.
@@ -141,6 +141,43 @@ redraws them from fresh values once CLASSIC is selected again is inferred, not p
    flicker. **Record:** a video.
 5. Set menu 159 = CLASSIC. **Expect:** the stock digits return within one second.
 
+### 5.6 Status line (N)
+
+The hook draws the stock sub display and then paints the status line over y 59-86 in the
+same redraw. That the screen is presented from a back buffer is **inferred**, so step 7
+looks for flicker.
+
+1. With menu 159 = CLASSIC, look at the sub display (VFO-B, CLAR) and the icon row in RX,
+   in split, and in a memory channel. **Expect:** exactly as on **S**. Open MENU and the F
+   menu in CLASSIC and in NEW. **Expect:** their sub display is stock in both (rule P0).
+2. Set menu 159 = NEW in RX on 14 MHz with RF PWR as the MULTI function. **Expect:** a
+   1 px rule in the menu 006 colour at y 76, `RF` and the 32-segment bar under it with
+   ticks at 5, 25 and 50 W. The clock is at the right, and nothing from the stock sub
+   display or icon row shows between the tiles row and the scope. Turn RF PWR from 5 to
+   100 W. **Expect:** the bar follows. Segments for 80-90 W are yellow and 90-100 W red.
+   In AM, every segment above 25 W is red. On 144 MHz the scale is 50 W and nothing is
+   yellow. **Record:** photos at 50 W and 100 W on 14 MHz, and at 100 W in AM.
+3. With WS7's `rx-state-bits` MAIN, step AGC through FAST, MID, SLOW, OFF and AUTO, and
+   toggle NB and DNR. **Expect:** grey `AGC-F`, `AGC-M`, `AGC-S`, `AGC-OFF` or `AGC-A*`,
+   then `NB` and `DNR`, right-aligned to x 205, with nothing left over after each change.
+   With a stock MAIN: no AGC/NB/DNR badges. **Record:** a photo of AGC-OFF + NB + DNR.
+4. Recall a memory channel. **Expect:** the AGC badges go, and grey `B` plus the VFO-B
+   frequency ends at x 205. **Record:** a photo.
+5. Set CTCSS ENC, DEC and DCS in turn, and start and stop the voice recorder. **Expect:**
+   `ENC` / `DEC` / `DCS` and `REC` / `PLAY` as text badges. With split or a repeater
+   shift on and VOX on, `VOX` shows between them and the clock.
+6. Transmit into the dummy load at full power with a mismatched load only if the bench
+   has one for the HI-SWR check (otherwise skip and log it). **Expect:** the red `HI-SWR`
+   badge in place of the tone and REC badges.
+7. Watch the status line for 30 s while you switch RX and TX (5 s transmissions into the
+   dummy load), change AGC, NB and DNR, and turn the MULTI knob. **Expect:** no flicker and
+   no black flash on the rule, bar, badges or clock. **Record:** a 30 s video.
+8. With extended TX enabled (menu 154, WS7), in NEW. **Expect:** magenta `EXT TX` in place
+   of the status-line clock, in RX and TX. The Classic header label of `ext-tx-label` is
+   unchanged in CLASSIC. **Record:** a photo of each.
+9. Set menu 159 = CLASSIC. **Expect:** the stock sub display and icon row are back within
+   one second.
+
 ## 6. Stop conditions
 
 Stop and go to section 7 (rollback) if any of these happens:
@@ -148,6 +185,9 @@ Stop and go to section 7 (rollback) if any of these happens:
 - the display stays blank, freezes, shows garbage, or the radio restarts by itself;
 - 5.1 or 5.2: anything differs from stock with 159 = CLASSIC;
 - 5.3: a needle points outside its arc, or the meter area flickers or tears;
+- 5.6 step 7: the status line flickers or flashes black during RX/TX or badge changes (it
+  disproves the inferred back buffer: the hook must then skip the stock sub display);
+- 5.6 step 8: `EXT TX` is missing in NEW while extended TX is enabled (safety);
 - 5.4: the stock bar or peak hold stays wrong for more than a few seconds after the switch
   (record it: this disproves the inferred redraw);
 - the wattmeter shows anything unexpected, or the radio keys without PTT;
@@ -177,6 +217,7 @@ Copy into `docs/bench/logs/new-layout-<YYYY-MM-DD>.md`.
 | 5.3 NEW: S needle in RX; TX scale swap; needle vs stock bar end; PO needle (N2, #172) | |
 | 5.4 back to CLASSIC: bar and peak hold correct within 1 s? (inferred redraw) | |
 | 5.5 VFO-A digits: CLASSIC stock; NEW Saira digits, leading blanks, keypad, TX, back to stock | |
+| 5.6 status line: CLASSIC stock; NEW rule, bar zones, AGC/NB/DNR, memory VFO-B, badges, HI-SWR, 30 s flicker watch, EXT TX, back to stock | |
 | stop conditions hit | |
 | rollback done and checked | |
 | notes | |

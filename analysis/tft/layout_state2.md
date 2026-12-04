@@ -1484,5 +1484,9 @@ engine and its art, `scope-layout-s2.toml`) grows **up** from the bottom; the Ne
 | 0x0C0B3200-0x0C0B3303 | scroll hook (`scroll_asm`, 260 bytes) | Classic S3b |
 | 0x0C0B3800-0x0C0C8B9B | full-screen art (19 images) | Classic S3b |
 | 0x0C0C8B9C-0x0C0CBFFF | free, reserved for Classic | Classic |
-| 0x0C0CC000-0x0C0DBADB | free, reserved for the New layout's code and tables | New layout |
+| 0x0C0CC000-0x0C0CCD1F | VFO-A glyphs (`nl-a-*`, 11 images) | New layout PR 2 |
+| 0x0C0CCD20-0x0C0D5FFF | free, reserved for the New layout (PR 3b: painter blocks, tiles, tag) | New layout |
+| 0x0C0D6000-0x0C0D7BFF | status-line mask font (`mask_font`, 1994 bytes; 0x1C00 reserved) | New layout PR 3a |
+| 0x0C0D7C00-0x0C0D8DFF | status-line hook and its tables (`status_asm`, 2316 bytes; 0x1200 reserved) | New layout PR 3a |
+| 0x0C0D8E00-0x0C0DBADB | digits hook, meter hook, needle routine and span blocks | New layout PR 2 |
 | 0x0C0DBADC-0x0C0E3F7F | generated images (13, packed down from the top) | New layout |

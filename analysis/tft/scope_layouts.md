@@ -573,6 +573,67 @@ inclusive pixel ranges on the 320×240 screen.
   - The stock leading-zero rule (fb8 b6) is not copied yet: the hook blanks leading MHz
     zeros as the model does [inferred to match the stock look; bench].
 
+- **Status line at run time (PR 3a).**
+  - **Site [verified, golden test `test_the_sub_display_literal_is_only_called_through`].**
+    The stock sub display 0x0C00A082 draws y 59–86 (VFO-B, CLAR, C4FM text, §1). The
+    literal-pool word 0x0C008BEC holds it and is read only by five `mov.l @(disp,PC)` each
+    followed by `jsr/n` on the same register: 0x0C008A66, 0x0C008ABA, 0x0C008AE4 and
+    0x0C008B0E (the four fb1 branches of the main screen 0x0C008A04) and 0x0C008B96 (the
+    MENU routine 0x0C008B58). Nothing else reads it with a PC-relative load or `mova`. The
+    only other holder of 0x0C00A082, 0x0C008EE0, is read only after 0x0C008B58. The clock
+    literal 0x0C009C1C stays `ext-tx-label`'s.
+  - **Gate.** Rule P0 first: the screen-frame byte 0x0C37D30C must be 0x20 or 0x21, so the
+    MENU call (and every other page) stays stock. Then the style test of the other hooks: a
+    frame-0x21 record with byte 0 bit 3 set. Otherwise the hook jumps to the stock routine
+    with r4 unchanged.
+  - **Overdraw, not skip.** With 159 = NEW the hook calls the stock routine first, so all its
+    side effects happen exactly as in Classic. This includes the blit-area counter
+    0x0C37FEF4, which the blit 0x0C025A00 accumulates; its only other reader, 0x0C0259F8,
+    has no caller [verified, literal and `bsr` census]. The hook then sets its own clip to
+    x 0–319, y 59–86 and fills it black, which covers every stock sub-display and icon-band
+    pixel of those rows. That is checked by emulation in `tests/test_new_layout_status.py`.
+    The status line follows, in the same call of 0x0C008A04, before the soft keys and the
+    meter box [verified, code order].
+    - That the pass draws to a back buffer, which 0x0C0279E4 / 0x0C0279C0 present, is
+      **inferred** (`layout_state2.md` §6). Bench `new-layout` 5.6 step 7 watches for
+      flicker, and a failure there is a stop condition.
+  - **Drawing context [verified, code of 0x0C0287BC, 0x0C0288B0 and 0x0C056B48].**
+    - SET_CLIP stores only the clip rect at ctx + 24 (8 bytes, through the copy
+      0x0C056B48).
+    - SET_COLOUR stores only ctx + 640 (the colour as given) and ctx + 36 (the colour, or
+      its converted form).
+    - The hook saves those four words after the stock call and writes them back before it
+      returns. The soft keys and the meter box therefore inherit exactly the clip and
+      colour the stock sub display left, and no proof about their own colour setup is
+      needed.
+    - That the stock fill 0x0C025B1C writes nothing in the ctx is **inferred**: its first
+      calls only read ctx + 24, 54, 56 and 66. The stock sub display and the PR 2 hooks
+      call it the same way.
+  - **Text.** The `nl-text-9` strip becomes a mask font (`mask_font`): per glyph, its
+    advance and its ink as rects relative to the pen and the baseline. Each rect is one
+    stock fill in the colour of the moment, so one table serves every text colour and the
+    stock blit is not used.
+    - The model's `glyph_rects` is checked to be exactly the strip's ink.
+    - About 40–60 fill rects per badge string; a busy status line takes a few hundred fills
+      per redraw. Whether that costs visible time is **unverified** until the bench.
+  - **Content.** As `_status_line`:
+    - the accent rule;
+    - `RF` / `MLT`;
+    - the 32-segment bar, with the §7.9 zones from five 8-byte entries and two lit-segment
+      tables;
+    - the VFO-B text in memory states, else the AGC/NB/DNR badges;
+    - HI-SWR, or else the tone and REC/PLAY badges;
+    - VOX, and the GPS mark;
+    - `EXT TX` (magenta) in place of the clock.
+
+    A clock nibble over 9 draws blank, in the model and the hook alike.
+  - **Proof.** `tests/test_new_layout_status.py` runs the hook in `tests/sh2a_emu.py` over
+    182 frames, each as frame 0x20 and 0x21, with the stock calls stubbed and a fill that
+    paints. Every pixel of y 76–86 must equal the model's `render`, and y 59–75 must be
+    black. Other pages and Classic must reach the stock routine with r4 unchanged, without
+    drawing. The ctx words must come back as the stock routine left them, with no other
+    ctx byte written. The callee-saved registers and the stack must be preserved.
+
 - **The stock clear of y 201–205 must go.** The routine 0x0C00AC28 clears those rows
   (`status_block.md` §3). In v2 they hold waterfall rows 201 and the frame, so ending the
   frame at y 200 is no longer the alternative: the New-layout record skips that clear.
