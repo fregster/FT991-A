@@ -65,7 +65,7 @@ official file of the chip.
 | label | CPU | what | how to get it | expected SHA-256 |
 |---|---|---|---|---|
 | **S-DSP** | DSP | stock `AH067_V0112.dat` | official download | `56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5` |
-| **DF** | DSP | final: DNR v2 stage B (Wiener) with the v2a parameter rows | `uv run ft991a build <stock> patches/dnr-v2b/dnr-v2b-noborrow.toml patches/dnr-v2a/dnr-v2a-params.toml -o build-DF` | `97a55e27fe1a2dc41e0a1712c5311b99c8313e8a5037d2c01cf3563781a78ee5` |
+| **DF** | DSP | final: DNR v2 stage B (Wiener) with the v2a parameter rows | `uv run ft991a build <stock> patches/dnr-v2b/dnr-v2b-noborrow.toml patches/dnr-v2a/dnr-v2a-params.toml patches/perf-idle/perf-idle.toml patches/perf-lms/perf-lms.toml -o build-DF` | `9d3495c34afdb87586b698b1b759fd2a94ae30548fa34322831f35a24b095bb4` |
 
 Updater, DSP: the official `FW-DSP.exe` 2.1.0.3, SHA-256
 `07ca8d4d1627548dab2d66aa7f0e1f138a8dacdaac030fad42d8856a330c6a95`, on your own Windows PC.

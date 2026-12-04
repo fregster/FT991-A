@@ -169,7 +169,7 @@ MF: Final = Image(
     "MAIN",
     "final: release 1 plus DNR menus 160–162, scope settings to the TFT, display menus "
     "158–159, extended TX (item 154), TX flag, New-layout tile keys, PO in TX, waterfall "
-    "menus 155–157, AGC/NB/DNR state bits",
+    "menus 155–157, AGC/NB/DNR state bits, vendor CAT command table",
     "main-final",
 )
 DF: Final = Image(
