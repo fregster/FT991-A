@@ -118,12 +118,12 @@ def _status_tables() -> bytes:
     return tables
 
 
-def _mask_font(strip: str) -> Callable[[], bytes]:
+def _mask_font(strip: str, *, partial: bool = False) -> Callable[[], bytes]:
     """The New-layout mask font of ``strip`` (``new_layout.py`` ``mask_font``)."""
 
     def build() -> bytes:
         nl = _display_tool("new_layout")
-        font: bytes = nl.mask_font(nl.load_art().strips[strip])
+        font: bytes = nl.mask_font(nl.load_art().strips[strip], partial=partial)
         return font
 
     return build
@@ -138,6 +138,7 @@ BYTES_SECTIONS: dict[tuple[str, int], Callable[[], bytes]] = {
     ("patches/scope-layout/new-layout.toml", 0x0C0D8A00): _status_tables,
     ("patches/scope-layout/new-layout.toml", 0x0C0CD000): _mask_font("nl-text-11"),
     ("patches/scope-layout/new-layout.toml", 0x0C0CE000): _mask_font("nl-tag"),
+    ("patches/scope-layout/new-layout.toml", 0x0C0D0000): _mask_font("nl-digits-b", partial=True),
 }
 
 

@@ -124,12 +124,19 @@ BOXES: Final[dict[str, Box]] = {
     "badge-mode-a": (132, 15, 170, 24),
     "badge-b-label": (132, 27, 170, 36),
     "badge-mode-b": (132, 38, 170, 47),
-    "c4fm": (136, 48, 162, 52),
+    #: C4FM sub-mode text (DN / VW / AN): 27 x 6, the 6 ink rows of nl-text-9's capitals
+    #: (§7.5 gave 27 x 5, which no strip fits); y 53 is free right of the arc box.
+    "c4fm": (136, 48, 162, 53),
     "channel-badge": (134, 31, 168, 47),
+    #: §7.10, SPLIT in a memory state: the channel badge compressed into the VFO-B label's
+    #: place, above the VFO-B mode badge.
+    "channel-badge-split": (134, 27, 168, 36),
     "vfo-a": (172, 4, 318, 28),
     "vfo-b-row": (172, 31, 318, 49),
     "vfo-b": (172, 33, 318, 49),
     "tag": (178, 31, 318, 49),
+    #: C4FM station text (§7.11): the EMERGENCY badge, right-aligned on the row's lower line.
+    "emergency": (258, 40, 318, 49),
     **{
         f"tile-{i}": (TILE_X0 + TILE_PITCH * i, 55, TILE_X0 + TILE_PITCH * i + 77, 74)
         for i in range(4)
@@ -153,6 +160,31 @@ BOXES: Final[dict[str, Box]] = {
     "spectrum-only": (10, 90, 10 + SCOPE_W - 1, 90 + SPECTRUM_ONLY_ROWS - 1),
     "soft-keys": (0, 206, 319, 239),
 }
+#: The rectangles the status hook clears black above the band (PR 3d), so no stock header,
+#: top-bar or meter-strip pixel shows through: y 0-53, except the arc art (the meter hook
+#: blits it, opaque, later in the same pass) and the VFO-A box (the digits hook drew it
+#: earlier in the same pass).
+TOP_CLEAR: Final[tuple[Box, ...]] = (
+    (0, 0, 319, 1),
+    (0, 2, 1, 51),
+    (128, 2, 171, 51),
+    (172, 2, 319, 3),
+    (319, 4, 319, 28),
+    (172, 29, 319, 51),
+    (0, 52, 319, 53),
+)
+#: C4FM sub-mode text by frame byte 2 bits 7-5, as the stock icons 856 / 852 / 854 / 855 /
+#: 853 (0x0C009646) [verified]; the other codes draw nothing.
+C4FM_SUBMODES: Final = {1: "DN", 2: "VW", 5: "DN", 6: "VW", 7: "AN"}
+C4FM_BASELINE: Final = 54
+#: C4FM station text in the VFO-B row: the callsign on the upper line, then the distance and
+#: unit (or the EMERGENCY badge) right-aligned on the lower line.
+CALL_BASELINE, DISTANCE_BASELINE = 41, 48
+#: Frame byte 37 bit 6 shows the distance and unit, bit 7 picks mile (image 858) over km
+#: (image 857); frame byte 35 bits 7 and 3 together mean EMERGENCY (image 869) [verified,
+#: 0x0C00A3EE-0x0C00A4BC].
+DISTANCE_BIT, MILE_BIT, EMERGENCY_BITS = 0x40, 0x80, 0x88
+UNITS: Final = ("km", "mile")
 DIVIDER_Y: Final = 130
 STATUS_RULE_Y: Final = 76
 #: The text baselines (screen rows) the strips are drawn on.
@@ -441,14 +473,17 @@ def engine_data(scope: str) -> EngineData:
     )
 
 
-def make_frame(fields: dict[int, int | bytes]) -> bytes:
-    """A frame 0x20: every byte zero (the channel and tag spaces) except ``fields``.
+def make_frame(fields: dict[int, int | bytes], *, base: bytes | None = None) -> bytes:
+    """A frame 0x20: ``base`` (or all zero but the channel and tag spaces) under ``fields``.
 
     A ``bytes`` value fills consecutive frame bytes from its index.
     """
-    frame = bytearray(FRAME_SIZE)
-    frame[0] = 0x20
-    frame[41:56] = b" " * 15
+    if base is None:
+        frame = bytearray(FRAME_SIZE)
+        frame[0] = 0x20
+        frame[41:56] = b" " * 15
+    else:
+        frame = bytearray(base)
     for index, value in fields.items():
         if isinstance(value, bytes):
             frame[index : index + len(value)] = value
@@ -839,9 +874,18 @@ class Strip:
     advances: dict[str, int]
     key: int
 
+    def advance(self, char: str) -> int:
+        """The pen advance of ``char``; a character the strip lacks advances as its ``0``.
+
+        Such a character draws nothing: the CLAR offset is ASCII from MAIN, so a byte that is
+        not a digit, a point or a sign keeps its tabular cell blank (the hook's font does the
+        same, :func:`mask_font` with ``partial``).
+        """
+        return self.advances.get(char, self.advances.get("0", 0))
+
     def width(self, text: str) -> int:
         """The pen advance of ``text``."""
-        return sum(self.advances[c] for c in text)
+        return sum(self.advance(c) for c in text)
 
 
 @dataclass(frozen=True)
@@ -983,6 +1027,14 @@ def needle_spans(
 #: (0x0C015128-0x0C015182): set clip, set colour, fill rect; ctx is the word at CTX_CELL.
 CTX_CELL: Final = 0x0C31CEA0
 SET_CLIP, SET_COLOUR, FILL_RECT = 0x0C0287BC, 0x0C0288B0, 0x0C025B1C
+#: The fill paints a rect's 1 px edge in the pen colour (ctx + 36, SET_COLOUR) and its
+#: interior in a second colour, ctx + 60, which 0x0C055950(ctx, 0x00RRGGBB) sets (it also
+#: keeps the colour as given at ctx + 648) [verified by emulation, layout_state2.md §21].
+#: Stock sets both before each fill, through 0x0C02886C; a stock text routine leaves ctx +
+#: 60 white on the main screen. So every New fill sets both to its colour (PR 3d).
+SET_FILL: Final = 0x0C055950
+#: The two context words SET_FILL writes (the converted colour and the colour as given).
+FILL_WORD, FILL_GIVEN = 60, 648
 #: The FPSCR mask stock applies after every call (``and`` 0xFFE7FFFF).
 FPSCR_MASK: Final = 0xFFE7FFFF
 #: A rect is (x min, y min, x max, y max), s16 each. The stock fill includes its far edges
@@ -1026,9 +1078,11 @@ def needle_asm() -> str:
     """SH-2A source of the needle routine (our own code).
 
     Called with r4 = a band block (:func:`band_block`) and r5 = the step (clamped to 0..72).
-    It sets the clip to the band's box and the needle colour, fills one rect per span, and
-    resets the clip to the whole surface. It saves r10-r14 and PR, and applies stock's FPSCR
-    mask after every call, as the stock meter routine does.
+    It sets the clip to the band's box and the needle colour (pen and interior,
+    :data:`SET_FILL`), fills one rect per span, and resets the clip to the whole surface. The
+    two interior-colour words of the context (:data:`FILL_WORD`, :data:`FILL_GIVEN`) are put
+    back as it found them. It saves r10-r14 and PR, and applies stock's FPSCR mask after
+    every call, as the stock meter routine does.
     """
     fix = ("\tsts fpscr,r2", "\tmov.l 95f,r1", "\tand r1,r2", "\tlds r2,fpscr")
     return "\n".join(
@@ -1042,6 +1096,11 @@ def needle_asm() -> str:
             "\tmov r1,r10",
             "3:\tmov.l 91f,r13",
             "\tmov.l @r13,r13",
+            # the fill colour words as the caller left them (put back at the end)
+            f"\tmov.l @({FILL_WORD},r13),r0",
+            "\tmov.l r0,@-r15",
+            f"\tmov.l @({FILL_GIVEN},r13),r0",
+            "\tmov.l r0,@-r15",
             "\tmov r13,r4",
             "\tmov r14,r5",
             "\tmov.l 92f,r3",
@@ -1050,6 +1109,11 @@ def needle_asm() -> str:
             "\tmov r13,r4",
             "\tmov.l @(8,r14),r5",
             "\tmov.l 93f,r3",
+            "\tjsr/n @r3",
+            *fix,
+            "\tmov r13,r4",
+            "\tmov.l @(8,r14),r5",
+            "\tmov.l 96f,r3",
             "\tjsr/n @r3",
             *fix,
             "\tmov r10,r0",
@@ -1075,6 +1139,10 @@ def needle_asm() -> str:
             "\tmov.l 92f,r3",
             "\tjsr/n @r3",
             *fix,
+            "\tmov.l @r15+,r0",
+            f"\tmov.l r0,@({FILL_GIVEN},r13)",
+            "\tmov.l @r15+,r0",
+            f"\tmov.l r0,@({FILL_WORD},r13)",
             "\tmovmu.l @r15+,r10",
             "\trts/n",
             "\t.align 2",
@@ -1083,6 +1151,7 @@ def needle_asm() -> str:
             f"93:\t.long 0x{SET_COLOUR:08X}",
             f"94:\t.long 0x{FILL_RECT:08X}",
             f"95:\t.long 0x{FPSCR_MASK:08X}",
+            f"96:\t.long 0x{SET_FILL:08X}",
             "",
         )
     )
@@ -1606,6 +1675,22 @@ FONT9_MAX: Final = 0x1C00
 FONT11_AT: Final = 0x0C0CD000
 FONT_TAG_AT: Final = 0x0C0CE000
 FONT_MAX: Final = 0x1000
+#: PR 3d: the top section (``top_asm``: y 0-53 cleared, the arc box, the right column, the
+#: VFO-B row) and the VFO-B digit mask font (``nl-digits-b``), in the New layout's free
+#: range 0x0C0CF000-0x0C0D59FF (layout_state2.md §20). The section is its own assembly (one
+#: section stays under the firmware guard's 4096 bytes); it calls the status hook's
+#: helpers through the ``bra`` table at STATUS_AT + 16 (:data:`HELPERS`), with r9 (the
+#: scratch frame), r13 (the status hook's pool) and r14 (the common block) as that hook
+#: set them, and its own pool's address in the scratch word :data:`TOP_POOL_SLOT`.
+TOP_AT: Final = 0x0C0CF000
+TOP_STAG_AT: Final = TOP_AT + 4
+TOP_MAX: Final = 0x1000
+FONTB_AT: Final = 0x0C0D0000
+FONTB_MAX: Final = 0x800
+HELPERS: Final = ("s_colour", "s_fill", "s_rects", "s_text", "s_right", "s_width", "s_copy",
+                  "s_trim", "s_acc", "s_clip", "s_chan", "s_vfob")  # fmt: skip
+HELPER_BASE: Final = 16
+TOP_POOL_SLOT: Final = 60
 #: The hook's other entries, at fixed offsets from :data:`STATUS_AT` (one ``bra`` each):
 #: the DG-ID text (the top bar calls it in place of the stock routine), and the meter
 #: hook's context save and labels.
@@ -1690,22 +1775,25 @@ def glyph_rects(strip: Strip, char: str) -> tuple[tuple[int, int, int, int], ...
     return tuple(sorted((a + dx, b + dy, c + dx, d + dy) for a, b, c, d in out))
 
 
-def mask_font(strip: Strip) -> bytes:
+def mask_font(strip: Strip, *, partial: bool = False) -> bytes:
     """The status hook's font table for ``strip`` (printable ASCII, see :data:`FONT_FIRST`).
 
+    With ``partial`` the strip may lack characters: each one it lacks gets no ink and the
+    advance of its ``0`` (:meth:`Strip.advance`), as the model draws it (the VFO-B digits).
+
     Raises:
-        ValueError: a strip without every printable ASCII character, or an offset that does
-            not fit the table's s8 / u8 / u16 fields.
+        ValueError: a strip without every printable ASCII character (unless ``partial``),
+            or an offset that does not fit the table's s8 / u8 / u16 fields.
     """
     chars = [chr(FONT_FIRST + i) for i in range(FONT_GLYPHS)]
-    if strip.chars != "".join(chars):
+    if strip.chars != "".join(chars) and not partial:
         msg = f"{strip.name} is not the printable-ASCII strip"
         raise ValueError(msg)
-    head = bytes(strip.advances[c] for c in chars) + bytes(FONT_OFFSETS - FONT_GLYPHS)
+    head = bytes(strip.advance(c) for c in chars) + bytes(FONT_OFFSETS - FONT_GLYPHS)
     lists, offsets = [], []
     cursor = FONT_OFFSETS + 2 * FONT_GLYPHS
     for char in chars:
-        rects = glyph_rects(strip, char)
+        rects = glyph_rects(strip, char) if char in strip.chars else ()
         values = [v for r in rects for v in r]
         if len(rects) > 0xFF or any(not -128 <= v <= 127 for v in values):  # noqa: PLR2004
             msg = f"glyph {char!r} does not fit the font table"
@@ -1769,6 +1857,7 @@ def status_colours() -> dict[str, int]:
         "text": MODE_B_TEXT, "hiswr": HI_SWR_FILL, "on": BAR_ON, "off": BAR_OFF,
         "red": BAR_RED, "yellow": BAR_YELLOW, "tick": TICK, "ext": EXT_TX_RGB,
         "tile": TILE_FILL, "value-off": VALUE_OFF, "channel": CHANNEL_FILL, "tag": TAG_BLUE,
+        "mode-a": MODE_A_FILL, "mode-b": MODE_B_FILL,
     }  # fmt: skip
 
 
@@ -1783,7 +1872,20 @@ def status_tables() -> bytes:
     words = b"".join(rgb.to_bytes(4, "big") for rgb in status_colours().values())
     accents = b"".join(a.outline.to_bytes(4, "big") for a in ACCENTS)
     accents += b"".join(a.label.to_bytes(4, "big") for a in ACCENTS)
+    accents += b"".join(accent_fill(a).to_bytes(4, "big") for a in ACCENTS)
+    accents += b"".join(a.badge_text.to_bytes(4, "big") for a in ACCENTS)
     return words + accents + bar_tables()
+
+
+#: The accent tables in :func:`status_tables`: outline, label, state-badge fill and text.
+ACCENT_TABLES: Final = 4
+#: The state badge's fill word for an outline-only accent (RED): no fill, a 1 px outline.
+NO_FILL: Final = 0xFFFFFFFF
+
+
+def accent_fill(colours: Accent) -> int:
+    """The state badge's fill (§7.12): the accent, or :data:`NO_FILL` for RED (outline only)."""
+    return colours.outline if colours.filled else NO_FILL
 
 
 def table_words(data: bytes) -> str:
@@ -1932,7 +2034,7 @@ def status_asm(art: Art) -> str:
     labels = status_labels(art)
     colour_at = {name: 4 * i for i, name in enumerate(status_colours())}
     accents_at = STATUS_TABLES_AT + 4 * len(colour_at)
-    bar_at = accents_at + 8 * len(ACCENTS)
+    bar_at = accents_at + 4 * ACCENT_TABLES * len(ACCENTS)
     hi = BOXES["hi-swr"]
     gps = BOXES["gps"]
     gps_rects = (
@@ -1980,6 +2082,8 @@ def status_asm(art: Art) -> str:
         "\tnop",
         "\tbra e_mtext",
         "\tnop",
+        # the helpers the top section (top_asm) calls, one bra each at STATUS_AT + 16 + 4 i
+        *(line for name in HELPERS for line in (f"\tbra {name}", "\tnop")),
         "e_status:\tmovmu.l r8,@-r15",
         "\tmov r4,r14",
         *_asm_pool(),
@@ -2139,60 +2243,8 @@ def status_asm(art: Art) -> str:
         "\tand #15,r0",
         f"\tcmp/eq #{SUB_MEMORY},r0",
         "\tbf 3f",
-        "\tmov.l a_slots,r8",
-        "\tmov r9,r10",
-        f"\tadd #{TEXT_BUFFER + 2},r10",
-        "\tmov #1,r12",
-        "\tmov #10,r11",
-        "1:\tmov.b @(1,r8),r0",
-        "\textu.b r0,r2",
-        f"\ttst #{SLOT_POINT},r0",
-        "\tbf 5f",
-        "\tmov.b @r8,r0",
-        "\textu.b r0,r0",
-        "\tmov.b @(r0,r14),r0",
-        "\textu.b r0,r1",
-        "\tmov r2,r0",
-        f"\ttst #{SLOT_LOW},r0",
-        "\tbf 2f",
-        "\tshlr2 r1",
-        "\tshlr2 r1",
-        "2:\tmov #15,r0",
-        "\tand r0,r1",
-        "\tmov r2,r0",
-        "\tmov #9,r3",
-        f"\ttst #{SLOT_LEADING},r0",
-        "\tbt 4f",
-        "\ttst r12,r12",
-        "\tbt 4f",
-        "\ttst r1,r1",
-        "\tbt 6f",
-        "\tcmp/hi r3,r1",
-        "\tbt 6f",
-        "\tmov #0,r12",
-        "4:\tcmp/hi r3,r1",
-        "\tbt 6f",
-        "\tmov r1,r0",
-        "\tbra 7f",
-        "\tadd #48,r0",
-        "5:\tbra 7f",
-        "\tmov #46,r0",
-        "6:\tmov #32,r0",
-        "7:\tmov.b r0,@r10",
-        "\tadd #1,r10",
-        "\tdt r11",
-        "\tbf/s 1b",
-        "\tadd #2,r8",
-        "\tmov #0,r0",
-        "\tmov.b r0,@r10",
-        "\tmov r9,r4",
-        f"\tadd #{TEXT_BUFFER + 2},r4",
-        "1:\tmov.b @r4,r0",
-        "\tcmp/eq #32,r0",
-        "\tbf 2f",
-        "\tbra 1b",
-        "\tadd #1,r4",
-        "2:\tadd #-2,r4",
+        *call("s_vfob"),
+        "\tadd #-2,r4",
         "\tmov #66,r0",
         "\tmov.b r0,@r4",
         "\tmov #32,r0",
@@ -2205,7 +2257,12 @@ def status_asm(art: Art) -> str:
         *call("s_right"),
         "\tbra 9f",
         "\tnop",
-        "3:\tmov.b @(34,r14),r0",
+        # C4FM R:+ID, or the tag in a memory state with SPLIT (top_asm), in their place
+        "3:\tmov.l a_stag,r3",
+        "\tjsr/n @r3",
+        "\ttst r0,r0",
+        "\tbf 9f",
+        "\tmov.b @(34,r14),r0",
         "\tand #7,r0",
         "\ttst r0,r0",
         "\tbt 9f",
@@ -2359,6 +2416,10 @@ def status_asm(art: Art) -> str:
         f"2:\tadd #{TILE_BASES[3]},r5",
         "\tmov #3,r4",
         *call("s_tile"),
+        # PR 3d: y 0-53 cleared, the arc box, the right column and the VFO-B row (top_asm)
+        "\tmov.l a_top,r3",
+        "\tjsr/n @r3",
+        *_asm_font("a_font11"),
         # memory states (§7.10): the channel badge and the large tag
         "\tmov.b @(7,r14),r0",
         "\tand #15,r0",
@@ -2366,49 +2427,9 @@ def status_asm(art: Art) -> str:
         "\tbf 9f",
         "\tmov.l a_mem_rect,r4",
         *call("s_clip"),
-        "\tmov.b @(4,r14),r0",
-        "\textu.b r0,r0",
-        "\tmov #9,r1",
-        "\tcmp/hi r1,r0",
-        "\tbt 9f",
-        "\tmov #2,r1",
-        "\tcmp/hs r1,r0",
-        "\tbf 9f",
-        "\tmov r0,r8",
-        "\tshll2 r0",
-        "\tmov.l a_chan,r1",
-        "\tmov.l @(r0,r1),r4",
-        "\tmov r9,r10",
-        f"\tadd #{TEXT_BUFFER},r10",
-        "1:\tmov.b @r4+,r0",
-        "\tmov.b r0,@r10",
+        *call("s_chan"),
         "\ttst r0,r0",
-        "\tbf/s 1b",
-        "\tadd #1,r10",
-        "\tadd #-1,r10",
-        "\tmov r8,r0",
-        "\tcmp/eq #2,r0",
-        "\tbt 2f",
-        "\tcmp/eq #8,r0",
-        "\tbf 4f",
-        "2:\tmov r14,r4",
-        "\tadd #40,r4",
-        "\tmov #3,r5",
-        *call("s_copy"),
-        *call("s_trim"),
-        "\tmov r8,r0",
-        "\tcmp/eq #2,r0",
-        "\tbf 4f",
-        "\tmov r10,r2",
-        "\tadd #-1,r2",
-        "\tmov.b @r2,r0",
-        "\tcmp/eq #76,r0",
-        "\tbt 3f",
-        "\tcmp/eq #85,r0",
-        "\tbf 4f",
-        "3:\tmov #80,r0",
-        f"\tmov.b r0,@({TEXT_BUFFER},r9)",
-        "4:",
+        "\tbt 9f",
         *colour("channel"),
         "\tmov.l a_chan_box,r4",
         *call("s_rects"),
@@ -2752,11 +2773,124 @@ def status_asm(art: Art) -> str:
         "\tbf/s 1b",
         "\tand r1,r0",
         "\trts/n",
-        # ---- s_colour: r4 = 0x00RRGGBB
+        # ---- s_chan: the channel badge's text at the text buffer (§7.10); r0 = 1, or 0
+        # (and nothing written) for a state byte outside 2-9
+        "s_chan:\tsts.l pr,@-r15",
+        "\tmov.b @(4,r14),r0",
+        "\textu.b r0,r0",
+        "\tmov #9,r1",
+        "\tcmp/hi r1,r0",
+        "\tbt 8f",
+        "\tmov #2,r1",
+        "\tcmp/hs r1,r0",
+        "\tbf 8f",
+        "\tmov r0,r8",
+        "\tshll2 r0",
+        "\tmov.l a_chan,r1",
+        "\tmov.l @(r0,r1),r4",
+        "\tmov r9,r10",
+        f"\tadd #{TEXT_BUFFER},r10",
+        "1:\tmov.b @r4+,r0",
+        "\tmov.b r0,@r10",
+        "\ttst r0,r0",
+        "\tbf/s 1b",
+        "\tadd #1,r10",
+        "\tadd #-1,r10",
+        "\tmov r8,r0",
+        "\tcmp/eq #2,r0",
+        "\tbt 2f",
+        "\tcmp/eq #8,r0",
+        "\tbf 4f",
+        "2:\tmov r14,r4",
+        "\tadd #40,r4",
+        "\tmov #3,r5",
+        *call("s_copy"),
+        *call("s_trim"),
+        "\tmov r8,r0",
+        "\tcmp/eq #2,r0",
+        "\tbf 4f",
+        "\tmov r10,r2",
+        "\tadd #-1,r2",
+        "\tmov.b @r2,r0",
+        "\tcmp/eq #76,r0",
+        "\tbt 3f",
+        "\tcmp/eq #85,r0",
+        "\tbf 4f",
+        "3:\tmov #80,r0",
+        f"\tmov.b r0,@({TEXT_BUFFER},r9)",
+        "4:\tbra 9f",
+        "\tmov #1,r0",
+        "8:\tmov #0,r0",
+        "9:\tlds.l @r15+,pr",
+        "\trts/n",
+        # ---- s_vfob: frame bytes 15-19 as MMM.kkk.hh at the text buffer + 2 (vfo_a_text);
+        # r4 = its first non-blank character
+        "s_vfob:",
+        "\tmov.l a_slots,r8",
+        "\tmov r9,r10",
+        f"\tadd #{TEXT_BUFFER + 2},r10",
+        "\tmov #1,r12",
+        "\tmov #10,r11",
+        "1:\tmov.b @(1,r8),r0",
+        "\textu.b r0,r2",
+        f"\ttst #{SLOT_POINT},r0",
+        "\tbf 5f",
+        "\tmov.b @r8,r0",
+        "\textu.b r0,r0",
+        "\tmov.b @(r0,r14),r0",
+        "\textu.b r0,r1",
+        "\tmov r2,r0",
+        f"\ttst #{SLOT_LOW},r0",
+        "\tbf 2f",
+        "\tshlr2 r1",
+        "\tshlr2 r1",
+        "2:\tmov #15,r0",
+        "\tand r0,r1",
+        "\tmov r2,r0",
+        "\tmov #9,r3",
+        f"\ttst #{SLOT_LEADING},r0",
+        "\tbt 4f",
+        "\ttst r12,r12",
+        "\tbt 4f",
+        "\ttst r1,r1",
+        "\tbt 6f",
+        "\tcmp/hi r3,r1",
+        "\tbt 6f",
+        "\tmov #0,r12",
+        "4:\tcmp/hi r3,r1",
+        "\tbt 6f",
+        "\tmov r1,r0",
+        "\tbra 7f",
+        "\tadd #48,r0",
+        "5:\tbra 7f",
+        "\tmov #46,r0",
+        "6:\tmov #32,r0",
+        "7:\tmov.b r0,@r10",
+        "\tadd #1,r10",
+        "\tdt r11",
+        "\tbf/s 1b",
+        "\tadd #2,r8",
+        "\tmov #0,r0",
+        "\tmov.b r0,@r10",
+        "\tmov r9,r4",
+        f"\tadd #{TEXT_BUFFER + 2},r4",
+        "1:\tmov.b @r4,r0",
+        "\tcmp/eq #32,r0",
+        "\tbf 2f",
+        "\tbra 1b",
+        "\tadd #1,r4",
+        "\trts/n",
+        # ---- s_colour: r4 = 0x00RRGGBB, the pen and the interior colour (SET_FILL)
         "s_colour:\tsts.l pr,@-r15",
+        "\tmov.l r4,@-r15",
         "\tmov r4,r5",
         "\tmov.l @(8,r9),r4",
         "\tmov.l a_set_colour,r3",
+        "\tjsr/n @r3",
+        *fix,
+        "\tmov.l @r15+,r5",
+        "\tmov.l @(8,r9),r4",
+        "\tmov.l a_set_fill,r3",
         "\tjsr/n @r3",
         *fix,
         "\tlds.l @r15+,pr",
@@ -2910,6 +3044,9 @@ def status_asm(art: Art) -> str:
         f"a_set_clip:\t.long 0x{SET_CLIP:08X}",
         f"a_set_colour:\t.long 0x{SET_COLOUR:08X}",
         f"a_fill:\t.long 0x{FILL_RECT:08X}",
+        f"a_set_fill:\t.long 0x{SET_FILL:08X}",
+        f"a_top:\t.long 0x{TOP_AT:08X}",
+        f"a_stag:\t.long 0x{TOP_STAG_AT:08X}",
         f"a_fpscr:\t.long 0x{FPSCR_MASK:08X}",
         f"a_font9:\t.long 0x{FONT9_AT:08X}",
         f"a_font11:\t.long 0x{FONT11_AT:08X}",
@@ -2970,6 +3107,436 @@ def status_asm(art: Art) -> str:
     return _pool_relative(lines)
 
 
+def _edges(box: Box) -> tuple[Box, ...]:
+    """The four 1 px edges ``Canvas.outline`` draws: top, bottom, left, right."""
+    x0, y0, x1, y1 = box
+    return (x0, y0, x1, y0), (x0, y1, x1, y1), (x0, y0, x0, y1), (x1, y0, x1, y1)
+
+
+def _rects_record(name: str, rects: Sequence[Box]) -> list[str]:
+    """A rect record (u16 count, then the rects) labelled ``name``, for ``s_rects``."""
+    return [f"{name}:\t.word {len(rects)}", *(_rect_words(r) for r in rects)]
+
+
+#: The strings the top section draws, by symbol: state and mode texts by table index.
+STATE_TEXTS: Final = tuple(STATES.get(i, "VFO-A") for i in range(11))
+MODE_TEXTS: Final = tuple(MODES[i % len(MODES)] for i in range(16))
+RXTX_TEXTS: Final = ("", "TX", "RX", "RX TX")
+SUBMODE_TEXTS: Final = tuple(C4FM_SUBMODES.get(i, "") for i in range(8))
+
+
+def top_asm() -> str:  # noqa: C901 - one routine, written out in order
+    """SH-2A source of the top section (our code), linked at :data:`TOP_AT` (PR 3d).
+
+    Two entries, called with ``jsr`` from the status hook (``status_asm``) while it has
+    the context saved, so whatever they set in the context is put back with it:
+
+    - +0, after the tiles: clip to y 0-53, clear :data:`TOP_CLEAR` black, outline the arc
+      box in the accent, then ``_right_column`` and the VFO-B row of ``_digits`` (all but the
+      memory-state channel badge and tag, which the status hook draws after it);
+    - +4, in the status line's AGC / NB / DNR step: :func:`status_tag`; r0 = 1 if it drew
+      the tag (the badges are then skipped), else 0.
+    """
+    colour_at = {name: 4 * i for i, name in enumerate(status_colours())}
+    accents_at = STATUS_TABLES_AT + 4 * len(colour_at)
+    n = len(ACCENTS)
+    texts: dict[str, str] = {}
+
+    def text(value: str) -> str:
+        return texts.setdefault(value, f"t{len(texts)}")
+
+    pool = [(f"h_{h}", f"0x{STATUS_AT + HELPER_BASE + 4 * i:08X}") for i, h in enumerate(HELPERS)]
+    pool += [
+        ("p_colours", f"0x{STATUS_TABLES_AT:08X}"),
+        ("p_acc_out", f"0x{accents_at:08X}"),
+        ("p_acc_fill", f"0x{accents_at + 8 * n:08X}"),
+        ("p_acc_text", f"0x{accents_at + 12 * n:08X}"),
+        ("p_font9", f"0x{FONT9_AT:08X}"),
+        ("p_font11", f"0x{FONT11_AT:08X}"),
+        ("p_fontb", f"0x{FONTB_AT:08X}"),
+        ("p_topclip", "d_topclip + 2"),
+        *((f"p_{k}", f"d_{k}") for k in (
+            "clear", "arc", "st_out", "ma_out", "b_state", "b_modea", "b_label", "b_modeb",
+            "b_chsplit", "b_c4fm", "b_emg", "states", "modes", "rxtx", "submodes")),
+        *((f"p_{k}", text(v)) for k, v in (
+            ("vfob", "VFO-B"), ("clar", "CLAR"), ("emg", "EMERGENCY"), ("km", f" {UNITS[0]}"),
+            ("mile", f" {UNITS[1]}"))),
+    ]  # fmt: skip
+    off = {name: 4 * i for i, (name, _) in enumerate(pool)}
+
+    def ld(name: str, reg: str) -> tuple[str, ...]:
+        return (f"\tmov.l @({TOP_POOL_SLOT},r9),{reg}", f"\tmov.l @({off[name]},{reg}),{reg}")
+
+    def h(name: str) -> tuple[str, ...]:
+        return (*ld(f"h_{name}", "r3"), "\tjsr/n @r3")
+
+    def colour(name: str, reg: str = "r4") -> tuple[str, ...]:
+        return (*ld("p_colours", reg), f"\tmov.l @({colour_at[name]},{reg}),{reg}")
+
+    def font(name: str) -> tuple[str, ...]:
+        return (*ld(name, "r0"), f"\tmov.l r0,@({FONT_SLOT},r9)")
+
+    def styles(fill: str, ink: str) -> tuple[str, ...]:
+        return (*ld("p_colours", "r1"), f"\tmov.l @({colour_at[fill]},r1),r6",
+                f"\tmov.l @({colour_at[ink]},r1),r7")  # fmt: skip
+
+    def badge(box: str) -> tuple[str, ...]:
+        return (*ld(box, "r4"), "\tbsr b_badge", "\tnop")
+
+    def copy(offset: int, count: int) -> tuple[str, ...]:
+        """Frame bytes from ``offset`` + 1 (``count``, printable) to the text buffer."""
+        return ("\tmov r9,r10", f"\tadd #{TEXT_BUFFER},r10", "\tmov r14,r4",
+                f"\tadd #{offset},r4", f"\tmov #{count},r5", *h("s_copy"))  # fmt: skip
+
+    def buffer(reg: str) -> tuple[str, ...]:
+        return (f"\tmov r9,{reg}", f"\tadd #{TEXT_BUFFER},{reg}")
+
+    def state_2_to_9(skip: str) -> tuple[str, ...]:
+        """Branch to ``skip`` unless frame byte 5 is 2-9 (a channel badge state)."""
+        return ("\tmov.b @(4,r14),r0", "\textu.b r0,r0", "\tadd #-2,r0", "\tmov #7,r1",
+                "\tcmp/hi r1,r0", f"\tbt {skip}")  # fmt: skip
+
+    enter = ("\tsts.l pr,@-r15", "\tmov.l 0f,r1", "\tbra 1f", "\tnop", "\t.align 2",
+             "0:\t.long pool", f"1:\tmov.l r1,@({TOP_POOL_SLOT},r9)")  # fmt: skip
+    row = BOXES["vfo-b"]
+    digits_baseline = row[1] + load_art().strips["nl-digits-b"].baseline_row
+    dsp = BOXES["dsp-badges"]
+    c4fm = BOXES["c4fm"]
+    lines = [
+        "\tbra t_main",
+        "\tnop",
+        "\tbra t_tag",
+        "\tnop",
+        # ---- t_main
+        "t_main:",
+        *enter,
+        *font("p_font9"),
+        *ld("p_topclip", "r4"),
+        *h("s_clip"),
+        *colour("black"),
+        *h("s_colour"),
+        *ld("p_clear", "r4"),
+        *h("s_rects"),
+        # the arc box in the accent (menu 006; 7-15 as BLUE)
+        *h("s_acc"),
+        *ld("p_acc_out", "r1"),
+        "\tmov.l @(r0,r1),r4",
+        *h("s_colour"),
+        *ld("p_arc", "r4"),
+        *h("s_rects"),
+        # the state badge: the accent filled, or (RED) a 1 px outline with white text
+        *h("s_acc"),
+        "\tmov r0,r2",
+        *ld("p_acc_fill", "r1"),
+        "\tmov.l @(r0,r1),r6",
+        *ld("p_acc_text", "r1"),
+        "\tmov r2,r0",
+        "\tmov.l @(r0,r1),r7",
+        "\tmov #0,r1",
+        "\tmov r6,r0",
+        "\tcmp/eq #-1,r0",
+        "\tbf 1f",
+        *ld("p_st_out", "r1"),
+        "1:\tmov.l r1,@(20,r9)",
+        "\tmov.b @(4,r14),r0",
+        "\textu.b r0,r0",
+        f"\tmov #{len(STATE_TEXTS) - 1},r1",
+        "\tcmp/hi r1,r0",
+        "\tbf 2f",
+        "\tmov #0,r0",
+        "2:\tshll2 r0",
+        *ld("p_states", "r1"),
+        "\tmov.l @(r0,r1),r5",
+        *badge("p_b_state"),
+        # the VFO-A mode badge: neutral fill, white text, the accent's 1 px outline
+        *ld("p_ma_out", "r1"),
+        "\tmov.l r1,@(20,r9)",
+        *styles("mode-a", "white"),
+        "\tmov.b @(8,r14),r0",
+        "\textu.b r0,r0",
+        "\tshlr2 r0",
+        "\tshlr2 r0",
+        "\tshll2 r0",
+        *ld("p_modes", "r1"),
+        "\tmov.l @(r0,r1),r5",
+        *badge("p_b_modea"),
+        # the C4FM sub-mode (frame byte 2 bits 7-5)
+        "\tmov #0,r1",
+        "\tmov.l r1,@(20,r9)",
+        "\tmov.b @(1,r14),r0",
+        "\textu.b r0,r0",
+        "\tshlr2 r0",
+        "\tshlr2 r0",
+        "\tshlr r0",
+        "\tshll2 r0",
+        *ld("p_submodes", "r1"),
+        "\tmov.l @(r0,r1),r5",
+        "\ttst r5,r5",
+        "\tbt 3f",
+        "\tmov #-1,r6",
+        *colour("text", "r7"),
+        *badge("p_b_c4fm"),
+        # the VFO-B / CLAR badges, or the compressed channel badge (memory with SPLIT)
+        "3:\tmov.b @(7,r14),r0",
+        "\tand #15,r0",
+        f"\tcmp/eq #{SUB_MEMORY},r0",
+        "\tbt 10f",
+        f"\tcmp/eq #{SUB_CLAR},r0",
+        "\tbt 11f",
+        f"\tcmp/eq #{SUB_C4FM},r0",
+        "\tbt 20f",
+        "\ttst r0,r0",
+        "\tbf 12f",
+        *h("s_chan"),
+        "\ttst r0,r0",
+        "\tbt 12f",
+        *styles("channel", "white"),
+        *buffer("r5"),
+        *badge("p_b_chsplit"),
+        "\tbra 13f",
+        "\tnop",
+        "10:",
+        *state_2_to_9("12f"),
+        "\tbra 20f",
+        "\tnop",
+        "12:",
+        *styles("mode-b", "text"),
+        *ld("p_vfob", "r5"),
+        *badge("p_b_label"),
+        "13:",
+        *styles("mode-b", "text"),
+        "\tmov.b @(8,r14),r0",
+        "\tand #15,r0",
+        "\tshll2 r0",
+        *ld("p_modes", "r1"),
+        "\tmov.l @(r0,r1),r5",
+        *badge("p_b_modeb"),
+        "\tbra 20f",
+        "\tnop",
+        "11:",
+        *styles("mode-b", "text"),
+        *ld("p_clar", "r5"),
+        *badge("p_b_label"),
+        "\tmov.b @(1,r14),r0",
+        "\tshlr2 r0",
+        "\tand #3,r0",
+        "\ttst r0,r0",
+        "\tbt 20f",
+        "\tshll2 r0",
+        *ld("p_rxtx", "r1"),
+        "\tmov.l @(r0,r1),r5",
+        *styles("mode-b", "text"),
+        *badge("p_b_modeb"),
+        # ---- the VFO-B row
+        "20:\tmov.b @(7,r14),r0",
+        "\tand #15,r0",
+        f"\tcmp/eq #{SUB_CLAR},r0",
+        "\tbt 30f",
+        f"\tcmp/eq #{SUB_C4FM},r0",
+        "\tbt 40f",
+        f"\tcmp/eq #{SUB_MEMORY},r0",
+        "\tbf 25f",
+        # a memory state with a channel badge and a tag: the status hook draws the tag
+        *state_2_to_9("25f"),
+        *copy(43, 12),
+        *h("s_trim"),
+        f"\tmov.b @({TEXT_BUFFER},r9),r0",
+        "\ttst r0,r0",
+        "\tbf 90f",
+        # the VFO-B digits, grey, right-aligned
+        "25:",
+        *h("s_vfob"),
+        "\tmov.l r4,@(56,r9)",
+        *font("p_fontb"),
+        *colour("grey"),
+        *h("s_colour"),
+        "\tmov.l @(56,r9),r4",
+        f"\tmovi20 #{row[2]},r5",
+        f"\tmov #{digits_baseline},r6",
+        *h("s_right"),
+        "\tbra 90f",
+        "\tnop",
+        # CLAR: the +-dddd offset as sent, in the digit font
+        "30:",
+        *copy(14, 5),
+        "\tmov #0,r0",
+        "\tmov.b r0,@r10",
+        *font("p_fontb"),
+        *colour("grey"),
+        *h("s_colour"),
+        *buffer("r4"),
+        f"\tmovi20 #{row[2]},r5",
+        f"\tmov #{digits_baseline},r6",
+        *h("s_right"),
+        "\tbra 90f",
+        "\tnop",
+        # C4FM: the callsign, then EMERGENCY or the distance and unit
+        "40:",
+        *copy(19, 10),
+        *h("s_trim"),
+        *font("p_font11"),
+        *colour("text"),
+        *h("s_colour"),
+        *buffer("r4"),
+        f"\tmovi20 #{row[0]},r5",
+        f"\tmov #{CALL_BASELINE},r6",
+        *h("s_text"),
+        "\tmov.b @(34,r14),r0",
+        "\ttst #128,r0",
+        "\tbt 41f",
+        "\ttst #8,r0",
+        "\tbt 41f",
+        *styles("hiswr", "white"),
+        *ld("p_emg", "r5"),
+        *badge("p_b_emg"),
+        "\tbra 90f",
+        "\tnop",
+        f"41:\tmov.b @({37 - 1},r14),r0",
+        f"\ttst #{DISTANCE_BIT},r0",
+        "\tbt 90f",
+        *copy(29, 5),
+        *h("s_trim"),
+        f"\tmov.b @({37 - 1},r14),r0",
+        f"\ttst #{MILE_BIT},r0",
+        *ld("p_km", "r4"),
+        "\tbt 42f",
+        *ld("p_mile", "r4"),
+        "42:\tmov.b @r4+,r0",
+        "\tmov.b r0,@r10",
+        "\ttst r0,r0",
+        "\tbf/s 42b",
+        "\tadd #1,r10",
+        *buffer("r4"),
+        "43:\tmov.b @r4,r0",
+        "\tcmp/eq #32,r0",
+        "\tbf 44f",
+        "\tbra 43b",
+        "\tadd #1,r4",
+        "44:\tmov.l r4,@(56,r9)",
+        *font("p_font9"),
+        *colour("text"),
+        *h("s_colour"),
+        "\tmov.l @(56,r9),r4",
+        f"\tmovi20 #{row[2]},r5",
+        f"\tmov #{DISTANCE_BASELINE},r6",
+        *h("s_right"),
+        "90:\tlds.l @r15+,pr",
+        "\trts/n",
+        # ---- t_tag: the status-line tag (status_tag); r0 = 1 if drawn
+        "t_tag:",
+        *enter,
+        "\tmov.b @(7,r14),r0",
+        "\tand #15,r0",
+        f"\tcmp/eq #{SUB_C4FM},r0",
+        "\tbt 1f",
+        "\ttst r0,r0",
+        "\tbf 8f",
+        *h("s_chan"),
+        "\ttst r0,r0",
+        "\tbt 8f",
+        "1:",
+        *copy(43, 12),
+        *h("s_trim"),
+        *font("p_font9"),
+        f"2:\tmov.b @({TEXT_BUFFER},r9),r0",
+        "\ttst r0,r0",
+        "\tbt 8f",
+        *buffer("r4"),
+        *h("s_width"),
+        f"\tmov #{dsp[2] - dsp[0] + 1},r1",
+        "\tcmp/hi r1,r0",
+        "\tbf 3f",
+        "\tadd #-1,r10",
+        "\tmov #0,r0",
+        "\tbra 2b",
+        "\tmov.b r0,@r10",
+        "3:",
+        *colour("tag"),
+        *h("s_colour"),
+        *buffer("r4"),
+        f"\tmovi20 #{dsp[0]},r5",
+        f"\tmov #{STATUS_BASELINE},r6",
+        *h("s_text"),
+        "\tbra 9f",
+        "\tmov #1,r0",
+        "8:\tmov #0,r0",
+        "9:\tlds.l @r15+,pr",
+        "\trts/n",
+        # ---- b_badge: r4 = a one-rect record, r5 = its text, r6 = the fill (-1: none),
+        # r7 = the text colour, (20, r9) = an outline record in the accent, or 0
+        "b_badge:\tsts.l pr,@-r15",
+        "\tmov.l r4,@(52,r9)",
+        "\tmov.l r5,@(56,r9)",
+        "\tmov.l r7,@(24,r9)",
+        "\tmov r6,r0",
+        "\tcmp/eq #-1,r0",
+        "\tbt 1f",
+        "\tmov r6,r4",
+        *h("s_colour"),
+        "\tmov.l @(52,r9),r4",
+        *h("s_rects"),
+        "1:\tmov.l @(20,r9),r0",
+        "\ttst r0,r0",
+        "\tbt 2f",
+        *h("s_acc"),
+        *ld("p_acc_out", "r1"),
+        "\tmov.l @(r0,r1),r4",
+        *h("s_colour"),
+        "\tmov.l @(20,r9),r4",
+        *h("s_rects"),
+        "2:\tmov.l @(24,r9),r4",
+        *h("s_colour"),
+        *font("p_font9"),
+        "\tmov.l @(56,r9),r4",
+        *h("s_width"),
+        "\tmov r0,r2",
+        "\tmov.l @(52,r9),r1",
+        "\tmov.w @(2,r1),r0",
+        "\tmov r0,r5",
+        "\tmov.w @(6,r1),r0",
+        "\tadd r0,r5",
+        "\tadd #1,r5",
+        "\tsub r2,r5",
+        "\tshar r5",
+        "\tmov.w @(4,r1),r0",
+        f"\tadd #{BADGE_BASELINE_OFFSET},r0",
+        "\tmov r0,r6",
+        "\tmov.l @(56,r9),r4",
+        *h("s_text"),
+        "\tlds.l @r15+,pr",
+        "\trts/n",
+        "\t.align 2",
+        "pool:",
+        *(f"{name}:\t.long {value}" for name, value in pool),
+        "d_states:",
+        *(f"\t.long {text(v)}" for v in STATE_TEXTS),
+        "d_modes:",
+        *(f"\t.long {text(v)}" for v in MODE_TEXTS),
+        "d_rxtx:",
+        *(f"\t.long {text(v) if v else 0}" for v in RXTX_TEXTS),
+        "d_submodes:",
+        *(f"\t.long {text(v) if v else 0}" for v in SUBMODE_TEXTS),
+        *_rects_record("d_topclip", [(0, 0, SCREEN_W - 1, BOXES["arc-box"][3])]),
+        *_rects_record("d_clear", TOP_CLEAR),
+        *_rects_record("d_arc", _edges(BOXES["arc-box"])),
+        *_rects_record("d_st_out", _edges(BOXES["badge-state"])),
+        *_rects_record("d_ma_out", _edges(BOXES["badge-mode-a"])),
+        *_rects_record("d_b_state", [BOXES["badge-state"]]),
+        *_rects_record("d_b_modea", [BOXES["badge-mode-a"]]),
+        *_rects_record("d_b_label", [BOXES["badge-b-label"]]),
+        *_rects_record("d_b_modeb", [BOXES["badge-mode-b"]]),
+        *_rects_record("d_b_chsplit", [BOXES["channel-badge-split"]]),
+        # only centred on (never filled): its record's y0 puts the baseline at C4FM_BASELINE
+        *_rects_record(
+            "d_b_c4fm", [(c4fm[0], C4FM_BASELINE - BADGE_BASELINE_OFFSET, c4fm[2], c4fm[3])]
+        ),
+        *_rects_record("d_b_emg", [BOXES["emergency"]]),
+        *(f'{name}:\t.asciz "{value}"' for value, name in texts.items()),
+        "",
+    ]
+    return "\n".join(lines)
+
+
 def status_sections(art: Art) -> dict[int, tuple[str, str | None]]:
     """The status line's sections in ``new-layout.toml``, by address: (asm source, kind).
 
@@ -2982,6 +3549,8 @@ def status_sections(art: Art) -> dict[int, tuple[str, str | None]]:
         FONT11_AT: (table_words(mask_font(art.strips["nl-text-11"])), "bytes"),
         FONT_TAG_AT: (table_words(mask_font(art.strips["nl-tag"])), "bytes"),
         STATUS_AT: (status_asm(art), None),
+        TOP_AT: (top_asm(), None),
+        FONTB_AT: (table_words(mask_font(art.strips["nl-digits-b"], partial=True)), "bytes"),
         STATUS_TABLES_AT: (table_words(status_tables()), "bytes"),
     }
 
@@ -3056,13 +3625,17 @@ def _pool_relative(lines: Sequence[str]) -> str:
 
 #: Roles whose pixels may be red (§7.12): the TX cues, HI-SWR, the RF-P red zone, and the
 #: accent's 1 px outlines (which are red with the RED accent), and the scope's TX-frequency
-#: marker line, red as stock draws it (image 167, PR 3b).
+#: marker line, red as stock draws it (image 167, PR 3b), and the C4FM EMERGENCY cue (PR 3d,
+#: §7.11: a safety cue as HI-SWR, red like stock's image 869).
 #: A role is ``kind`` or ``kind:element``; these rules look at the kind only.
-RED_ROLES: Final = frozenset({"tx-cue", "hi-swr", "rfp-red", "accent-outline", "tx-marker"})
+RED_ROLES: Final = frozenset(
+    {"tx-cue", "hi-swr", "emergency", "rfp-red", "accent-outline", "tx-marker"}
+)
 #: Roles that never take their colour from the accent (§7.12 "never" list, and the scope).
 NEVER_ACCENT_ROLES: Final = frozenset(
-    {"tx-cue", "hi-swr", "tile-value", "channel-badge", "tag", "spectrum", "waterfall", "rfp",
-     "rfp-red", "needle", "scale", "digits", "dsp-badge", "ext-tx"}
+    {"tx-cue", "hi-swr", "tile-value", "channel-badge", "channel-badge-split", "tag", "spectrum",
+     "waterfall", "rfp", "rfp-red", "needle", "scale", "digits", "dsp-badge", "ext-tx",
+     "emergency", "c4fm"}
 )  # fmt: skip
 
 
@@ -3116,13 +3689,13 @@ class Canvas:
         x, baseline = pen
         word = tft_images.rgb565(rgb)
         for char in text:
-            index = strip.chars.index(char)
+            index = strip.chars.find(char)
             left, top = x + strip.left, baseline - strip.baseline_row
-            for row, pixels in enumerate(strip.pixmap.rows):
+            for row, pixels in enumerate(strip.pixmap.rows if index >= 0 else ()):
                 for column in range(strip.cell):
                     if pixels[index * strip.cell + column] != strip.key:
                         self.put(left + column, top + row, word, role)
-            x += strip.advances[char]
+            x += strip.advance(char)
 
     def text_right(
         self, strip: Strip, text: str, pen: tuple[int, int], rgb: int, role: str
@@ -3182,6 +3755,7 @@ def _meter(canvas: Canvas, art: Art, screen: Screen) -> None:
 
 
 def _right_column(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> None:
+    """State, VFO-A mode, the VFO-B / CLAR badges or the channel badge, the C4FM sub-mode."""
     state_style: BadgeStyle
     if colours.filled:
         state_style = (colours.outline, colours.badge_text, None)
@@ -3196,22 +3770,74 @@ def _right_column(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> No
         MODES[mode_a % len(MODES)],
         (MODE_A_FILL, WHITE, colours.outline),
     )
+    _c4fm_submode(canvas, art, frame)
     sub = frame[8] & 0xF
     channel = channel_badge(frame)
+    secondary = (MODE_B_FILL, MODE_B_TEXT, None)
     if sub == SUB_MEMORY and channel is not None:
         box = BOXES["channel-badge"]
         canvas.fill(box, CHANNEL_FILL, "channel-badge")
         strip = art.strips["nl-text-11"]
         canvas.text_centred(strip, channel, box, box[1] + 12, rgb=WHITE, role="channel-badge:text")
-        return
-    if sub == SUB_CLAR:
-        label, mode = "CLAR", ("", "TX", "RX", "RX TX")[(frame[2] >> 2) & 3]
-    else:
-        label, mode = "VFO-B", MODES[mode_b % len(MODES)]
-    secondary = (MODE_B_FILL, MODE_B_TEXT, None)
-    _badge(canvas, art, "badge-b-label", label, secondary)
-    if mode:
-        _badge(canvas, art, "badge-mode-b", mode, secondary)
+    elif sub == SUB_CLAR:
+        _badge(canvas, art, "badge-b-label", "CLAR", secondary)
+        mode = ("", "TX", "RX", "RX TX")[(frame[2] >> 2) & 3]
+        if mode:
+            _badge(canvas, art, "badge-mode-b", mode, secondary)
+    elif sub != SUB_C4FM:  # C4FM: the station text owns the row, no VFO-B (as stock)
+        if sub == SUB_SPLIT and channel is not None:  # §7.10: SPLIT beats memory
+            box = BOXES["channel-badge-split"]
+            canvas.fill(box, CHANNEL_FILL, "channel-badge-split")
+            canvas.text_centred(
+                art.strips["nl-text-9"], channel, box, box[1] + BADGE_BASELINE_OFFSET,
+                rgb=WHITE, role="channel-badge-split:text",
+            )  # fmt: skip
+        else:
+            _badge(canvas, art, "badge-b-label", "VFO-B", secondary)
+        _badge(canvas, art, "badge-mode-b", MODES[mode_b % len(MODES)], secondary)
+
+
+def _c4fm_submode(canvas: Canvas, art: Art, frame: bytes) -> None:
+    text = C4FM_SUBMODES.get(frame[2] >> 5)
+    if text:  # never colour-coded (§7.12): stock's red AN and cyan VW become one grey
+        canvas.text_centred(
+            art.strips["nl-text-9"], text, BOXES["c4fm"], C4FM_BASELINE, rgb=MODE_B_TEXT,
+            role="c4fm",
+        )  # fmt: skip
+
+
+def station(frame: bytes) -> tuple[str, str | None]:
+    """The C4FM station text (frame byte 8 = 3): (callsign, distance and unit).
+
+    The second item is ``EMERGENCY`` when frame byte 35 bits 7 and 3 are set, else the
+    distance (bytes 30-34) and ``km`` / ``mile`` when byte 37 bit 6 is set, else None, as
+    the stock sub display 0x0C00A3A0-0x0C00A4F0 picks them [verified].
+    """
+    call = printable(frame[20:30]).rstrip(" ")
+    if frame[35] & EMERGENCY_BITS == EMERGENCY_BITS:
+        return call, "EMERGENCY"
+    if not frame[37] & DISTANCE_BIT:
+        return call, None
+    distance = printable(frame[30:35]).rstrip(" ")
+    return call, f"{distance} {UNITS[bool(frame[37] & MILE_BIT)]}".lstrip(" ")
+
+
+def status_tag(frame: bytes, art: Art | None = None) -> str:
+    """The tag text the status line shows in place of the AGC / NB / DNR badges.
+
+    In C4FM (frame byte 8 = 3) bytes 44-55 hold ``R:`` and the ID; in a memory state with
+    SPLIT (byte 8 = 0, a channel badge) they hold the memory tag, whose VFO-B row VFO-B
+    then owns (§7.10). Otherwise none. Cut from the end until it fits x 128-205.
+    """
+    sub = frame[8] & 0xF
+    if sub != SUB_C4FM and not (sub == SUB_SPLIT and channel_badge(frame) is not None):
+        return ""
+    strip = (art or load_art()).strips["nl-text-9"]
+    text = tag(frame)
+    box = BOXES["dsp-badges"]
+    while strip.width(text) > box[2] - box[0] + 1:
+        text = text[:-1]
+    return text
 
 
 def _fitted_tag(art: Art, text: str) -> Strip:
@@ -3240,17 +3866,28 @@ def _digits(canvas: Canvas, art: Art, frame: bytes) -> None:
         tag_box = BOXES["tag"]
         pen = (tag_box[2], tag_box[3] - 4)
         canvas.text_right(_fitted_tag(art, memory_tag), memory_tag, pen, TAG_BLUE, "tag:tag")
-    elif sub == SUB_CLAR:
-        canvas.text_right(
-            digits_b, frame[15:20].decode("latin-1"), pen, GREY_DIGITS, "digits:vfo-b"
-        )
+    elif sub == SUB_CLAR:  # the offset +-dddd, ASCII from MAIN
+        canvas.text_right(digits_b, printable(frame[15:20]), pen, GREY_DIGITS, "digits:vfo-b")
     elif sub == SUB_C4FM:
-        call = frame[20:30].decode("latin-1").rstrip()
-        canvas.text(
-            art.strips["nl-text-11"], call, (row[0], row[3] - 4), MODE_B_TEXT, "digits:vfo-b"
-        )
+        call, right = station(frame)
+        canvas.text(art.strips["nl-text-11"], call, (row[0], CALL_BASELINE), MODE_B_TEXT,
+                    "digits:vfo-b")  # fmt: skip
+        if right == "EMERGENCY":  # a safety cue, red as HI-SWR (§7.11)
+            _alarm(canvas, art, "emergency", right)
+        elif right:
+            canvas.text_right(art.strips["nl-text-9"], right, (row[2], DISTANCE_BASELINE),
+                              MODE_B_TEXT, "digits:vfo-b")  # fmt: skip
     else:
         canvas.text_right(digits_b, vfo_a_text(frame[15:20]), pen, GREY_DIGITS, "digits:vfo-b")
+
+
+def _alarm(canvas: Canvas, art: Art, name: str, text: str) -> None:
+    """A filled red badge with white text: only the HI-SWR and EMERGENCY cues (§7.12)."""
+    box = BOXES[name]
+    canvas.fill(box, HI_SWR_FILL, name)
+    baseline = box[1] + BADGE_BASELINE_OFFSET
+    canvas.text_centred(art.strips["nl-text-9"], text, box, baseline, rgb=WHITE,
+                        role=f"{name}:text")  # fmt: skip
 
 
 def _tiles(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> None:
@@ -3290,6 +3927,8 @@ def _status_line(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> Non
     if frame[8] & 0xF == SUB_MEMORY:
         pen = (BOXES["vfo-b-text"][2] - 20, STATUS_BASELINE)
         canvas.text_right(strip, f"B {vfo_a_text(frame[15:20])}", pen, GREY_DIGITS, "status-text")
+    elif text := status_tag(frame, art):  # C4FM R:+ID, or the tag in memory with SPLIT
+        canvas.text(strip, text, (BOXES["dsp-badges"][0], STATUS_BASELINE), TAG_BLUE, "tag:status")
     else:  # memory states keep the VFO-B text here (maintainer, 2026-12-03)
         x = BOXES["dsp-badges"][2]
         for text in reversed(dsp_badges(dsp_state(frame))):
@@ -3297,11 +3936,8 @@ def _status_line(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> Non
             x -= strip.width(text) + 4
     c, d, e = frame[36], frame[37], frame[38]
     secondary = (-1, MODE_B_TEXT, None)
-    if c & 0x80:
-        box = BOXES["hi-swr"]  # the HI-SWR cue: a filled red shape is allowed here
-        canvas.fill(box, HI_SWR_FILL, "hi-swr")
-        baseline = box[1] + BADGE_BASELINE_OFFSET
-        canvas.text_centred(strip, "HI-SWR", box, baseline, rgb=WHITE, role="hi-swr:text")
+    if c & 0x80:  # the HI-SWR cue: a filled red shape is allowed here
+        _alarm(canvas, art, "hi-swr", "HI-SWR")
     else:
         if (d >> 3) & 3:
             _badge(canvas, art, "tone-badge", ("", "ENC", "DEC", "DCS")[(d >> 3) & 3], secondary)
@@ -3442,14 +4078,21 @@ MEMORY: Final = make_frame({
     15: bcd(144_800_000), 36: 0x14, 37: 0x08, 38: 0x80, 39: 0x23, 40: 0x59, 41: b"12 ",
     44: b"GB3XX RPT   ",
 })  # fmt: skip
+C4FM: Final = make_frame(base=RX, fields={
+    2: 0x20, 8: SUB_C4FM, 20: b"JA1ABC-12 ", 30: b" 12.3", 35: 0x01, 37: 0x41,
+    44: b"R:JR1YXP-AB",
+})  # fmt: skip
 SAMPLES: Final = {
     "rx": Screen(RX, meter=150, markers=((RX_MARKER, 99), (TX_MARKER, 189))),
     "rx-spectrum": Screen(
         RX, meter=150, scope=SPECTRUM_ONLY, markers=((RX_MARKER, 99), (TX_MARKER, 189))
     ),
     "tx": Screen(TX, meter=60),
-    "tx-po": Screen(make_frame({**dict(enumerate(TX)), 3: 0x00}), meter=200),
+    "tx-po": Screen(make_frame(base=TX, fields={3: 0x00}), meter=200),
     "memory": Screen(MEMORY, meter=40),
+    "split-memory": Screen(make_frame(base=MEMORY, fields={8: SUB_SPLIT}), meter=40),
+    "c4fm": Screen(C4FM, meter=120),
+    "c4fm-emergency": Screen(make_frame(base=C4FM, fields={35: 0x89}), meter=120),
 }
 
 

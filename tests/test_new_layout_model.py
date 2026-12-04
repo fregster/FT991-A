@@ -189,6 +189,10 @@ def test_every_element_is_inside_its_box(sample: str) -> None:
         "digits:vfo-b": "vfo-b-row",
         "tag:tag": "tag",
         "channel-badge": "channel-badge",
+        "channel-badge-split": "channel-badge-split",
+        "c4fm": "c4fm",
+        "emergency": "emergency",
+        "tag:status": "dsp-badges",
         "multi-label": "multi-label",
         "status-text": "vfo-b-text",
         "clock": "clock",
@@ -223,8 +227,8 @@ def test_every_element_is_inside_its_box(sample: str) -> None:
                 assert inside(box, nl.BOXES["bar"]), role
         elif k in ("hi-swr", "gps"):
             assert inside(box, nl.BOXES["hi-swr" if k == "hi-swr" else "gps"]), role
-        elif role == "channel-badge:text":
-            assert strictly_inside(box, nl.BOXES["channel-badge"]), role
+        elif role in {"channel-badge:text", "channel-badge-split:text", "emergency:text"}:
+            assert strictly_inside(box, nl.BOXES[k]), role
         elif role in expect:
             assert inside(box, nl.BOXES[expect[role]]), (role, box)
         else:
