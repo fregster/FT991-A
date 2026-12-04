@@ -1480,6 +1480,7 @@ engine and its art, `scope-layout-s2.toml`) grows **up** from the bottom; the Ne
 | 0x0C0B20A0-0x0C0B2B7F | engine tables (`engine_tail`, 2784 bytes) | Classic c2/S3a/S3b |
 | 0x0C0B2B80-0x0C0B2C0B | tap-area routine (`touch_asm`, 140 bytes) | Classic S3b |
 | 0x0C0B2C10-0x0C0B2C23 | tap areas (`touch_areas`, 20 bytes) | Classic S3b |
+| 0x0C0B2C40-0x0C0B2C8F | start-state routine (`start_asm`, 80 bytes, §22) | Classic |
 | 0x0C0B3000-0x0C0B31BF | painter (`paint_asm`, 448 bytes) | Classic S3a |
 | 0x0C0B3200-0x0C0B3303 | scroll hook (`scroll_asm`, 260 bytes) | Classic S3b |
 | 0x0C0B3800-0x0C0C8B9B | full-screen art (19 images) | Classic S3b |
@@ -1538,3 +1539,58 @@ pointer is at 0x0C31CEA0. An earlier note said the fill writes nothing in the co
     callees (0x0C06528E and others) also store through other pointers, and where those
     point is **unverified**. The hook never sets a pen width, so it only meets that path
     if stock left a wide pen set.
+
+## 22. Start state from menu 158 [verified]
+
+Item 158 (`patches/menu-display/`, WS7 #164) chooses the Classic layout state at power-on;
+C-M 5.4 asks that the TFT also change layout at once when the item changes, keep it over
+a power cycle, and still cycle on taps.
+
+**What MAIN sends** [verified, `patches/menu-display/README.md` "How it works", golden test
+for all 256 setting values]: frame 0x21 (and the full refresh 'p', 0x70) byte 0x52 carries
+layout − 1 of item 158 in bits 1-2 (its bits 0-1) and bit 4 (its bit 2), item 159 in bit 3
+(1 = NEW), the extended-TX indicator in bit 0 and menu 115 in bit 6. The frame is
+change-driven.
+
+**Where the TFT receives it** [verified, disassembly of the stock image]:
+
+- The receive routine 0x0C01A00A dispatches on the frame ID. Frame 0x21 (0x0C01A150)
+  copies frame bytes 1-81 to 0x0C31CF78 and bytes 82-100, the 19 scope bytes, to
+  **0x0C31CFC9**: `mov.l @(pool 0x0C01A294),r4` at 0x0C01A16C, `mov #19,r6`, `mov r2,r5`,
+  `mov.l @(pool 0x0C01A258),r3` (the copy routine 0x0C01DEFC) at 0x0C01A17A,
+  `jsr/n @r3` at 0x0C01A17C, then `bra` to the epilogue 0x0C01A516.
+- Frame 'p' (0x0C01A37C, reached from the ID compare at 0x0C01A07C) copies the same 19
+  bytes to 0x0C31CFC9 the same way: `mov.l @(pool 0x0C01A53C),r4` at 0x0C01A396, the copy
+  routine through `mov.l @(pool 0x0C01A524),r3` at 0x0C01A3A2 and `jsr/n @r3` at
+  0x0C01A3A4. Its next instructions set r1, r5, r7, r4, r2, r6 and r3 before reading them.
+- Each destination pool word, 0x0C01A294 and 0x0C01A53C, is read by that one `mov.l` and
+  nothing else (a census of every `mov.l @(disp,pc)` in the image;
+  `tests/golden/test_scope_start_state.py`).
+- 0x0C31CFC9 is in BSS 0x0C2A0010-0x0C3747E0, which the start-up routine 0x0C01DD4C
+  (`_INITSCT`, table 0x0C26090C) fills with zeros, so byte 0x52 reads 0 before the first
+  frame.
+
+**No guard before the first frame 0x21.** The accessor 0x0C019D02(0x21) copies the 19
+bytes from 0x0C31CFC9 to 0x0C31D920 and always returns 0x0C31D920 (the return is `rtv/n
+r5`; the same holds for 0x20 and 0x0C31D661), so the `tst` of the returned pointer at
+0x0C008A96 never skips the scope. Until the first frame 0x21 the main screen therefore
+draws from a zero record. A start state read at the first scope draw could read that zero,
+so the state is set on **receipt** instead. (The earlier "no scope before the first 0x21"
+row in `scope_layouts.md` §12 is corrected there.)
+
+**The hook.** At each of the two sites the destination load becomes `mov.l @(same
+pool),r3`, the load of the copy routine becomes `nop`, and the pool word holds
+`start_asm` (0x0C0B2C40). The stock `jsr/n @r3` then calls our routine with r5 = the
+source and r6 = 19, exactly as before. The routine:
+
+1. reads the old byte 0x52 at 0x0C31CFC9;
+2. calls 0x0C01DEFC with r4 = 0x0C31CFC9, so the copy is stock's;
+3. if bits 1-4 changed and bit 3 is clear (Classic), writes layout − 1 to the state byte
+   0x0C001B80 (values 5-7, never sent, give 0);
+4. returns with r8-r15 and the copy routine's r0.
+
+So the first frame after power-on (old byte 0) sets the menu's state; a changed menu value
+is applied at once; a frame with the same value leaves a tap's state; with item 159 =
+NEW the state byte is never written. Bit 3 is one of the compared bits, so switching
+back from NEW to CLASSIC counts as a change and applies the current item-158 value. Proven by differential emulation in
+`tests/golden/test_scope_start_state.py`.

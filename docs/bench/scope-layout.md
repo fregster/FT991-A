@@ -79,7 +79,7 @@ TFT only. Build locally and check the SHA-256 before flashing. Never commit imag
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
 | **L** | S1 scope layout alone | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml -o build-L` | `ae1b6f8e02af5f55096af061a3a69976f233534e700c52db24752345185cbb03` |
 | **LW** | S1 with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/tft-waterfall/tft-waterfall.toml -o build-LW` | `a7eca10339870c3f2e9d8336aa08085d74da4dac16a3164127e8c6143c9fa738` |
-| **L2W** | S1, S2 (engine: states 1 to 5 by tap) and `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/tft-waterfall/tft-waterfall.toml -o build-L2W` | `d58d70cc48c14c4eada1de3390579683256786bc983744c4ba6eb6e299b357b6` |
+| **L2W** | S1, S2 (engine: states 1 to 5 by tap) and `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/tft-waterfall/tft-waterfall.toml -o build-L2W` | `0e36451fbff847dc151e107cc571e990a5ff16ebf4687486f105548ee02530bc` |
 | **LT** | bench only, never released: S1 counter on the trace mode, with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/bench-trace.toml patches/tft-waterfall/tft-waterfall.toml -o build-LT` | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
@@ -218,7 +218,8 @@ the cycle order after state 2 changed (wrap table at 0x0C001B81: `01 04 00 00 00
      happens, as on stock: their area stays stock's (y 137-197).
    - **Record:** each result.
 6. Power off and on.
-   - **Expect:** the radio starts in state 1. Menu 158 is not used until WS7's #159.
+   - **Expect:** the radio starts in state 1 (a MAIN without `menu-display`, or menu 158
+     at 1 ORIGINAL). Menu 158 values 2-5 are 5.10.
 7. Leave it sweeping for 30 minutes, 6 minutes in each state.
    - **Expect:** no freeze and no garbage on the screen.
 8. Do not transmit here.
@@ -313,6 +314,33 @@ does not hold states 3-5, record "not in TF" and skip the step.
    and the wattmeter reading.
 4. If you flashed X only for this step, flash MAIN **S** back.
 
+### 5.10 Menu 158 sets the start state (L2W with a MAIN that has menu-display)
+
+**Needs first (this step only):** a MAIN image with `menu-display` (#164, #159): the
+round's final MAIN (MF in `round-c-main`, which runs this step in its 5.4 item 1). Without
+it the TFT never receives menu 158: record "not run", not a failure. The TFT copies frame
+0x21 (and 'p') byte 0x52 on receipt and, in Classic (159 = CLASSIC), sets the state to the
+158 value whenever that value changes; the first frame after power-on counts as a change
+(`analysis/tft/layout_state2.md` §22).
+
+1. TFT **L2W** (or the round's TFT image), MAIN as above, menu 159 = CLASSIC, receive only.
+2. Set menu 158 to 1 ORIGINAL, 2 COMPACT, 3 FULL SCREEN, 4 FULL COMPACT and 5 SPECTRUM ONLY
+   in turn; leave the menu after each.
+   - **Expect:** the main screen changes at once to state 1, 2, 3, 4 and 5 (5.6-5.8 show
+     each state).
+3. With menu 158 at each value 1-5, power off and on.
+   - **Expect:** the radio starts in that state.
+4. With menu 158 at 3, tap the scope twice.
+   - **Expect:** state 4, then state 5 (the tap cycle of 5.6). Change any other setting
+     (for example the span, or menu 115): the state stays where the taps left it. Power
+     off and on: state 3 again.
+5. Set menu 159 = NEW, then change menu 158.
+   - **Expect:** the New layout; changing 158 while NEW does not touch the Classic state.
+     Back to CLASSIC: the state of the current menu 158 value (the switch itself counts as
+     a change).
+6. **Record:** the state seen after each change and each power-on, and the delay from
+   leaving the menu to the new layout.
+
 ## 6. Stop conditions
 
 Stop and go to section 7 (rollback) if any of these happens:
@@ -359,6 +387,7 @@ Copy into `docs/bench/logs/scope-layout-<YYYY-MM-DD>.md`.
 | 5.6 L2W: upper-scope tap in states 3-5; power-on in state 1; 30-minute run | |
 | 5.7 L2W: state-2 geometry; SPECTRUM mode; colours; bar zone; meter rows readable; waterfall scroll; other screens stock | |
 | 5.8 L2W: states 3, 4, 5 geometry (photos); 104-row spectrum seam at y 142; state-4 waterfall join at y 185; menu 115 ignored in state 5; colours; soft-key bar untouched; other screens | |
+| 5.10 L2W + MF: menu 158 values 1-5 at once and after power-on; taps after a start state; NEW leaves the Classic state | |
 | 5.9 L2W (or the round TFT) + a MAIN with tx-status-bit: states 1-5 in TX, CW and SSB (meter back in 3 and 4, state-1 geometry in 5, screen updating); delays; wattmeter; or "not run" (no #85) or "not in TF" | |
 | stop conditions hit | |
 | rollback done and checked | |

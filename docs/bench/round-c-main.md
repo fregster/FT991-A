@@ -144,8 +144,8 @@ Signal generator on the antenna socket. Recordings `MF-<what>.wav`.
 
 1. Menu 158 through ORIGINAL, COMPACT, FULL SCREEN, FULL COMPACT and SPECTRUM ONLY.
    **Expect:** the TFT changes layout at once and keeps it over a power cycle; scope taps
-   still cycle it at run time. SPECTRUM ONLY shows the spectrum-only layout *(when TF
-   reads frame 0x52 bit 4)*; until then it must look exactly like ORIGINAL.
+   still cycle it at run time. SPECTRUM ONLY shows the spectrum-only layout (state 5).
+   Follow `scope-layout` 5.10.
 2. Menu 159 NEW *(when the New-layout drawing lands)*. **Expect:** the New layout with its
    tiles; a tap on a tile toggles its function as the tile shows (`tile-keys` 5.4: ATT,
    IPO → AMP1 → AMP2 → IPO, TUNER on/off, SPLIT, VOX, each as its panel key). Holds do
