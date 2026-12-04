@@ -42,7 +42,7 @@ from ft991a import evidence, known_files
 from ft991a.build import apply_patch_sets
 from ft991a.dsp_fw import DspFirmware
 from ft991a.patchset import Entry, PatchSet
-from ft991a_lab import nlms
+from ft991a_lab import dnr_lms, nlms
 
 Loader = Callable[[str, str], bytes]
 REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "patches").is_dir())
@@ -285,6 +285,34 @@ def test_the_k_table_is_the_specification() -> None:
     """K[level] = NLMS_REFINED.scale(level) for levels 0..15 (the kernel's K input)."""
     spec = nlms.NLMS_REFINED
     assert ktable() == tuple(feat.f32_bits(spec.scale(lv)) for lv in range(16))
+
+
+#: Leak A and step B, 17 little-endian float32 each, index = DNR level [verified, NOTES 8.1].
+LEAK_TABLE = 0x1181E8A8
+STEP_TABLE = 0x1181E8F0
+LEVELS = 17
+
+
+def test_params_give_the_tables_the_kernel_was_specified_on() -> None:
+    """The kernel's specification (``nlms-refined``) is built on the FTDX10 leak and step
+    tables. ``dnr-v2a-params`` must write exactly those at all 17 levels; every level it
+    leaves alone must already hold them in stock."""
+    patched = {e.address: e for e in patch_set(PARAMS).entries}
+    spec = nlms.NLMS_REFINED.base
+    assert spec is dnr_lms.FTDX10_TABLES_UNSCALED
+    for base, stock, wanted in (
+        (LEAK_TABLE, dnr_lms.STOCK.leak, spec.leak),
+        (STEP_TABLE, dnr_lms.STOCK.step, spec.step),
+    ):
+        assert len(stock) == len(wanted) == LEVELS
+        for level in range(LEVELS):
+            word = struct.pack("<f", wanted[level])
+            entry = patched.get(base + 4 * level)
+            if entry is None:
+                assert struct.pack("<f", stock[level]) == word, level
+            else:
+                assert entry.expected == struct.pack("<f", stock[level]), level
+                assert entry.replacement == word, level
 
 
 def _lms_entry(select: int, level: int) -> tuple[feat.NlmsMachine, dict[str, Value], int]:
