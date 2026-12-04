@@ -45,8 +45,21 @@ done when its exit gate is met.
 - **FTX-1:** completely different hardware (RX MAIN, NXP RT600 / HiFi4 DSP, Artix-7
   FPGA). It is useful as an *algorithm* source: FFT Wiener NR, an auto-notch whose step
   size is scaled by input level, AGC, contour and APF.
-- **3D spectrum and waterfall** on both newer radios comes from an FPGA working on the
-  directly sampled signal, drawn on an 800-pixel display. It is **not portable**.
+- **Icom IC-7300MK2** (`analysis/icom7300mk2/NOTES.md`): container decoded and validated.
+  Its MAIN is an RZ/A1, its FPGA an Efinix Trion T35, and its DSP an **ADI SHARC**
+  (ADSP-214xx, VISA code), replacing the original IC-7300's TI C6745. No open SHARC
+  disassembler exists, so its NR/NB/notch algorithms are not yet readable, and its control
+  set adds nothing the FT-991A lacks. Its DSP shares about 20 KB of constant data with the
+  original IC-7300's, so it is a port of that DSP.
+- **Icom IC-7300** (`analysis/icom7300/NOTES.md`): plain container decoded; the DSP is a
+  TI C6745 (C674x like ours, IC-7100-derived per Icom) and is readable. Its adaptive core is
+  two cascaded ~23-tap leaky-LMS stages with a very weak double-precision leak (0.999995),
+  fixed/preset step sizes and a **hard ±1 clamp on every weight**. **Porting candidates
+  (ideas only, clean-room):** a weight clamp on the DNR and a short fast LMS stage in front
+  of it, both evaluated in the WS5 lab (D5.6). NB and AGC were not located.
+- **3D spectrum and waterfall** on the newer radios (FTX-1, FTDX10, IC-7300MK2) comes from
+  an FPGA working on the directly sampled signal (drawn on an 800-pixel display on the two
+  Yaesus). It is **not portable**.
 - **FT-991A scope:** a swept analyser. MAIN steps a synthesiser 201 times per sweep, and
   the TFT samples the detector with its own ADC. Cheap wins: 5/10/20 kHz spans (already in
   MAIN's tables, clamped out by the menu), full ADC resolution, new palettes.
