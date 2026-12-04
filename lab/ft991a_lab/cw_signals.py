@@ -32,7 +32,8 @@ the FT-991A's rise-time settings).
 
 **Sets.** :func:`development_set` and :func:`heldout_set` build the same cells (one
 condition each) from disjoint seeds, so their text, noise and jitter share nothing. The
-development set is for building and tuning the model; the held-out set is evaluated only
+development set is for building and tuning the model (since round 2 it includes the
+round-1 held-out set, which has been seen); the held-out set is evaluated only
 after the maintainer sets the gates (``lab/reports/cwdec-gates.md``), and
 :mod:`ft991a_lab.cwdec_eval` refuses to run it before then.
 """
@@ -477,9 +478,15 @@ class SetSpec:
 
 
 DEVELOPMENT: Final = SetSpec("development", 10_000, 2, 1, 40)
-HELDOUT: Final = SetSpec("held-out", 70_000, 4, 3, 50)
-"""Disjoint seed ranges: the development set uses 10,000 + 100 i + k, the held-out set
-70,000 + 100 i + k (cell ``i``, realisation ``k``)."""
+SEEN_HELDOUT: Final = SetSpec("held-out, round 1 (seen)", 70_000, 4, 3, 50)
+"""The first held-out set, run once on 2026-12-04 (``cwdec-heldout1-results.md``). It has
+been seen, so it now belongs to the development set."""
+HELDOUT: Final = SetSpec("held-out", 130_000, 4, 3, 50)
+"""The second held-out set (round 2), fixed before any round-2 model change.
+
+Disjoint seed ranges, ``base + 100 i + k`` for cell ``i`` and realisation ``k`` (fewer than
+100 cells, so each range spans under 10,000): development 10,000+, round-1 held-out
+70,000+, round-2 held-out 130,000+."""
 
 
 def build_set(spec: SetSpec) -> list[Scenario]:
@@ -503,8 +510,11 @@ def build_set(spec: SetSpec) -> list[Scenario]:
 
 
 def development_set() -> list[Scenario]:
-    """The development set: build and tune the model on this only."""
-    return build_set(DEVELOPMENT)
+    """The development set: build and tune the model on this only.
+
+    Since round 2 it includes the round-1 held-out set, which has been seen.
+    """
+    return build_set(DEVELOPMENT) + build_set(SEEN_HELDOUT)
 
 
 def heldout_set() -> list[Scenario]:

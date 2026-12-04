@@ -130,6 +130,8 @@ def test_sets_share_cells_but_not_seeds() -> None:
     assert not {sc.seed for sc in dev} & {sc.seed for sc in held}
     assert len({sc.seed for sc in dev}) == len(dev)
     assert max(sc.seed for sc in dev) < s.HELDOUT.seed_base
+    assert len(dev) == len(s.build_set(s.DEVELOPMENT)) + len(s.build_set(s.SEEN_HELDOUT))
+    assert min(sc.seed for sc in held) == s.HELDOUT.seed_base
     hand = [sc for sc in dev if sc.kind == "hand"]
     assert {sc.text_kind for sc in hand} == {"qso"}
     noise = [sc for sc in held if sc.kind == "noise"]

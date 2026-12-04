@@ -15,7 +15,7 @@
     (8.8 %) and G5 (QSB, 40.8 %) fail.
   - Cost is 9,753 serial cycles in the worst block, and state is 1,394 B.
   - Reports: `lab/reports/cwdec-dev.md`, `cwdec-dev-results.md` and
-    `cwdec-heldout-results.md`.
+    `cwdec-heldout1-results.md`.
 - Next: the maintainer decides how to handle the three failing gates. The options are:
   - accept the model for C2 with the misses on record; or
   - fund a new detector for QSB and +3 dB, which would then need a new held-out seed

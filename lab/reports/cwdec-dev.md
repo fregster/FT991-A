@@ -12,13 +12,13 @@ afterwards (section 6).
 The numbers below come from two generated reports, which are not edited by hand:
 
 - `lab/reports/cwdec-dev-results.md` (development, 240 runs, about 50 s);
-- `lab/reports/cwdec-heldout-results.md` (held-out, 486 runs, about 2 min).
+- `lab/reports/cwdec-heldout1-results.md` (held-out, 486 runs, about 2 min).
 
 To reproduce them:
 
 ```sh
 PYTHONPATH=lab uv run python -m ft991a_lab.cwdec_eval --out lab/reports/cwdec-dev-results.md
-PYTHONPATH=lab uv run python -m ft991a_lab.cwdec_eval --set held-out --out lab/reports/cwdec-heldout-results.md
+PYTHONPATH=lab uv run python -m ft991a_lab.cwdec_eval --set held-out --out lab/reports/cwdec-heldout1-results.md
 ```
 
 ## 1. What was built

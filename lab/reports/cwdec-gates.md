@@ -23,6 +23,12 @@
    `STATUS = "SET"` in a commit of its own, and regenerates this table. After that commit
    the model may still be tuned on the development set, but the held-out set is run once,
    and its result is the verdict.
+5. **Round 2.** On 2026-12-04 the maintainer declined the round-1 model, which missed G1,
+   G4 and G5 on the held-out set (`cwdec-heldout1-results.md`), and kept the gates
+   unchanged. That held-out set (70,000+) has been seen, so it joins the development set.
+   A new held-out set, with the same cells and run counts from seeds 130,000+, was
+   committed before any round-2 model change. It is run once, and its result is the
+   round-2 verdict.
 
 ## Proposed gates
 
