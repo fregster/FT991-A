@@ -2464,6 +2464,8 @@ FRAME_SAVE: Final = 0x0C0D5A00
 CTX_CELL: Final = 0x0C31CEA0
 CTX_WORDS: Final = 171
 SET_CLIP, SET_COLOUR, FILL_RECT = 0x0C0287BC, 0x0C0288B0, 0x0C025B1C
+#: Sets the fill's interior colour, ctx + 60 (layout_state2.md §21, new_layout.SET_FILL).
+SET_FILL: Final = 0x0C055950
 FPSCR_MASK: Final = 0xFFE7FFFF
 #: Menu 006 (the accent): frame byte 3 bits 3-0, in the common block's record 0x0C31CF78
 #: (frame byte n at + n - 1, tx_status_bit.md §1, verified); 7-15 mean BLUE.
@@ -2528,6 +2530,11 @@ def frame_asm() -> str:
             "\tmov #0,r5",
             "\tbsr 50f",
             "\tmov.l 83f,r11",
+            # the interior colour too: the fill paints a rect's inside in ctx + 60, which
+            # SET_FILL sets (layout_state2.md §21); stock may have left it white
+            "\tmov #0,r5",
+            "\tbsr 50f",
+            "\tmov.l 93f,r11",
             "\tmov.l 86f,r8",
             "\tbsr 60f",
             "\tnop",
@@ -2612,6 +2619,7 @@ def frame_asm() -> str:
             f"90:\t.long 0x{FPSCR_MASK:08X}",
             "91:\t.long 99f",
             f"92:\t.long 0x{BLIT:08X}",
+            f"93:\t.long 0x{SET_FILL:08X}",
             "96:",
             *(f"\t.long 0x{c:08X}" for c in NEW_ACCENTS),
             "97:",

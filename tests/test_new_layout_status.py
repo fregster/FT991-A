@@ -168,9 +168,13 @@ def _image() -> bytes:
         nl.FONT11_AT: nl.mask_font(ART.strips["nl-text-11"]),
         nl.FONT_TAG_AT: nl.mask_font(ART.strips["nl-tag"]),
     }
+    fonts[nl.FONTB_AT] = nl.mask_font(ART.strips["nl-digits-b"], partial=True)
+    top = asm.assemble("sh2a", nl.top_asm(), nl.TOP_AT)
+    assert len(top) <= nl.TOP_MAX
     tables = nl.status_tables()
     assert len(tables) <= nl.STATUS_TABLES_MAX
     image = bytearray(nl.STATUS_TABLES_AT + len(tables) - LOAD)
+    image[nl.TOP_AT - LOAD : nl.TOP_AT - LOAD + len(top)] = top
     image[nl.FONT9_AT - LOAD : nl.FONT9_AT - LOAD + len(font)] = font
     for at, data in fonts.items():
         assert len(data) <= nl.FONT_MAX
@@ -190,13 +194,16 @@ def _cached_image() -> bytes:
 
 
 class _Screen:
-    """The stock calls, with a fill that paints inside the clip in the current colour."""
+    """The stock calls, with a fill that paints inside the clip as the stock fill does: the
+    rect's 1 px edge in the pen colour (SET_COLOUR) and its interior in the fill colour
+    (SET_FILL) [verified, tests/golden/test_stock_fill_ctx.py]."""
 
     def __init__(self, record: int | None) -> None:
         self.record = record
         self.calls: list[tuple[object, ...]] = []
         self.pixels: dict[tuple[int, int], int] = {}
         self.colour = -1
+        self.fill_colour = -1
         self.clip: tuple[int, ...] | None = None
 
     @staticmethod
@@ -236,16 +243,26 @@ class _Screen:
         c.write(CTX + 640, c.r[5], 4)
         self._done(c)
 
+    def set_fill(self, c: Cpu) -> None:
+        """Keep the interior colour, stored as 0x0C055950 does (ctx + 60, + 648)."""
+        assert c.r[4] == CTX
+        self.fill_colour = c.r[5]
+        c.write(CTX + nl.FILL_WORD, c.r[5] ^ 0x02000000, 4)
+        c.write(CTX + nl.FILL_GIVEN, c.r[5], 4)
+        self._done(c)
+
     def fill(self, c: Cpu) -> None:
         assert c.r[4] == CTX
         assert self.clip is not None  # never draws without our clip
         assert 0 <= self.colour <= 0xFFFFFF
+        assert 0 <= self.fill_colour <= 0xFFFFFF  # never an interior stock left behind
         x0, y0, x1, y1 = self._rect(c)
         cx0, cy0, cx1, cy1 = self.clip
-        word = tft_images.rgb565(self.colour)
+        pen, inside = tft_images.rgb565(self.colour), tft_images.rgb565(self.fill_colour)
         for y in range(max(y0, cy0), min(y1, cy1) + 1):
             for x in range(max(x0, cx0), min(x1, cx1) + 1):
-                self.pixels[x, y] = word
+                edge = x in (x0, x1) or y in (y0, y1)
+                self.pixels[x, y] = pen if edge else inside
         self.calls.append(("fill", (x0, y0, x1, y1)))
         for k in range(0, nl.CTX_BYTES, 2):  # the real fill writes ctx + 50 (and a wide pen
             c.write(CTX + k, k ^ 0x5A5A ^ len(self.calls), 2)  # its scratch): scribble it all
@@ -268,6 +285,7 @@ def _run(frame: bytes, frame_id: int = 0x20, record: int | None = 0x08) -> tuple
         nl.STOCK_SUB: screen.stock,
         nl.SET_CLIP: screen.set_clip,
         nl.SET_COLOUR: screen.set_colour,
+        nl.SET_FILL: screen.set_fill,
         nl.FILL_RECT: screen.fill,
     }
     for n in SAVED:
@@ -284,6 +302,28 @@ def _run(frame: bytes, frame_id: int = 0x20, record: int | None = 0x08) -> tuple
     if screen.pixels:  # the save area holds that copy
         assert cpu.read(nl.CTX_SAVE_AT + nl.CTX_BYTES - 4, 4) == STOCK_CTX + nl.CTX_BYTES - 4
     return cpu, screen
+
+
+#: What the status hook draws: y 0-86, but for the VFO-A box (the digits hook's, drawn
+#: earlier in the pass) and the arc art (the meter hook's opaque blits, later in the pass),
+#: which it leaves alone.
+TOP_ROWS = range(nl.SUB_BAND[3] + 1)
+
+
+def _inside(box: tuple[int, int, int, int], x: int, y: int) -> bool:
+    return box[0] <= x <= box[2] and box[1] <= y <= box[3]
+
+
+def _assert_drawn_as_the_model(screen: _Screen, frame: bytes, name: str) -> None:
+    """Every pixel of y 0-86 as ``render``; the VFO-A box and the arc art untouched."""
+    canvas = nl.render(nl.Screen(frame), ART)
+    for y in TOP_ROWS:
+        for x in range(nl.SCREEN_W):
+            if _inside(nl.VFO_A_BOX, x, y) or _inside(nl.BOXES["arc-art"], x, y):
+                assert (x, y) not in screen.pixels, (name, x, y)
+            else:
+                assert screen.pixels[x, y] == canvas.pixels[y][x], (name, x, y)
+    assert all(y in TOP_ROWS for _, y in screen.pixels), name
 
 
 class _ReadOnlySave(Cpu):
@@ -317,38 +357,51 @@ def test_hook_draws_nothing_when_the_save_area_does_not_keep_a_word() -> None:
 
 
 def _frames() -> list[tuple[str, bytes]]:
-    base = dict(enumerate(nl.RX))
-    memory = dict(enumerate(nl.MEMORY))
+    base = nl.RX
+    memory = nl.MEMORY
     out = [(name, s.frame) for name, s in nl.SAMPLES.items()]
     out += [
-        (f"agc{code}-{nb}{dnr}", nl.make_frame({**base, 35: code, 38: nb << 5 | dnr << 4}))
+        (
+            f"agc{code}-{nb}{dnr}",
+            nl.make_frame(base=base, fields={35: code, 38: nb << 5 | dnr << 4}),
+        )
         for code, nb, dnr in itertools.product(range(8), (0, 1), (0, 1))
     ]
     out += [
-        (f"tone{tone}-{rec:x}", nl.make_frame({**base, 36: 1, 37: tone << 3, 38: rec | 8}))
+        (
+            f"tone{tone}-{rec:x}",
+            nl.make_frame(base=base, fields={36: 1, 37: tone << 3, 38: rec | 8}),
+        )
         for tone, rec in itertools.product(range(4), (0, 0x40, 0x80, 0xC0))
     ]
-    out += [(f"accent{n}", nl.make_frame({**base, 3: n})) for n in range(16)]
+    out += [(f"accent{n}", nl.make_frame(base=base, fields={3: n})) for n in range(16)]
     out += [
         (
             f"bar{function}-{value}-{hz}-{mode}",
-            nl.make_frame({**base, 6: function, 7: value, 9: mode << 4 | 1, 10: nl.bcd(hz)}),
+            nl.make_frame(
+                base=base, fields={6: function, 7: value, 9: mode << 4 | 1, 10: nl.bcd(hz)}
+            ),
         )
         for function, value, hz, mode in itertools.product(
             (1, 0, 9), (0, 33, 90, 100, 255), (7_074_000, 50_313_000, 145_500_000), (1, 4)
         )
     ]
     # transmit on 144 MHz with the #172 nibbles in the 1 GHz and 1 Hz places
-    out.append(("tx-masked-vhf", nl.make_frame({**base, 2: 2, 10: b"\xb0\x07\x00\x00\x0d"})))
+    out.append(
+        ("tx-masked-vhf", nl.make_frame(base=base, fields={2: 2, 10: b"\xb0\x07\x00\x00\x0d"}))
+    )
     vfo_b = ("00140740 05", "00070740 00", "04300000 00", "000a1234 56", "0aa45aaa aa",
              "00001357 00")  # fmt: skip
-    out += [(f"memory-{raw}", nl.make_frame({**memory, 15: bytes.fromhex(raw)})) for raw in vfo_b]
     out += [
-        (f"clock-{h:02x}{m:02x}", nl.make_frame({**base, 39: h, 40: m}))
+        (f"memory-{raw}", nl.make_frame(base=memory, fields={15: bytes.fromhex(raw)}))
+        for raw in vfo_b
+    ]
+    out += [
+        (f"clock-{h:02x}{m:02x}", nl.make_frame(base=base, fields={39: h, 40: m}))
         for h, m in ((0x00, 0x00), (0x23, 0x59), (0xAB, 0xF1), (0x09, 0x5C))
     ]
     out += [
-        (f"cues-{c:x}-{d:x}", nl.make_frame({**base, 36: c, 37: d}))
+        (f"cues-{c:x}-{d:x}", nl.make_frame(base=base, fields={36: c, 37: d}))
         for c in (0x80, 0x81, 0x03)
         for d in (0x01, 0x21, 0x18, 0x00)
     ]
@@ -367,10 +420,7 @@ def test_hook_draws_the_model_status_line(name: str, frame: bytes, frame_id: int
     assert screen.calls[:4] == [("record", nl.FRAME_21), ("stock", COMMON),
                                 ("clip", band), ("fill", band)]  # fmt: skip
     assert ("clip", None) not in screen.calls
-    canvas = nl.render(nl.Screen(frame), ART)
-    for y in BAND_ROWS:
-        got = [screen.pixels[x, y] for x in range(nl.SCREEN_W)]
-        assert got == canvas.pixels[y], (name, y)
+    _assert_drawn_as_the_model(screen, frame, name)
 
 
 @needs_sh2a
@@ -431,15 +481,15 @@ def test_patch_set_places_the_model_status_hook() -> None:
 
 
 def _tile_frames() -> list[tuple[str, bytes]]:
-    base = dict(enumerate(nl.RX))
+    base = nl.RX
     out = [
-        (f"tiles-{c:02x}", nl.make_frame({**base, 36: c, 37: 0}))
+        (f"tiles-{c:02x}", nl.make_frame(base=base, fields={36: c, 37: 0}))
         for c in (
             att << 4 | pre << 2 | tun << 5 for att in (0, 1) for pre in range(4) for tun in range(4)
         )
     ]
     out += [
-        (f"tile4-{vox}-{shift}", nl.make_frame({**base, 36: vox, 37: shift}))
+        (f"tile4-{vox}-{shift}", nl.make_frame(base=base, fields={36: vox, 37: shift}))
         for vox in range(4)
         for shift in range(8)
     ]
@@ -452,27 +502,27 @@ TILE_FRAMES = _tile_frames()
 @needs_sh2a
 @pytest.mark.parametrize(("name", "frame"), TILE_FRAMES, ids=[n for n, _ in TILE_FRAMES])
 def test_hook_draws_the_model_tiles(name: str, frame: bytes) -> None:
-    """Every tile label, value and colour, pixel for pixel in y 54-86 (the whole band)."""
+    """Every tile label, value and colour, pixel for pixel (the tile fill too: PR 3d sets
+    the fill's interior colour, which PR 3c did not)."""
     _, screen = _run(frame)
-    canvas = nl.render(nl.Screen(frame), ART)
-    for y in BAND_ROWS:
-        got = [screen.pixels[x, y] for x in range(nl.SCREEN_W)]
-        assert got == canvas.pixels[y], (name, y)
+    _assert_drawn_as_the_model(screen, frame, name)
 
 
 def _memory_frames() -> list[tuple[str, bytes]]:
-    memory = dict(enumerate(nl.MEMORY))
+    memory = nl.MEMORY
     channels = (b"12 ", b"1L ", b"9U ", b"\x00\x00\x00", b"01\x07", b"   ")
     tags = (b"GB3XX RPT   ", b" " * 12, b"\x00" * 12, b"W" * 12, b"\x01AB\x7f\x80CD/-  x",
             b"  lead  2   ", b"abcdefghijkl", b'~}|{zyx  !"#')  # fmt: skip
     out = [
-        (f"mem-s{state}-c{i}", nl.make_frame({**memory, 5: state, 41: channel}))
+        (f"mem-s{state}-c{i}", nl.make_frame(base=memory, fields={5: state, 41: channel}))
         for state in range(11)
         for i, channel in enumerate(channels)
     ]
-    out += [(f"mem-tag{i}", nl.make_frame({**memory, 44: tag})) for i, tag in enumerate(tags)]
+    out += [
+        (f"mem-tag{i}", nl.make_frame(base=memory, fields={44: tag})) for i, tag in enumerate(tags)
+    ]
     out += [  # not a memory state: neither the badge nor the tag
-        (f"vfo-tag{sub}", nl.make_frame({**memory, 8: sub}))
+        (f"vfo-tag{sub}", nl.make_frame(base=memory, fields={8: sub}))
         for sub in (0, 0x10, 0x15, 0xF4)
         if sub & 0xF not in (nl.SUB_CLAR, nl.SUB_C4FM)
     ]
@@ -485,22 +535,10 @@ MEMORY_FRAMES = _memory_frames()
 @needs_sh2a
 @pytest.mark.parametrize(("name", "frame"), MEMORY_FRAMES, ids=[n for n, _ in MEMORY_FRAMES])
 def test_hook_draws_the_model_channel_badge_and_tag(name: str, frame: bytes) -> None:
-    """§7.10: the blue channel badge and the large tag, as ``render``; nothing outside them
-    and the band. Without a tag the VFO-B row is left alone (its digits are not drawn yet)."""
+    """§7.10: the blue channel badge and the large tag, as ``render``; without a tag (PR 3d)
+    the VFO-B row shows frame bytes 15-19 in grey."""
     _, screen = _run(frame)
-    canvas = nl.render(nl.Screen(frame), ART)
-    memory = frame[8] & 0xF == nl.SUB_MEMORY
-    badge = nl.channel_badge(frame) if memory else None
-    tagged = badge is not None and bool(nl.tag(frame))
-    boxes = [b for b, on in ((nl.CHANNEL_BOX, badge), (nl.TAG_CLEAR, tagged)) if on]
-    for x0, y0, x1, y1 in boxes:
-        for y in range(y0, y1 + 1):
-            got = [screen.pixels[x, y] for x in range(x0, x1 + 1)]
-            assert got == canvas.pixels[y][x0 : x1 + 1], (name, y)
-    band = nl.SUB_BAND
-    for x, y in screen.pixels:
-        inside = any(b[0] <= x <= b[2] and b[1] <= y <= b[3] for b in boxes)
-        assert inside or band[1] <= y <= band[3], (name, x, y)
+    _assert_drawn_as_the_model(screen, frame, name)
 
 
 def _channels() -> list[tuple[int, bytes]]:
@@ -519,7 +557,7 @@ def test_channel_texts_ink_inside_the_badge() -> None:
     """§7.10: every channel text the hook can draw has its ink inside x 134-168, y 31-47."""
     x0, y0, x1, y1 = nl.CHANNEL_BOX
     for state, channel in _channels():
-        frame = nl.make_frame({**dict(enumerate(nl.MEMORY)), 5: state})
+        frame = nl.make_frame(base=nl.MEMORY, fields={5: state})
         frame = frame[:41] + channel + frame[44:]
         canvas = nl.render(nl.Screen(frame), ART)
         ink = [
@@ -564,12 +602,12 @@ def test_printable_maps_every_other_byte_to_a_space() -> None:
 
 
 def _dgid_frames() -> list[tuple[str, bytes]]:
-    base = dict(enumerate(nl.RX))
+    base = nl.RX
     texts = ((b"DGROOM01", b"12"), (b"\x00BCDEFGH", b"34"), (b"ABCD    ", b"\x009"),
              (bytes(8), bytes(2)), (b"WWWWWWWW", b"88"), (b"a\x01b\x7f\x80c  ", b"7 "),
              (b"  x     ", b"  "))  # fmt: skip
     return [
-        (f"dgid{i}", nl.make_frame({**base, 2: 0x10, 72: head, 80: tail}))
+        (f"dgid{i}", nl.make_frame(base=base, fields={2: 0x10, 72: head, 80: tail}))
         for i, (head, tail) in enumerate(texts)
     ]
 
@@ -593,6 +631,7 @@ def _run_dgid(frame: bytes, frame_id: int = 0x20, record: int | None = 0x08) -> 
         nl.STOCK_DGID: screen.stock,
         nl.SET_CLIP: screen.set_clip,
         nl.SET_COLOUR: screen.set_colour,
+        nl.SET_FILL: screen.set_fill,
         nl.FILL_RECT: screen.fill,
     }
     for n in SAVED:
@@ -666,7 +705,7 @@ def _run_meter_text(outer: int, tx: int) -> tuple[Cpu, _Screen]:
         cpu.write(CTX + k, STOCK_CTX + k, 4)
     screen = _Screen(0x08)
     cpu.stubs = {nl.SET_CLIP: screen.set_clip, nl.SET_COLOUR: screen.set_colour,
-                 nl.FILL_RECT: screen.fill}  # fmt: skip
+                 nl.SET_FILL: screen.set_fill, nl.FILL_RECT: screen.fill}  # fmt: skip
     for n in SAVED:
         cpu.r[n] = 0x1000 + n
     cpu.call(nl.METER_BEGIN_AT)
@@ -737,3 +776,130 @@ def test_patch_set_places_the_fonts_and_the_dgid_entry() -> None:
     assert patch["replacement"] == {"u32_be": nl.DGID_AT}
     tag = nl.TAG_BOX
     assert tag[2] - tag[0] + 1 == nl.TAG_FIT
+
+
+# --------------------------------------------------------------------------- PR 3d
+
+
+def _top_frames() -> list[tuple[str, bytes]]:
+    """The right column and the VFO-B row in every sub display, mode, state and accent."""
+    base = nl.RX
+    memory = nl.MEMORY
+    out: list[tuple[str, bytes]] = []
+    offsets = (b"+0120", b"-9990", b" 12\x00x", b"+.-+9")
+    out += [
+        (
+            f"clar-{bits}-{i}",
+            nl.make_frame(base=base, fields={2: bits << 2, 8: nl.SUB_CLAR, 15: raw}),
+        )
+        for bits in range(4)
+        for i, raw in enumerate(offsets)
+    ]
+    calls = (b"JA1ABC-12 ", b"W" * 10, b"\x01ab\x7f      ", b" " * 10)
+    distances = (b"  123", b"12.34", b"     ", b"1\x002 3")
+    out += [
+        (
+            f"c4fm-{i}-{e:02x}-{u:02x}-{j}",
+            nl.make_frame(
+                base=base,
+                fields={
+                    2: 0x20,
+                    8: nl.SUB_C4FM,
+                    20: call,
+                    30: distance,
+                    35: e,
+                    37: u,
+                    44: b"R:JR1YXP-AB",
+                },
+            ),
+        )
+        for i, call in enumerate(calls)
+        for e, u in ((0x88, 0x40), (0x80, 0xC0), (0x08, 0x40), (0x00, 0x00), (0x00, 0x80))
+        for j, distance in enumerate(distances[: 1 + (e == 0) * 3])
+    ]
+    tags = (b"GB3XX RPT   ", b" " * 12, b"WWWWWWWWWWWW", b"abcdefghijkl")
+    out += [
+        (
+            f"split-mem-s{state}-t{i}",
+            nl.make_frame(base=memory, fields={5: state, 8: nl.SUB_SPLIT, 44: t}),
+        )
+        for state in (1, 2, 3, 8, 9, 10)
+        for i, t in enumerate(tags)
+    ]
+    out += [(f"c4fm-tag{i}", nl.make_frame(base=base, fields={8: nl.SUB_C4FM, 44: t}))
+            for i, t in enumerate(tags)]  # fmt: skip
+    out += [(f"submode{m}", nl.make_frame(base=base, fields={2: m << 5})) for m in range(8)]
+    out += [
+        (f"modes-{m:02x}", nl.make_frame(base=base, fields={9: m}))
+        for m in (0x00, 0x5B, 0xAC, 0xFF)
+    ]
+    out += [
+        (f"state{st}", nl.make_frame(base=base, fields={5: st})) for st in (0, 3, 6, 10, 11, 255)
+    ]
+    out += [(f"sub{sub:x}", nl.make_frame(base=base, fields={8: sub})) for sub in (4, 0xF, 0x32)]
+    out += [
+        (f"accent{n}-{name}", nl.make_frame(base=frame, fields={3: n}))
+        for n in (0, 5, 6, 9)
+        for name, frame in (
+            ("split", nl.RX),
+            ("clar", nl.TX),
+            ("memory", nl.MEMORY),
+            ("c4fm", nl.make_frame(base=base, fields={2: 0xE0, 8: nl.SUB_C4FM, 35: 0x88})),
+        )
+    ]
+    return out
+
+
+TOP_FRAMES = _top_frames()
+
+
+@needs_sh2a
+@pytest.mark.parametrize(("name", "frame"), TOP_FRAMES, ids=[n for n, _ in TOP_FRAMES])
+def test_hook_draws_the_model_right_column_and_vfo_b_row(name: str, frame: bytes) -> None:
+    """§7.5, §7.10, §7.11: y 0-53 cleared, the arc box, the badges and the VFO-B row, and
+    the status-line tag, pixel for pixel as ``render`` (receive and transmit alike)."""
+    for tx in (0, 2):
+        tx_frame = frame[:2] + bytes([frame[2] | tx]) + frame[3:]
+        _, screen = _run(tx_frame)
+        _assert_drawn_as_the_model(screen, tx_frame, name)
+
+
+def test_top_texts_are_the_models() -> None:
+    assert tuple(nl.state_badge(nl.make_frame({5: s})) for s in range(11)) == nl.STATE_TEXTS
+    assert nl.state_badge(nl.make_frame({5: 11})) == nl.STATE_TEXTS[0]
+    assert nl.MODE_TEXTS[:12] == nl.MODES
+    assert set(nl.SUBMODE_TEXTS) == {"", *nl.C4FM_SUBMODES.values()}
+    assert len(nl.HELPERS) == len(set(nl.HELPERS))
+    source = nl.status_asm(ART)
+    for i, name in enumerate(nl.HELPERS):  # the bra table the top section calls through
+        assert f"\tbra {name}\n\tnop" in source, name
+        assert f"0x{nl.STATUS_AT + nl.HELPER_BASE + 4 * i:08X}" in nl.top_asm()
+
+
+def test_patch_set_places_the_top_section_and_the_digit_font() -> None:
+    with NEW_LAYOUT_TOML.open("rb") as handle:
+        raw = tomllib.load(handle)
+    sections = {s["address"]: s for s in raw["section"]}
+    top = sections[nl.TOP_AT]
+    assert top["data"]["asm"] == nl.top_asm()
+    assert len(bytes.fromhex(top["data"]["bytes"])) <= nl.TOP_MAX
+    font = bytes.fromhex(sections[nl.FONTB_AT]["data"]["bytes"])
+    assert font == nl.mask_font(ART.strips["nl-digits-b"], partial=True)
+    assert sections[nl.FONTB_AT]["kind"] == "bytes"
+    assert len(font) <= nl.FONTB_MAX
+    # the New layout's free range 0x0C0CF000-0x0C0D59FF (layout_state2.md §20)
+    assert nl.FONT_TAG_AT + nl.FONT_MAX <= nl.TOP_AT
+    assert nl.TOP_AT + nl.TOP_MAX <= nl.FONTB_AT
+    assert nl.FONTB_AT + nl.FONTB_MAX <= 0x0C0D5A00
+
+
+def test_partial_mask_font_blanks_what_the_strip_lacks() -> None:
+    strip = ART.strips["nl-digits-b"]
+    table = nl.mask_font(strip, partial=True)
+    for i in range(nl.FONT_GLYPHS):
+        char = chr(nl.FONT_FIRST + i)
+        at = nl.FONT_OFFSETS + 2 * i
+        offset = int.from_bytes(table[at : at + 2], "big")
+        assert table[i] == strip.advance(char)
+        assert table[offset] == (len(nl.glyph_rects(strip, char)) if char in strip.chars else 0)
+    assert strip.advance(" ") == strip.advances["0"]

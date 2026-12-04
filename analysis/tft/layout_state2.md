@@ -1530,12 +1530,14 @@ engine and its art, `scope-layout-s2.toml`) grows **up** from the bottom; the Ne
 | 0x0C0CCD20-0x0C0CCFFF | free, reserved for the New layout | New layout |
 | 0x0C0CD000-0x0C0CDFFF | tile and channel-badge mask font (`mask_font` of `nl-text-11`, 2325 bytes, kind "bytes"; 0x1000 reserved) | New layout PR 3c |
 | 0x0C0CE000-0x0C0CEFFF | tag and DG-ID mask font (`mask_font` of `nl-tag`, 3433 bytes, kind "bytes"; 0x1000 reserved) | New layout PR 3c |
-| 0x0C0CF000-0x0C0D59FF | free, reserved for the New layout | New layout |
+| 0x0C0CF000-0x0C0CFFFF | top section (`top_asm`, 1804 bytes; 0x1000 reserved): y 0-53 cleared, the arc box outline, the right-column badges, the VFO-B row and the status-line tag | New layout PR 3d |
+| 0x0C0D0000-0x0C0D07FF | VFO-B digit mask font (`mask_font` of `nl-digits-b`, partial, 917 bytes, kind "bytes"; 0x800 reserved) | New layout PR 3d |
+| 0x0C0D0800-0x0C0D59FF | free, reserved for the New layout | New layout |
 | 0x0C0D5A00-0x0C0D5CAB | frame routine's drawing-context save area (684 zero bytes, written at run time, §21) | engine PR 3b |
 | 0x0C0D5D00-0x0C0D5FAB | drawing-context save area (`ctx_save_asm`, 684 zero bytes, written at run time, §21) | New layout PR 3a |
 | 0x0C0D6000-0x0C0D7BFF | status-line mask font (`mask_font`, 1994 bytes; 0x1C00 reserved) | New layout PR 3a |
-| 0x0C0D7C00-0x0C0D89FF | status-line hook and its text tables (`status_asm`, 3392 bytes; 0xE00 reserved): entries +0 status line and tiles, +4 DG-ID text, +8 / +12 the meter hook's context save and labels | New layout PR 3a, 3c |
-| 0x0C0D8A00-0x0C0D8DFF | status-line colours and bar tables (`status_tables`, 672 bytes, kind "bytes": colours, accent outline and label colours, bar tables; 0x400 reserved) | New layout PR 3c |
+| 0x0C0D7C00-0x0C0D89FF | status-line hook and its text tables (`status_asm`, 3516 bytes; 0xE00 reserved): entries +0 status line and tiles, +4 DG-ID text, +8 / +12 the meter hook's context save and labels, then the helper `bra` table at +16 that the top section calls through | New layout PR 3a, 3c, 3d |
+| 0x0C0D8A00-0x0C0D8DFF | status-line colours and bar tables (`status_tables`, 736 bytes, kind "bytes": colours, accent outline, label, fill and badge-text colours, bar tables; 0x400 reserved) | New layout PR 3c, 3d |
 | 0x0C0D8E00-0x0C0DBADB | digits hook, meter hook, needle routine and span blocks | New layout PR 2 |
 | 0x0C0DBADC-0x0C0E3F7F | generated images (13, packed down from the top) | New layout |
 
@@ -1585,6 +1587,35 @@ pointer is at 0x0C31CEA0. An earlier note said the fill writes nothing in the co
     callees (0x0C06528E and others) also store through other pointers, and where those
     point is **unverified**. The hook never sets a pen width, so it only meets that path
     if stock left a wide pen set.
+
+### 21.1 The fill's interior colour (PR 3d) [verified]
+
+An earlier reading had the fill paint the whole rect in the pen colour. That was wrong, and
+it only looked right because of the colour the context holds at boot.
+
+- **Edge and interior [verified, emulation].** The fill 0x0C025B1C paints the rect's 1 px
+  edge in the pen colour (ctx + 36, set by SET_COLOUR 0x0C0288B0) and everything inside it
+  in the RGB565 word at ctx + 60. A rect 2 px wide or high is all edge.
+  `tests/golden/test_stock_fill_ctx.py` runs the real SET_CLIP, SET_COLOUR, 0x0C055950 and
+  the fill on the booted context and checks every pixel of four rects.
+- **Setting it [verified, static and emulation].** 0x0C055950(ctx, colour) stores the
+  colour as given at ctx + 648 and its RGB565 form at ctx + 60 (through 0x0C055A54 when
+  ctx + 660 = 1). 0x0C055B38 sets ctx + 56 and + 644, and 0x0C02886C(ctx, a, b) calls
+  both. Stock sets the pen and the interior before each fill it makes. At boot ctx + 60 is
+  0 (black).
+- **Where stock leaves it [verified, emulation].** On the main screen the stock MULTI bar
+  routine (its fill at 0x0C013EBE) leaves ctx + 60 = white. A hook that only calls
+  SET_COLOUR before a fill therefore drew white interiors on the composed screen: the
+  VFO-A box hid the digits, and the tiles and the scope frame were black only where
+  ctx + 60 still held the boot value.
+- **Consequence [verified].** Every New-layout fill now calls `SET_FILL` (0x0C055950)
+  with the same colour as SET_COLOUR: the status hook's colour helper (which the top
+  section uses too), the needle routine (which the digits hook's box clear also goes
+  through; it puts ctx + 60 and + 648 back as it found them, since the meter and digits
+  hooks do not save the whole context) and the scope frame routine. The status hook and
+  the frame routine restore the whole 684-byte context afterwards anyway (§21).
+  `tests/golden/test_new_layout_screen.py` runs the whole stock main-screen routine on
+  tft-final and checks y 0-86 against the model pixel for pixel.
 
 ## 22. Start state from menu 158 [verified]
 

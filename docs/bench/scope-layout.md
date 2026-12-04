@@ -79,7 +79,7 @@ TFT only. Build locally and check the SHA-256 before flashing. Never commit imag
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
 | **L** | S1 scope layout alone | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml -o build-L` | `11e805f1ef14fa152eb7178999e6873a83b948d5ee098c800041120c99adc46f` |
 | **LW** | S1 with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/tft-waterfall/tft-waterfall.toml -o build-LW` | `652f8b9f358bbe449ec2e3dbd302895b24b324b748289ca936fb4a6a90e30dd0` |
-| **L2W** | S1, S2 (engine: states 1 to 5 by tap) and `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/tft-waterfall/tft-waterfall.toml -o build-L2W` | `9e037e8200b773339b3ae54b84243ad9ef5ff8844a0206251ccfa22a2e2a9d56` |
+| **L2W** | S1, S2 (engine: states 1 to 5 by tap) and `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/tft-waterfall/tft-waterfall.toml -o build-L2W` | `6d5bf44e868c564bb4884736caaba5f4c27f24a9c96fc26078a278c11871b598` |
 | **LT** | bench only, never released: S1 counter on the trace mode, with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/bench-trace.toml patches/tft-waterfall/tft-waterfall.toml -o build-LT` | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
@@ -404,10 +404,29 @@ and colours the spectrum fill by row; nothing in this step changes Classic.
     - **Expect:** in receive `S` top left of the arc and `PO` in grey at its lower left; in
       transmit the selected meter's name top left and `PO TX` in red. After unkeying,
       grey `PO` and `S` again.
-15. **Record:** photos of each sub-state with two accent colours and with the RX and TX
+15. **Top of screen (New), receive.** With SPLIT off and on, then CLAR on (RX, TX, RX TX),
+    then a memory with a tag, one without a tag, the same memory with SPLIT on, and C4FM
+    (a station heard with GM on, if one is available).
+    - **Expect:** nothing of the stock header shows: no stock `VFO-A`, mode or `RF-P`
+      labels at the left, no stock clock at the top right (only the status-line clock),
+      no stock bar line under the arc box, and the arc box has an accent outline. The
+      VFO-A digits show on black. The right column shows the state badge, the VFO-A mode,
+      then `VFO-B` and its mode, or `CLAR` and `RX` / `TX` / `RX TX` with the offset in grey
+      (`+0120`) in the VFO-B row. Memory with a tag: the blue badge and the large tag; no
+      tag: the VFO-B row in grey. Memory with SPLIT: a small blue channel badge in place
+      of `VFO-B`, the VFO-B digits in grey, and the tag (light blue) in place of the
+      AGC / NB / DNR badges. C4FM: the sub-mode (`DN`, `VW`, `AN`) under the mode badges,
+      the callsign in the VFO-B row with the distance and `km` / `mile` (or a red
+      `EMERGENCY` badge) under it, and `R:` + ID on the status line.
+16. **Top of screen (New), transmit.** Repeat 15 with the dummy load (as 5.9) for SPLIT and
+    CLAR.
+    - **Expect:** as 15, with the transmit meter; nothing stock shows through on keying
+      or unkeying.
+17. **Record:** photos of each sub-state with two accent colours and with the RX and TX
     markers, the tap results, the rapid-toggle result (video), and any flicker of the
     frame, the divider or the markers; photos of the tiles on and off, the memory badge
-    and tag, the DG-ID text and the meter labels in RX and TX.
+    and tag, the DG-ID text and the meter labels in RX and TX; photos of every state in
+    15 and 16.
 
 ## 6. Stop conditions
 
@@ -436,7 +455,10 @@ Stop and go to section 7 (rollback) if any of these happens:
   differs from 5.6-5.8, or a tile, badge, tag, DG-ID text or meter label drawn outside its
   box;
 - 5.11 step 8: a freeze, a lost or doubled tap, the dial lagging or skipping, or display
-  tearing during the rapid toggles.
+  tearing during the rapid toggles;
+- 5.11 steps 15-16: any stock header item (labels, clock, bar line) visible in y 0-53, the
+  VFO-A digits hidden or on a white box, a badge or box interior in the wrong colour, a
+  badge or text drawn outside its box, or a flicker of stock content on any state change.
 
 ## 7. Rollback
 

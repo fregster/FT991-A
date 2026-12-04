@@ -1446,6 +1446,23 @@ r4 unchanged. Emulated against `render` (`tests/test_new_layout_status.py`).
   sub display shows. This settles what 0xFF23A8 is.
 - Turn on SPLIT in memory mode and confirm the sub display switches to VFO-B.
 
+**Built in PR 3d (top section, `new_layout.top_asm`).**
+
+- A memory state with a channel badge (frame byte 5 = 2–9) and a tag shows the badge and
+  the large tag, as PR 3c. **Without a tag** (bytes 44–55 all spaces or 0 after trimming)
+  the VFO-B row shows frame bytes 15–19 in grey, as stock's sub display does. What those
+  bytes hold in memory mode (0xFF23A8) is still the bench item above; the New layout shows
+  them whatever they are [inferred: same bytes as stock draws].
+- **SPLIT beats memory.** With SPLIT on (sub display 0) and a valid channel, the right
+  column shows a compressed channel badge (`channel-badge-split`, 35 × 10, CHANNEL_FILL,
+  `nl-text-9` white) in place of the VFO-B label, then the VFO-B mode badge; the VFO-B row
+  shows the VFO-B digits; the tag, truncated to 78 px, goes on the status line in the
+  DSP-badge box (x 128–205) in TAG_BLUE, replacing the AGC / NB / DNR badges.
+- Emulation: `tests/test_new_layout_status.py::test_hook_draws_the_model_right_column_and_vfo_b_row`
+  (split + memory in states 1, 2, 3, 8, 9 and 10, four tags each; receive and transmit)
+  and `tests/golden/test_new_layout_screen.py` (`memory`, `memory-no-tag`,
+  `split-memory` on the composed screen).
+
 ### 7.11 Parity: every stock state and where the New layout shows it
 
 **Maintainer requirement.** Everything the stock (Classic) screen shows or changes, in any
@@ -1585,6 +1602,49 @@ receive-time red PO is dropped.
 - frames 0xF0–0xF2 (not traced);
 - frame 0x73, which no MAIN sender was found for.
 
+**PR 3d: the composed screen [verified by emulation unless tagged].**
+`tests/golden/test_new_layout_screen.py` boots tft-final (the pinned stock image plus every
+tft-final set) to the display set-up and runs the real main-screen routine 0x0C008A04 with
+only the scope blit routine 0x0C01584C stubbed. Before PR 3d that run showed, on a NEW frame:
+
+- the stock header gradient (image 0x0C0F3528, 320 × 59) behind the New art in y 0–53, and
+  stock's "VFO-A" label (0,0), mode text (0,18) and "RF-P" (0,45) through the gaps;
+- the stock clock at the top right, stray marks near x 200–265, y 1–5, and the stock bar
+  line at y 53 (x ≈ 130–299), plus stock pixels in column 0 and rows 52–53 beside the arc;
+- no accent outline round the arc box (nothing drew it at run time);
+- the VFO-A box filled **white**, hiding the digits, and the tile interiors black instead
+  of #2D2D34: the fill paints a rect's interior in ctx + 60, not the pen colour, and the
+  stock MULTI bar leaves ctx + 60 white (`layout_state2.md` §21.1).
+
+Which routines draw y 0–53 [verified, call census of the pinned image]: the header
+0x0C009562 and top bar 0x0C009B50 are called only from page routines (0x0C008A04 for frame
+0x20, and 0x0C0188A6 via the literal at 0x0C0189B4, for another frame's page). Under rule
+P0 only 0x0C008A04 draws on frames 0x20 / 0x21, and there the status hook (through the sub
+display literal 0x0C008BEC) runs after both in the same pass, so its clear always follows
+them [inferred from the one-page-routine-per-frame rule; the composed run verifies the
+frame-0x20 pass].
+
+PR 3d clears y 0–53 (but for the arc art, which the meter hook blits opaquely later in the
+pass, and the VFO-A box, which the digits hook owns) in black, draws the arc box outline in
+the accent, the right-column badges and the VFO-B row, and sets the interior colour for
+every New fill. After it, **y 0–86 of the composed screen is the model's `render`, pixel
+for pixel**, for SPLIT (RX), CLAR (TX), memory with and without a tag, SPLIT + memory, C4FM
+and C4FM EMERGENCY. With Classic the whole composed screen, scope included, is stock's
+pixel for pixel. The C4FM header calls a scaled-glyph blend (0x0C049B98) that uses the FPU;
+the interpreter gained the single-precision subset it needs (`tests/sh2a_emu.py`, unit
+tests in `tests/test_sh2a_emu.py`).
+
+**C4FM station text [verified, static: TFT 0x0C00A3A0–0x0C00A4F0].** Stock draws the
+callsign (frame bytes 20–29) at (127,66). If byte 35 has bits 7 and 3 set it blits image
+869 (EMERGENCY, red text) at (254,62) and no distance. Otherwise, if byte 37 bit 6 is set,
+it draws the distance (bytes 30–34) at (254,72) and a unit image: 858 when byte 37 bit 7
+is set, else 857. 857 decodes to "km" [verified]; 858 is therefore the mile unit
+[inferred]. The New layout puts the callsign in the VFO-B row (`nl-text-11`, x 172,
+baseline 41) and the distance and unit (`nl-text-9`, right-aligned to x 318, baseline 48)
+or a filled red EMERGENCY badge (258,40)–(318,49) under it, with the same gating. The
+C4FM sub-mode (frame byte 2 bits 7–5: DN, VW, AN) is drawn in the 27 × 6 box under the
+mode badges, and the `R:` tag on the status line as for SPLIT + memory.
+
 ### 7.12 Menu 006 DISPLAY COLOR as the New layout's accent colour (design)
 
 **Maintainer decision:** honour menu 006 on the New layout as an accent colour. Badges and
@@ -1714,6 +1774,11 @@ So the accent can never hide a state.
 **Bench.** Step through all seven colours in menu 006 on the New layout and photograph each
 one. Check the outlines are visible and the badge text is readable in daylight at the
 lowest backlight setting (menu 008 = 0).
+
+**PR 3d: EMERGENCY.** The C4FM EMERGENCY cue is a filled red badge with white text, a
+second whitelisted red role beside HI-SWR (`RED_ROLES`, never from the accent). Stock draws
+it as red text. This is a design choice that needs the maintainer's confirmation against
+the "no red outside TX and HI-SWR" rule above.
 
 ### 7.13 New layout: scope tap toggles SPLIT / SPECTRUM ONLY (design, accepted)
 
@@ -1941,6 +2006,13 @@ and `buffer_map`; the preview set adds `rx-spectrum`.
 waterfall restarts empty. Tap it in transmit: nothing changes, and the meter swap works in
 both sub-states. Power on with 158 = 5 and 159 = NEW: SPECTRUM ONLY. Change the scope mode
 from MAIN: the New layout does not change.
+
+**PR 3d [verified by emulation].** The scope frame routine's interior fill now sets the
+interior colour (SET_FILL 0) as well as the pen; before, it was black only because ctx + 60
+still held its boot value when the routine ran (`layout_state2.md` §21.1). The composed
+main-screen test (§7.11) runs the frame routine inside the real 0x0C008A04 pass; it
+compares y 0–86 only, so the frame itself stays covered by
+`tests/golden/test_new_scope.py`.
 
 ## 8. Requests to other workstreams
 
