@@ -47,6 +47,8 @@ Nothing.
 | D5.3 | **Wiener NR reference model**, tuned for 12 kHz, with a monotonic mapping from DNR 1–15 to strength and a CPU and memory estimate. | Beats the FTDX10 LMS on the metrics without artefact regressions. No divergence by construction. |
 | D5.4 | **C99 NR kernel**: fixed sizes, no heap, float32; FFT from a small portable implementation (or one shaped for TI DSPLIB later). | Host tests match the model within stated tolerances. `-Wall -Wextra -Werror`, clang-tidy, cppcheck, ASan/UBSan, 100 % line coverage. Cycle estimate for the C674x. |
 | D5.5 | **DNF, AGC, contour and APF models and kernels**, in value order. | Same gates as D5.3/D5.4, each. |
+| D5.6 | **CW decoder lab** (plan `docs/plans/swr-and-cw-decode.md`) C1: test signals (noise, QSB, 15–40 WPM, hand-sent jitter, off-pitch, QRM), host model, metrics (CER against SNR, false characters per minute, acquisition). | Gates frozen before tuning and met on held-out sets; maintainer decides to build. |
+| D5.7 | **CW decoder C kernel** (plan `docs/plans/swr-and-cw-decode.md`) C2, under ADR 0007. | Host identity with D5.6; ≤ 6k cycles per block; ≤ 3 KB code (WS10 reviews). |
 
 ## Approach notes
 

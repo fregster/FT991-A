@@ -38,6 +38,9 @@ Nothing for D9.1–D9.3.
 | D9.2 | **CAT client and conformance suite.** A serial client (optional extra, e.g. `ft991a[cat]` with pyserial, ADR needed: runtime deps were stdlib-only) and a suite generated from `commands.yaml`: read-only by default; set commands restore the previous state; a hard deny-list for dangerous commands. A stock-regression mode records answers and diffs them later. | 100 % tested against a simulated radio. The real-radio run is performed only by the human. |
 | D9.3 | **Audio capture and comparison tool**, using WS5 metrics, for A/B runs of DNR off and levels 1–15. | Tested with recorded synthetic signals. |
 | D9.4 | **Release pipeline**: semantic-versioned patch sets, release-please changelog, signed tags, build provenance attestation; release assets are tools and patch sets only. | Dry-run release on a tag in a fork or test repo. |
+| D9.5 | **Tier A SWR sweep tool** (plan `docs/plans/swr-and-cw-decode.md`) W1: `ft991a cat swr-scan`, stock CAT only, PC-side interlocks, CSV and plot. | CAT simulator tests for every abort path; mutation gate. |
+| D9.6 | **Bench round D** (plan `docs/plans/swr-and-cw-decode.md`): `swr-scale` (B0, stock radio, settles the detector law), `swr-protect` (P4), `swr-sweep` (W4), `cw-decode` (C6); dummy load and resistive loads only. | Procedures in `docs/bench/`; `PLAN.md` gains round D; PASS logs. |
+| D9.7 | **SWR PROTECT into `main-final`** (plan `docs/plans/swr-and-cw-decode.md`) P5 (maintainer, 2026-12-04: no separate product first). | D9.6 `swr-protect` PASS; ADR 0008 checks. |
 
 ## Risks and open questions
 

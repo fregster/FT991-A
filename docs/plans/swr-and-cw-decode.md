@@ -1,17 +1,34 @@
 # Plan: SWR PROTECT, SWR sweep and CW decoder
 
-- Status: proposed (for the maintainer)
+- Status: approved (2026-12-04, maintainer)
 - Date: 2026-12-04
-- Decisions: ADR 0012 (vendor commands that transmit), ADR 0013 (SWR PROTECT). Both are
-  proposed, in PRs #229 and #230.
+- Decisions: ADR 0012 (vendor commands that transmit) and ADR 0013 (SWR PROTECT), both
+  accepted 2026-12-04 (PRs #229, #230).
 - Evidence: `analysis/main/swr_scan.md`, `analysis/main/swr_protect.md` (WS3 PR) and
   `analysis/dsp/cw_decode.md` (WS5 PR).
 
 Three features, one plan, because they share prerequisites: the same MAIN static facts,
 the same RAM audit, one bench session for the SWR scale, and the WS7 registries (flash
-rows, menu items, CAT codes, settings bits). Once the maintainer approves this plan, the
-deliverables below go into each workstream brief as normal deliverables, and directors
-run them under `docs/workstreams/README.md`.
+rows, menu items, CAT codes, settings bits). The deliverables are in the workstream briefs
+(mapping below), and directors run them under `docs/workstreams/README.md`.
+
+| plan ids | brief deliverable |
+|---|---|
+| F0.1–F0.7 | WS3 D3.7 |
+| F0.8, DSP IDs | WS2 D2.6 |
+| F0.9 | WS8 D8.5 |
+| P1 | WS7 D7.6 |
+| P2, P3 | WS7 D7.7 |
+| P4, B0, W4, C6 | WS9 D9.6 (bench round D) |
+| P5 | WS9 D9.7 |
+| W1 | WS9 D9.5 |
+| W2 | WS7 D7.8 |
+| W3 | WS7 D7.9 |
+| W5, C7 | WS8 D8.6 (for discussion) |
+| C1, C2 | WS5 D5.6, D5.7 |
+| C3 | WS6 D6.5 |
+| C4 | WS7 D7.10 |
+| C5 | WS7 D7.11 |
 
 ## Order of work, and why
 
@@ -81,7 +98,7 @@ WS7 confirms or moves them.
 | P2 | **MAIN patch set** `patches/swr-protect/`: the stage hook, the cap at 0x31542, the unkey at 0x355C6, the inhibit at 0x28324, the HI-SWR bit, the menu item and the `YS` read | WS7 (WS3 reviews) | Golden: OFF identical to stock. H8SX interpreter tests drive the stage with modelled FWD/REF and check the cap, trip and release against P1. Needs F0.1–F0.4 and ADR 0013 accepted |
 | P3 | **`SAFETY.md` section** and user-guide text | WS7, WS9 | maintainer approval, in the same PR as P2 |
 | P4 | **Bench `swr-protect`** (dummy load and resistive loads only), after B0 | WS9 | PASS log: cap values at 2:1, 3:1 and 6:1 within tolerance; trip on a 9:1 or open load; no trip on SSB voice into 1:1; ATU tune unaffected; reaction time recorded |
-| P5 | **Release:** `swr-protect` product, then into `main-final` | WS9 | ADR 0008 checks |
+| P5 | **Release:** straight into `main-final` (maintainer, 2026-12-04: no separate product first) | WS9 | P4 PASS; ADR 0008 checks |
 
 ## SWR sweep (ADR 0012)
 
@@ -104,7 +121,7 @@ WS7 confirms or moves them.
 | C4 | **MAIN text path:** query/reply hooks (F0.7), poller, ring, the `YC` read and menu items 163/164 | WS7 | interpreter tests: off is stock; poll and ack against a model DSP; a 0x15 first byte is never possible |
 | C5 | **Header ticker:** decoded text in the 12-character header field in VFO mode (MAIN only, no TFT patch) | WS7, WS8 reviews | interpreter test of the frame bytes; TFT draw path unchanged |
 | C6 | **Bench `cw-decode`:** the seven procedures in `analysis/dsp/cw_decode.md` §6 (decoder-off image, known-WPM signals, link stress, TX/RX edges, mixed install orders, memory and C4FM, a 30-minute soak) | WS9 | PASS log |
-| C7 | *Optional:* a longer TFT decode line (22–24 characters) | WS8 | separate decision |
+| C7 | **CW text area, for discussion against the layouts:** beyond the header ticker, a multi-line text panel, for example in half of the waterfall height (maintainer, 2026-12-04: dropping half the waterfall is acceptable if required), offered as a layout state | WS8 | maintainer picks a design; paired MAIN+TFT release |
 
 ## Waves
 
@@ -129,16 +146,16 @@ attenuator-backed loads) giving 2:1, 3:1 and 6:1 at 100, 150 and 300 Ω, rated f
 least 10 W; ideally a reference SWR meter or antenna analyser; a CW source (a second
 radio's keyer into a dummy load with a sniffer, or a signal generator) for C6.
 
-## Decisions needed from the maintainer
+## Decisions (maintainer, 2026-12-04)
 
-1. Accept ADR 0012 and ADR 0013 (PRs #229, #230). ADR 0012's open question is the
-   dead-man interval.
-2. Approve this plan, so that the deliverables go into the WS3, WS5, WS6, WS7, WS8 and WS9
-   briefs.
-3. SWR PROTECT in `main-final` once P4 passes, or as a separate product first?
-4. CW decoder text field: VFO mode only (recommended), or also memory mode?
-5. CW lab gate values (C1); WS5 proposes, and the maintainer sets them before tuning.
-6. Whether W5 and C7 (TFT extras) are wanted at all.
+1. ADR 0012 and ADR 0013 accepted; the dead-man interval is 500 ms.
+2. Plan approved; deliverables folded into the briefs.
+3. SWR PROTECT goes straight into `main-final` after its bench.
+4. **Open, for discussion against the layouts:** where decoded CW text lives. Dropping
+   half of the waterfall for a text panel is acceptable if required (C7, WS8 D8.6).
+5. **Open:** whether to build W5 (sweep plot on the TFT) at all; the maintainer wants the
+   trade-offs explained first.
+6. CW lab gate values: WS5 proposes in D5.6, and the maintainer sets them before tuning.
 
 ## Risks
 
