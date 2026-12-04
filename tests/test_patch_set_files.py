@@ -104,7 +104,7 @@ def _scope_layout_byte_tables() -> bytes:
 #: generates its bytes. T7 does not read these words as pointers, so a bytes section must
 #: never be written by hand (patches/README.md): a new one needs an entry here.
 BYTES_SECTIONS: dict[tuple[str, int], Callable[[], bytes]] = {
-    ("patches/scope-layout/scope-layout-s2.toml", 0x0C0B2A34): _scope_layout_byte_tables,
+    ("patches/scope-layout/scope-layout-s2.toml", 0x0C0C9888): _scope_layout_byte_tables,
 }
 
 

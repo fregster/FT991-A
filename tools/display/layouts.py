@@ -390,6 +390,10 @@ def all_site_values(layout: Layout) -> dict[int, int]:
 #: :data:`KIND_EXTRA`) adds a blit; kind 4 (S3b) skips the call: the hook returns to the
 #: caller without drawing (no caller of a skipped blit reads r0 after it).
 KIND_NONE, KIND_BUFFER, KIND_CELLS, KIND_SKIP = 0, 1, 2, 4
+#: Kind 6 (PR 3b): jump to the routine in the word, with the call's registers and stack as
+#: the hook leaves them and PR the caller's; the routine returns to the caller. The New
+#: layout's frame calls use it (:func:`frame_asm`).
+KIND_CALL: Final = 6
 #: The current screen frame's ID (read by 0x0C01A66C). Rule P0: the hook treats every state
 #: as state 1 unless it is 0x20 or 0x21, the two IDs the main-screen redraw serves (§6).
 FRAME_ID: Final = 0x0C37D30C
@@ -486,7 +490,7 @@ def hook_table(states: int) -> bytes:
     for ret, params in BLIT_CALLS:
         out += ret.to_bytes(4, "big")
         for state in range(states):
-            *values, word = call_entry(ret, params, state)
+            *values, word = engine_entry(ret, params, state)
             out += b"".join(v.to_bytes(2, "big") for v in values) + word.to_bytes(4, "big")
     return bytes(out + bytes(4))
 
@@ -509,25 +513,37 @@ TX_BYTE: Final = 0x0C31CF79
 TX_BIT: Final = 1
 #: Map-table entries per transmit flag: state bytes 0-7 (8 and above count as state 1).
 MAP_STRIDE: Final = 8
+#: The New layout's two engine indices (§7.13): SPLIT and SPECTRUM ONLY, after Classic's 0-4.
+NEW_SPLIT, NEW_SPECTRUM = 5, 6
+#: The state byte that shows SPECTRUM ONLY under NEW (menu 158 = 5, as Classic's state 5).
+NEW_SPECTRUM_BYTE: Final = 4
+#: Menu 159 = NEW is bit 3 of the frame-0x21 record's byte 0, which stock keeps at
+#: SCOPE_RECORD (0x0C019D02(0x21) always copies it to 0x0C31D920 and returns that copy, so
+#: reading the source byte is the same test the New hooks make) [verified, §22].
+STYLE_NEW_BIT: Final = 3
 
 
 def state_map(layouts: Sequence[Layout]) -> bytes:
-    """The engine's state index for each state byte 0-7, receiving then transmitting.
+    """The engine's state index for each state byte 0-7: Classic RX, Classic TX, NEW RX, NEW TX.
 
-    Receiving, state byte s is index s; transmitting, it is the record's ``tx_layout``
-    (states 3 and 4 show 1 and 2, state 5 shows 1). Unknown bytes are state 1 both ways.
+    Classic receiving, state byte s is index s; transmitting, it is the record's
+    ``tx_layout`` (states 3 and 4 show 1 and 2, state 5 shows 1). Unknown bytes are state 1
+    both ways. Under NEW, byte 4 is SPECTRUM ONLY and every other byte SPLIT, receiving and
+    transmitting alike (the scope is frozen in TX, §7.13).
     """
     rx = [s if s < len(layouts) else 0 for s in range(MAP_STRIDE)]
     tx = [layouts[s].tx_layout if s < len(layouts) else 0 for s in range(MAP_STRIDE)]
-    return bytes(rx + tx)
+    new = [NEW_SPECTRUM if s == NEW_SPECTRUM_BYTE else NEW_SPLIT for s in range(MAP_STRIDE)]
+    return bytes(rx + tx + new + new)
 
 
 def index_asm(dst: str, scratch: str, label: str) -> tuple[str, ...]:
     """``dst`` = the engine's state index from the map table; ``scratch`` is clobbered.
 
-    It reads the state byte (8 or more counts as 0) and the transmit bit, then the map
-    entry ``byte + 8 x TX`` (:func:`state_map`). The routine must define the literals 86
-    (:data:`STATE_BYTE`), 87 (:data:`TX_BYTE`) and 88 (the map table).
+    It reads the state byte (8 or more counts as 0), the transmit bit and menu 159's NEW bit,
+    then the map entry ``byte + 8 x TX + 16 x NEW`` (:func:`state_map`). The routine must
+    define the literals 86 (:data:`STATE_BYTE`), 87 (:data:`TX_BYTE`), 88 (the map table)
+    and 89 (:data:`SCOPE_RECORD`).
     """
     return (
         f"\tmov.l 86f,{dst}",
@@ -544,6 +560,13 @@ def index_asm(dst: str, scratch: str, label: str) -> tuple[str, ...]:
         f"\tshll2 {scratch}",
         f"\tshll {scratch}",
         f"\tadd {scratch},{dst}",
+        f"\tmov.l 89f,{scratch}",
+        f"\tmov.b @{scratch},{scratch}",
+        f"\tbld #{STYLE_NEW_BIT},{scratch}",
+        f"\tmovt {scratch}",
+        f"\tshll2 {scratch}",
+        f"\tshll2 {scratch}",
+        f"\tadd {scratch},{dst}",
         f"\tmov.l 88f,{scratch}",
         f"\tadd {scratch},{dst}",
         f"\tmov.b @{dst},{dst}",
@@ -551,11 +574,12 @@ def index_asm(dst: str, scratch: str, label: str) -> tuple[str, ...]:
 
 
 def index_literals() -> tuple[str, ...]:
-    """The three literals :func:`index_asm` loads (after an ``.align 2``)."""
+    """The four literals :func:`index_asm` loads (after an ``.align 2``)."""
     return (
         f"86:\t.long 0x{STATE_BYTE:08X}",
         f"87:\t.long 0x{TX_BYTE:08X}",
         f"88:\t.long 0x{STATE_MAP:08X}",
+        f"89:\t.long 0x{SCOPE_RECORD:08X}",
     )
 
 
@@ -632,6 +656,7 @@ KIND_EXTRA: Final = 3
 #: The three buffer calls by role, and the cells the extra blits borrow (§15.1): the idle
 #: SPECTRUM cell in WATER FALL mode, the idle waterfall cell in SPECTRUM mode.
 SPECTRUM_CALL, WATERFALL_CALL = 0x0C0159D8, 0x0C015974
+WATERFALL_SPECTRUM_CALL: Final = 0x0C01594C
 SPECTRUM_CELL, WATERFALL_CELL = 0x0C37D2A4, 0x0C37D2A8
 
 
@@ -700,6 +725,8 @@ def hook_asm(table: int, states: int) -> str:
             "\tbt 9f",
             "\tshlr r2",
             "\tbf 29f",
+            "\ttst r2,r2",
+            "\tbf 28f",
             "6:\tmov.l @r1+,r2",
             "\ttst r2,r2",
             "\tbt 9f",
@@ -708,6 +735,8 @@ def hook_asm(table: int, states: int) -> str:
             "\tmov.l @r1+,r2",
             "\tbra 9f",
             "\tmov r2,r5",
+            "28:\tjmp @r1",
+            "\tnop",
             "29:\trts/n",
             "7:\ttst r2,r2",
             "\tbf 30f",
@@ -1034,8 +1063,11 @@ def column_map(levels: int, columns: int) -> bytes:
 
 
 def params_table(painter: Painter, states: int) -> bytes:
-    """The painter's blocks in state-index order."""
-    return b"".join(painter_params(painter, state) for state in range(states))
+    """The painter's blocks in state-index order (the New indices: :func:`new_params`)."""
+    return b"".join(
+        painter_params(painter, state) if state < len(STATES) else new_params(painter, state)
+        for state in range(states)
+    )
 
 
 def entry_asm(params: int) -> str:
@@ -1127,7 +1159,14 @@ def paint_asm() -> str:
             f"\tmovi20 #{COLUMNS},r2",
             "\tcmp/ge r2,r1",
             "\tbf 4f",
-            "3:\tmov #0,r1",
+            "3:\tmov r14,r1",
+            "\tadd #49,r1",
+            "\tmov.b @r1,r1",
+            "\tdt r1",
+            "\tbf 31f",
+            "\tmov.l 95f,r1",
+            "\tjsr/n @r1",
+            "31:\tmov #0,r1",
             "\tmov.l r1,@r9",
             "4:\tmov.b @(1,r14),r0",
             "\textu.b r0,r0",
@@ -1210,6 +1249,7 @@ def paint_asm() -> str:
             "92:\t.long 0x0C019D02",
             "93:\t.long 0xFFE7FFFF",
             "94:\t.long 0x80808081",
+            f"95:\t.long 0x{SWEEP:08X}",
             *index_literals(),
             "",
         )
@@ -1371,7 +1411,9 @@ def scroll_plan(state: int) -> bytes:
 
 def scroll_rows(states: int) -> bytes:
     """The scroll hook's table: each state index's record, in order."""
-    return b"".join(scroll_plan(state) for state in range(states))
+    return b"".join(
+        scroll_plan(state) if state < len(STATES) else new_scroll(state) for state in range(states)
+    )
 
 
 def scroll_asm(rows_table: int) -> str:
@@ -1567,12 +1609,26 @@ def path_asm() -> str:
     """The path routine at :data:`PATH_CODE` (our code): T = 1 for the WATER FALL path.
 
     Entered with r3 = :data:`PATH_CODE` and r4 = the frame-0x21 record, as the stock test had
-    it. It reads the path byte of the current state: auto takes record byte 0 bit 6, as stock
-    does; 1 forces WATER FALL; anything else forces SPECTRUM. It changes only r0, r3 and T.
+    it. Under NEW (bit 3 of :data:`SCOPE_RECORD`, the record's byte 0) the sub-state picks
+    the path: SPECTRUM for state byte :data:`NEW_SPECTRUM_BYTE`, WATER FALL for any other
+    (§7.13, the mode bit is ignored).
+    Otherwise it reads the path byte of the current state: auto takes record byte 0 bit 6,
+    as stock does; 1 forces WATER FALL; anything else forces SPECTRUM. It changes only r0,
+    r3 and T.
     """
     return "\n".join(
         (
             f"\tadd #{STATE_BYTE - PATH_CODE},r3",
+            "\tmov.l 9f,r0",
+            "\tmov.b @r0,r0",
+            f"\ttst #{1 << STYLE_NEW_BIT},r0",
+            "\tbt 2f",
+            "\tmov.b @r3,r0",
+            f"\tcmp/eq #{NEW_SPECTRUM_BYTE},r0",
+            "\tmovt r0",
+            "\ttst r0,r0",
+            "\trts/n",
+            "2:",
             "\tmov.b @r3,r0",
             f"\tadd #{PATH_TABLE - STATE_BYTE},r0",
             "\tmov.b @(r0,r3),r0",
@@ -1583,15 +1639,21 @@ def path_asm() -> str:
             "1:\tmov.b @r4,r0",
             "\tbld #6,r0",
             "\trts/n",
+            "\t.align 2",
+            f"9:\t.long 0x{SCOPE_RECORD:08X}",
+            "",
         )
     )
 
 
 # ------------------------------------------------------------- piece c2: state 2 is live
 
-#: The engine's state count (S3b): all five states. A state byte of 5 or more is state 1;
-#: transmitting, :func:`state_map` sends states 3-5 to the records' ``tx_layout``.
-ENGINE_STATES: Final = 5
+#: The engine's state count (PR 3b): Classic's five states, then the New layout's SPLIT and
+#: SPECTRUM ONLY (:data:`NEW_SPLIT`, :data:`NEW_SPECTRUM`). A Classic state byte of 5 or more
+#: is state 1; transmitting, :func:`state_map` sends states 3-5 to the records' ``tx_layout``.
+ENGINE_STATES: Final = 7
+
+
 #: The tap cycle 1 -> 2 -> 3 -> 4 -> 5 -> 1 (state bytes) and each state byte's path.
 CYCLE: Final = (0, 1, 2, 3, 4)
 PATHS: Final = (PATH_AUTO, PATH_AUTO, PATH_AUTO, PATH_AUTO, PATH_SPECTRUM)
@@ -1616,10 +1678,16 @@ WATERFALL_TAIL: Final = BUFFER_C + STATES[3].spec_h * ROW_BYTES
 #: after the derived images, read only). Each table's address follows from the sizes.
 TAIL: Final = 0x0C0B2000
 RECT_HOOK: Final = TAIL
-HOOK_TABLE: Final = TAIL + 0xA0
+#: The tap routine (PR 3b), in the tail the engine data left.
+TAP: Final = TAIL + 0xA0
+#: The engine's data (PR 3b, seven states): Classic's reserve in the freed frame block,
+#: 0x0C0C8B9C-0x0C0CBFFF (``layout_state2.md`` §20).
+ENGINE_DATA: Final = 0x0C0C8B9C
+ENGINE_DATA_END: Final = 0x0C0CC000
+HOOK_TABLE: Final = ENGINE_DATA
 HOOK_TABLE_SIZE: Final = len(BLIT_CALLS) * hook_entry_size(ENGINE_STATES) + 4
 STATE_MAP: Final = HOOK_TABLE + HOOK_TABLE_SIZE
-CELL_MAP: Final = STATE_MAP + 2 * MAP_STRIDE
+CELL_MAP: Final = STATE_MAP + 4 * MAP_STRIDE
 #: The derived cells state 2 draws instead of the stock images (``scope-layout-s2.toml``).
 DERIVED_CELLS: Final = {
     136: 0x0C09E9DC,
@@ -1684,15 +1752,24 @@ EXTRA_SPECTRUM: Final = BLOCKS_C2 + len(PAINTERS) * BLOCKS_SIZE
 EXTRA_WATERFALL: Final = EXTRA_SPECTRUM + 16
 SCROLL_ROWS: Final = EXTRA_WATERFALL + 16
 RECT_TABLE: Final = SCROLL_ROWS + 8 * ENGINE_STATES
+#: The New layout's two extra-blit records (PR 3b): SPLIT's waterfall tail, SPECTRUM ONLY's
+#: bottom part.
+NEW_EXTRA_SPLIT: Final = RECT_TABLE + 4 * ENGINE_STATES
+NEW_EXTRA_ONLY: Final = NEW_EXTRA_SPLIT + 16
+#: The New indices' cell maps (the two centre marker lines at each sub-state's height).
+NEW_CELL_MAP_SPLIT: Final = NEW_EXTRA_ONLY + 16
+NEW_CELL_MAP_ONLY: Final = NEW_CELL_MAP_SPLIT + 8 * 2 + 4
 #: Byte tables (column and row maps), each padded to 4 bytes: state 2's column map (20
 #: levels -> 29 columns), state 3's WATER FALL maps (51 rows from 29), states 3-5's
 #: SPECTRUM maps (104 rows from 59).
-COLUMN_MAP: Final = RECT_TABLE + 4 * ENGINE_STATES
+COLUMN_MAP: Final = NEW_CELL_MAP_ONLY + 8 * 2 + 4
 WF3_COLUMNS: Final = COLUMN_MAP + 20
 WF3_ROWS: Final = WF3_COLUMNS + 52
 FULL_COLUMNS: Final = WF3_ROWS + 52
 FULL_ROWS: Final = FULL_COLUMNS + 104
 TAIL_END: Final = FULL_ROWS + 104
+#: The tap areas follow the byte tables (seven u16 pairs).
+TOUCH_AREAS: Final = TAIL_END
 
 
 def byte_tables() -> bytes:
@@ -1722,7 +1799,7 @@ def rect_table(states: int) -> bytes:
     A hidden meter's clear goes to :data:`HIDDEN_BAR_ROWS`.
     """
     out = bytearray()
-    for layout in STATES[:states]:
+    for layout in (STATES[state if state < len(STATES) else 0] for state in range(states)):
         if layout.meter_style == HIDDEN:
             top, bottom = HIDDEN_BAR_ROWS
         else:
@@ -1783,19 +1860,19 @@ TOUCH_ENTRY: Final = TOUCH_TABLES + 8 + 4 * 10
 S1_ENTRIES: Final = 5
 #: The tap-area routine and its table, after the engine tables in the freed tail.
 TOUCH: Final = 0x0C0B2B80
-TOUCH_AREAS: Final = TOUCH + 0x90
 
 
-def touch_areas(layouts: Sequence[Layout] = STATES) -> bytes:
+def touch_areas(layouts: Sequence[Layout] = STATES, states: int = ENGINE_STATES) -> bytes:
     """Per engine index: the tap area's (y, h) as u16.
 
     A state that shows the meter keeps stock's area (S1's entry, y 137-197, maintainer
     decision 2026-12-03); a full-screen state (hidden meter) takes its own frame
-    (``touch_y``, ``touch_h``).
+    (``touch_y``, ``touch_h``), as do the New indices (:data:`NEW_STATES`).
     """
     stock = layouts[0]
     out = b""
-    for lay in layouts:
+    every = (*layouts, *NEW_STATES)
+    for lay in (every[s] if s < len(every) else stock for s in range(states)):
         area = lay if lay.meter_style == HIDDEN else stock
         out += area.touch_y.to_bytes(2, "big") + area.touch_h.to_bytes(2, "big")
     return out
@@ -1915,10 +1992,11 @@ def start_value(byte52: int) -> int:
 def start_state(old: int, new: int, state: int) -> int:
     """The state byte after a frame carrying byte 0x52 ``new`` replaces ``old``.
 
-    Classic (bit 3 clear) takes the menu-158 value when bits 1-4 changed; otherwise
-    ``state`` is kept, so an unchanged value leaves a tap's state and NEW never touches it.
+    Either style takes the menu-158 value when bits 1-4 changed (PR 3b: NEW too, so 158 = 5
+    powers on in SPECTRUM ONLY, and a 159 change re-applies 158 both ways); otherwise
+    ``state`` is kept, so an unchanged value leaves a tap's state.
     """
-    if (old ^ new) & START_BITS and not new & STYLE_NEW:
+    if (old ^ new) & START_BITS:
         return start_value(new)
     return state
 
@@ -1946,9 +2024,6 @@ def start_asm() -> str:
             f"\tmov #{START_BITS},r3",
             "\ttst r3,r2",
             "\tbt 9f",
-            f"\tmov #{STYLE_NEW},r3",
-            "\ttst r3,r1",
-            "\tbf 9f",
             "\tmov r1,r2",
             "\tshlr r2",
             "\tmov #3,r3",
@@ -1975,6 +2050,635 @@ def start_asm() -> str:
     )
 
 
+# ------------------------------------------------------------------ PR 3b: the tap rule
+
+#: S1's filter (0x0C001C00, 64 bytes) and its continuation in the pad (0x0C001B90). On a
+#: touch-down in the scope area the continuation jumps to the word at :data:`TAP_CELL` when
+#: it is not 0 (S2 sets it to :data:`TAP`); otherwise it advances the state byte as S1
+#: always did, a byte of 5 or more going back to 0.
+FILTER: Final = 0x0C001C00
+ADVANCE: Final = 0x0C001B90
+TAP_CELL: Final = 0x0C001BBC
+#: The stock hit-test words the filter reads: the matched entry index and the touch record.
+HIT_INDEX, TOUCH_RECORD = 0x0C31FC0C, 0x0C31F1D4
+
+
+def filter_asm() -> str:
+    """S1's filter at :data:`FILTER` (our code), called by the hit path with r6 = the table.
+
+    Any code but 0xF0: the stock hit result (*r11 = code, *r10 = index, r2 = 0). 0xF0: the
+    stock miss result (*r11 = 0, r2 = -1), and on touch-down (touch record +16 is 0) it
+    branches to :data:`ADVANCE` with r1 = :data:`STATE_BYTE`.
+    """
+    return "\n".join(
+        (
+            "\tmov.l 9f,r1",
+            "\tmov.l @r1,r2",
+            "\tmov r2,r0",
+            "\tmov #10,r3",
+            "\tmulr r0,r3",
+            "\tadd r6,r3",
+            "\tmov.b @(8,r3),r0",
+            "\tcmp/eq #-16,r0",
+            "\tbt 1f",
+            "\tmov.b r0,@r11",
+            "\tmov.l r2,@r10",
+            "\trts",
+            "\tmov #0,r2",
+            "1:\tmov #0,r0",
+            "\tmov.b r0,@r11",
+            "\tmov #-1,r2",
+            "\tmov.l 9f+4,r1",
+            "\tmov.l @(16,r1),r0",
+            "\ttst r0,r0",
+            "\tbf 2f",
+            f"\tbra .-{FILTER + 0x28 - ADVANCE:#x}",
+            "\tmov.l 9f+8,r1",
+            "2:\trts/n",
+            "\t.align 2",
+            f"9:\t.long 0x{HIT_INDEX:08X}, 0x{TOUCH_RECORD:08X}, 0x{STATE_BYTE:08X}",
+            "",
+        )
+    )
+
+
+def advance_asm() -> str:
+    """The tap's state step at :data:`ADVANCE` (S1, our code); r1 = :data:`STATE_BYTE`.
+
+    With a non-zero word at :data:`TAP_CELL` it jumps there (r1 and r2 as given). Otherwise
+    the state byte becomes its wrap-table entry (:data:`WRAP_TABLE`), or 0 from 5 or more.
+    It returns to the filter's caller and keeps r2.
+    """
+    return "\n".join(
+        (
+            f"\tmov.l @({TAP_CELL - STATE_BYTE},r1),r3",
+            "\ttst r3,r3",
+            "\tbf 3f",
+            *_wrap_step("4"),
+            "3:\tjmp @r3",
+            "\tnop",
+            "",
+        )
+    )
+
+
+def _wrap_step(label: str) -> tuple[str, ...]:
+    """Classic's step: state byte (r1) = wrap-table entry, or 0 from 5 or more; returns."""
+    return (
+        "\tmov.b @r1,r0",
+        "\textu.b r0,r0",
+        f"\tmov #{STATE_BYTES},r3",
+        "\tcmp/hs r3,r0",
+        f"\tbt {label}f",
+        "\tadd #1,r0",
+        "\tmov.b @(r0,r1),r0",
+        "\trts",
+        "\tmov.b r0,@r1",
+        f"{label}:\tmov #0,r0",
+        "\trts",
+        "\tmov.b r0,@r1",
+    )
+
+
+def tap_asm() -> str:
+    """S2's tap rule at :data:`TAP` (our code), jumped to by :func:`advance_asm`.
+
+    Classic: S1's step. NEW (frame-0x21 record byte 0 bit 3): nothing while transmitting
+    (the scope is frozen, §7.13); otherwise the state byte toggles between 0 (SPLIT) and
+    :data:`NEW_SPECTRUM_BYTE` (SPECTRUM ONLY). It keeps r2 and returns to the filter's caller.
+    """
+    return "\n".join(
+        (
+            "\tmov.l 91f,r3",
+            "\tmov.b @r3,r0",
+            f"\ttst #{1 << STYLE_NEW_BIT},r0",
+            "\tbt 5f",
+            "\tmov.l 92f,r3",
+            "\tmov.b @r3,r0",
+            f"\ttst #{1 << TX_BIT},r0",
+            "\tbf 9f",
+            "\tmov.b @r1,r0",
+            f"\tcmp/eq #{NEW_SPECTRUM_BYTE},r0",
+            "\tmovt r0",
+            "\tadd #-1,r0",
+            f"\tand #{NEW_SPECTRUM_BYTE},r0",
+            "\tmov.b r0,@r1",
+            "\tmov #1,r0",
+            "\tmov.l 93f,r3",
+            "\tmov.b r0,@r3",
+            "9:\trts/n",
+            "5:",
+            *_wrap_step("6"),
+            "\t.align 2",
+            f"91:\t.long 0x{SCOPE_RECORD:08X}",
+            f"92:\t.long 0x{TX_BYTE:08X}",
+            f"93:\t.long 0x{CLEAR_FLAG:08X}",
+            "",
+        )
+    )
+
+
+# --- The New layout's scope (PR 3b, scope_layouts.md §7.13) ----------------------------
+#
+# Engine indices 5 (SPLIT) and 6 (SPECTRUM ONLY) are records like Classic's, so the span
+# labels, off-span arrows and R/T markers follow the same sites. Their numbers are the
+# New-layout model's (tools/display/new_layout.py BOXES, buffer_map, engine_data); the
+# model tests check that they agree. The meter and box 124 calls keep state 1's entries,
+# so the New layout's own meter and status hooks see stock calls, as before PR 3b.
+
+#: The New scope frame (inclusive): x 2-317, y 89-203; SPLIT's divider row.
+NEW_FRAME: Final = (2, 89, 317, 203)
+NEW_DIVIDER_Y: Final = 130
+#: SPLIT: spectrum 40 rows at y 90, waterfall 71 rows at y 131; SPECTRUM ONLY: 113 rows at
+#: y 90. The labels sit 11 rows above the frame bottom, as stock; the R/T markers at y 92
+#: (§7.11); the tap area is the frame (h = H - 1: the hit test is inclusive).
+NEW_STATES: Final = (
+    Layout(HIDDEN, 0, 0, 87, 118, 92, 89, 115, 90, 40, 131, 71, 90, 113, 193, 89, 114, 0, 0),
+    Layout(HIDDEN, 0, 0, 87, 118, 92, 89, 115, 90, 40, 131, 71, 90, 113, 193, 89, 114, 0, 0),
+)
+#: The rows of each buffer part (new_layout.buffer_map): SPLIT's waterfall head in A + B and
+#: tail in C after the 40 spectrum rows; SPECTRUM ONLY's fill, A + B rows 1-57 then C 0-55.
+NEW_SPLIT_SPECTRUM, NEW_SPLIT_HEAD, NEW_SPLIT_TAIL = 40, 58, 13
+NEW_ONLY_TOP, NEW_ONLY_BOTTOM = 57, 56
+#: Both row-colour tables in C rows 56-58, spare in both sub-states: SPECTRUM ONLY's (113
+#: words), then SPLIT's (40 words) (new_layout.TABLES_AT, table_address).
+NEW_TABLES: Final = BUFFER_C + (59 - 3) * ROW_BYTES
+NEW_TABLE_ONLY: Final = NEW_TABLES
+NEW_TABLE_SPLIT: Final = NEW_TABLES + 2 * (NEW_ONLY_TOP + NEW_ONLY_BOTTOM)
+#: The cells the New extra blits borrow (new_layout.EXTRA_CELLS, verified by emulation).
+NEW_EXTRA_CELLS: Final = {NEW_SPLIT: SPECTRUM_CELL, NEW_SPECTRUM: WATERFALL_CELL}
+#: The meter-side calls (state 1's entries under NEW).
+BOX_CALL: Final = 0x0C00ACB2
+#: The marker lines at the TX (image 167) and RX (image 152) frequency, which the marker
+#: routine 0x0C01518A draws in both scope modes at the SPECTRUM rows (stock y 138, h 59).
+#: Under NEW they go through a cell map to lines derived at the sub-state's spectrum
+#: height, at its spectrum y: SPLIT 40 rows at y 90, SPECTRUM ONLY 113 rows at y 90.
+CENTRE_LINE_CALLS: Final = frozenset({0x0C01560E, 0x0C015654})
+CENTRE_IMAGES: Final = (152, 167)
+NEW_CENTRE_Y: Final = 90
+NEW_CENTRE_HEIGHTS: Final = {NEW_SPLIT: 40, NEW_SPECTRUM: 113}
+#: The derived lines' cells, in the engine's reserve after the New scope code (§20).
+NEW_CENTRE_CELLS: Final = {
+    NEW_SPLIT: {152: 0x0C0C9D00, 167: 0x0C0C9E0C},
+    NEW_SPECTRUM: {152: 0x0C0C9F18, 167: 0x0C0CA1DC},
+}
+NEW_CELL_MAPS: Final = {NEW_SPLIT: NEW_CELL_MAP_SPLIT, NEW_SPECTRUM: NEW_CELL_MAP_ONLY}
+
+
+def centre_line_rows(rows: int) -> tuple[int, ...]:
+    """The stock 59-row marker line's row map to ``rows`` rows.
+
+    Its period-6 dash pattern continued, then its solid end row 58 (as S3b's 104-row lines).
+    """
+    return (*(r % 6 for r in range(rows - 1)), 58)
+
+
+FRAME_CALLS: Final = frozenset({0x0C015924, 0x0C0159AE})
+
+
+def new_buffer_plan(ret: int, state: int) -> tuple[int, int, int | None, int | None]:
+    """``(kind, word, y, h)`` of buffer call ``ret`` in New index ``state`` (§7.13).
+
+    SPLIT forces the WATER FALL path: its spectrum is C rows 0-39, its waterfall A + B rows
+    0-57 with C rows 40-52 as an extra blit. SPECTRUM ONLY forces the SPECTRUM path: its
+    fill is A + B rows 1-57 with C rows 0-55 as an extra blit. The call a forced path never
+    makes keeps state 1's buffer.
+    """
+    if state == NEW_SPLIT and ret == WATERFALL_CALL:
+        return KIND_EXTRA, NEW_EXTRA_SPLIT, None, NEW_SPLIT_HEAD
+    if state == NEW_SPECTRUM and ret == SPECTRUM_CALL:
+        return KIND_EXTRA, NEW_EXTRA_ONLY, None, NEW_ONLY_TOP
+    if state == NEW_SPLIT and ret == WATERFALL_SPECTRUM_CALL:
+        return KIND_BUFFER, BUFFER_C, None, None
+    return KIND_BUFFER, BUFFER_CALLS[ret][0], None, None
+
+
+def new_entry(ret: int, params: dict[str, int], state: int) -> tuple[int, ...]:
+    """``(y, w, h, kind, word)`` of the call returning at ``ret`` in New index ``state``."""
+    if ret in METER_CALLS or ret == BOX_CALL:
+        return call_entry(ret, params, 0)
+    if ret in CENTRE_LINE_CALLS:
+        h = NEW_CENTRE_HEIGHTS[state]
+        return NEW_CENTRE_Y, KEEP, h, KIND_CELLS, NEW_CELL_MAPS[state]
+    values = site_values(NEW_STATES[state - NEW_SPLIT])
+    y, w, h = (KEEP if params.get(p) is None else values[params[p]] for p in PARAMS)
+    if ret in FRAME_CALLS:
+        return y, w, h, KIND_CALL, FRAME_SPLIT if state == NEW_SPLIT else FRAME_ONLY
+    if ret in BUFFER_CALLS:
+        kind, word, new_y, new_h = new_buffer_plan(ret, state)
+        return new_y or y, w, new_h or h, kind, word
+    return y, w, h, KIND_NONE, 0
+
+
+def engine_entry(ret: int, params: dict[str, int], state: int) -> tuple[int, ...]:
+    """The hook entry of engine index ``state``: Classic's records, then the New indices."""
+    if state < len(STATES):
+        return call_entry(ret, params, state)
+    return new_entry(ret, params, state)
+
+
+def new_params(painter: Painter, state: int) -> bytes:
+    """The painter block of New index ``state`` (§7.13): fill 1 from the row table.
+
+    SPLIT: the WATER FALL spectrum painter paints 40 rows into C; SPECTRUM ONLY: the
+    SPECTRUM painter paints 113 rows, A + B rows 1-57 then C. Both paint whatever the
+    stock mode bit says (the New layout ignores it); the other painter never paints.
+    """
+    words = (painter.buffer, painter.column, painter.level, painter.default, *painter.sprites)
+    if state == NEW_SPLIT and painter.mode == WATERFALL_ONLY:
+        fill = (BUFFER_C, painter.column, painter.level, NEW_TABLE_SPLIT, *painter.sprites)
+        return params_block(ALWAYS, NEW_SPLIT_SPECTRUM, painter.rows, fill, 0, fill=FILL_TABLE)
+    if state == NEW_SPECTRUM and painter.mode == SPECTRUM_ONLY:
+        rows = NEW_ONLY_TOP + NEW_ONLY_BOTTOM
+        top = (SPECTRUM_TOP_BUFFER, painter.column, painter.level, NEW_TABLE_ONLY)
+        return params_block(
+            ALWAYS,
+            rows,
+            painter.rows,
+            (*top, *painter.sprites),
+            0,
+            split=NEW_ONLY_TOP,
+            fill=FILL_TABLE,
+            second=BUFFER_C,
+        )
+    return params_block(NEVER, painter.rows, painter.rows, words, 0)
+
+
+def new_scroll(state: int) -> bytes:
+    """New index ``state``'s scroll record.
+
+    SPLIT: 71 rows split at 58, with the tail in C after the spectrum, never gated.
+    SPECTRUM ONLY never scrolls (W = 0).
+    """
+    if state == NEW_SPECTRUM:
+        return scroll_record(0)
+    rows = NEW_SPLIT_HEAD + NEW_SPLIT_TAIL
+    tail = BUFFER_C + NEW_SPLIT_SPECTRUM * ROW_BYTES
+    return scroll_record(rows, NEW_SPLIT_HEAD, tail)
+
+
+def new_extra_records() -> bytes:
+    """The New extra-blit records: SPLIT's waterfall tail, SPECTRUM ONLY's bottom part."""
+    split, only = NEW_STATES
+    tail = BUFFER_C + NEW_SPLIT_SPECTRUM * ROW_BYTES
+    return extra_record(
+        BUFFER_A, NEW_EXTRA_CELLS[NEW_SPLIT], split.wf_y + NEW_SPLIT_HEAD, NEW_SPLIT_TAIL, tail
+    ) + extra_record(
+        SPECTRUM_TOP_BUFFER,
+        NEW_EXTRA_CELLS[NEW_SPECTRUM],
+        only.full_y + NEW_ONLY_TOP,
+        NEW_ONLY_BOTTOM,
+        BUFFER_C,
+    )
+
+
+# The frame (kind 6): the New layout draws its scope frame itself, through the stock
+# clip, colour and fill (layout_state2.md §21), with the whole drawing context saved first
+# and restored after, as the status-line hook does (new_layout.status_asm). Its own save
+# area keeps it independent of that hook's.
+
+#: The frame routine and the sweep routine, after the engine's data in Classic's reserve.
+NEW_CODE: Final = 0x0C0C9A00
+FRAME_SPLIT: Final = NEW_CODE
+FRAME_ONLY: Final = NEW_CODE + 4
+#: The frame routine's context save area (684 bytes, written at run time, PR 3b), in the
+#: New layout's reserve just below the status hook's (new_layout.CTX_SAVE_AT 0x0C0D5D00).
+FRAME_SAVE: Final = 0x0C0D5A00
+CTX_CELL: Final = 0x0C31CEA0
+CTX_WORDS: Final = 171
+SET_CLIP, SET_COLOUR, FILL_RECT = 0x0C0287BC, 0x0C0288B0, 0x0C025B1C
+FPSCR_MASK: Final = 0xFFE7FFFF
+#: Menu 006 (the accent): frame byte 3 bits 3-0, in the common block's record 0x0C31CF78
+#: (frame byte n at + n - 1, tx_status_bit.md §1, verified); 7-15 mean BLUE.
+ACCENT_BYTE: Final = 0x0C31CF7A
+#: The accents' outline colours, 0xRRGGBB (new_layout.ACCENTS, checked by the model test).
+NEW_ACCENTS: Final = (0x3C64FF, 0xA0A0A0, 0x00C800, 0xFF8C28, 0xC850FF, 0xFF4040, 0x78C8FF)
+NEW_DIVIDER: Final = 0x50505A
+
+
+def frame_rects() -> tuple[tuple[int, int, int, int], ...]:
+    """The frame's rectangles (inclusive): the black interior, then the four edges."""
+    x0, y0, x1, y1 = NEW_FRAME
+    return (
+        (x0 + 1, y0 + 1, x1 - 1, y1 - 1),
+        (x0, y0, x1, y0),
+        (x0, y1, x1, y1),
+        (x0, y0, x0, y1),
+        (x1, y0, x1, y1),
+    )
+
+
+def frame_asm() -> str:
+    """SH-2A source of the frame routine (our code) at :data:`FRAME_SPLIT` / :data:`FRAME_ONLY`.
+
+    Reached by the hook's jump (kind 6) in place of the frame blit, with PR = the caller's
+    return. It saves r8-r14 and PR, copies the whole context to :data:`FRAME_SAVE` and reads
+    each word back (a word the area does not keep means it is not writable: the routine
+    draws nothing and jumps to the stock blit with the caller's r4-r7 and stack arguments,
+    so the stock frame is drawn as before), clips to the frame, fills the interior black, the edges
+    in the accent and, for SPLIT, the divider row, then copies the context back. The stock
+    calls get r4 = the context and r5 = a colour or a rectangle; FPSCR's bits 19-20 are
+    cleared after each, as the callers do.
+    """
+    rects = frame_rects()
+    x0, _, x1, _ = NEW_FRAME
+    divider = (x0 + 1, NEW_DIVIDER_Y, x1 - 1, NEW_DIVIDER_Y)
+    return "\n".join(
+        (
+            "\tbra 1f",
+            "\tmov #1,r0",
+            "\tbra 1f",
+            "\tmov #0,r0",
+            "1:\tmovmu.l r8,@-r15",
+            "\tmov r0,r13",
+            "\tadd #-8,r15",
+            "\tmov.l 80f,r1",
+            "\tmov.l @r1,r10",
+            "\tmov r10,r1",
+            "\tmov.l 81f,r2",
+            f"\tmovi20 #{CTX_WORDS},r3",
+            "2:\tmov.l @r1+,r0",
+            "\tmov.l r0,@r2",
+            "\tmov.l @r2,r9",
+            "\tcmp/eq r0,r9",
+            "\tbf 8f",
+            "\tdt r3",
+            "\tbf/s 2b",
+            "\tadd #4,r2",
+            "\tmov.l 91f,r5",
+            "\tbsr 50f",
+            "\tmov.l 82f,r11",
+            "\tmov #0,r5",
+            "\tbsr 50f",
+            "\tmov.l 83f,r11",
+            "\tmov.l 86f,r8",
+            "\tbsr 60f",
+            "\tnop",
+            "\tmov.l 87f,r1",
+            "\tmov.b @r1,r0",
+            "\tand #15,r0",
+            f"\tmov #{len(NEW_ACCENTS) - 1},r1",
+            "\tcmp/hi r1,r0",
+            "\tbf 3f",
+            "\tmov #0,r0",
+            "3:\tshll2 r0",
+            "\tmov.l 88f,r1",
+            "\tmov.l @(r0,r1),r5",
+            "\tbsr 50f",
+            "\tmov.l 83f,r11",
+            f"\tmov #{len(rects) - 1},r12",
+            "4:\tadd #8,r8",
+            "\tbsr 60f",
+            "\tnop",
+            "\tdt r12",
+            "\tbf 4b",
+            "\ttst r13,r13",
+            "\tbt 5f",
+            "\tmov.l 89f,r5",
+            "\tbsr 50f",
+            "\tmov.l 83f,r11",
+            "\tmov.l 85f,r8",
+            "\tbsr 60f",
+            "\tnop",
+            "5:\tmov.l 81f,r1",
+            "\tmov r10,r2",
+            f"\tmovi20 #{CTX_WORDS},r3",
+            "6:\tmov.l @r1+,r0",
+            "\tmov.l r0,@r2",
+            "\tdt r3",
+            "\tbf/s 6b",
+            "\tadd #4,r2",
+            "9:\tadd #8,r15",
+            "\tmovmu.l @r15+,r8",
+            "\trts/n",
+            # 8: a save word did not stick: nothing drawn, r4-r7 and the stack arguments as
+            # the hook left them, so the stock blit draws the stock frame instead.
+            "8:\tadd #8,r15",
+            "\tmovmu.l @r15+,r8",
+            "\tmov.l 92f,r1",
+            "\tjmp @r1",
+            "\tnop",
+            # 50: call the routine in r11 with r4 = ctx, r5 as set (the delay slot sets r11).
+            "50:\tsts.l pr,@-r15",
+            "\tmov r10,r4",
+            "\tjsr/n @r11",
+            "\tbra 70f",
+            "\tnop",
+            # 60: fill the rectangle at r8: copied to the stack scratch first.
+            "60:\tsts.l pr,@-r15",
+            "\tmov.l @r8,r0",
+            "\tmov.l r0,@(4,r15)",
+            "\tmov.l @(4,r8),r0",
+            "\tmov.l r0,@(8,r15)",
+            "\tmov r10,r4",
+            "\tmov r15,r5",
+            "\tadd #4,r5",
+            "\tmov.l 84f,r3",
+            "\tjsr/n @r3",
+            "70:\tsts fpscr,r2",
+            "\tmov.l 90f,r1",
+            "\tand r1,r2",
+            "\tlds r2,fpscr",
+            "\tlds.l @r15+,pr",
+            "\trts/n",
+            "\t.align 2",
+            f"80:\t.long 0x{CTX_CELL:08X}",
+            f"81:\t.long 0x{FRAME_SAVE:08X}",
+            f"82:\t.long 0x{SET_CLIP:08X}",
+            f"83:\t.long 0x{SET_COLOUR:08X}",
+            f"84:\t.long 0x{FILL_RECT:08X}",
+            "85:\t.long 98f",
+            "86:\t.long 97f",
+            f"87:\t.long 0x{ACCENT_BYTE:08X}",
+            "88:\t.long 96f",
+            f"89:\t.long 0x{NEW_DIVIDER:08X}",
+            f"90:\t.long 0x{FPSCR_MASK:08X}",
+            "91:\t.long 99f",
+            f"92:\t.long 0x{BLIT:08X}",
+            "96:",
+            *(f"\t.long 0x{c:08X}" for c in NEW_ACCENTS),
+            "97:",
+            *(f"\t.word {a}, {b}, {c}, {d}" for a, b, c, d in rects),
+            "98:",
+            "\t.word {}, {}, {}, {}".format(*divider),
+            "99:",
+            "\t.word {}, {}, {}, {}".format(*NEW_FRAME),
+            "",
+        )
+    )
+
+
+# The sweep routine: the New fill's per-sweep work, called by the painter at column 0 of a
+# fill-1 block (so only under NEW), in the painter's own call: it cannot race the painting.
+
+SWEEP: Final = NEW_CODE + 0x180
+#: The deferred history clear (§7.13): the tap rule sets this pad byte on a New toggle, the
+#: next sweep clears A + B and C rows 0-55 and resets it. Zero in stock, written by no other
+#: record (tests/test_scope_pad_map.py); writable as the state byte beside it is [inferred].
+CLEAR_FLAG: Final = 0x0C001B86
+CLEAR_AB_BYTES: Final = AB_ROWS * ROW_BYTES
+CLEAR_C_BYTES: Final = NEW_ONLY_BOTTOM * ROW_BYTES
+#: Menu 118 (the waterfall colour): frame-0x21 record byte 15 bits 3-0. The stock waterfall
+#: painter takes the palette from the literal 0x0C015FD8 + 4 (v - 1) for v = 1-7, else from
+#: 0x0C015FF4 (0x0C015E98-0x0C015F34, verified); tft-waterfall repoints those literals at
+#: its 64-word palettes 0x0C001400-0x0C0017FF and keeps (ref, k) at 0x0C001800.
+PALETTE_BYTE: Final = SCOPE_RECORD + 15
+PALETTE_LITERALS, PALETTE_DEFAULT = 0x0C015FD8, 0x0C015FF4
+WF_PALETTES, WF_SETTINGS = 0x0C001400, 0x0C001800
+FLOOR_565: Final = (10 << 11) | (20 << 5) | 27
+MAGIC_255: Final = 0x80808081
+
+
+def sweep_asm() -> str:
+    """SH-2A source of the sweep routine (our code) at :data:`SWEEP`; r14 = the block.
+
+    1. If :data:`CLEAR_FLAG` is set: reset it, clear A + B (58 rows) and C rows 0-55.
+    2. Rebuild the block's row table (N words at its default-sprite word) from the palette
+       and window the waterfall itself uses: with tft-waterfall (the palette pointer in its
+       palettes), table[h] = palette[clamp(((4 v - 4 ref)(16 + k)) >> 8, 0, 63)], index 0
+       the stock floor colour; without it, the stock mapping palette[28 - clamp(floor(29 v /
+       255) - 1, 0, 28)]. v = ceil((h + 1) 255 / N), the lowest sample that lights row h.
+    Keeps r8-r15.
+    """
+    return "\n".join(
+        (
+            "\tmovmu.l r8,@-r15",
+            "\tmov.l 80f,r1",
+            "\tmov.b @r1,r0",
+            "\ttst r0,r0",
+            "\tbt 1f",
+            "\tmov #0,r0",
+            "\tmov.b r0,@r1",
+            "\tmov.l 81f,r1",
+            f"\tmovi20 #{CLEAR_AB_BYTES // 4},r3",
+            "2:\tmov.l r0,@r1",
+            "\tdt r3",
+            "\tbf/s 2b",
+            "\tadd #4,r1",
+            "\tmov.l 82f,r1",
+            f"\tmovi20 #{CLEAR_C_BYTES // 4},r3",
+            "3:\tmov.l r0,@r1",
+            "\tdt r3",
+            "\tbf/s 3b",
+            "\tadd #4,r1",
+            "1:\tmov.l @(16,r14),r8",
+            "\tmov.b @(1,r14),r0",
+            "\textu.b r0,r9",
+            "\tmov.l 83f,r1",
+            "\tmov.b @r1,r0",
+            "\tand #15,r0",
+            "\tadd #-1,r0",
+            "\tmov #7,r1",
+            "\tcmp/hs r1,r0",
+            "\tbf/s 4f",
+            "\tshll2 r0",
+            "\tbra 5f",
+            "\tmov.l 84f,r1",
+            "4:\tmov.l 85f,r1",
+            "\tadd r0,r1",
+            "5:\tmov.l @r1,r10",
+            "\tmov.l 86f,r1",
+            "\tmov r10,r0",
+            "\tsub r1,r0",
+            "\tmovi20 #0x400,r1",
+            "\tcmp/hs r1,r0",
+            "\tmovt r11",
+            "\tmov.l 87f,r1",
+            "\tmov.b @r1,r12",
+            "\textu.b r12,r12",
+            "\tshll2 r12",
+            "\tmov.b @(1,r1),r0",
+            "\textu.b r0,r13",
+            "\tadd #16,r13",
+            "\tmov #0,r3",
+            "\tmov #0,r5",
+            "\tmov #0,r6",
+            "\tmov #0,r7",
+            "6:\tmovi20 #255,r0",
+            "\tadd r0,r5",
+            "7:\tcmp/ge r5,r7",
+            "\tbt 8f",
+            "\tadd #1,r6",
+            "\tbra 7b",
+            "\tadd r9,r7",
+            "8:\ttst r11,r11",
+            "\tbf 10f",
+            "\tmov r6,r0",
+            "\tshll2 r0",
+            "\tsub r12,r0",
+            "\tmov r13,r1",
+            "\tmulr r0,r1",
+            "\tmov #-8,r2",
+            "\tshad r2,r1",
+            "\tcmp/pz r1",
+            "\tbt 11f",
+            "\tmov #0,r1",
+            "11:\tmov #63,r2",
+            "\tcmp/gt r2,r1",
+            "\tbf 12f",
+            "\tmov r2,r1",
+            "12:\ttst r1,r1",
+            "\tbf 13f",
+            f"\tmovi20 #{FLOOR_565},r0",
+            "\tbra 15f",
+            "\tnop",
+            "13:\tshll r1",
+            "\tmov r1,r0",
+            "\tbra 15f",
+            "\tmov.w @(r0,r10),r0",
+            "10:\tmov #29,r0",
+            "\tmov r6,r1",
+            "\tmulr r0,r1",
+            "\tmov.l 88f,r2",
+            "\tdmuls.l r1,r2",
+            "\tsts mach,r2",
+            "\tadd r1,r2",
+            "\tmov #-7,r0",
+            "\tshad r0,r2",
+            "\tadd #-1,r2",
+            "\tcmp/pz r2",
+            "\tbt 16f",
+            "\tmov #0,r2",
+            "16:\tmov #28,r0",
+            "\tcmp/gt r0,r2",
+            "\tbf 17f",
+            "\tmov r0,r2",
+            "17:\tmov #28,r0",
+            "\tsub r2,r0",
+            "\tshll r0",
+            "\tmov.w @(r0,r10),r0",
+            "15:\tmov r3,r1",
+            "\tshll r1",
+            "\tadd r8,r1",
+            "\tmov.w r0,@r1",
+            "\tadd #1,r3",
+            "\tcmp/ge r9,r3",
+            "\tbf 6b",
+            "\tmovmu.l @r15+,r8",
+            "\trts/n",
+            "\t.align 2",
+            f"80:\t.long 0x{CLEAR_FLAG:08X}",
+            f"81:\t.long 0x{BUFFER_A:08X}",
+            f"82:\t.long 0x{BUFFER_C:08X}",
+            f"83:\t.long 0x{PALETTE_BYTE:08X}",
+            f"84:\t.long 0x{PALETTE_DEFAULT:08X}",
+            f"85:\t.long 0x{PALETTE_LITERALS:08X}",
+            f"86:\t.long 0x{WF_PALETTES:08X}",
+            f"87:\t.long 0x{WF_SETTINGS:08X}",
+            f"88:\t.long 0x{MAGIC_255:08X}",
+            "",
+        )
+    )
+
+
+def new_code() -> str:
+    """The New scope's code section at :data:`NEW_CODE`.
+
+    The frame routine, then (at :data:`SWEEP`) the sweep routine.
+    """
+    return frame_asm() + f"\t.org 0x{SWEEP - NEW_CODE:X}\n" + sweep_asm()
+
+
 def engine_tail() -> bytes:
     """The pointer tables of the tail, from :data:`HOOK_TABLE` to :data:`COLUMN_MAP`.
 
@@ -1994,6 +2698,9 @@ def engine_tail() -> bytes:
         extra_records(),
         scroll_rows(ENGINE_STATES),
         rect_table(ENGINE_STATES),
+        new_extra_records(),
+        cell_map(NEW_CENTRE_CELLS[NEW_SPLIT]),
+        cell_map(NEW_CENTRE_CELLS[NEW_SPECTRUM]),
     )
     return b"".join(parts)
 

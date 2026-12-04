@@ -298,15 +298,34 @@ the scope 104 rows (y 97-201), all in the stock buffers (`analysis/tft/layout_st
 | S1 + S2 | `b343c5211a4da0c5e12a88cd7754fee79622b998df8d6e500c1fc4d77c2cf586` | `610bb6e4673c4c7ef911253eb96b059881442c855d0172c7bae4765036e234f9` |
 | S1 + S2 + `tft-waterfall` | `6bc1561d81eb3f15299b651a1e195edf9d01d35f2e43c014d697669b98e524c3` | `0e36451fbff847dc151e107cc571e990a5ff16ebf4687486f105548ee02530bc` |
 
+## What PR 3b adds (the New layout's scope, menu 159 = NEW)
+
+Design and evidence: `analysis/tft/scope_layouts.md` §7.13; allocation:
+`analysis/tft/layout_state2.md` §20.
+
+- The engine has seven state indices: Classic 0-4, New SPLIT 5 and New SPECTRUM ONLY 6.
+  Under NEW a scope tap toggles SPLIT / SPECTRUM ONLY (not in transmit), the path is
+  forced by the sub-state, and menu 158 sets the start state in both styles.
+- The frame call runs our frame routine (accent outline, SPLIT divider, through the stock
+  fill with the drawing context saved and restored). The RX and TX frequency marker lines
+  are drawn over the New spectrum from lines derived at its height (40 and 113 rows).
+- The spectrum fill is coloured per row from the waterfall's palette and window, rebuilt
+  every sweep; a toggle clears the history once, at the next sweep.
+- Classic is unchanged: `tests/golden/test_scope_classic_unchanged.py` pins its blits,
+  bar rows, taps, start state and path from the engine before 3b. One intended change: a
+  state byte of 5 or more (never written by our code) now always taps to 0. Before 3b the
+  step read past the wrap table for some such bytes (for example 0x7F gave 0xD1, and 0xFF
+  stayed 0xFF), and with S2 for more of them.
+
 ## Pins (TFT V02-00)
 
 | build | SHA-256 |
 |---|---|
-| `scope-layout.toml` | `ae1b6f8e02af5f55096af061a3a69976f233534e700c52db24752345185cbb03` |
-| `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `a7eca10339870c3f2e9d8336aa08085d74da4dac16a3164127e8c6143c9fa738` |
-| `scope-layout-s2.toml` | `9c4d5326c25d9ddbe01bb9857ceab156c802725f1febd3440e7bd8150d6e8ba2` |
-| `scope-layout.toml` + `scope-layout-s2.toml` | `610bb6e4673c4c7ef911253eb96b059881442c855d0172c7bae4765036e234f9` |
-| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `0e36451fbff847dc151e107cc571e990a5ff16ebf4687486f105548ee02530bc` |
+| `scope-layout.toml` | `11e805f1ef14fa152eb7178999e6873a83b948d5ee098c800041120c99adc46f` |
+| `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `652f8b9f358bbe449ec2e3dbd302895b24b324b748289ca936fb4a6a90e30dd0` |
+| `scope-layout-s2.toml` | `7c74bf2e9519c6fd7e4e302e7fc7ee6174235e5c25f680042e2f2e44ee7235bb` |
+| `scope-layout.toml` + `scope-layout-s2.toml` | `dd149c3205171157117fd7c853fe499f0edbca3df9c2b29393fd671cdb029ca0` |
+| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `3fe879124abd8d301bb4d0bce40fac83ad0f56a1a4a6b434949a4d61e77b9c57` |
 | `bench-trace.toml` + `../tft-waterfall/tft-waterfall.toml` (bench only) | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 The golden test `tests/golden/test_scope_layout.py` checks these pins, and checks the

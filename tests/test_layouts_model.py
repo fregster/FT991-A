@@ -363,8 +363,8 @@ def test_hook_calls_cover_every_blit_site_once() -> None:
 
 def test_hook_table_layout() -> None:
     table = lm.hook_table(lm.ENGINE_STATES)
-    entry = lm.hook_entry_size(5)
-    assert entry == 64
+    entry = lm.hook_entry_size(lm.ENGINE_STATES)
+    assert entry == 88
     assert len(table) == 21 * entry + 4 == lm.HOOK_TABLE_SIZE
     assert table[-4:] == bytes(4)
     for k, (ret, params) in enumerate(lm.BLIT_CALLS):
@@ -446,8 +446,11 @@ def test_extra_records_are_the_split_parts() -> None:
 
 
 def test_state_map_sends_transmit_to_the_meter_states() -> None:
-    assert lm.state_map(lm.STATES) == bytes([0, 1, 2, 3, 4, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0])
-    assert lm.state_map(lm.STATES[:2]) == bytes([0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0])
+    new = bytes([5, 5, 5, 5, 6, 5, 5, 5])  # NEW: byte 4 SPECTRUM ONLY, any other SPLIT
+    classic = bytes([0, 1, 2, 3, 4, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0])
+    assert lm.state_map(lm.STATES) == classic + new + new
+    two = bytes([0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0])
+    assert lm.state_map(lm.STATES[:2]) == two + new + new
 
 
 def test_state_2_buffers_fit_the_stock_buffers() -> None:
@@ -467,7 +470,8 @@ def test_derived_cells_are_the_s2_images() -> None:
     path = REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml"
     with path.open("rb") as handle:
         images = tomllib.load(handle)["image"]
-    s2 = [i for i in images if not i["name"].endswith(("-106-s3", "-106-s4", "-106", "-104"))]
+    later = ("-106-s3", "-106-s4", "-106", "-104", "-40", "-113")  # S3b and PR 3b
+    s2 = [i for i in images if not i["name"].endswith(later)]
     drawn = {i["source"]: i["address"] for i in s2 if not i["name"].startswith(("wf-", "box-145"))}
     assert drawn == lm.DERIVED_CELLS
     sprites = [i["address"] for i in images if i["name"].startswith("wf-sprite-")]
@@ -481,6 +485,13 @@ def test_derived_cells_are_the_s2_images() -> None:
         152: by_name["centre-line-152-104"],
         167: by_name["centre-line-167-104"],
     } == lm.FULL_CELLS
+    for state, cells in lm.NEW_CENTRE_CELLS.items():
+        h = lm.NEW_CENTRE_HEIGHTS[state]
+        assert {n: by_name[f"centre-line-{n}-{h}"] for n in lm.CENTRE_IMAGES} == cells
+        for n in lm.CENTRE_IMAGES:
+            (item,) = [i for i in images if i["name"] == f"centre-line-{n}-{h}"]
+            assert item["source"] == n
+            assert item["transforms"] == [{"op": "row-map", "rows": list(lm.centre_line_rows(h))}]
     s3b = [i for i in images if i not in s2]
     assert min(i["address"] for i in s3b) >= lm.SCROLL + 0x200  # after the engine's code
 
@@ -488,9 +499,11 @@ def test_derived_cells_are_the_s2_images() -> None:
 def test_tail_layout() -> None:
     assert lm.HOOK_TABLE + len(lm.engine_tail()) == lm.COLUMN_MAP
     tail = lm.engine_tail() + lm.byte_tables()
-    assert lm.HOOK_TABLE + len(tail) == lm.TAIL_END <= lm.PAINT
+    assert lm.HOOK_TABLE + len(tail) == lm.TAIL_END
+    assert lm.TOUCH_AREAS + len(lm.touch_areas()) <= lm.ENGINE_DATA_END  # Classic's reserve
     tables: list[int] = [lm.HOOK_TABLE, lm.STATE_MAP, lm.CELL_MAP, lm.CELL_MAP_3, lm.CELL_MAP_4]
     tables += [lm.CELL_MAP_5, lm.BLOCKS_C2, lm.EXTRA_SPECTRUM, lm.SCROLL_ROWS, lm.RECT_TABLE]
+    tables += [lm.NEW_EXTRA_SPLIT, lm.NEW_EXTRA_ONLY, lm.NEW_CELL_MAP_SPLIT, lm.NEW_CELL_MAP_ONLY]
     tables += [lm.COLUMN_MAP, lm.WF3_COLUMNS, lm.WF3_ROWS, lm.FULL_COLUMNS, lm.FULL_ROWS]
     assert all(a % 4 == 0 for a in tables)
 
@@ -498,8 +511,8 @@ def test_tail_layout() -> None:
         start = address - lm.HOOK_TABLE
         return bytes(tail[start : start + size])
 
-    assert at(lm.HOOK_TABLE, lm.HOOK_TABLE_SIZE) == lm.hook_table(5)
-    assert at(lm.STATE_MAP, 16) == lm.state_map(lm.STATES)
+    assert at(lm.HOOK_TABLE, lm.HOOK_TABLE_SIZE) == lm.hook_table(lm.ENGINE_STATES)
+    assert at(lm.STATE_MAP, 32) == lm.state_map(lm.STATES)
     assert at(lm.CELL_MAP, lm.CELL_MAP_SIZE) == lm.cell_map(lm.DERIVED_CELLS)
     assert at(lm.CELL_MAP_3, 8 * 12 + 4) == lm.cell_map(lm.S3_FRAMES | lm.FULL_CELLS)[:0] + (
         lm.cell_pairs(lm.S3_FRAMES) + lm.cell_map(lm.FULL_CELLS)
@@ -507,19 +520,27 @@ def test_tail_layout() -> None:
     assert at(lm.CELL_MAP_5, 8 * 4 + 4) == lm.cell_map(lm.FULL_CELLS)
     assert at(lm.CELL_MAP_4, 8 * 12 + 4) == lm.cell_pairs(lm.S4_FRAMES) + lm.cell_map(lm.FULL_CELLS)
     blocks = at(lm.BLOCKS_C2, 2 * lm.BLOCKS_SIZE)
-    assert blocks == b"".join(lm.params_table(p, 5) for p in lm.PAINTERS)
+    assert blocks == b"".join(lm.params_table(p, lm.ENGINE_STATES) for p in lm.PAINTERS)
     assert at(lm.EXTRA_SPECTRUM, 32) == lm.extra_records()
+    assert at(lm.NEW_EXTRA_SPLIT, 32) == lm.new_extra_records()
+    for state, cells in lm.NEW_CENTRE_CELLS.items():
+        assert at(lm.NEW_CELL_MAPS[state], 20) == lm.cell_map(cells)
     assert at(lm.COLUMN_MAP, 20) == lm.column_map(20, 29)
     assert at(lm.WF3_COLUMNS, 51) == lm.column_map(51, 29)
     assert at(lm.WF3_ROWS, 51) == bytes(lm.sprite_rows(29, 51))
     assert at(lm.FULL_COLUMNS, 104) == lm.column_map(104, 59)
     assert at(lm.FULL_ROWS, 104) == bytes(lm.sprite_rows(59, 104))
-    assert at(lm.SCROLL_ROWS, 40) == bytes.fromhex(
-        "001d00000000000000320000000000000034000100000000004a3a010c378c460000000000000000"
+    # the New indices: SPLIT 71 rows split at 58, the tail in C after 40 rows; SPECTRUM ONLY
+    # never scrolls
+    new = "0047" + "3a00" + f"{lm.BUFFER_C + 40 * 598:08x}" + "0000000000000000"
+    assert at(lm.SCROLL_ROWS, 56) == bytes.fromhex(
+        "001d00000000000000320000000000000034000100000000004a3a010c378c460000000000000000" + new
     )
     # bar-zone rows per state (both edges inclusive): stock 106-112, compact 103-107, and
     # hidden meters row 205 alone
-    assert at(lm.RECT_TABLE, 20) == bytes.fromhex("006a00700067006b" + "00cd00cd" * 3)
+    assert at(lm.RECT_TABLE, 28) == bytes.fromhex(
+        "006a00700067006b" + "00cd00cd" * 3 + "006a0070" * 2
+    )
 
 
 def test_all_site_values_needs_meter_row_maps() -> None:
@@ -540,12 +561,12 @@ def test_hook_asm_names_its_table_and_state_count() -> None:
     assert "93:\t.long 0x0C37D30C" in text
     assert "94:\t.long 0x0C025A00" in text
     literals = "86:\t.long 0x0C001B80\n87:\t.long 0x0C31CF79\n"
-    assert text.endswith(f"{literals}88:\t.long 0x{lm.STATE_MAP:08X}\n")
+    assert text.endswith(f"{literals}88:\t.long 0x{lm.STATE_MAP:08X}\n89:\t.long 0x0C31CFC9\n")
     rect = lm.rect_asm(lm.RECT_TABLE)
     assert "91:\t.long 0x0C01514C" in rect
     assert "94:\t.long 0x0C03740C" in rect
     assert f"95:\t.long 0x{lm.RECT_TABLE:08X}" in rect
-    assert rect.endswith(f"{literals}88:\t.long 0x{lm.STATE_MAP:08X}\n")
+    assert rect.endswith(f"{literals}88:\t.long 0x{lm.STATE_MAP:08X}\n89:\t.long 0x0C31CFC9\n")
 
 
 def test_index_asm_reads_the_map_by_state_byte_and_tx_bit() -> None:
@@ -643,10 +664,11 @@ def test_engine_patches_match_the_model() -> None:
     entries = {e.address: e for e in patch_set.entries}
     hook = entries[lm.HOOK]
     assert lm.HOOK + len(hook.replacement) <= lm.HOOK + 0x150  # its pad region
-    assert hook.replacement[-24:] == (
+    assert hook.replacement[-28:] == (
         lm.HOOK_TABLE.to_bytes(4, "big")
         + bytes.fromhex("0c37d30c0c025a000c001b800c31cf79")
         + lm.STATE_MAP.to_bytes(4, "big")
+        + lm.SCOPE_RECORD.to_bytes(4, "big")
     )
     for word in lm.HOOK_LITERALS:
         assert entries[word].expected == lm.BLIT.to_bytes(4, "big")
@@ -669,7 +691,15 @@ def test_engine_patches_match_the_model() -> None:
         lm.TOUCH,
         lm.TOUCH_AREAS,
         lm.START,
+        lm.TAP,
+        lm.NEW_CODE,
+        lm.FRAME_SAVE,
     }
+    assert sections[lm.NEW_CODE]["asm"] == tabbed(lm.new_code())
+    assert sections[lm.FRAME_SAVE]["asm"] == "\t.space 684\n"
+    assert sections[lm.TAP]["asm"] == tabbed(lm.tap_asm())
+    cell = entries[lm.TAP_CELL]
+    assert (cell.expected, cell.replacement) == (bytes(4), lm.TAP.to_bytes(4, "big"))
     assert sections[lm.START]["asm"] == tabbed(lm.start_asm())
     for load, memcpy_load, pool, op_load, op_memcpy in lm.START_SITES:
         assert entries[load].expected == op_load.to_bytes(2, "big")
@@ -689,10 +719,11 @@ def test_engine_patches_match_the_model() -> None:
     kinds = {s.address: s.kind for s in patch_set.sections}
     assert {a for a, k in kinds.items() if k == "bytes"} == {lm.COLUMN_MAP}
     assert data[lm.TOUCH_AREAS] == lm.touch_areas()
-    assert lm.TAIL_END <= lm.TOUCH
-    assert lm.TOUCH + len(data[lm.TOUCH]) <= lm.TOUCH_AREAS
-    assert lm.TOUCH_AREAS + len(data[lm.TOUCH_AREAS]) <= lm.PAINT
-    assert lm.TOUCH_AREAS + len(lm.touch_areas()) <= lm.START
+    assert lm.ENGINE_DATA <= lm.HOOK_TABLE
+    assert lm.TOUCH_AREAS + len(data[lm.TOUCH_AREAS]) <= lm.ENGINE_DATA_END
+    assert lm.RECT_HOOK + len(data[lm.RECT_HOOK]) <= lm.TAP
+    assert lm.TAP + len(data[lm.TAP]) <= lm.TOUCH
+    assert lm.TOUCH + len(data[lm.TOUCH]) <= lm.START
     assert lm.START + len(data[lm.START]) <= lm.PAINT
 
 
@@ -947,7 +978,6 @@ def test_painter_patches_match_the_model() -> None:
     (paint,) = [s["data"]["asm"] for s in raw["section"] if s["address"] == lm.PAINT]
     assert paint == tabbed(lm.paint_asm())
     (code,) = [s.data for s in patch_set.sections if s.address == lm.PAINT]
-    assert lm.TAIL_END <= lm.PAINT
     assert lm.PAINT + len(code) <= lm.SCROLL
     assert 0x0C001D90 not in entries  # the pad painter is gone (S3a)
     blocks = lm.BLOCKS_C2
@@ -1038,12 +1068,16 @@ def test_path_patches_match_the_model() -> None:
     assert lm.CYCLE == (0, 1, 2, 3, 4)
     with s1.open("rb") as handle:
         (filt,) = [p for p in tomllib.load(handle)["patch"] if p["address"] == lm.HOOK - 0x40]
-    assert "\tadd #1,r0\n\tmov.b @(r0,r1),r0\n\tmov.b r0,@r1\n" in filt["replacement"]["asm"]
+    assert filt["replacement"]["asm"] == tabbed(lm.filter_asm())
+    with s1.open("rb") as handle:
+        (step,) = [p for p in tomllib.load(handle)["patch"] if p["address"] == lm.ADVANCE]
+    assert step["replacement"]["asm"] == tabbed(lm.advance_asm())
+    assert "\tadd #1,r0\n\tmov.b @(r0,r1),r0\n\trts\n\tmov.b r0,@r1\n" in step["replacement"]["asm"]
 
 
-def test_start_state_follows_menu_158_in_classic_only() -> None:
+def test_start_state_follows_menu_158_in_both_styles() -> None:
     """Layout - 1 from byte 0x52 bits 1-2 and 4 (values 5-7 give state 1); a change sets
-    it, an unchanged value or NEW (bit 3) keeps the state."""
+    it in either style (PR 3b: NEW too), an unchanged value keeps the state."""
     assert [lm.start_value(v << 1 & 6 | v << 2 & 0x10) for v in range(8)] == [
         0,
         1,
@@ -1056,4 +1090,6 @@ def test_start_state_follows_menu_158_in_classic_only() -> None:
     ]
     assert lm.start_state(0x00, 0x04, 3) == 2
     assert lm.start_state(0x04, 0x44, 3) == 3  # only menu 115 changed
-    assert lm.start_state(0x00, 0x0C, 3) == 3  # NEW
+    assert lm.start_state(0x00, 0x0C, 3) == 2  # NEW powers on in 158's state
+    assert lm.start_state(0x08, 0x18, 0) == 4  # NEW, 158 = 5: SPECTRUM ONLY
+    assert lm.start_state(0x0C, 0x0C, 4) == 4  # NEW, unchanged: a tap's state holds

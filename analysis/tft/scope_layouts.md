@@ -1671,7 +1671,8 @@ waterfall:
   drawn only in the arc and bar areas, outside the scope box, so it is the same in both
   sub-states.
 - **History is cleared on every toggle.** SPECTRUM ONLY overwrites the waterfall rows, so
-  the engine clears both buffers on a toggle and the waterfall restarts on re-show.
+  the engine clears both buffers on a toggle and the waterfall restarts on re-show (PR 3b:
+  deferred to the next sweep, below).
 - **The stock SPECTRUM / WATER FALL bit (frame 0x21 byte 0 bit 6) is ignored** in the New
   layout: the engine blits by sub-state. Parity table §7.11: an approved deviation candidate
   for the coordinator to confirm.
@@ -1680,6 +1681,91 @@ waterfall:
   values, so one 158 encoding (1–5, value 5 also being Classic's SPECTRUM ONLY state 5)
   covers both looks. The single WS7 proposal for that encoding is owned by the S2b piece (c)
   work; WS8 raises no separate WS7 issue.
+- **Built (PR 3b, engine step 1) [verified by emulation, `tests/golden/test_new_layout_engine.py`
+  and `test_scope_start_state.py`].**
+  - *Index.* The engine has seven state indices: Classic 0-4, New SPLIT 5 and New
+    SPECTRUM ONLY 6. Its map is 32 bytes: Classic RX, Classic TX, NEW RX, NEW TX. Under NEW,
+    state byte 4 maps to 6 and every other byte to 5, receiving and transmitting alike. The
+    NEW test is bit 3 of 0x0C31CFC9, the source of the frame-0x21 record [verified, §7.5 /
+    `layout_state2.md` §22: 0x0C019D02(0x21) always copies those 19 bytes to 0x0C31D920
+    and returns that copy]. It is the same bit as #222's byte 0x52 bit 3.
+  - *Tap.* S1's filter now branches to a tap step in the pad (0x0C001B90). That step jumps
+    to the word at 0x0C001BBC when it is not 0; S2 sets that word to its tap rule
+    0x0C0B20A0. Classic keeps S1's cycle, and a state byte of 5 or more now goes back to 0.
+    Under NEW a tap toggles the byte between 0 and 4, and does nothing while transmitting.
+    S1 alone never sees the New rule.
+  - *Path.* Under NEW the path routine takes SPECTRUM for byte 4 and WATER FALL for any
+    other, ignoring the mode bit.
+  - *Menu 158.* The start-state routine applies a 158 change in both styles. So under NEW,
+    158 = 1-4 powers on in SPLIT and 158 = 5 in SPECTRUM ONLY. A tap's state holds until 158
+    next changes, and a 159 change re-applies 158 in both directions. This closes the gap
+    #222 left, where NEW never wrote the state byte.
+  - *Tables (step 2) [verified by emulation, `tests/golden/test_new_scope.py`].* Indices
+    5 and 6 are records like Classic's (`NEW_STATES`), with their own painter blocks,
+    scroll rows, extra records (SPLIT through 0x0C37D2A4, SPECTRUM ONLY through
+    0x0C37D2A8) and tap area (the frame, y 89-203). They are derived from
+    `new_layout.engine_data`. The stock scope routine draws each sub-state's segments
+    where `buffer_map` puts them, through the forced path, whatever bit 6 says. The meter
+    and box calls keep state 1's entries.
+  - *Frequency marker lines.* The marker routine 0x0C01518A draws a 1 px line at the RX
+    frequency (image 152, green) and at the TX frequency (image 167, red) whenever each
+    lies on the span, in both scope modes, at stock's SPECTRUM rows (y 138, 59 rows)
+    [verified by emulation]. Under NEW the two calls (returns 0x0C01560E / 0x0C015654)
+    go through a cell map (kind 2) to lines derived at the sub-state's spectrum height,
+    as Classic states 3-5 do: SPLIT 40 rows and SPECTRUM ONLY 113 rows, both at y 90, with
+    the stock line's period-6 dash pattern continued and its lit end row. The four derived
+    images are at 0x0C0C9D00-0x0C0CA49F (`layout_state2.md` §20). Emulated against the
+    model (`new_layout.marker_x`, `marker_pixels`) in both sub-states and modes, receiving
+    and transmitting; Classic's lines are unchanged (the `markers` grid of
+    `test_scope_classic_unchanged.py`). The TX line stays red as stock's: the host model's §7.12
+    red-pixel rule gains the role `tx-marker` for it (parity, §7.11).
+  - *Frame (kind 6, a call).* The hook's new kind 6 jumps to a routine of ours in place of
+    the frame blit (0x0C015924 / 0x0C0159AE), with PR = the stock caller's return. The
+    routine 0x0C0C9A00 (SPLIT) / 0x0C0C9A04 (SPECTRUM ONLY) copies the whole 684-byte
+    drawing context to its own save area 0x0C0D5A00 and reads each word back (if one
+    does not stick it hands over to the stock blit, below), clips to the frame (2,89)-(317,203), fills it black,
+    draws the accent outline (menu 006, 0x0C31CF7A bits 3-0, 7-15 as BLUE) and, for
+    SPLIT, the divider row y 130 in 0x50505A through the stock fill, then copies the
+    context back. Pixel for pixel it is the model's frame, for both sub-states and every
+    accent value, through the real stock clip, colour and fill on a context the stock
+    start-up built. Deviation from the director's (b) wording: there is no blank frame
+    image; the routine fills the interior itself, which needs no art.
+  - *Row-colour tables.* The painter calls a sweep routine (0x0C0C9B80) at column 0 of a
+    fill-1 block, which only the New blocks have. It rebuilds that block's table in C
+    rows 56-58 on every sweep, in the painter's own call, so the column it paints next
+    already uses it and nothing can race it. The palette is the one the waterfall itself
+    uses (the stock literal 0x0C015FD8 + 4 (v − 1), else 0x0C015FF4, by menu 118). If that
+    pointer lies in `tft-waterfall`'s palettes (0x0C001400-0x0C0017FF), the table is
+    `row_colours` with its (ref, k) at 0x0C001800; otherwise it is the stock 29-step
+    mapping (`row_colours_stock`), floor not round [verified by emulating the stock
+    painter for every v and every menu 118 value]. Checked against the model for every
+    (ref, k) menus 155 and 156 allow, ref = k = 0 included, and every menu 118 value, with
+    and without `tft-waterfall`.
+  - *History clear, deferred.* A New toggle sets the flag 0x0C001B86 (`layout_state2.md`
+    §13); the next sweep clears A+B rows 0-57 and C rows 0-55 and resets it, so the clear
+    runs once per toggle, in the painter's call. Classic never sets it, and a Classic
+    painter never runs the sweep, so Classic's buffers are untouched.
+  - *Frame fallback.* If a save word does not read back, the routine draws nothing and
+    jumps to the stock blit 0x0C025A00 with the caller's r4-r7 and stack arguments (it
+    reads back into r9, a saved register), so the stock frame is drawn as before
+    [verified by emulation]. That the freed block is writable at run time stays
+    **inferred** (`layout_state2.md` §21); the routine does not rely on it.
+  - *Cost in the IRQ1 path [verified by emulation, instruction counts;
+    `test_the_sweep_costs_what_the_notes_say`].* The painters run in the IRQ1 interrupt
+    (`display_options.md` §2.1), and so does the sweep routine, inside the painter's call.
+
+    | work | when | instructions | stores |
+    |---|---|---|---|
+    | stock line painter at column 0 (its 28-row scroll), for comparison | once per sweep, stock | 33 536 | 4 711 |
+    | table rebuild, SPLIT (40 rows) | once per sweep, New | 2 256 | 48 |
+    | table rebuild, SPECTRUM ONLY (113 rows) | once per sweep, New | 4 445 | 121 |
+    | history clear (68 172 bytes) plus the rebuild | once per toggle, New | about 55 600 | 17 165 |
+
+    So the per-sweep rebuild is 7-13 % of the stock scroll that already runs in that path,
+    and the clear is about 1.7 times it, once per toggle. The TFT's CPU clock is
+    **unverified** (the loader sets it; SH7264 maximum 144 MHz, `display_options.md`
+    §5), so no time is given; the counts are instructions in our emulator, not cycles.
+    The bench (`docs/bench/scope-layout.md` 5.11 step 8) checks rapid toggles.
 
 **Buffers: only RAM that stock writes [mixed; tagged per line].** Rows are 598 bytes
 (299 pixels). This replaces §7.4's run-time buffer plan for the New layout, which placed the
@@ -1717,7 +1803,7 @@ S2b piece (c2) / S3. Its interface is `layout_state2.md` §15–§15.2 on branch
 |---|---|---|---|
 | SPLIT, spectrum (1, force WATER FALL) | N 40, k 0, buffer C row 0, table C row 56 + 226 | — | spectrum call (kind 1): C rows 0–39 at y 90 |
 | SPLIT, waterfall | the stock line painter | 71, 58, C + 40·598 | waterfall call (kind 3): A+B 0–57 at y 131, extra C 40–52 at y 189 through 0x0C37D2A4 |
-| SPECTRUM ONLY (2, force SPECTRUM) | N 113, k 57, buffer A + 598, second C, table C row 56 | 0, 0, 0 (no scroll, below) | spectrum call (kind 3): A+B 1–57 at y 90, extra C 0–55 at y 147 through 0x0C37D2A4 |
+| SPECTRUM ONLY (2, force SPECTRUM) | N 113, k 57, buffer A + 598, second C, table C row 56 | 0, 0, 0 (no scroll, below) | spectrum call (kind 3): A+B 1–57 at y 90, extra C 0–55 at y 147 through 0x0C37D2A8 (corrected, below) |
 | either | the other painters off (mode 3) | | |
 
 The host model derives this table from the buffer map (`engine_data`), and
@@ -1727,7 +1813,8 @@ A scratch run of S3a's own `params_block`, `scroll_record`, `extra_record` and
 screen row the model draws. That run becomes a committed test once S3a merges. Each call
 needs only one extra blit, so the one idle cell is enough. Both row tables sit in C
 rows 56–58, which neither sub-state uses, so a toggle never rebuilds them. They depend on
-the waterfall colour settings (ref, k), so the run-time code rebuilds them when those change.
+the waterfall colour settings (ref, k), so the run-time code rebuilds them (PR 3b: on
+every sweep).
 
 **SPECTRUM ONLY's scroll record is W = 0.** The stock line painter still writes A row 0
 and scrolls in every mode, so SPECTRUM ONLY needs a record that moves nothing. S3a tests
@@ -1765,7 +1852,15 @@ colour tables.
   - Also: static checks of the stock bytes and immediates it relies on.
   - Also: build diffs confined to the declared regions.
 
-  The descriptor reuse stays **inferred** until that emulation test proves it.
+  **Result (PR 3b) [verified, `tests/golden/test_new_layout_kind3.py`].** The test runs the
+  stock scope routine 0x0C01584C with S1, S2 and the waterfall applied, and gives one state a
+  kind-3 entry carrying the New layout's data. SPLIT (WATER FALL path) blits the tail through
+  0x0C37D2A4, then makes the main call unchanged, and every other blit is unchanged.
+  SPECTRUM ONLY may **not** use 0x0C37D2A4: on the SPECTRUM path it is the main call's own
+  cell, so the main blit would draw the extra part again (the test pins this failure). Its
+  extra part borrows the waterfall cell 0x0C37D2A8, which that path leaves idle, and passes.
+  The earlier table row naming 0x0C37D2A4 for SPECTRUM ONLY was wrong and is corrected above
+  (`new_layout.EXTRA_CELLS`).
 - **Rejected:** painting the fill per column with no stored rows. It would need writes to
   the compose surface or the display RAM, which are not verified.
 

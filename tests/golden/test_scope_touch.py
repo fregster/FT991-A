@@ -168,4 +168,6 @@ def test_the_hook_replaces_the_stock_table_pointer(images: tuple[bytes, bytes]) 
     at = lm.HIT_HOOK - lm.BASE
     assert before[at : at + 20] == bytes.fromhex("d618d1176712657301000198601362534280362c")
     assert ours[at : at + 20] != before[at : at + 20]
-    assert lm.touch_areas() == bytes.fromhex("0089003c0089003c006000690060006900600069")
+    classic = bytes.fromhex("0089003c0089003c006000690060006900600069")
+    new = bytes.fromhex("00590072")  # the New frame, y 89-203 (h = H - 1: inclusive)
+    assert lm.touch_areas() == classic + new * 2
