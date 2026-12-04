@@ -1,20 +1,25 @@
 - Done: D5.6 CW decoder lab (plan C1) in `lab/`.
-  - ITU-R M.1677-1 Morse table (`morse.py`).
-  - Seeded CW signal generator with development and held-out sets (`cw_signals.py`), and
-    metrics (`cw_metrics.py`).
-  - Gates G1–G16 frozen as PROPOSED (`cwdec_gates.py`, `lab/reports/cwdec-gates.md`),
-    committed before the model.
-  - Reference model (`cwdec.py`), C674x cost model (`cwdec_cost.py`) and evaluation
-    (`cwdec_eval.py`).
-  - Development report: `lab/reports/cwdec-dev.md` and the generated
-    `cwdec-dev-results.md`.
-  - On the development set the model meets 13 of the 16 gates. It misses G4 (hand-sent,
-    12.6 %), G5 (QSB, 33 %) and G12 (WPM at 40 WPM, +3 dB, 14.6 %).
-  - Estimated cost: 3,288 cycles in the worst block (nominal) and 1,264 B of state.
-- Next:
-  - Maintainer reviews and sets the gates (`STATUS = "SET"`).
-  - Run the held-out set, which is locked until then.
-  - Fix the one 25 Hz warm-up collapse.
-  - Improve QSB and hand-sent decoding.
-  - C2: write the C kernel.
-- Blocked: the held-out evaluation, on the maintainer's gate decision.
+  - ITU-R M.1677-1 Morse table, a seeded signal generator (development and held-out
+    sets) and metrics.
+  - Gates G1–G16 were proposed, then set by the maintainer on 2026-12-04, with G15 at
+    ≤ 10,000 serial-basis cycles.
+  - Reference model `cwdec.py`, cost model and evaluation.
+  - Tuning was on the development set only.
+    - The 25 Hz timing collapse is fixed.
+    - Hand-sent decoding improved: an undefined run is split once, and overlong marks
+      are clipped.
+    - The speed estimate is now free of threshold bias.
+    - A decode-quality gate silences weak noise.
+  - The development set meets 15 of the 16 gates.
+  - **The held-out verdict (run once) meets 13 of the 16 gates:** G1 (4.1 %), G4
+    (8.8 %) and G5 (QSB, 40.8 %) fail.
+  - Cost is 9,753 serial cycles in the worst block, and state is 1,394 B.
+  - Reports: `lab/reports/cwdec-dev.md`, `cwdec-dev-results.md` and
+    `cwdec-heldout-results.md`.
+- Next: the maintainer decides how to handle the three failing gates. The options are:
+  - accept the model for C2 with the misses on record; or
+  - fund a new detector for QSB and +3 dB, which would then need a new held-out seed
+    range.
+
+  After that, C2 (the C kernel).
+- Blocked: nothing.
