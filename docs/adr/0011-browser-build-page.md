@@ -1,4 +1,4 @@
-# ADR 0010: Browser build page: the same Python build, run locally in the browser
+# ADR 0011: Browser build page: the same Python build, run locally in the browser
 
 - Status: accepted (2026-12-04, maintainer)
 - Date: 2026-12-04
