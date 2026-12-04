@@ -1,0 +1,541 @@
+"""CW decoder reference model (WS5 D5.6, plan C1): the specification for the C2 kernel.
+
+A textbook decoder, written for this project (``analysis/dsp/cw_decode.md`` §4.2). The
+FTDX101's bandwidth steps (25/50/100/250 Hz) are taken as parameter ideas only; no Yaesu
+code or table is used, and the Morse table is :mod:`ft991a_lab.morse` (ITU-R M.1677-1).
+Arithmetic is float64 (numpy for the front end, Python floats per sample); C2 fixes the
+float32 order and states its tolerance against this model. The defaults below were tuned
+on the development set only (``lab/reports/cwdec-dev.md``).
+
+The model takes 12 kHz audio in blocks of any length (the chain delivers 48 samples) and
+gives the same output for every block size (:meth:`CwDecoder.process`).
+
+**1. Decimating band-pass, 12 kHz to 1 kHz.** Three cascaded 12-sample boxcars (a 34-tap
+FIR, the impulse response of a third-order CIC decimator; Hogenauer 1981), whose nulls fall
+on every multiple of 1 kHz, the frequencies that alias onto the pitch. The taps are rotated
+to the pitch, ``c[k] = h[k] exp(+j 2 pi f_p k / fs)``, so the filter is a complex band-pass
+on the real input and only every 12th output is computed: 4 outputs per block, 2 x 34 real
+MACs each, with no mixer at 12 kHz. A rotation at 1 kHz by the pitch plus the AFC offset
+then puts the tone at 0 Hz. The pass band is +-250 Hz within 2.8 dB.
+
+**2. AFC and spectral squelch.** Every 32 decimated samples (32 ms), a Hann-windowed
+32-point FFT of the baseband before the AFC rotation is equalised for the decimator's
+response (:func:`afc_equaliser`) and averaged into a power spectrum (weight
+``AFC_SMOOTHING``). With AFC on, if the largest bin within +-``afc_span_hz`` exceeds the
+mean of the other bins by ``afc_margin_db``, the offset moves halfway to it (refined by a
+parabola). The **squelch** opens while the bin at the current offset exceeds the mean of the
+others by ``squelch_db`` (1 dB of hysteresis): a CW tone is a sustained narrow line, noise
+is flat, so this separates them far better than an envelope level ratio.
+
+**3. Channel filter.** A 4th-order Butterworth low-pass at ``bw_hz / 2`` (two-sided width
+``bw_hz``), designed at run time by the bilinear transform with pre-warping (two RBJ
+low-pass sections, Q = 0.5412 and 1.3066; Bristow-Johnson, "Audio EQ cookbook").
+
+**4. Envelope and threshold.** ``|z|``, then a moving average over ``smoothing`` of the
+dot (at most 40 ms; a boxcar shorter than an element keeps its 50 % crossings where they
+were, so durations are not biased). A noise tracker follows the envelope below the
+threshold (0.3 s) and creeps up above it (5 s); a mark-level tracker follows it above
+the threshold or while the key is down (5 ms up, 30 ms down) and relaxes towards the
+noise in gaps (2 s). Key-down is above ``noise + (threshold + hysteresis / 2) (mark -
+noise)``, key-up below the same with ``- hysteresis / 2``, and only while the squelch is
+open and the mark level is ``level_db`` over the noise. A change of key state counts once
+it has lasted ``debounce`` of a dot (5 to 12 ms) and is dated back to where it began.
+
+**5. Timing.** Marks go into a 12-entry history; two-means clustering gives the dot and
+dash when the centres differ by 1.8 times or more, otherwise the single centre updates the
+nearer one. A mark is a dash above the geometric mean of the two (during warm-up, above two
+element gaps). Gaps shorter than the character threshold give the element gap (their
+median); the character threshold is twice that. Longer gaps go into a second history whose
+two-means split places the word threshold (geometric mean of the centres), so Farnsworth
+spacing is followed. The speed is ``1200 / u`` WPM with ``u = (dot + dash / 3) / 2``. A
+mark over 2.5 dashes clears the character (a carrier, a tune-up).
+
+**6. Acquisition and characters.** A new signal is decoded *cold*: elements and gaps are
+buffered until 8 marks and 3 long gaps have been learnt, then the buffer is decoded with
+the settled timing in one go. After that each element moves down the Morse tree
+(:func:`morse.tree_index`); a character is emitted as soon as the gap reaches the
+character threshold, and a space once it reaches the word threshold. An undefined pattern
+is dropped. After 3 s of closed squelch the next signal is acquired cold again.
+"""
+
+from __future__ import annotations
+
+import cmath
+import math
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Final
+
+import numpy as np
+
+from ft991a_lab import SAMPLE_RATE_HZ, morse
+
+if TYPE_CHECKING:
+    import numpy.typing as npt
+
+    Signal = npt.NDArray[np.float64]
+    Complex = npt.NDArray[np.complex128]
+
+DECIMATION: Final = 12
+RATE_HZ: Final = SAMPLE_RATE_HZ // DECIMATION
+"""Decimated rate: 1 kHz, so one sample is 1 ms."""
+BOXCAR: Final = 12
+STAGES: Final = 3
+TAPS: Final = STAGES * (BOXCAR - 1) + 1
+BW_STEPS_HZ: Final = (25.0, 50.0, 100.0, 250.0)
+BUTTERWORTH_Q: Final = (0.5411961, 1.3065630)
+"""Section Qs of a 4th-order Butterworth: 1 / (2 cos(pi/8)), 1 / (2 cos(3 pi/8))."""
+AFC_FFT: Final = 32
+AFC_SMOOTHING: Final = 0.25
+"""Weight of a new frame in the averaged AFC spectrum (about 4 frames, 128 ms)."""
+AVERAGE_MAX: Final = 40
+"""Longest envelope moving average, in decimated samples (40 ms)."""
+SETTLE_MS: Final = 64
+"""Decimated samples before the trackers start (the filters' start-up transient)."""
+HISTORY: Final = 12
+DOT_RANGE_MS: Final = (24.0, 240.0)
+"""Dot estimate limits: 50 WPM to 5 WPM."""
+INITIAL_DOT_MS: Final = 40.0
+"""Starting dot estimate (30 WPM)."""
+MIN_DEBOUNCE_MS: Final = 5
+"""At least this long: a 4 ms block then holds at most one key transition."""
+MAX_DEBOUNCE_MS: Final = 12
+"""At most this long, so a wrong (long) dot estimate cannot swallow real gaps."""
+WARM_MARKS: Final = 8
+"""Marks learnt before warm-up; until then a dash is longer than two element gaps."""
+WARM_LONG_GAPS: Final = 3
+MAX_EVENTS: Final = 48
+"""Elements and gaps buffered while cold; a full buffer forces the decoder warm."""
+RESET: Final = 0.0
+"""Buffered event that clears the pattern (a mark too long, or cut by the squelch)."""
+COOL_MS: Final = 3000
+"""After the squelch has been closed this long, the next signal is acquired afresh."""
+TWO_CLUSTER_RATIO: Final = 1.8
+GAP_CLUSTER_RATIO: Final = 1.6
+MAX_PATTERN: Final = 8
+MAX_MARK_DASHES: Final = 2.5
+LONG_GAP_CAP_UNITS: Final = 20.0
+"""Gaps longer than this many units (pauses) are not added to the gap history."""
+
+
+@dataclass(frozen=True)
+class Config:
+    """Decoder settings. The first four are the user's; the rest are lab tunables."""
+
+    pitch_hz: float = 700.0
+    bw_hz: float = 100.0
+    afc: bool = True
+    squelch_db: float = 5.0
+    level_db: float = 3.0
+    threshold: float = 0.5
+    hysteresis: float = 0.2
+    noise_space_s: float = 0.3
+    noise_mark_s: float = 5.0
+    smoothing: float = 0.8
+    mark_ms: float = 30.0
+    mark_rise_ms: float = 5.0
+    mark_release_s: float = 2.0
+    debounce: float = 0.25
+    afc_span_hz: float = 150.0
+    afc_margin_db: float = 6.0
+
+
+@dataclass(frozen=True)
+class Emission:
+    """A decoded token (or a word space) and the time it was emitted, in seconds."""
+
+    token: str
+    time_s: float
+
+
+def decimator_taps() -> Signal:
+    """The 34-tap low-pass prototype (three 12-sample boxcars), unity gain at 0 Hz."""
+    h = np.ones(BOXCAR)
+    for _ in range(STAGES - 1):
+        h = np.convolve(h, np.ones(BOXCAR))
+    taps: Signal = h / h.sum()
+    return taps
+
+
+def bandpass_taps(pitch_hz: float) -> Complex:
+    """The prototype rotated to the pitch: a complex band-pass for the real input."""
+    k = np.arange(TAPS)
+    rotation = np.exp(2j * np.pi * pitch_hz * k / SAMPLE_RATE_HZ)
+    c: Complex = np.asarray(decimator_taps() * rotation, dtype=np.complex128)
+    return c
+
+
+def afc_equaliser() -> Signal:
+    """Per-bin weights that undo the decimator's power response in the AFC spectrum.
+
+    Bin ``k`` of the 32-point FFT is at ``k * 1000 / 32`` Hz from the pitch (negative
+    frequencies from bin 16 up). With them, white noise gives a flat averaged spectrum, so
+    the squelch's bin-against-the-rest comparison is unbiased.
+    """
+    f = np.fft.fftfreq(AFC_FFT, 1.0 / RATE_HZ)
+    k = np.arange(TAPS)
+    response = np.exp(-2j * np.pi * np.outer(f, k) / SAMPLE_RATE_HZ) @ decimator_taps()
+    weights: Signal = 1.0 / np.abs(response) ** 2
+    return weights
+
+
+def lowpass_sections(bw_hz: float) -> tuple[tuple[float, ...], ...]:
+    """Two biquads ``(b0, b1, b2, a1, a2)`` (a0 = 1) for the channel filter at 1 kHz."""
+    if bw_hz not in BW_STEPS_HZ:
+        msg = f"bandwidth must be one of {BW_STEPS_HZ}, got {bw_hz}"
+        raise ValueError(msg)
+    w0 = 2.0 * math.pi * (bw_hz / 2.0) / RATE_HZ
+    cos_w0 = math.cos(w0)
+    sections = []
+    for q in BUTTERWORTH_Q:
+        alpha = math.sin(w0) / (2.0 * q)
+        a0 = 1.0 + alpha
+        b0 = (1.0 - cos_w0) / 2.0 / a0
+        sections.append((b0, 2.0 * b0, b0, -2.0 * cos_w0 / a0, (1.0 - alpha) / a0))
+    return tuple(sections)
+
+
+def _others(power: Signal, centre: int) -> float:
+    """Mean power of the AFC bins outside ``centre - 1 .. centre + 1``."""
+    near = sum(float(power[(centre + d) % AFC_FFT]) for d in (-1, 0, 1))
+    return (float(power.sum()) - near) / (AFC_FFT - 3)
+
+
+def _coef(time_constant_samples: float) -> float:
+    """One-pole smoothing weight for a time constant in decimated samples."""
+    return 1.0 - math.exp(-1.0 / time_constant_samples)
+
+
+def median(values: list[float]) -> float:
+    """Median of a non-empty list (the mean of the middle two for an even count)."""
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    return ordered[mid] if len(ordered) % 2 else 0.5 * (ordered[mid - 1] + ordered[mid])
+
+
+def two_means(values: list[float]) -> tuple[float, float]:
+    """Centres of a two-cluster split of ``values`` (three iterations from min and max).
+
+    If every value lies on one side of the split, that side's centre is returned for
+    both (the caller compares the ratio of the centres).
+    """
+    low, high = min(values), max(values)
+    for _ in range(3):
+        split = 0.5 * (low + high)
+        below = [v for v in values if v <= split]
+        above = [v for v in values if v > split]
+        low = sum(below) / len(below)
+        high = sum(above) / len(above) if above else low
+    return low, high
+
+
+@dataclass
+class _Timing:
+    """Dot/dash and gap clustering (section 5 of the module docstring)."""
+
+    dot: float = INITIAL_DOT_MS
+    dash: float = 3.0 * INITIAL_DOT_MS
+    element_gap: float = INITIAL_DOT_MS
+    word_gap: float = 5.0 * INITIAL_DOT_MS
+    marks: list[float] = field(default_factory=list)
+    short_gaps: list[float] = field(default_factory=list)
+    long_gaps: list[float] = field(default_factory=list)
+
+    @property
+    def unit(self) -> float:
+        return 0.5 * (self.dot + self.dash / 3.0)
+
+    @property
+    def char_gap(self) -> float:
+        return 2.0 * self.element_gap
+
+    def is_dash(self, mark: float) -> bool:
+        if len(self.marks) < WARM_MARKS and len(self.short_gaps) >= 2:  # noqa: PLR2004
+            return mark > 2.0 * self.element_gap
+        return mark > math.sqrt(self.dot * self.dash)
+
+    def learn_mark(self, mark: float) -> None:
+        self.marks = [*self.marks[-(HISTORY - 1) :], mark]
+        low, high = two_means(self.marks)
+        if high >= TWO_CLUSTER_RATIO * low:
+            self.dot, self.dash = low, high
+        elif not self.is_dash(low):
+            self.dot = low
+            self.dash = max(self.dash, 3.0 * low) if self.dash >= 2.0 * low else 3.0 * low
+        else:
+            self.dash = high
+            self.dot = min(self.dot, high / 3.0) if self.dot <= high / 2.0 else high / 3.0
+        lo, hi = DOT_RANGE_MS
+        self.dot = min(max(self.dot, lo), hi)
+        self.dash = min(max(self.dash, 2.0 * self.dot), 5.0 * self.dot)
+
+    def learn_gap(self, gap: float) -> None:
+        if gap < self.char_gap:
+            self.short_gaps = [*self.short_gaps[-(HISTORY - 1) :], gap]
+            lo, hi = DOT_RANGE_MS
+            self.element_gap = min(max(median(self.short_gaps), lo), hi)
+        elif gap <= LONG_GAP_CAP_UNITS * self.element_gap:
+            self.long_gaps = [*self.long_gaps[-(HISTORY - 1) :], gap]
+        self._update_word_gap()
+
+    def _update_word_gap(self) -> None:
+        floor = 5.0 * self.element_gap
+        if len(self.long_gaps) < 3:  # noqa: PLR2004 (too few gaps to cluster)
+            self.word_gap = floor
+            return
+        low, high = two_means(self.long_gaps)
+        if high >= GAP_CLUSTER_RATIO * low:
+            self.word_gap = max(math.sqrt(low * high), self.char_gap + self.element_gap)
+        else:
+            self.word_gap = max(floor, 5.0 / 3.0 * low)
+
+
+class CwDecoder:
+    """The streaming decoder: feed 12 kHz blocks, collect :class:`Emission` items."""
+
+    def __init__(self, config: Config | None = None) -> None:
+        """Start a decoder with ``config`` (defaults: 700 Hz, 100 Hz, AFC on)."""
+        self.config = config or Config()
+        cfg = self.config
+        self._taps = bandpass_taps(cfg.pitch_hz)
+        self._sections = lowpass_sections(cfg.bw_hz)
+        self._history: Signal = np.zeros(TAPS - 1)
+        self._n = 0  # input samples consumed
+        self._pitch_phase = 0.0
+        self._afc_phase = 0.0
+        self.afc_offset_hz = 0.0
+        self.spectral_open = False
+        self._afc_frame: list[complex] = []
+        self._afc_power: Signal = np.zeros(AFC_FFT)
+        self._afc_window: Signal = np.hanning(AFC_FFT + 2)[1:-1]
+        self._afc_equaliser = afc_equaliser()
+        self._biquad = [[0j, 0j] for _ in self._sections]
+        self._recent = [0.0] * AVERAGE_MAX
+        self._noise = 0.0
+        self._samples = 0
+        self._peak = 0.0
+        self._open = False
+        self._key = False
+        self._pending = 0
+        self._run = 0
+        self._pattern = 1
+        self._length = 0
+        self._need_space = False
+        self._after_mark = False
+        self._warm = False
+        self._events: list[float] = []
+        self._closed = 0
+        self.timing = _Timing()
+        self._noise_space = _coef(cfg.noise_space_s * RATE_HZ)
+        self._noise_mark = _coef(cfg.noise_mark_s * RATE_HZ)
+        self._peak_mark = _coef(cfg.mark_ms * RATE_HZ / 1000.0)
+        self._peak_rise = _coef(cfg.mark_rise_ms * RATE_HZ / 1000.0)
+        self._peak_space = _coef(cfg.mark_release_s * RATE_HZ)
+        self._open_ratio = 10.0 ** (cfg.level_db / 20.0)
+        self._close_ratio = 10.0 ** ((cfg.level_db - 1.0) / 20.0)
+
+    @property
+    def wpm(self) -> float:
+        """Current speed estimate (PARIS) from the dot and dash clusters."""
+        return 1200.0 / self.timing.unit
+
+    def process(self, block: Signal) -> list[Emission]:
+        """Decode one block of 12 kHz audio (any length) and return what it emitted."""
+        buf = np.concatenate((self._history, block))
+        first = (DECIMATION - 1 - self._n) % DECIMATION
+        ends = np.arange(first, len(block), DECIMATION) + (TAPS - 1)
+        windows = buf[ends[:, None] - np.arange(TAPS)[None, :]]
+        v = windows @ self._taps
+        out_index = self._n + ends - (TAPS - 1)
+        self._history = buf[-(TAPS - 1) :]
+        self._n += len(block)
+        emitted: list[Emission] = []
+        step = 2.0 * math.pi * self.config.pitch_hz / RATE_HZ
+        for value, index in zip(v.tolist(), out_index.tolist(), strict=True):
+            raw = value * cmath.exp(-1j * self._pitch_phase)
+            self._pitch_phase = (self._pitch_phase + step) % (2.0 * math.pi)
+            self._afc(raw)
+            z = raw * cmath.exp(-1j * self._afc_phase)
+            self._afc_phase = (self._afc_phase + 2.0 * math.pi * self.afc_offset_hz / RATE_HZ) % (
+                2.0 * math.pi
+            )
+            time_s = (index + 1) / SAMPLE_RATE_HZ
+            emitted += [Emission(tok, time_s) for tok in self._sample(abs(self._channel(z)))]
+        return emitted
+
+    # ------------------------------------------------------------- front end
+    def _channel(self, z: complex) -> complex:
+        for (b0, b1, b2, a1, a2), state in zip(self._sections, self._biquad, strict=True):
+            y = b0 * z + state[0]
+            state[0] = b1 * z - a1 * y + state[1]
+            state[1] = b2 * z - a2 * y
+            z = y
+        return z
+
+    def _afc(self, raw: complex) -> None:
+        self._afc_frame.append(raw)
+        if len(self._afc_frame) < AFC_FFT:
+            return
+        frame = np.asarray(self._afc_frame) * self._afc_window
+        self._afc_frame = []
+        power = np.abs(np.fft.fft(frame)) ** 2 * self._afc_equaliser
+        self._afc_power += AFC_SMOOTHING * (power - self._afc_power)
+        spacing = RATE_HZ / AFC_FFT
+        p = self._afc_power
+        if self.config.afc:
+            span = int(self.config.afc_span_hz // spacing)
+            best = max(range(-span, span + 1), key=lambda k: p[k])
+            if p[best] > _others(p, best) * 10.0 ** (self.config.afc_margin_db / 10.0):
+                left, mid, right = float(p[best - 1]), float(p[best]), float(p[best + 1])
+                # The peak is a strict maximum here, so the curvature is negative.
+                shift = 0.5 * (left - right) / (left - 2.0 * mid + right)
+                target = (best + shift) * spacing
+                self.afc_offset_hz += 0.5 * (target - self.afc_offset_hz)
+        here = round(self.afc_offset_hz / spacing)
+        margin = self.config.squelch_db - (1.0 if self.spectral_open else 0.0)
+        self.spectral_open = bool(p[here] >= _others(p, here) * 10.0 ** (margin / 10.0))
+
+    # ------------------------------------------------------------- detector
+    def _sample(self, e: float) -> list[str]:
+        cfg = self.config
+        t = self.timing
+        self._recent = [*self._recent[1:], e]
+        length = min(
+            max(round(cfg.smoothing * min(t.dot, max(t.element_gap, 0.5 * t.dot))), 1), AVERAGE_MAX
+        )
+        s = sum(self._recent[-length:]) / length
+        self._samples += 1
+        if self._samples <= SETTLE_MS:
+            self._noise = self._peak = s
+            return []
+        level = cfg.threshold + (-0.5 if self._key else 0.5) * cfg.hysteresis
+        above = s > self._noise + level * (self._peak - self._noise)
+        rate = self._noise_mark if above else self._noise_space
+        self._noise += rate * (s - self._noise)
+        if above:
+            rate = self._peak_rise if s > self._peak else self._peak_mark
+            self._peak += rate * (s - self._peak)
+        else:
+            self._peak += self._peak_space * (self._noise - self._peak)
+        self._peak = max(self._peak, self._noise)
+        ratio = self._close_ratio if self._open else self._open_ratio
+        was_open = self._open
+        self._open = self.spectral_open and self._peak >= ratio * self._noise
+        self._closed = 0 if self._open else self._closed + 1
+        if self._closed > COOL_MS:
+            self._cool()
+        if was_open and not self._open and self._key:
+            # A mark cut off by the squelch is not learnt and spoils its character.
+            self._key = False
+            self._pending = 0
+            self._run = 0
+            self._reset_pattern()
+            self._after_mark = False
+        return self._debounced(self._open and above)
+
+    def _cool(self) -> None:
+        """Forget a partial acquisition after a long squelch closure (timing is kept)."""
+        self._warm = False
+        self._events = []
+
+    def _reset_pattern(self) -> None:
+        self._pattern, self._length = 1, 0
+        if not self._warm:
+            self._events.append(RESET)
+
+    def _debounced(self, raw: bool) -> list[str]:  # noqa: FBT001 (internal)
+        t = self.timing
+        self._run += 1
+        if raw == self._key:
+            self._pending = 0
+        else:
+            self._pending += 1
+            hold = min(max(MIN_DEBOUNCE_MS, round(self.config.debounce * t.dot)), MAX_DEBOUNCE_MS)
+            if self._pending >= hold:
+                ended = float(self._run - self._pending)
+                self._key = raw
+                self._run = self._pending
+                self._pending = 0
+                return self._gap_ended(ended) if raw else self._mark_ended(ended)
+        if self._key:
+            return []
+        return self._space(float(self._run - self._pending))
+
+    def _space(self, space: float) -> list[str]:
+        """Emit what a gap of ``space`` ms so far completes (warm decoding only)."""
+        t = self.timing
+        if not self._warm:
+            return []
+        if self._length and space >= t.char_gap:
+            return self._emit_char()
+        if self._need_space and space >= t.word_gap:
+            self._need_space = False
+            return [morse.WORD_SPACE]
+        return []
+
+    def _gap_ended(self, gap: float) -> list[str]:
+        if not self._after_mark:
+            return []
+        self.timing.learn_gap(gap)
+        if self._warm:
+            return []
+        self._events.append(gap)
+        return self._try_warm()
+
+    def _mark_ended(self, mark: float) -> list[str]:
+        t = self.timing
+        self._after_mark = True
+        if mark > MAX_MARK_DASHES * t.dash:
+            self._reset_pattern()
+            if mark <= 2.0 * MAX_MARK_DASHES * t.dash:
+                t.learn_mark(mark)  # so that a dash estimate that is far too short recovers
+            return []
+        dash = t.is_dash(mark)
+        t.learn_mark(mark)
+        if not self._warm:
+            self._events.append(-mark)
+            return self._try_warm()
+        self._pattern = 2 * self._pattern + dash
+        self._length += 1
+        return []
+
+    def _try_warm(self) -> list[str]:
+        """Once the timing has settled, decode the buffered elements with it."""
+        t = self.timing
+        enough = len(t.marks) >= WARM_MARKS and len(t.long_gaps) >= WARM_LONG_GAPS
+        if not enough and len(self._events) < MAX_EVENTS:
+            return []
+        self._warm = True
+        out: list[str] = []
+        for event in self._events:
+            if event == RESET:
+                self._pattern, self._length = 1, 0
+            elif event < 0.0:
+                self._pattern = 2 * self._pattern + t.is_dash(-event)
+                self._length += 1
+            else:
+                if self._length and event >= t.char_gap:
+                    out += self._emit_char()
+                if self._need_space and event >= t.word_gap:
+                    self._need_space = False
+                    out.append(morse.WORD_SPACE)
+        self._events = []
+        return out
+
+    def _emit_char(self) -> list[str]:
+        token = morse.decode_index(self._pattern) if self._length <= MAX_PATTERN else None
+        self._pattern, self._length = 1, 0
+        if token is None:
+            return []
+        self._need_space = True
+        return [token]
+
+
+def decode(audio: Signal, config: Config | None = None, block: int = 0) -> list[Emission]:
+    """Decode a whole signal, in blocks of ``block`` samples (0: all at once)."""
+    dec = CwDecoder(config)
+    if block <= 0:
+        return dec.process(audio)
+    out: list[Emission] = []
+    for start in range(0, len(audio), block):
+        out += dec.process(audio[start : start + block])
+    return out

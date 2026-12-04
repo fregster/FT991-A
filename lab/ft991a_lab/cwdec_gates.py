@@ -23,7 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final
 
-STATUS: Final = "PROPOSED"
+STATUS: Final[str] = "PROPOSED"
 """``"PROPOSED"`` until the maintainer sets the gates; then ``"SET"``."""
 
 
