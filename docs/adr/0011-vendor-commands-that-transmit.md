@@ -51,7 +51,7 @@ command must add a capability, not a second way to key.
    must echo that token within 2 s. Anything else between them cancels the prepare.
 2. **Low, fixed power.** The command transmits at no more than 10 W, or the stored power
    setting if that is lower, and never more than the SWR protection curve allows at the
-   measured SWR (the SWR protection ADR). It applies the cap at the stock power path, the
+   measured SWR (ADR 0012). It applies the cap at the stock power path, the
    routine that already forces 10 W while the ATU tunes. It never changes the stored
    setting.
 3. **A carrier mode the radio chooses.** For the sweep this is AM or FM carrier. The mode
@@ -73,8 +73,7 @@ command must add a capability, not a second way to key.
    - another TX source asking (the stock PTT arbiter rules);
    - PLL unlock, or a TX-enable output that drops;
    - an invalid meter reading on consecutive points;
-   - SWR above the trip level (the SWR protection ADR, when accepted, provides the
-     level).
+   - SWR above the trip level (ADR 0012 provides the level).
 8. **Never resumes.** After a stop, a fault, a reset or a power cycle, the radio stays in
    receive. State is RAM-only. Nothing restarts a transmission except a new
    prepare/start pair from the host.
@@ -121,8 +120,9 @@ service commands.
 
 - **No menu arming:** the sweep is available without a menu item; control 1 is a
   two-step start instead.
+- **Power:** a 10 W ceiling, further limited by the SWR PROTECT curve (ADR 0012), which
+  drops it to 5 W above about 6:1.
 
 ## Open questions for the maintainer
 
-1. Power cap: 10 W (the stock ATU tuning level), or lower, such as 5 W?
-2. Dead-man interval: 500 ms, or longer (for example 1 s) to suit slower host programs?
+1. Dead-man interval: 500 ms, or longer (for example 1 s) to suit slower host programs?
