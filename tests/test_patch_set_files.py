@@ -106,6 +106,12 @@ def _scope_layout_byte_tables() -> bytes:
     return tables
 
 
+def _tile_entries() -> bytes:
+    """The New-layout tile entries of table 0 (``tools/display/layouts.py`` ``tile_entries``)."""
+    entries: bytes = _display_tool("layouts").tile_entries()
+    return entries
+
+
 def _status_tables() -> bytes:
     """The New-layout status hook's colours and bar tables (``new_layout.py`` ``status_tables``)."""
     tables: bytes = _display_tool("new_layout").status_tables()
@@ -117,6 +123,7 @@ def _status_tables() -> bytes:
 #: never be written by hand (patches/README.md): a new one needs an entry here.
 BYTES_SECTIONS: dict[tuple[str, int], Callable[[], bytes]] = {
     ("patches/scope-layout/scope-layout-s2.toml", 0x0C0C9888): _scope_layout_byte_tables,
+    ("patches/scope-layout/scope-layout-s2.toml", 0x0C0B2180): _tile_entries,
     ("patches/scope-layout/new-layout.toml", 0x0C0D8A00): _status_tables,
 }
 

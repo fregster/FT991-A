@@ -323,9 +323,9 @@ Design and evidence: `analysis/tft/scope_layouts.md` §7.13; allocation:
 |---|---|
 | `scope-layout.toml` | `11e805f1ef14fa152eb7178999e6873a83b948d5ee098c800041120c99adc46f` |
 | `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `652f8b9f358bbe449ec2e3dbd302895b24b324b748289ca936fb4a6a90e30dd0` |
-| `scope-layout-s2.toml` | `7c74bf2e9519c6fd7e4e302e7fc7ee6174235e5c25f680042e2f2e44ee7235bb` |
-| `scope-layout.toml` + `scope-layout-s2.toml` | `dd149c3205171157117fd7c853fe499f0edbca3df9c2b29393fd671cdb029ca0` |
-| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `3fe879124abd8d301bb4d0bce40fac83ad0f56a1a4a6b434949a4d61e77b9c57` |
+| `scope-layout-s2.toml` | `9730f6d5cd59b2c57654b82a7207b3ed2a70fc013025e292dbb138147ea6474b` |
+| `scope-layout.toml` + `scope-layout-s2.toml` | `8dc7b291376cb0f2fa494dab10ef3a5fe95e9f7af85c25b266d25bd1a16e6be9` |
+| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `9e037e8200b773339b3ae54b84243ad9ef5ff8844a0206251ccfa22a2e2a9d56` |
 | `bench-trace.toml` + `../tft-waterfall/tft-waterfall.toml` (bench only) | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 The golden test `tests/golden/test_scope_layout.py` checks these pins, and checks the

@@ -1509,8 +1509,12 @@ engine and its art, `scope-layout-s2.toml`) grows **up** from the bottom; the Ne
 | 0x0C09E9DC-0x0C0B1FFF | state-2 art and WATER FALL sprites (32 images, up to 0x0C0B0EEC + its size) | Classic c1/c2 |
 | 0x0C0B2000-0x0C0B207F | bar-zone clear hook (`rect_asm`, 128 bytes) | engine (Classic c2, 3b) |
 | 0x0C0B20A0-0x0C0B20E7 | tap rule (`tap_asm`, 72 bytes; sets the clear flag on a New toggle) | engine PR 3b |
-| 0x0C0B20E8-0x0C0B2B7F | free (the engine tables moved to the reserve in PR 3b) | engine |
-| 0x0C0B2B80-0x0C0B2C1B | tap-area routine (`touch_asm`, 156 bytes) | engine (Classic S3b, 3b) |
+| 0x0C0B20E8-0x0C0B20FF | free | engine |
+| 0x0C0B2100-0x0C0B216F | tile routine (`tiles_asm`, 112 bytes; table 0's New entries 5-8) | engine PR 3c |
+| 0x0C0B2170-0x0C0B217F | free | engine |
+| 0x0C0B2180-0x0C0B21A7 | tile entries (`tile_entries`, 40 bytes, kind "bytes") | engine PR 3c |
+| 0x0C0B21A8-0x0C0B2B7F | free | engine |
+| 0x0C0B2B80-0x0C0B2C2B | tap-area routine (`touch_asm`, 172 bytes; calls the tile routine) | engine (Classic S3b, 3b, 3c) |
 | 0x0C0B2C40-0x0C0B2C87 | start-state routine (`start_asm`, 72 bytes, §22) | engine (Classic, 3b) |
 | 0x0C0B3000-0x0C0B31E3 | painter (`paint_asm`, 484 bytes; calls the sweep routine at column 0 of a fill-1 block) | engine (Classic S3a, 3b) |
 | 0x0C0B3200-0x0C0B3317 | scroll hook (`scroll_asm`, 280 bytes) | engine (Classic S3b, 3b) |

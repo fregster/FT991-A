@@ -16,7 +16,10 @@ bytes 0-4 (states 1-5), receiving and transmitting, frames 0x20 and 0x21:
 - the scope path for every mode byte;
 - the marker routine 0x0C01518A (span labels, off-span arrows, the RX and TX frequency
   lines and the R/T markers, around the scope routine it calls), for every span, both
-  modes, and RX/TX on, left of and right of the span.
+  modes, and RX/TX on, left of and right of the span;
+- the whole hit test 0x0C01D9F0 with the tap-area routine (registers, changed RAM, state
+  byte) over a grid of touch points (``hits``). PR 3c adds the New layout's tiles to that
+  routine, so this grid is pinned on the engine just before PR 3c (20eeb12), not f4584c7.
 
 S1 alone (no S2) is held to the same tap digest: the S1-alone tap grid before PR 3b
 (``scope-layout.toml`` at f4584c7) gives the very digest pinned for ``taps``.
@@ -35,6 +38,7 @@ import pytest
 import test_scope_path as path_tests
 import test_scope_start_state as start_tests
 import test_scope_state2 as blit_tests
+import test_scope_touch as touch_tests
 
 from ft991a.build import apply_patch_sets
 from ft991a.patchset import PatchSet
@@ -58,6 +62,8 @@ PINNED = {
     "start": "c48643d3dfc5d62d3ea2d39dec8186909935fb3af974608eff19e6af1f86c380",
     "path": "99b517304c40bd0639cf0e8491ac13ba6ce228ee78d41ec501a2a64be053ad53",
     "markers": "db97bb8e89c8f41c8f0018e77d77c34cfac4c8b64a9ec1e30880849e9958248b",
+    # PR 3c's grid, pinned on the engine before PR 3c (20eeb12): the hit test as Classic sees it
+    "hits": "e884f64bfcb18c26b63ea28256b1866ccde32889cc4c1bede65d2d414cfa8aed",
 }
 
 
@@ -159,6 +165,35 @@ def _markers(stock: bytes, image: bytes) -> Iterator[object]:
                     yield marker_calls(stock, image, state, record, frame, tx=tx)
 
 
+#: The hit test 0x0C01D9F0 through the tap-area routine (PR 3c adds the New tiles to it):
+#: every x of :data:`HIT_XS` on every eighth row and the edge rows of the tiles, the scope
+#: and the soft keys, for each Classic state, receiving and transmitting, on both scope
+#: frames and another page, with frame bytes 36 / 37 that would pick either tile-4 code
+#: under NEW; touch-down, and a held finger on frame 0x21. Pinned on the engine before
+#: PR 3c (20eeb12).
+HIT_XS = (0, 2, 79, 80, 160, 239, 317, 319)
+HIT_YS = sorted({*range(0, 240, 8), 51, 52, 79, 80, 88, 89, 137, 197, 203, 204, 208, 209})
+HIT_TILES = ((0x00, 0x00), (0x02, 0x03))
+
+
+def _hits(_: bytes, image: bytes) -> Iterator[object]:
+    cases = [
+        (state, tx, frame, screen, False, tiles)
+        for state in STATES
+        for tx in (False, True)
+        for frame, screen in ((0x20, 0), (0x21, 0), (0x30, 2))
+        for tiles in HIT_TILES
+    ]
+    cases += [(state, False, 0x21, 0, True, HIT_TILES[1]) for state in STATES]
+    for state, tx, frame, screen, held, tiles in cases:
+        for y in HIT_YS:
+            for x in HIT_XS:
+                yield touch_tests.hit(
+                    image, x, y, state=state, tx=tx, frame=frame, screen=screen, held=held,
+                    tiles=tiles,
+                )  # fmt: skip
+
+
 def _path(_: bytes, image: bytes) -> Iterator[object]:
     run = path_tests._path  # noqa: SLF001 - the shared path runner
     for state in STATES:
@@ -173,6 +208,7 @@ GRIDS: dict[str, Callable[[bytes, bytes], Iterator[object]]] = {
     "start": _start,
     "path": _path,
     "markers": _markers,
+    "hits": _hits,
 }
 
 
