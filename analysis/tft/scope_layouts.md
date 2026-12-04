@@ -597,7 +597,7 @@ inclusive pixel ranges on the 320×240 screen.
     - That the pass draws to a back buffer, which 0x0C0279E4 / 0x0C0279C0 present, is
       **inferred** (`layout_state2.md` §6). Bench `new-layout` 5.6 step 7 watches for
       flicker, and a failure there is a stop condition.
-  - **Drawing context [verified, `layout_state2.md` §22].**
+  - **Drawing context [verified, `layout_state2.md` §21].**
     - SET_CLIP stores only the clip rect at ctx + 24 (8 bytes, through the copy
       0x0C056B48). SET_COLOUR stores only ctx + 640 (the colour as given) and ctx + 36 (the
       colour, or its converted form).
@@ -648,7 +648,7 @@ inclusive pixel ranges on the 320×240 screen.
     drawing. The fill stub scribbles on all 684 context bytes, and every one must come back
     as the stock routine left them; a save area that does not keep its words must leave the
     stock sub display. The callee-saved registers and the stack must be preserved.
-    `tests/golden/test_stock_fill_ctx.py` runs the real stock fill (`layout_state2.md` §22).
+    `tests/golden/test_stock_fill_ctx.py` runs the real stock fill (`layout_state2.md` §21).
 
 - **The stock clear of y 201–205 must go.** The routine 0x0C00AC28 clears those rows
   (`status_block.md` §3). In v2 they hold waterfall rows 201 and the frame, so ending the
@@ -1480,7 +1480,7 @@ rows still to resolve.
 | Scope tap | TFT-local, the S1 catch [verified §5] | Classic: the four (five) tap states | toggles SPLIT / SPECTRUM ONLY in receive; a no-op in transmit (§7.13) |
 | Span labels | 0x21 bytes 0x53–54 [verified] | (10,187), (280,187) | status line from x 128 outside memory states (§7.5), and at the frame corners |
 | RX / TX markers and off-span arrows | 0x21 frequencies [verified / TX inferred] | R/T at y 129, lines, edge arrows | markers at y 92; the **off-span arrows are kept** at the frame edges |
-| Before the first 0x21 | **no guard** [verified, corrected 2026-12-04]: 0x0C019D02(0x21) always returns 0x0C31D920, so the test at 0x0C008A96 never skips; the scope draws from the BSS-zero record (`layout_state2.md` §21) | scope drawn from a zero record | same: a power-on state must be set on receipt of the frame (§21), not at the first draw |
+| Before the first 0x21 | **no guard** [verified, corrected 2026-12-04]: 0x0C019D02(0x21) always returns 0x0C31D920, so the test at 0x0C008A96 never skips; the scope draws from the BSS-zero record (`layout_state2.md` §22) | scope drawn from a zero record | same: a power-on state must be set on receipt of the frame (§22), not at the first draw |
 | Frozen in TX / ATAS tune | 0x21 suppressed (0x2C0D2) [verified MAIN] | last trace stays | same; optional "TX" over the scope on the TX bit |
 | Scope HOLD / off | does not exist in stock [verified absence] | — | nothing needed |
 | **Soft keys and lower pages** | | | |

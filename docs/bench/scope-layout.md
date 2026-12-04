@@ -321,7 +321,7 @@ round's final MAIN (MF in `round-c-main`, which runs this step in its 5.4 item 1
 it the TFT never receives menu 158: record "not run", not a failure. The TFT copies frame
 0x21 (and 'p') byte 0x52 on receipt and, in Classic (159 = CLASSIC), sets the state to the
 158 value whenever that value changes; the first frame after power-on counts as a change
-(`analysis/tft/layout_state2.md` §21).
+(`analysis/tft/layout_state2.md` §22).
 
 1. TFT **L2W** (or the round's TFT image), MAIN as above, menu 159 = CLASSIC, receive only.
 2. Set menu 158 to 1 ORIGINAL, 2 COMPACT, 3 FULL SCREEN, 4 FULL COMPACT and 5 SPECTRUM ONLY

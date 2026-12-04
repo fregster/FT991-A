@@ -46,7 +46,7 @@ layout engine (PR #141) has merged.
 
 - **3 `[[section]]`s and 1 `[[patch]]`, the status line (§7.5, PR 3a):**
   - the drawing-context save area at 0x0C0D5D00 (684 zero bytes; the hook's run-time copy
-    of the context, `layout_state2.md` §22);
+    of the context, `layout_state2.md` §21);
   - the mask font at 0x0C0D6000 (1994 bytes, 0x1C00 reserved): `nl-text-9`'s advances and
     per-glyph ink rects, so text is painted in any colour with one stock fill per rect;
   - the status-line hook at 0x0C0D7C00 (2332 bytes, 0x1200 reserved), with its bar tables,
@@ -61,7 +61,7 @@ layout engine (PR #141) has merged.
       Around the overdraw it copies the whole 684-byte drawing context to a save area at
       0x0C0D5D00 and back, so the context ends as the
       stock routine left it. If the save area does not keep a word, it leaves the stock
-      sub display (`layout_state2.md` §22).
+      sub display (`layout_state2.md` §21).
     - On every other page, or with 159 = CLASSIC, it jumps to the stock routine with r4
       unchanged.
     - `ext-tx-label`'s header literal (0x0C009C1C) is untouched, so in tft-final the

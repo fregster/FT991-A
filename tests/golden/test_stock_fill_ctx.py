@@ -1,4 +1,4 @@
-"""The stock drawing context and what the stock fill writes in it (``layout_state2.md`` §22).
+"""The stock drawing context and what the stock fill writes in it (``layout_state2.md`` §21).
 
 Our interpreter (``tests/sh2a_emu.py``) runs the hash-pinned stock TFT image from reset:
 ``_INITSCT``, then start-up up to the first full-screen blit of the display set-up routine

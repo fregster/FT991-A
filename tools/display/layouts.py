@@ -1881,7 +1881,7 @@ def touch_asm(areas: int) -> str:
     )
 
 
-#: The start state from menu 158 (§21). MAIN sends layout - 1 of item 158 in frame-0x21
+#: The start state from menu 158 (§22). MAIN sends layout - 1 of item 158 in frame-0x21
 #: (and frame 'p') byte 0x52: bits 1-2 its bits 0-1, bit 4 its bit 2; bit 3 is item 159
 #: (1 = NEW). The TFT copies the 19 scope bytes on receipt to SCOPE_RECORD, frame 0x21 at
 #: 0x0C01A16C-0x0C01A17C and frame 'p' at 0x0C01A396-0x0C01A3A4, each through the stock

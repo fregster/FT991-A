@@ -1,4 +1,4 @@
-"""Start state from menu 158 (``analysis/tft/layout_state2.md`` §21).
+"""Start state from menu 158 (``analysis/tft/layout_state2.md`` §22).
 
 MAIN sends layout - 1 of item 158 in frame-0x21 (and frame 'p') byte 0x52, bits 1-2 and 4,
 with item 159 in bit 3. Our hook in the two scope-byte copies of the receive routine

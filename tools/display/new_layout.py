@@ -1532,7 +1532,7 @@ BAR_ENTRY: Final = 8
 LIT_BIAS: Final = 0x80
 OTHER_FUNCTION: Final = 4
 #: The drawing context is 684 bytes [verified: 0x0C0557C2 allocates it with
-#: 0x0C02F280(1, 0, 684) and clears 684 bytes; layout_state2.md §22]. Our calls change more
+#: 0x0C02F280(1, 0, 684) and clears 684 bytes; layout_state2.md §21]. Our calls change more
 #: than the clip (ctx + 24) and colour (ctx + 36, + 640): the fill's outline step 0x0C053644
 #: also clears ctx + 50, and a wide pen uses ctx + 452 to + 604 as scratch [verified]. So
 #: the hook copies the whole context, as the stock routine left it, to CTX_SAVE_AT, and
