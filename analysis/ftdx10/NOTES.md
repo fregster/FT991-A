@@ -360,7 +360,7 @@ is copied.
 | Noise blanker | not located (DSP or FPGA) | — | FT-991A NB (not located either) | **unknown**; not portable if it is the FPGA IF-rate blanker | — |
 | AGC fast/mid/slow | not located | — | FT-991A AGC | unknown | — |
 | MAIN↔DSP parameter protocol | param block −0xBAB8 | same field offsets | same | **portable knowledge** for Phase 4: the FTDX10 MAIN menu/CAT code can name FT-991A fields | medium |
-| AF-FFT / decoders | AF CPU (RX) | FFT ≤8192, atan2 phase, ADC/DAC | FT-991A has decoders; no AF-FFT view | **partly portable** | high: needs DSP CPU headroom plus MAIN/display work on the small screen |
+| AF-FFT / decoders | AF CPU (RX) | FFT ≤8192, atan2 phase, ADC/DAC | FT-991A has no decoders [verified; corrected 2026-12-04, see `analysis/dsp/cw_decode.md` §1.1]; no AF-FFT view | **partly portable** | high: needs DSP CPU headroom plus MAIN/display work on the small screen |
 | 3DSS / waterfall | FPGA + PANEL CPU | direct-sampling FPGA spectrum, 800×480 render | DSP-computed scope (≤1024-point twiddles) on a small display | **not portable** (needs the FPGA, the direct-sampling front end and a large display); only UI ideas (RBW steps, sensitivity) carry over | — |
 | Hybrid SDR receive path | FPGA | — | none | **not portable** | — |
 
