@@ -1,6 +1,8 @@
 import math
+from dataclasses import replace
 from pathlib import Path
 
+import lab_quick
 import numpy as np
 import pytest
 
@@ -93,10 +95,11 @@ TINY = nlms_tune.Config(
 )
 
 
-@pytest.mark.timeout(600)
-def test_main_writes_the_tuning_report(tmp_path: Path) -> None:
+def test_main_writes_the_tuning_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    quick = lab_quick.settle(monkeypatch)
     out = tmp_path / "t.md"
-    assert nlms_tune.main(["--out", str(out), "--workers", "1"], base=TINY) == 0
+    cfg = replace(TINY, tune_s=quick)
+    assert nlms_tune.main(["--out", str(out), "--workers", "1"], base=cfg) == 0
     text = out.read_text(encoding="utf-8")
     assert text.startswith("# D11.1b NLMS energy-pass tuning")
     assert "Chosen: tau = 0.25 s, C = 16." in text
