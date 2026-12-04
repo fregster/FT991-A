@@ -309,6 +309,24 @@ by SHA-256.
   `analysis/perf/NOTES.md` §3.1 steps 8–9]. `K` (scratch+0) is written by `lms_entry` on
   every NLMS call.
 
+**Name and pins.** The kernel is `nlms-refined`: the D11.1b specification
+(`NLMS_REFINED` in `lab/ft991a_lab/nlms.py`), chosen by the maintainer in #196 in place of
+the earlier `nlms-ftdx10`. It uses the FTDX10 step and leak tables, so it needs
+`dnr-v2a-params.toml`. Each layer is pinned once, and each pin is checked by the test named:
+
+| What | Pin | Checked by |
+|---|---|---|
+| Kernel alone (1,600 B, linked at 0x11840000) | `feat_nlms.pin`: `4ce170fb69c3e4bc89f979c66ef9d8396676cb34e1bcff9a760c7f3cb2d08105` | `tests/golden/test_feat_nlms.py` |
+| Kernel at its placement | assembled bytes equal `feat_nlms.s` at 0x11806BA0 with scratch at `wnr` | `tests/golden/test_dnr_v2b_nlms.py` |
+| Stock bytes replaced (1,760 B at 0x11806B00) | `expected_sha256` `7c73e72d1e23bf03c21c3bcee42cb575c19984a6d5f41b134e9d6c3943d15c4b` | the patch engine, at build |
+| K table | `NLMS_REFINED.scale(0..15)` | `tests/golden/test_dnr_v2b_nlms.py` |
+| Leak and step tables under `dnr-v2a-params.toml` | `FTDX10_TABLES_UNSCALED`, all 17 levels, patched or already stock | `tests/golden/test_dnr_v2b_nlms.py` |
+| Stage-B C with the flag (12,132 B) | `dsp/target/dnr_v2b_nlms/dnr_v2b_nlms.sha256`: `a289c452f8464fa20d7cc62ceca7d3b123c6bb18f381f00b78719838d9a0b6e5` | `rebuild committed code` (CI) |
+| DSP images | the `dnr-v2b-nlms` rows under "Image pins" below | `tests/golden/test_dnr_v2b_nlms.py` |
+
+The set keeps `not-for-release` in its name until bench round C (#193) passes, as the
+other stage-B sets do. Dropping it is a release decision, not part of D11.3.
+
 **Byte identity.** Without the flag, `dnr_v2b.c` compiles to stage B's pinned bytes
 (`dsp/target/build.sh dnr_v2b_noborrow`, `dnr_v2b` and `dnr_v2b_canary` all match their
 pins).
