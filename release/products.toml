@@ -81,10 +81,15 @@ requires = ["dsp-final", "tft-final"]
 [[product]]
 name = "dsp-final"
 version = "1.0.0"
-description = "Final DSP: DNR v2 stage B, Wiener NR for voice and stage-A LMS for CW and data, and the new DNF (DSP). Needs main-final for the menus."
+description = "Final DSP: DNR v2 stage B with NLMS: under AUTO, Wiener NR for voice and NLMS for CW and data; stage-A LMS on request; the new DNF; the bit-identical LMS kernel and idle wait (DSP). Needs main-final for the menus."
 target = "dsp"
-patch_sets = ["patches/dnr-v2b/dnr-v2b-noborrow.toml", "patches/dnr-v2a/dnr-v2a-params.toml"]
-output_sha256 = "74e98c1dac850fa05ca5c94e93a8de442543f78559bdeaa9b2916e7dcdd2914f"
+patch_sets = [
+  "patches/dnr-v2b/dnr-v2b-nlms.toml",
+  "patches/dnr-v2a/dnr-v2a-params.toml",
+  "patches/perf-idle/perf-idle.toml",
+  "patches/perf-lms/perf-lms.toml",
+]
+output_sha256 = "06f4e8001d21e50dc186516110c1aea69f1e2b5e4c6861909c2153f30bd6c6ed"
 bench = ["round-a-stock", "round-c-dsp"]
 requires = ["main-final"]
 

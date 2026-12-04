@@ -1,6 +1,9 @@
+from dataclasses import replace
 from pathlib import Path
 
+import lab_quick
 import numpy as np
+import pytest
 
 from ft991a_lab import dnr_eval as ev
 from ft991a_lab import dnr_lms as d
@@ -39,9 +42,11 @@ def test_best_level_picks_highest_gain() -> None:
     assert best == (1 if qs[0].snr_gain_db > qs[1].snr_gain_db else 15)
 
 
-def test_main_writes_report(tmp_path: Path) -> None:
+def test_main_writes_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    quick = lab_quick.settle(monkeypatch)
     out = tmp_path / "r.md"
-    assert we.main(["--out", str(out), "--workers", "1"], base=TINY) == 0
+    cfg = replace(TINY, quality_s=quick)
+    assert we.main(["--out", str(out), "--workers", "1"], base=cfg) == 0
     text = out.read_text(encoding="utf-8")
     assert text.startswith("# D5.3 Wiener NR vs leaky-LMS")
     assert "## Cost estimate" in text
