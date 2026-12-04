@@ -206,6 +206,9 @@ def test_every_element_is_inside_its_box(sample: str) -> None:
         "waterfall": "waterfall",
         "stock": "soft-keys",
     }
+    # the marker lines lie over the sub-state's spectrum only
+    only = nl.SAMPLES[sample].scope == nl.SPECTRUM_ONLY
+    expect["marker:rx"] = expect["tx-marker"] = "spectrum-only" if only else "spectrum"
     for role, box in ink.items():
         k = nl.kind(role)
         if role.startswith(("tile-label:", "tile-value:", "tile:")):
@@ -904,3 +907,33 @@ def test_row_tables_sit_in_rows_no_state_uses() -> None:
         for scope in (nl.SPLIT, nl.SPECTRUM_ONLY):
             for segment in nl.buffer_map(scope):
                 assert stop <= segment.start or start >= segment.end
+
+
+def test_the_marker_lines_cover_the_spectrum_only() -> None:
+    assert nl.marker_rows(nl.SPLIT) == nl.SPECTRUM_ROWS == 40
+    assert nl.marker_rows(nl.SPECTRUM_ONLY) == nl.SPECTRUM_ONLY_ROWS == 113
+    assert nl.MARKER_Y == nl.BOXES["spectrum"][1] == nl.BOXES["spectrum-only"][1]
+    for which in (nl.RX_MARKER, nl.TX_MARKER):
+        for rows in (40, 113):
+            pixels = nl.marker_pixels(which, rows)
+            assert len(pixels) == rows
+            assert pixels[-1] == nl.MARKERS[which].colour
+            assert pixels[:6] == pixels[6:12]
+
+
+def test_marker_x_is_the_stock_formula() -> None:
+    assert nl.marker_x(14_000_000, 14_000_000, 100_000) == 9 + 150
+    assert nl.marker_x(13_950_000, 14_000_000, 100_000) == 9
+    assert nl.marker_x(14_010_000, 14_000_000, 100_000) == 189
+
+
+def test_the_split_preview_keeps_its_markers_above_the_divider() -> None:
+    canvas = nl.render(nl.SAMPLES["rx"])
+    rows = {
+        y
+        for y in range(nl.SCREEN_H)
+        for x in (99, 189)
+        if canvas.roles[y][x] in {"marker:rx", "tx-marker"}
+    }
+    assert rows
+    assert max(rows) == nl.MARKER_Y + 39 < nl.DIVIDER_Y

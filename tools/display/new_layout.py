@@ -269,6 +269,8 @@ class Screen:
     #: The meter table T (segments per ADC value); the host stand-in unless a test passes
     #: the stock one.
     table: tuple[int, ...] = ()
+    #: The frequency marker lines on the scope: (RX or TX, screen x), as :func:`marker_x`.
+    markers: tuple[tuple[str, int], ...] = ()
 
     def __post_init__(self) -> None:
         """Refuse a frame of the wrong size or an unknown scope sub-state."""
@@ -2393,9 +2395,10 @@ def _pool_relative(lines: Sequence[str]) -> str:
 # ------------------------------------------------------------------------- canvas
 
 #: Roles whose pixels may be red (§7.12): the TX cues, HI-SWR, the RF-P red zone, and the
-#: accent's 1 px outlines (which are red with the RED accent).
+#: accent's 1 px outlines (which are red with the RED accent), and the scope's TX-frequency
+#: marker line, red as stock draws it (image 167, PR 3b).
 #: A role is ``kind`` or ``kind:element``; these rules look at the kind only.
-RED_ROLES: Final = frozenset({"tx-cue", "hi-swr", "rfp-red", "accent-outline"})
+RED_ROLES: Final = frozenset({"tx-cue", "hi-swr", "rfp-red", "accent-outline", "tx-marker"})
 #: Roles that never take their colour from the accent (§7.12 "never" list, and the scope).
 NEVER_ACCENT_ROLES: Final = frozenset(
     {"tx-cue", "hi-swr", "tile-value", "channel-badge", "tag", "spectrum", "waterfall", "rfp",
@@ -2676,6 +2679,12 @@ def _scope(canvas: Canvas, screen: Screen, colours: Accent) -> None:
         lvl = level(value, rows)
         for h in range(rows):
             canvas.put(spectrum[0] + x, spectrum[3] - h, colour[h] if h <= lvl else 0, role)
+    for which, x in screen.markers:
+        for row, word in enumerate(marker_pixels(which, marker_rows(screen.scope))):
+            if word is not None:
+                # the TX line keeps stock's red (parity, §7.11; a red role, §7.12)
+                role = "tx-marker" if which == TX_MARKER else f"marker:{which}"
+                canvas.put(x, MARKER_Y + row, word, role)
     if only:
         return
     divider = (frame_box[0] + 1, DIVIDER_Y, frame_box[2] - 1, DIVIDER_Y)
@@ -2685,6 +2694,57 @@ def _scope(canvas: Canvas, screen: Screen, colours: Accent) -> None:
         for x, value in enumerate(sample_trace(row + 1)):
             word = palette[waterfall.colour_index(4 * value, screen.ref, screen.k)]
             canvas.put(fall[0] + x, fall[1] + row, word, "waterfall")
+
+
+# ----------------------------------------------------------------- frequency markers (§7.13)
+
+#: The marker routine 0x0C01518A draws a 1 px line at the RX frequency (image 152) and at
+#: the TX frequency (image 167) whenever each lies on the span, in both scope modes, at the
+#: SPECTRUM rows (stock y 138, 59 rows) [verified by emulation, tests/golden/test_new_scope.py].
+#: Each stock line repeats a 6-row dash pattern over rows 0-57 and ends with a lit row 58
+#: (key 0xF81F elsewhere): RX green, TX red [verified from the stock images].
+RX_MARKER, TX_MARKER = "rx", "tx"
+
+
+@dataclass(frozen=True)
+class Marker:
+    """A marker line: its stock image, its RGB565 colour and which of 6 rows are lit."""
+
+    image: int
+    colour: int
+    lit: tuple[bool, ...]
+
+
+MARKERS: Final = {
+    RX_MARKER: Marker(152, 0x07E0, (True, False, False, True, True, True)),
+    TX_MARKER: Marker(167, 0xF800, (True, True, True, True, False, False)),
+}
+MARKER_PERIOD: Final = 6
+#: The New layout draws them over its spectrum only: SPLIT y 90-129, SPECTRUM ONLY y 90-202.
+MARKER_Y: Final = 90
+
+
+def marker_rows(scope: str) -> int:
+    """The marker height in ``scope``: its spectrum's rows."""
+    return SPECTRUM_ONLY_ROWS if scope == SPECTRUM_ONLY else SPECTRUM_ROWS
+
+
+def marker_x(frequency: int, centre: int, span_hz: int) -> int:
+    """The stock x of a marker on the span.
+
+    9 + (f - (centre - span / 2)) x 301 // span (0x0C015588-0x0C0155D0, unsigned).
+    """
+    return 9 + (frequency - centre + span_hz // 2) * 301 // span_hz
+
+
+def marker_pixels(which: str, rows: int) -> tuple[int | None, ...]:
+    """The marker line's pixels at ``rows`` rows (None: not drawn).
+
+    The dash pattern continued, then the lit end row.
+    """
+    marker = MARKERS[which]
+    pattern = [marker.lit[r % MARKER_PERIOD] for r in range(rows - 1)] + [True]
+    return tuple(marker.colour if on else None for on in pattern)
 
 
 def render(screen: Screen, art: Art | None = None) -> Canvas:
@@ -2723,8 +2783,10 @@ MEMORY: Final = make_frame({
     44: b"GB3XX RPT   ",
 })  # fmt: skip
 SAMPLES: Final = {
-    "rx": Screen(RX, meter=150),
-    "rx-spectrum": Screen(RX, meter=150, scope=SPECTRUM_ONLY),
+    "rx": Screen(RX, meter=150, markers=((RX_MARKER, 99), (TX_MARKER, 189))),
+    "rx-spectrum": Screen(
+        RX, meter=150, scope=SPECTRUM_ONLY, markers=((RX_MARKER, 99), (TX_MARKER, 189))
+    ),
     "tx": Screen(TX, meter=60),
     "tx-po": Screen(make_frame({**dict(enumerate(TX)), 3: 0x00}), meter=200),
     "memory": Screen(MEMORY, meter=40),

@@ -1705,9 +1705,20 @@ waterfall:
     scroll rows, extra records (SPLIT through 0x0C37D2A4, SPECTRUM ONLY through
     0x0C37D2A8) and tap area (the frame, y 89-203). They are derived from
     `new_layout.engine_data`. The stock scope routine draws each sub-state's segments
-    where `buffer_map` puts them, through the forced path, whatever bit 6 says. Under NEW
-    the two centre-line calls are skipped (kind 4; r0 is not read after them
-    [verified by disassembly]); the meter and box calls keep state 1's entries.
+    where `buffer_map` puts them, through the forced path, whatever bit 6 says. The meter
+    and box calls keep state 1's entries.
+  - *Frequency marker lines.* The marker routine 0x0C01518A draws a 1 px line at the RX
+    frequency (image 152, green) and at the TX frequency (image 167, red) whenever each
+    lies on the span, in both scope modes, at stock's SPECTRUM rows (y 138, 59 rows)
+    [verified by emulation]. Under NEW the two calls (returns 0x0C01560E / 0x0C015654)
+    go through a cell map (kind 2) to lines derived at the sub-state's spectrum height,
+    as Classic states 3-5 do: SPLIT 40 rows and SPECTRUM ONLY 113 rows, both at y 90, with
+    the stock line's period-6 dash pattern continued and its lit end row. The four derived
+    images are at 0x0C0C9D00-0x0C0CA49F (`layout_state2.md` §20). Emulated against the
+    model (`new_layout.marker_x`, `marker_pixels`) in both sub-states and modes, receiving
+    and transmitting; Classic's lines are unchanged (the `markers` grid of
+    `test_scope_classic_unchanged.py`). The TX line stays red as stock's: the host model's §7.12
+    red-pixel rule gains the role `tx-marker` for it (parity, §7.11).
   - *Frame (kind 6, a call).* The hook's new kind 6 jumps to a routine of ours in place of
     the frame blit (0x0C015924 / 0x0C0159AE), with PR = the stock caller's return. The
     routine 0x0C0C9A00 (SPLIT) / 0x0C0C9A04 (SPECTRUM ONLY) copies the whole 684-byte
@@ -1754,7 +1765,7 @@ waterfall:
     and the clear is about 1.7 times it, once per toggle. The TFT's CPU clock is
     **unverified** (the loader sets it; SH7264 maximum 144 MHz, `display_options.md`
     §5), so no time is given; the counts are instructions in our emulator, not cycles.
-    The bench (`docs/bench/scope-layout.md` 5.11 step 7) checks rapid toggles.
+    The bench (`docs/bench/scope-layout.md` 5.11 step 8) checks rapid toggles.
 
 **Buffers: only RAM that stock writes [mixed; tagged per line].** Rows are 598 bytes
 (299 pixels). This replaces §7.4's run-time buffer plan for the New layout, which placed the

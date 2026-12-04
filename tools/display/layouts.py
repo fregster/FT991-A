@@ -1756,10 +1756,13 @@ RECT_TABLE: Final = SCROLL_ROWS + 8 * ENGINE_STATES
 #: bottom part.
 NEW_EXTRA_SPLIT: Final = RECT_TABLE + 4 * ENGINE_STATES
 NEW_EXTRA_ONLY: Final = NEW_EXTRA_SPLIT + 16
+#: The New indices' cell maps (the two centre marker lines at each sub-state's height).
+NEW_CELL_MAP_SPLIT: Final = NEW_EXTRA_ONLY + 16
+NEW_CELL_MAP_ONLY: Final = NEW_CELL_MAP_SPLIT + 8 * 2 + 4
 #: Byte tables (column and row maps), each padded to 4 bytes: state 2's column map (20
 #: levels -> 29 columns), state 3's WATER FALL maps (51 rows from 29), states 3-5's
 #: SPECTRUM maps (104 rows from 59).
-COLUMN_MAP: Final = NEW_EXTRA_ONLY + 16
+COLUMN_MAP: Final = NEW_CELL_MAP_ONLY + 8 * 2 + 4
 WF3_COLUMNS: Final = COLUMN_MAP + 20
 WF3_ROWS: Final = WF3_COLUMNS + 52
 FULL_COLUMNS: Final = WF3_ROWS + 52
@@ -2204,11 +2207,32 @@ NEW_TABLE_ONLY: Final = NEW_TABLES
 NEW_TABLE_SPLIT: Final = NEW_TABLES + 2 * (NEW_ONLY_TOP + NEW_ONLY_BOTTOM)
 #: The cells the New extra blits borrow (new_layout.EXTRA_CELLS, verified by emulation).
 NEW_EXTRA_CELLS: Final = {NEW_SPLIT: SPECTRUM_CELL, NEW_SPECTRUM: WATERFALL_CELL}
-#: The meter-side calls (state 1's entries under NEW) and the SPECTRUM-mode centre lines,
-#: which the New scope does not draw (kind 4: r0 is not read after either call, verified
-#: in 0x0C015610-0x0C01566E).
+#: The meter-side calls (state 1's entries under NEW).
 BOX_CALL: Final = 0x0C00ACB2
+#: The marker lines at the TX (image 167) and RX (image 152) frequency, which the marker
+#: routine 0x0C01518A draws in both scope modes at the SPECTRUM rows (stock y 138, h 59).
+#: Under NEW they go through a cell map to lines derived at the sub-state's spectrum
+#: height, at its spectrum y: SPLIT 40 rows at y 90, SPECTRUM ONLY 113 rows at y 90.
 CENTRE_LINE_CALLS: Final = frozenset({0x0C01560E, 0x0C015654})
+CENTRE_IMAGES: Final = (152, 167)
+NEW_CENTRE_Y: Final = 90
+NEW_CENTRE_HEIGHTS: Final = {NEW_SPLIT: 40, NEW_SPECTRUM: 113}
+#: The derived lines' cells, in the engine's reserve after the New scope code (§20).
+NEW_CENTRE_CELLS: Final = {
+    NEW_SPLIT: {152: 0x0C0C9D00, 167: 0x0C0C9E0C},
+    NEW_SPECTRUM: {152: 0x0C0C9F18, 167: 0x0C0CA1DC},
+}
+NEW_CELL_MAPS: Final = {NEW_SPLIT: NEW_CELL_MAP_SPLIT, NEW_SPECTRUM: NEW_CELL_MAP_ONLY}
+
+
+def centre_line_rows(rows: int) -> tuple[int, ...]:
+    """The stock 59-row marker line's row map to ``rows`` rows.
+
+    Its period-6 dash pattern continued, then its solid end row 58 (as S3b's 104-row lines).
+    """
+    return (*(r % 6 for r in range(rows - 1)), 58)
+
+
 FRAME_CALLS: Final = frozenset({0x0C015924, 0x0C0159AE})
 
 
@@ -2234,7 +2258,8 @@ def new_entry(ret: int, params: dict[str, int], state: int) -> tuple[int, ...]:
     if ret in METER_CALLS or ret == BOX_CALL:
         return call_entry(ret, params, 0)
     if ret in CENTRE_LINE_CALLS:
-        return KEEP, KEEP, KEEP, KIND_SKIP, 0
+        h = NEW_CENTRE_HEIGHTS[state]
+        return NEW_CENTRE_Y, KEEP, h, KIND_CELLS, NEW_CELL_MAPS[state]
     values = site_values(NEW_STATES[state - NEW_SPLIT])
     y, w, h = (KEEP if params.get(p) is None else values[params[p]] for p in PARAMS)
     if ret in FRAME_CALLS:
@@ -2674,6 +2699,8 @@ def engine_tail() -> bytes:
         scroll_rows(ENGINE_STATES),
         rect_table(ENGINE_STATES),
         new_extra_records(),
+        cell_map(NEW_CENTRE_CELLS[NEW_SPLIT]),
+        cell_map(NEW_CENTRE_CELLS[NEW_SPECTRUM]),
     )
     return b"".join(parts)
 

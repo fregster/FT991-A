@@ -307,7 +307,8 @@ Design and evidence: `analysis/tft/scope_layouts.md` §7.13; allocation:
   Under NEW a scope tap toggles SPLIT / SPECTRUM ONLY (not in transmit), the path is
   forced by the sub-state, and menu 158 sets the start state in both styles.
 - The frame call runs our frame routine (accent outline, SPLIT divider, through the stock
-  fill with the drawing context saved and restored); the centre lines are skipped.
+  fill with the drawing context saved and restored). The RX and TX frequency marker lines
+  are drawn over the New spectrum from lines derived at its height (40 and 113 rows).
 - The spectrum fill is coloured per row from the waterfall's palette and window, rebuilt
   every sweep; a toggle clears the history once, at the next sweep.
 - Classic is unchanged: `tests/golden/test_scope_classic_unchanged.py` pins its blits,
@@ -322,9 +323,9 @@ Design and evidence: `analysis/tft/scope_layouts.md` §7.13; allocation:
 |---|---|
 | `scope-layout.toml` | `11e805f1ef14fa152eb7178999e6873a83b948d5ee098c800041120c99adc46f` |
 | `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `652f8b9f358bbe449ec2e3dbd302895b24b324b748289ca936fb4a6a90e30dd0` |
-| `scope-layout-s2.toml` | `9b6c9e68dc6aa03fd737156068e4214a09ec96d53a893d9ece1f12bc1e5770b6` |
-| `scope-layout.toml` + `scope-layout-s2.toml` | `c7eec36c87e87e2a6cee5814a7dfae1e42aadbc60ce6c25cc6f7883a21b3b133` |
-| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `1edd9f160cd086ea7d98d4930db7f8f4a26410e9b84fd6ebecb1f60c77fe50f8` |
+| `scope-layout-s2.toml` | `7c74bf2e9519c6fd7e4e302e7fc7ee6174235e5c25f680042e2f2e44ee7235bb` |
+| `scope-layout.toml` + `scope-layout-s2.toml` | `dd149c3205171157117fd7c853fe499f0edbca3df9c2b29393fd671cdb029ca0` |
+| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `3fe879124abd8d301bb4d0bce40fac83ad0f56a1a4a6b434949a4d61e77b9c57` |
 | `bench-trace.toml` + `../tft-waterfall/tft-waterfall.toml` (bench only) | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 The golden test `tests/golden/test_scope_layout.py` checks these pins, and checks the

@@ -13,7 +13,10 @@ bytes 0-4 (states 1-5), receiving and transmitting, frames 0x20 and 0x21:
 - bar-zone clear rows;
 - tap results (state byte, r2, the hit outputs), a held finger and other codes included;
 - the start state from menu 158 (#222) for every Classic byte 0x52, before and after;
-- the scope path for every mode byte.
+- the scope path for every mode byte;
+- the marker routine 0x0C01518A (span labels, off-span arrows, the RX and TX frequency
+  lines and the R/T markers, around the scope routine it calls), for every span, both
+  modes, and RX/TX on, left of and right of the span.
 
 S1 alone (no S2) is held to the same tap digest: the S1-alone tap grid before PR 3b
 (``scope-layout.toml`` at f4584c7) gives the very digest pinned for ``taps``.
@@ -54,6 +57,7 @@ PINNED = {
     "taps": "55d732dc3b84e8a2d82fc4739b377ca5565535d8caf806977de6bc5ba41ff881",
     "start": "c48643d3dfc5d62d3ea2d39dec8186909935fb3af974608eff19e6af1f86c380",
     "path": "99b517304c40bd0639cf0e8491ac13ba6ce228ee78d41ec501a2a64be053ad53",
+    "markers": "db97bb8e89c8f41c8f0018e77d77c34cfac4c8b64a9ec1e30880849e9958248b",
 }
 
 
@@ -106,6 +110,55 @@ def _start(_: bytes, image: bytes) -> Iterator[object]:
                     yield start_tests.receive(image, frame, byte52, old=prior, state=state)
 
 
+#: The marker routine 0x0C01518A: span labels, off-span arrows, the RX/TX frequency lines
+#: and the R/T markers, around the scope routine it calls.
+MARKERS_ROUTINE = 0x0C01518A
+CENTRE = 14_000_000
+
+
+def marker_calls(  # noqa: PLR0913 - the routine's inputs
+    stock: bytes,
+    image: bytes,
+    state: int,
+    record: bytes,
+    frame: int,
+    *,
+    tx: bool,
+) -> list[object]:
+    """Every blit and rectangle call the marker routine makes for ``record`` (frame 0x21's)."""
+    cpu = blit_tests._cpu(image, stock, state, frame, tx=tx)  # noqa: SLF001 - shared set-up
+    for k, value in enumerate(record):
+        cpu.write(blit_tests.RECORD + k, value, 1)
+    cpu.write(lm.SCOPE_RECORD, record[0], 1)
+    calls = blit_tests._record_calls(cpu)  # noqa: SLF001 - shared blit stub
+    cpu.r[4] = blit_tests.RECORD
+    cpu.call(MARKERS_ROUTINE, limit=3_000_000)
+    assert cpu.r[15] == blit_tests.STACK
+    return list(calls)
+
+
+def marker_records() -> Iterator[bytes]:
+    """Records over the spans, both modes, and RX/TX on, left of and right of the span."""
+    for byte0 in (0x00, 0x40):
+        for span in (50, 100, 200, 500, 1000, 7):
+            for rx, tx in ((0, 0), (-10_000, 20_000), (-600_000, 600_000), (600_000, -600_000)):
+                record = bytearray(19)
+                record[0] = byte0
+                record[1:3] = span.to_bytes(2, "big")
+                record[3:7] = (CENTRE + rx).to_bytes(4, "big")
+                record[7:11] = (CENTRE + tx).to_bytes(4, "big")
+                record[11:15] = CENTRE.to_bytes(4, "big")
+                yield bytes(record)
+
+
+def _markers(stock: bytes, image: bytes) -> Iterator[object]:
+    for record in marker_records():
+        for state in STATES:
+            for frame in FRAMES:
+                for tx in (False, True):
+                    yield marker_calls(stock, image, state, record, frame, tx=tx)
+
+
 def _path(_: bytes, image: bytes) -> Iterator[object]:
     run = path_tests._path  # noqa: SLF001 - the shared path runner
     for state in STATES:
@@ -119,6 +172,7 @@ GRIDS: dict[str, Callable[[bytes, bytes], Iterator[object]]] = {
     "taps": _taps,
     "start": _start,
     "path": _path,
+    "markers": _markers,
 }
 
 

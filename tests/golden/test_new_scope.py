@@ -6,7 +6,9 @@ and tft-waterfall applied (and S1 + S2 alone, for a build without tft-waterfall)
 
 - the stock scope routine 0x0C01584C draws each sub-state's buffers where the model's
   buffer map puts them, through the path the sub-state forces, whatever bit 6 says; the
-  frame call runs our frame routine instead of a blit, and the centre lines are skipped;
+  frame call runs our frame routine instead of a blit;
+- the marker routine 0x0C01518A draws the RX and TX frequency lines at the model's place,
+  from lines derived at the sub-state's spectrum height;
 - the stock waterfall painter's 29-step mapping, which a build without tft-waterfall
   keeps, is the model's ``stock_colour_index`` for every sample and menu 118 value;
 - the sweep routine rebuilds each row-colour table as the model's ``row_colours`` (or
@@ -29,6 +31,7 @@ from typing import cast
 import pytest
 import test_scope_state2 as blit_tests
 
+from ft991a import tft_images
 from ft991a.build import apply_patch_sets
 from ft991a.patchset import PatchSet
 from sh2a_emu import RETURN, Cpu
@@ -128,7 +131,6 @@ def test_each_sub_state_draws_the_model_segments_whatever_bit_6_says(
     want = {(s.start, s.screen_y, s.rows) for s in nl.buffer_map(scope)}
     assert buffers == want
     images = [c for c in calls if c[0] != "frame" and _descriptor(c) is None]
-    assert not [c for c in images if c[0] in lm.CENTRE_LINE_CALLS]
     assert not [c for c in images if c[0] in lm.FRAME_CALLS]
 
 
@@ -165,6 +167,87 @@ def test_switching_style_lands_on_the_mapped_state(builds: tuple[bytes, bytes, b
             classic = _scope_run(builds, nl.SPLIT, mode, state)
             assert not [c for c in classic if c[0] == "frame"]
             assert [c for c in classic if c[0] in lm.FRAME_CALLS]  # the stock frame blit
+
+
+# --- the frequency marker lines (the marker routine 0x0C01518A) ---------------------------
+
+MARKERS_ROUTINE = 0x0C01518A
+KEY = 0xF81F
+CENTRE, SPAN_KHZ = 14_000_000, 100
+#: (RX, TX) frequencies: both on the span, the TX one above it in split operation.
+FREQUENCIES = (CENTRE - 20_000, CENTRE + 10_000)
+MARKER_CALLS = {0x0C015654: nl.RX_MARKER, 0x0C01560E: nl.TX_MARKER}
+
+
+def _marker_run(
+    builds: tuple[bytes, bytes, bytes], image: bytes, state: int, byte0: int, *, tx: bool
+) -> list[Call]:
+    stock = builds[0]
+    cpu = blit_tests._cpu(image, stock, state, 0x21, tx=tx)  # noqa: SLF001 - shared set-up
+    record = bytearray(19)
+    record[0] = byte0
+    record[1:3] = SPAN_KHZ.to_bytes(2, "big")
+    record[3:7] = FREQUENCIES[0].to_bytes(4, "big")  # RX (0x0C31CE50)
+    record[7:11] = FREQUENCIES[1].to_bytes(4, "big")  # TX (0x0C31CE54)
+    record[11:15] = CENTRE.to_bytes(4, "big")
+    for k, value in enumerate(record):
+        cpu.write(blit_tests.RECORD + k, value, 1)
+    cpu.write(lm.SCOPE_RECORD, byte0, 1)
+    calls: list[Call] = blit_tests._record_calls(cpu)  # noqa: SLF001 - shared blit stub
+    for entry in (lm.FRAME_SPLIT, lm.FRAME_ONLY):
+        cpu.stubs[entry] = lambda _c: None
+    cpu.r[4] = blit_tests.RECORD
+    cpu.call(MARKERS_ROUTINE, limit=3_000_000)
+    assert cpu.r[15] == blit_tests.STACK
+    return [c for c in calls if c[0] in MARKER_CALLS]
+
+
+def _pixels(image: bytes, cell: int) -> tuple[int | None, ...]:
+    header = int.from_bytes(image[cell - lm.BASE : cell - lm.BASE + 4], "big")
+    pixmap = tft_images.read_image(image, header).pixmap()
+    assert pixmap.width == 1
+    return tuple(None if row[0] == KEY else row[0] for row in pixmap.rows)
+
+
+def test_the_stock_marker_lines_are_the_model(builds: tuple[bytes, bytes, bytes]) -> None:
+    stock = builds[0]
+    for which, marker in nl.MARKERS.items():
+        pixmap = tft_images.stock_image(stock, marker.image).pixmap()
+        stock_pixels = tuple(None if row[0] == KEY else row[0] for row in pixmap.rows)
+        assert stock_pixels == nl.marker_pixels(which, 59), which
+
+
+@pytest.mark.parametrize("scope", [nl.SPLIT, nl.SPECTRUM_ONLY])
+@pytest.mark.parametrize("mode", [0x00, 0x40])
+@pytest.mark.parametrize("tx", [False, True])
+def test_the_marker_lines_are_drawn_as_the_model(
+    builds: tuple[bytes, bytes, bytes], scope: str, mode: int, *, tx: bool
+) -> None:
+    """Under NEW both lines are drawn at the model's x, y and height, from lines derived
+    at the sub-state's spectrum height, in either mode, receiving or transmitting."""
+    _, image, _ = builds
+    calls = _marker_run(builds, image, STATE_BYTE[scope], NEW | mode, tx=tx)
+    rows = nl.marker_rows(scope)
+    xs = dict(zip((nl.RX_MARKER, nl.TX_MARKER), FREQUENCIES, strict=True))
+    seen = set()
+    for call in calls:
+        which = MARKER_CALLS[cast("int", call[0])]
+        seen.add(which)
+        x = nl.marker_x(xs[which], CENTRE, SPAN_KHZ * 1000)
+        assert call[3:5] == (x, nl.MARKER_Y), which
+        assert call[5:7] == (1, rows), which
+        assert _pixels(image, cast("int", call[2])) == nl.marker_pixels(which, rows), which
+    assert seen == {nl.RX_MARKER, nl.TX_MARKER}
+
+
+def test_classic_keeps_the_stock_marker_lines(builds: tuple[bytes, bytes, bytes]) -> None:
+    stock, image, _ = builds
+    for mode in (0x00, 0x40):
+        want = _marker_run(builds, stock, 0, mode, tx=False)
+        assert [c[3:7] for c in want] == [(189, 138, 1, 59), (99, 138, 1, 59)]
+        assert [c[3:7] for c in _marker_run(builds, image, 0, mode, tx=False)] == [
+            c[3:7] for c in want
+        ]
 
 
 # --- the stock mapping a build without tft-waterfall keeps -------------------------------

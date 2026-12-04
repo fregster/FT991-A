@@ -1515,11 +1515,13 @@ engine and its art, `scope-layout-s2.toml`) grows **up** from the bottom; the Ne
 | 0x0C0B3000-0x0C0B31E3 | painter (`paint_asm`, 484 bytes; calls the sweep routine at column 0 of a fill-1 block) | engine (Classic S3a, 3b) |
 | 0x0C0B3200-0x0C0B3317 | scroll hook (`scroll_asm`, 280 bytes) | engine (Classic S3b, 3b) |
 | 0x0C0B3800-0x0C0C8B9B | full-screen art (19 images) | Classic S3b |
-| 0x0C0C8B9C-0x0C0C985F | engine tables, seven states (`engine_tail`, 3268 bytes): hook table, state map (32 bytes), cell maps, painter blocks, extra records (Classic and New), scroll rows, bar rows | engine PR 3b |
-| 0x0C0C9860-0x0C0C99AB | engine byte tables (`byte_tables`, 332 bytes, kind "bytes") | engine PR 3b |
-| 0x0C0C99AC-0x0C0C99C7 | tap areas (`touch_areas`, 28 bytes) | engine PR 3b |
+| 0x0C0C8B9C-0x0C0C9887 | engine tables, seven states (`engine_tail`, 3308 bytes): hook table, state map (32 bytes), cell maps (Classic and New), painter blocks, extra records (Classic and New), scroll rows, bar rows | engine PR 3b |
+| 0x0C0C9888-0x0C0C99D3 | engine byte tables (`byte_tables`, 332 bytes, kind "bytes") | engine PR 3b |
+| 0x0C0C99D4-0x0C0C99EF | tap areas (`touch_areas`, 28 bytes) | engine PR 3b |
 | 0x0C0C9A00-0x0C0C9C93 | New scope code (`new_code`, 660 bytes): frame routine 0x0C0C9A00 (`frame_asm`), sweep routine 0x0C0C9B80 (`sweep_asm`) | engine PR 3b |
-| 0x0C0C9C94-0x0C0CBFFF | free, reserved for the engine | engine |
+| 0x0C0C9C94-0x0C0C9CFF | free, reserved for the engine | engine |
+| 0x0C0C9D00-0x0C0CA49F | New frequency marker lines (`centre-line-152-40`, `-167-40`, `-152-113`, `-167-113`, 4 images) | engine PR 3b |
+| 0x0C0CA4A0-0x0C0CBFFF | free, reserved for the engine | engine |
 | 0x0C0CC000-0x0C0CCD1F | VFO-A glyphs (`nl-a-*`, 11 images) | New layout PR 2 |
 | 0x0C0CCD20-0x0C0D59FF | free, reserved for the New layout (tiles, tag) | New layout |
 | 0x0C0D5A00-0x0C0D5CAB | frame routine's drawing-context save area (684 zero bytes, written at run time, §21) | engine PR 3b |

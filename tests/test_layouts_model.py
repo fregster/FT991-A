@@ -470,7 +470,8 @@ def test_derived_cells_are_the_s2_images() -> None:
     path = REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml"
     with path.open("rb") as handle:
         images = tomllib.load(handle)["image"]
-    s2 = [i for i in images if not i["name"].endswith(("-106-s3", "-106-s4", "-106", "-104"))]
+    later = ("-106-s3", "-106-s4", "-106", "-104", "-40", "-113")  # S3b and PR 3b
+    s2 = [i for i in images if not i["name"].endswith(later)]
     drawn = {i["source"]: i["address"] for i in s2 if not i["name"].startswith(("wf-", "box-145"))}
     assert drawn == lm.DERIVED_CELLS
     sprites = [i["address"] for i in images if i["name"].startswith("wf-sprite-")]
@@ -484,6 +485,13 @@ def test_derived_cells_are_the_s2_images() -> None:
         152: by_name["centre-line-152-104"],
         167: by_name["centre-line-167-104"],
     } == lm.FULL_CELLS
+    for state, cells in lm.NEW_CENTRE_CELLS.items():
+        h = lm.NEW_CENTRE_HEIGHTS[state]
+        assert {n: by_name[f"centre-line-{n}-{h}"] for n in lm.CENTRE_IMAGES} == cells
+        for n in lm.CENTRE_IMAGES:
+            (item,) = [i for i in images if i["name"] == f"centre-line-{n}-{h}"]
+            assert item["source"] == n
+            assert item["transforms"] == [{"op": "row-map", "rows": list(lm.centre_line_rows(h))}]
     s3b = [i for i in images if i not in s2]
     assert min(i["address"] for i in s3b) >= lm.SCROLL + 0x200  # after the engine's code
 
@@ -495,7 +503,7 @@ def test_tail_layout() -> None:
     assert lm.TOUCH_AREAS + len(lm.touch_areas()) <= lm.ENGINE_DATA_END  # Classic's reserve
     tables: list[int] = [lm.HOOK_TABLE, lm.STATE_MAP, lm.CELL_MAP, lm.CELL_MAP_3, lm.CELL_MAP_4]
     tables += [lm.CELL_MAP_5, lm.BLOCKS_C2, lm.EXTRA_SPECTRUM, lm.SCROLL_ROWS, lm.RECT_TABLE]
-    tables += [lm.NEW_EXTRA_SPLIT, lm.NEW_EXTRA_ONLY]
+    tables += [lm.NEW_EXTRA_SPLIT, lm.NEW_EXTRA_ONLY, lm.NEW_CELL_MAP_SPLIT, lm.NEW_CELL_MAP_ONLY]
     tables += [lm.COLUMN_MAP, lm.WF3_COLUMNS, lm.WF3_ROWS, lm.FULL_COLUMNS, lm.FULL_ROWS]
     assert all(a % 4 == 0 for a in tables)
 
@@ -515,6 +523,8 @@ def test_tail_layout() -> None:
     assert blocks == b"".join(lm.params_table(p, lm.ENGINE_STATES) for p in lm.PAINTERS)
     assert at(lm.EXTRA_SPECTRUM, 32) == lm.extra_records()
     assert at(lm.NEW_EXTRA_SPLIT, 32) == lm.new_extra_records()
+    for state, cells in lm.NEW_CENTRE_CELLS.items():
+        assert at(lm.NEW_CELL_MAPS[state], 20) == lm.cell_map(cells)
     assert at(lm.COLUMN_MAP, 20) == lm.column_map(20, 29)
     assert at(lm.WF3_COLUMNS, 51) == lm.column_map(51, 29)
     assert at(lm.WF3_ROWS, 51) == bytes(lm.sprite_rows(29, 51))

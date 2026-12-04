@@ -11,6 +11,10 @@
   - Row colours: rebuilt every sweep by a routine the painter calls at column 0 of a New
     block, from the waterfall's own palette and window; the stock 29-step mapping (floor,
     not round) without `tft-waterfall` [verified by emulation, every v and menu 118 value].
+  - Frequency markers: the RX (152) and TX (167) lines are drawn over the New spectrum
+    from lines derived at 40 and 113 rows, through a cell map as Classic states 3-5 do
+    [verified by emulation against the model]; Classic's marker routine is pinned by a
+    `markers` digest from before 3b.
   - History clear deferred to the next sweep (pad flag 0x0C001B86), once per toggle;
     Classic never sets it or runs the sweep.
   - Classic unchanged: digests of the engine before 3b (blits, meter, bar rows, taps, start
