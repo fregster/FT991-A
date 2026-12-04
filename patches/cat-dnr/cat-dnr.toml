@@ -1,0 +1,62 @@
+# Vendor CAT commands YN (DNR engine) and YL (DNR level), WS7 D7.3 (ADR 0006, issue #195).
+# Build together with patches/cat-ext/cat-ext.toml (the vendor table they fill: slots 0 and 1)
+# and, for YN, with patches/menu-ext/menu-ext.toml and patches/menu-dsp/menu-dsp.toml.
+#
+# YN is the CAT face of menu 162 DNR ALGORITHM. `YN;` reads it, `YN P1;` sets it: 0 AUTO,
+# 1 LMS, 2 WIENER (3 NLMS is a later step and answers `?;` here). A set is turned into the
+# stock `EX162` set (menu value 0 AUTO, 1 WIENER, 2 LMS) and continues in the stock EX
+# handler, so it is saved to EEPROM and the apply routine sends DSP ID 0x7B exactly as for
+# `EX162`. Without menu 162 in the image (menu-ext slot 8 erased), YN answers `?;`.
+#
+# YL is an alias of the stock `RL0` (DNR level, 01-15). `YL P1P1;` is turned into `RL0P1P1`
+# and continues in the stock RL handler, so it is checked and applied exactly as `RL`.
+# `YL;` answers `YL P1P1;` from the same nibble `RL0;` reads. `RL` is not changed.
+# Details: patches/cat-dnr/README.md.
+
+format = 1
+name = "cat-dnr"
+description = "Vendor CAT commands YN (DNR engine, menu 162) and YL (DNR level, alias of RL0) in cat-ext slots 0 and 1; handlers at 0x40800."
+target = "main"
+base = "17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd"  # AH067_V0207.SFL V02.07
+
+[[region]]
+name = "cat-ext-slot-0"
+start = 0x407C0
+size = 8
+evidence = "analysis/main/cat_dispatch.md#61-vendor-table-hook-sites-verified"
+
+[[region]]
+name = "cat-ext-slot-1"
+start = 0x407C8
+size = 8
+evidence = "analysis/main/cat_dispatch.md#61-vendor-table-hook-sites-verified"
+
+[[region]]
+name = "cat-dnr-code"
+start = 0x40800
+size = 0x100
+evidence = "analysis/main/code_placement.md#1-free-flash-verified-unless-tagged"
+
+[[section]]
+address = 0x407C0
+data = { arch = "h8300-sx", asm = "\t.ascii\t\"YN\"\n\t.word\t0\n\t.long\tyn\n", symbols = { yn = 0x40800 }, bytes = "594e000000040800", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "cat-ext slot 0: YN -> its handler at 0x40800"
+evidence = "analysis/main/cat_dispatch.md#61-vendor-table-hook-sites-verified"
+
+[[section]]
+address = 0x407C8
+data = { arch = "h8300-sx", asm = "\t.ascii\t\"YL\"\n\t.word\t0\n\t.long\tyl\n", symbols = { yl = 0x40890 }, bytes = "594c000000040890", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "cat-ext slot 1: YL -> its handler at 0x40890"
+evidence = "analysis/main/cat_dispatch.md#61-vendor-table-hook-sites-verified"
+
+[[section]]
+address = 0x40800
+data = { arch = "h8300-sx", asm = "yn:\n\tmov.b\t@item162:32,r0l\n\tbmi\t9f\n\tcmp.b\t#0,r3l\n\tbeq\t1f\n\tcmp.b\t#1,r3l\n\tbne\t9f\n\tmov.b\t@p1:32,r0l\n\tadd.b\t#-0x30,r0l\n\tcmp.b\t#3,r0l\n\tbcc\t9f\n\textu.w\tr0\n\textu.l\ter0\n\tmov.b\t@(menu_of_yn:32,er0),r0l\n\tmov.b\tr0l,@p4:32\n\tmov.b\t#0x31,r0l\n\tmov.b\tr0l,@p1:32\n\tmov.b\t#0x36,r0l\n\tmov.b\tr0l,@p2:32\n\tmov.b\t#0x32,r0l\n\tmov.b\tr0l,@p3:32\n\tmov.b\t#4,r3l\n\tjmp\t@ex_cmd:24\n1:\tmov.b\t@cfg:32,r0l\n\tshlr.b\t#2,r0l\n\tshlr.b\tr0l\n\tand.b\t#3,r0l\n\textu.w\tr0\n\textu.l\ter0\n\tmov.b\t@(yn_of_menu:32,er0),r0l\n\tmov.b\tr0l,@p1:32\n\tmov.b\t#0x3b,r0l\n\tmov.b\tr0l,@p2:32\n\tmov.b\t#4,r0l\n\tjmp\t@answer:24\n9:\tjmp\t@reject:24\nmenu_of_yn:\n\t.ascii\t\"021\"\nyn_of_menu:\n\t.ascii\t\"0210\"\n\t.align\t1\n", symbols = { answer = 0x2040C, cfg = 0xFFB46D, ex_cmd = 0x21854, item162 = 0x3F820, p1 = 0xFF8FF6, p2 = 0xFF8FF7, p3 = 0xFF8FF8, p4 = 0xFF8FF9, reject = 0x203FA }, bytes = "6a280003f8204b70ab004740ab0146686a2800ff8ff688d0a803445c1750177078006a280004087c6aa800ff8ff9f8316aa800ff8ff6f8366aa800ff8ff7f8326aa800ff8ff8fb045a0218546a2800ffb46d11481108e8031750177078006a280004087f6aa800ff8ff6f83b6aa800ff8ff7f8045a02040c5a0203fa3032313032313000", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "YN handler: `?;` unless menu 162 is installed; `YN;` answers the menu-162 setting as YN digit; `YN0;`-`YN2;` become `EX1620;`/`EX1622;`/`EX1621;` and continue in the stock EX handler"
+evidence = "analysis/main/cat_dispatch.md#62-entry-points-for-the-yn-and-yl-aliases-verified"
+
+[[section]]
+address = 0x40890
+data = { arch = "h8300-sx", asm = "yl:\n\tcmp.b\t#0,r3l\n\tbeq\t1f\n\tcmp.b\t#2,r3l\n\tbne\t9f\n\tmov.b\t@p2:32,r0l\n\tmov.b\tr0l,@p3:32\n\tmov.b\t@p1:32,r0l\n\tmov.b\tr0l,@p2:32\n\tmov.b\t#0x30,r0l\n\tmov.b\tr0l,@p1:32\n\tmov.b\t#3,r3l\n\tjmp\t@rl_cmd:24\n1:\tjsr\t@vfo_load:24\n\tmov.b\t@level:32,r0l\n\tand.b\t#0x0f,r0l\n\tmov.b\t#0x30,r1l\n\tcmp.b\t#10,r0l\n\tbcs\t2f\n\tadd.b\t#-10,r0l\n\tinc.b\tr1l\n2:\tmov.b\tr1l,@p1:32\n\tadd.b\t#0x30,r0l\n\tmov.b\tr0l,@p2:32\n\tmov.b\t#0x3b,r0l\n\tmov.b\tr0l,@p3:32\n\tmov.b\t#5,r0l\n\tjmp\t@answer:24\n9:\tjmp\t@reject:24\n", symbols = { answer = 0x2040C, level = 0xFF2070, p1 = 0xFF8FF6, p2 = 0xFF8FF7, p3 = 0xFF8FF8, reject = 0x203FA, rl_cmd = 0x23A42, vfo_load = 0x9746 }, bytes = "ab00472aab0246586a2800ff8ff76aa800ff8ff86a2800ff8ff66aa800ff8ff7f8306aa800ff8ff6fb035a023a425e0097466a2800ff2070e80ff930a80a450488f60a096aa900ff8ff688306aa800ff8ff7f83b6aa800ff8ff8f8055a02040c5a0203fa", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "YL handler: `YL P1P1;` becomes `RL0P1P1;` and continues in the stock RL handler; `YL;` answers the level RL0 reads, as two digits"
+evidence = "analysis/main/cat_dispatch.md#62-entry-points-for-the-yn-and-yl-aliases-verified"

@@ -309,6 +309,7 @@ Code in free flash (`code_placement.md` §1):
 | 0x40200–0x405FF | `menu-waterfall`, items 155–157 (uses 0x40200–0x405E7) |
 | 0x40600–0x406FF | `rx-state-bits` (not a menu item; uses 0x40600–0x40663) |
 | 0x40700–0x407FF | `cat-ext` vendor CAT table (not a menu item; code 0x40700–0x40797, slots 0x407C0–0x407FF) |
+| 0x40800–0x408FF | `cat-dnr` vendor CAT handlers YN and YL (not a menu item; uses 0x40800–0x40883 and 0x40890–0x408F3) |
 
 A new menu item claims a row here and a slot in its patch set's README before it is
 written.
