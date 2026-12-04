@@ -103,13 +103,24 @@ static int ready __attribute__((section(".fardata.hook"))) = 0;
  * kernel share [verified, NOTES 8.1]. They are cleared whenever the kernel about to run is
  * not the one that adapted them last, so neither kernel inherits the other's weights.
  * Stage B never changes kernel, so with ID 0x7B at WIENER or LMS this is stage B.
+ *
+ * nlms_power is the kernel's smoothed regressor power ps (nlms-refined), carried across
+ * blocks. The model zeroes it in every full reset, with the weights. The stock full reset
+ * is dnr_process's OFF->ON reset, after lms() [verified, analysis/perf/NOTES.md 3.1 step
+ * 8: prev (u16 0x1182F5C6) == 0 and latched (u16 0x1182F5C4) != 0]; it zeroes the weights
+ * and e_prev but cannot know nlms_power, so the NLMS path reads prev before the call and
+ * latched after it, and zeroes nlms_power exactly when that reset ran. A kernel change
+ * zeroes it with the weights.
  */
 #define DNR_WEIGHTS ((volatile float *)0x1182F7D8u) /* float[128] */
 #define DNR_E_PREV  (*(volatile float *)0x1182F5BCu)
+#define DNR_LATCHED (*(volatile unsigned short *)0x1182F5C4u) /* level used by this call */
+#define DNR_PREV    (*(volatile unsigned short *)0x1182F5C6u) /* level of the call before */
 #define DNR_TAPS    128
 
-volatile int lms_select __attribute__((section(".far.hook"))); /* read by lms_entry */
-static int lms_last __attribute__((section(".far.hook")));     /* kernel that adapted last */
+volatile int lms_select __attribute__((section(".far.hook")));     /* read by lms_entry */
+volatile float nlms_power __attribute__((section(".far.hook")));   /* ps, the kernel's */
+static int lms_last __attribute__((section(".far.hook")));         /* kernel that adapted last */
 
 static void select_lms(int nlms)
 {
@@ -120,6 +131,7 @@ static void select_lms(int nlms)
             DNR_WEIGHTS[i] = 0.0f;
         }
         DNR_E_PREV = 0.0f;
+        nlms_power = 0.0f;
         lms_last = nlms;
     }
     lms_select = nlms;
@@ -185,6 +197,7 @@ static void start(void)
 #ifdef DNR_V2B_NLMS
     lms_last = 0; /* the stock lms() is the one stock has been running */
     lms_select = 0;
+    nlms_power = 0.0f;
 #endif
     ready = 1;
 }
@@ -274,8 +287,13 @@ static void noise_reduction(float *buf)
     if (path != PATH_WIENER) {
         in_wiener = 0; /* wnr may now be overwritten by the NLMS scratch */
         if (path == PATH_NLMS && PARAM(ID_DNR_LEVEL) != 0) {
+            unsigned prev = DNR_PREV;
+
             select_lms(1);
             dnr_process(buf); /* no v2a wrapper: the kernel normalises its step */
+            if (prev == 0 && DNR_LATCHED != 0) {
+                nlms_power = 0.0f; /* stock's OFF->ON reset ran after lms() */
+            }
             return;
         }
         select_lms(0); /* DNR off with NLMS selected runs as stage A, which bypasses */

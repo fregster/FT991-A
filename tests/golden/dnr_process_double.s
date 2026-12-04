@@ -9,6 +9,10 @@
 ; lms_entry, for the NLMS image; 0x1180D900, lms(), for stage B) with taps 128, samples 48,
 ; beta BETA (link symbol), e_prev from 0x1182F5BC and A11 = 0x1182F5C4, stores the result
 ; to e_prev, and, unless the DNR level (0x11832096) is 0, writes y back to the block.
+; Stock's level latch and OFF->ON reset (analysis/perf/NOTES.md 3.1 steps 1, 8 and 9,
+; verified) are kept as far as lms() state goes: the level is latched at 0x1182F5C4 before
+; the call; after it, if prev (u16 0x1182F5C6) is 0 and the latched level is not, the
+; weights and e_prev are zeroed; then prev = latched.
 ; C6000 EABI: keeps A10-A15, B10-B15 and B3.
 
 ; Linked at 0x1180DA00 (a fetch packet); three NOPs put dnr_double at 0x1180DA0C.
@@ -64,10 +68,33 @@ append: ldw     .d1t1   *a20++,a18
         mvk     .s1     48,a12
         mvkl    .s1     0x1182F5C4,a11          ; the level latch, as stock's A11
         mvkh    .s1     0x1182F5C4,a11
+        mvkl    .s1     0x11832094,a22          ; the word that holds the DNR level
+        mvkh    .s1     0x11832094,a22
+        ldw     .d1t1   *a22,a1
+        nop     4
+        extu    .s1     a1,0,16,a1              ; the high half: 0x11832096
+        sth     .d1t1   a1,*a11                 ; latched = level (step 1)
         callp   .s2     lms_call,b3
         mvkl    .s1     0x1182F5BC,a21
         mvkh    .s1     0x1182F5BC,a21
         stw     .d1t1   a4,*a21
+        mvkl    .s1     0x1182F5C4,a23
+        mvkh    .s1     0x1182F5C4,a23
+        ldhu    .d1t1   *a23,a1                 ; latched
+        ldhu    .d1t1   *+a23[1],a2             ; prev
+        nop     4
+        sth     .d1t1   a1,*+a23[1]             ; prev = latched (step 9)
+        [a2]    bnop    .s1     kept,5          ; prev != 0: no OFF->ON
+        [!a1]   bnop    .s1     kept,5          ; latched == 0: no OFF->ON
+        zero    .l1     a18                     ; OFF->ON (step 8): weights and e_prev
+        stw     .d1t1   a18,*a21
+        mvkl    .s1     0x1182F7D8,a19
+        mvkh    .s1     0x1182F7D8,a19
+        mvk     .s2     128,b0
+clear:  stw     .d1t1   a18,*a19++
+||      sub     .l2     b0,1,b0
+        [b0]    bnop    .s1     clear,5
+kept:
         mvkl    .s1     0x11832094,a22          ; the word that holds the DNR level
         mvkh    .s1     0x11832094,a22
         ldw     .d1t1   *a22,a1

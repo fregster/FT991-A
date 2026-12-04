@@ -1,8 +1,8 @@
 /*
  * L2 placement for DNR v2b with NLMS (WS11 D11.3): the no-borrow layout
  * (dnr_v2b_noborrow.ld), only WS2's two cleared regions (NOTES 7.3, 7.4), no stock RAM.
- * The C is built with -DDNR_V2B_NLMS (cflags), which adds lms_select and lms_last to the
- * flags after wnr. The NLMS kernel's scratch is the start of wnr: the patch set
+ * The C is built with -DDNR_V2B_NLMS (cflags), which adds lms_select, nlms_power and
+ * lms_last to the flags after wnr. The NLMS kernel's scratch is the start of wnr: the patch set
  * (patches/dnr-v2b/dnr-v2b-nlms.toml) links the kernel with nlms_scratch at wnr's address
  * in dnr_v2b_nlms.layout, and tests/golden/test_dnr_v2b_nlms.py checks both. The memory
  * map is in dsp/target/README.md ("Memory map").

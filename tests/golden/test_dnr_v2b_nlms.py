@@ -2,7 +2,7 @@
 
 The set is stage B's no-borrow set with the C built with ``-DDNR_V2B_NLMS``
 (``dsp/target/dnr_v2b_nlms``), dnr_process's only ``lms()`` call (0x1180DC90) retargeted to
-``lms_entry``, and ``lms_entry`` plus the NLMS kernel (``nlms-ftdx10``, D11.2) written over
+``lms_entry``, and ``lms_entry`` plus the NLMS kernel (``nlms-refined``, D11.2) written over
 the stock DNF's code, which is dead because the same set redirects all three calls into it.
 
 - **CI, without tools or firmware:** the C bytes hash to their pin; every call decodes to
@@ -14,7 +14,8 @@ the stock DNF's code, which is dead because the same set redirects all three cal
   A0 unchanged; the kernel, at its real address and scratch, equals D11.2's specification;
   and dnr_v2b, run in the C674x interpreter against a double of dnr_process
   (``dnr_process_double.s``: the stock routine's SPLOOPD filters are outside the model),
-  switches between Wiener, stage A and NLMS with nothing carried across, routes AUTO by
+  switches between Wiener, stage A and NLMS with nothing carried across, zeroes the
+  kernel's smoothed power where the model resets it, routes AUTO by
   mode class, and with ID 0x7B at WIENER or LMS equals stage B bit for bit.
 - **With firmware:** the set builds on stock DSP V01.12 into its pinned images (alone,
   with ``dnr-v2a-params``, and with each ``perf-lms`` set) and changes nothing undeclared.
@@ -54,7 +55,7 @@ DOUBLE = Path(__file__).with_name("dnr_process_double.s")
 CODE_ADDRESS = 0x1181EC00  # the C image (stage B's address)
 ENTRY = 0x11806B00  # lms_entry
 KERNEL = 0x11806B20  # nlms_lms, the next fetch packet
-PLACED = 0x4A0  # lms_entry (32 B) + the kernel (1,152 B)
+PLACED = 0x580  # lms_entry (32 B) + the kernel (1,312 B of code, then its 64 B K table)
 STOCK_LMS = 0x1180D900
 LMS_CALL = 0x1180DC90  # dnr_process's only call to lms() [verified, NOTES 8.1]
 DNR_PROCESS = 0x1180DA0C
@@ -72,13 +73,13 @@ CALLS = {
     LMS_CALL: (STOCK_LMS, "lms_entry"),
 }
 #: Built on stock V01.12: (SHA-256, size) alone, with dnr-v2a-params, with each perf-lms set.
-IMAGE = ("46b38fa40927b65e9be9c47b68b4e61f5926cdd477f6937373ecc80275ec2263", 135_844)
-WITH_PARAMS = ("cfd8a949b9283e2a92202ed0550932b33ae5ad34238d94d25441e4af3df1cc8f", 135_844)
+IMAGE = ("feb9dd8065325d712764a8c2c6a32b50d8a33ce7a15b95c5d251ef2c8be2c286", 135_972)
+WITH_PARAMS = ("8dabe4ab2f959fa71e78f52d800a93dd2b5b3811c178cea60439c0427d7e152a", 135_972)
 WITH_PERF = {
-    "perf-lms.toml": ("3feae8d1f66dae7e441744aaa9469070350e0dcc44f11bba2c04bc9f09f1491b", 135_844),
+    "perf-lms.toml": ("a70afee8f64abfb554d21e577073fc62d14b80602b8246b077dee063ffbc0143", 135_972),
     "perf-lms-dnroff.toml": (
-        "6ae6a0694fb45653239e0674e86b20b045121c7c72d8ca4f8a117d861f544539",
-        135_844,
+        "6cea2b6ae0bc1e262836ae3dab836ff2fa6c10a8605bd2a169ad8bbc36d5427a",
+        135_972,
     ),
 }
 
@@ -178,7 +179,7 @@ def test_the_stock_dnf_code_is_dead_in_this_set() -> None:
     """The placement's dependency: all three calls into the DNF family leave it."""
     found = entries()
     placed = found[ENTRY]
-    assert placed.expected is None  # 1,184 stock bytes: pinned by SHA-256
+    assert placed.expected is None  # 1,408 stock bytes: pinned by SHA-256
     assert len(placed.replacement) == PLACED
     assert FAMILY[0] <= ENTRY
     assert FAMILY[1] >= ENTRY + PLACED
@@ -244,6 +245,7 @@ def placed_symbols() -> dict[str, int]:
         "lms_select": address_of("lms_select"),
         "lms_stock": STOCK_LMS,
         "nlms_scratch": address_of("wnr"),
+        "nlms_power": address_of("nlms_power"),
     }
 
 
@@ -265,7 +267,8 @@ def test_placed_bytes_are_the_sources() -> None:
     placed = entries()[ENTRY].replacement
     assert asm.assemble("tic6x", placed_source(), ENTRY, placed_symbols()) == placed
     # the kernel part is D11.2's source linked alone at its address
-    assert placed[KERNEL - ENTRY :] == feat.assemble(KERNEL, address_of("wnr"))
+    kernel = feat.assemble(KERNEL, address_of("wnr"), address_of("nlms_power"))
+    assert placed[KERNEL - ENTRY :] == kernel
 
 
 @needs_tic6x
@@ -297,10 +300,12 @@ def test_the_placed_kernel_equals_the_specification(
 ) -> None:
     monkeypatch.setattr(feat, "CODE", KERNEL)
     monkeypatch.setattr(feat, "SCRATCH", address_of("wnr"))
+    monkeypatch.setattr(feat, "POWER", address_of("nlms_power"))
     kernel = entries()[ENTRY].replacement[KERNEL - ENTRY :]
     pool = feat.NlmsPool()
     block = feat.symbolic(pool, taps, samples)
-    outcome = feat.run(listing(kernel, KERNEL), pool, taps, samples, block)
+    text = listing(feat.code_of(kernel), KERNEL)
+    outcome = feat.run(text, pool, taps, samples, block, image=(KERNEL, kernel))
     result, written = feat.reference(pool, taps, samples, feat.symbolic(pool, taps, samples))
     assert outcome.result is result
     assert outcome.memory.keys() == written.keys()
@@ -357,7 +362,11 @@ def _code(nlms: bool) -> tuple[dict[int, Packet], dict[int, int], frozenset[int]
     words: dict[int, int] = {}
     code_words: set[int] = set()
     for address, data in pieces:
-        code = data[: _text_size(path)] if address == CODE_ADDRESS else data
+        code = data
+        if address == CODE_ADDRESS:
+            code = data[: _text_size(path)]
+        elif address == ENTRY:
+            code = feat.code_of(data)  # the K table is data
         text.append(listing(code, address))
         code_words.update(range(address, address + len(code), 4))
         for i in range(0, len(data), 4):
@@ -384,6 +393,11 @@ def concrete(value: Value) -> int:
 def bits(value: float) -> int:
     """A float's single-precision bits."""
     return int.from_bytes(struct.pack("<f", value), "little")
+
+
+def bits_float(word: int) -> float:
+    """The float32 whose bits are ``word``."""
+    return float(struct.unpack("<f", word.to_bytes(4, "little"))[0])
 
 
 def signal(blocks: int, seed: int = 7) -> list[list[int]]:
@@ -525,6 +539,40 @@ def test_changing_kernel_clears_the_weights() -> None:
     assert chain.words(E_PREV, 1) != [0]
 
 
+def power(chain: Chain) -> int:
+    """``nlms_power``, the kernel's ps, as bits."""
+    return chain.word(address_of("nlms_power"))
+
+
+@needs_tic6x
+def test_nlms_power_is_zeroed_where_the_model_resets_it() -> None:
+    """ps is carried across NLMS blocks and zeroed, as by ``NlmsDnr._full_reset``, after
+    stock's OFF->ON reset and whenever the weights are cleared for a kernel change."""
+    data = signal(9)
+    junk = bits(1.0e30)
+    chain = Chain(nlms=True)
+    chain.set_params(level=8, mode_class=CW, algo=NLMS)
+    chain.block(data[0])  # prev starts at 0: this block is OFF->ON, as on the radio
+    assert power(chain) == 0
+    chain.run(data[1:3])
+    assert power(chain) != 0  # carried, no reset
+    chain.set_params(level=0, mode_class=CW, algo=NLMS)  # DNR off: stage A, a bypass
+    chain.block(data[3])
+    assert power(chain) == 0  # a kernel change: cleared with the weights
+    chain.set_params(level=8, mode_class=CW, algo=NLMS)
+    chain.written[address_of("nlms_power")] = junk  # whatever: the OFF->ON block zeroes it
+    chain.block(data[4])
+    assert power(chain) == 0
+    chain.block(data[5])
+    assert power(chain) != 0
+    chain.set_params(level=8, mode_class=CW, algo=LMS)  # a kernel change, no OFF->ON
+    chain.block(data[6])
+    chain.set_params(level=8, mode_class=CW, algo=NLMS)
+    chain.written[address_of("nlms_power")] = junk  # cleared with the weights before the call
+    chain.block(data[7])
+    assert 0 < bits_float(power(chain)) < 1.0
+
+
 @needs_tic6x
 def test_explicit_wiener_and_lms_equal_stage_b() -> None:
     """With ID 0x7B at WIENER or LMS, any switching, level or class: stage B bit for bit."""
@@ -569,8 +617,8 @@ def test_nlms_with_dnr_off_runs_stage_a() -> None:
 def test_an_nlms_block_costs_less_than_a_wiener_frame() -> None:
     """NLMS replaces lms() in non-Wiener blocks only, so the worst block is still Wiener's.
 
-    With the double for dnr_process (not stock's cost): an NLMS block is 16,926 cycles and
-    a stage-A block, with D10.1's lms(), 30,808."""
+    With the double for dnr_process (not stock's cost): an NLMS block is 18,304 cycles and
+    a stage-A block, with D10.1's lms(), 30,833."""
     data = signal(1)
     chain = Chain(nlms=True)
     chain.set_params(level=8, mode_class=CW, algo=NLMS)
@@ -578,7 +626,7 @@ def test_an_nlms_block_costs_less_than_a_wiener_frame() -> None:
     nlms = chain.cycles
     chain.set_params(level=8, mode_class=CW, algo=LMS)
     chain.block(data[0])
-    assert (nlms, chain.cycles) == (16_926, 30_808)
+    assert (nlms, chain.cycles) == (18_304, 30_833)
     assert nlms < 103_646  # D10.9's 256-point Wiener frame block (test_wnr_cycles.py)
 
 

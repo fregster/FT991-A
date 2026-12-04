@@ -104,9 +104,9 @@ which WS2 found safe to borrow once all three calls into the stock DNF are redir
 DNF RAM is reserved for the canary.
 
 **NLMS image** (`dnr_v2b_nlms`, WS11 D11.3): the no-borrow layout with
-`-DDNR_V2B_NLMS`. It has 384 more bytes of code (loaded to 0x11821984), `wnr_buffers` at
-0x11821988 and 504 B spare in A. In B, `lms_select` and `lms_last` follow `wnr`, leaving
-776 B spare. The NLMS kernel's 1,472 B of scratch is the start of `wnr`. The kernel and
+`-DDNR_V2B_NLMS`. It has 512 more bytes of code (loaded to 0x11821A04), `wnr_buffers` at
+0x11821A08 and 376 B spare in A. In B, `lms_last`, `nlms_power` and `lms_select` follow
+`wnr`, leaving 780 B spare. The NLMS kernel's 1,472 B of scratch is the start of `wnr`. The kernel and
 `lms_entry.s` sit in the stock DNF's dead code at 0x11806B00, outside these regions
 (`patches/dnr-v2b/README.md`, "NLMS").
 
