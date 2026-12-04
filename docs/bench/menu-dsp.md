@@ -63,7 +63,7 @@ official `AH067_V0207.SFL`.
 | label | what | how to get it | expected SHA-256 |
 |---|---|---|---|
 | **S** | stock MAIN V02-07 | official download | `17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd` |
-| **M** | menu extension + DNR/DNF items 160–162 | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/menu-dsp/menu-dsp.toml -o build-M` | `9608ee5220098f85d4ce7766cae6b6b6217abd40cbbf6aa478d3fa47ed0d3eb3` (721,056 bytes) |
+| **M** | menu extension + DNR/DNF items 160–162 | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/menu-dsp/menu-dsp.toml -o build-M` | `0aca866e007ebb891ba93a802a85c6c7683d0b1185f5009bb291df3539f85f77` (721,056 bytes) |
 
 Updater: the official `YFSW024.exe`, SHA-256
 `039f6b51e2ea71465a0e6be5346b867fa057450fed440a85110bc4b1075bbb24`, on your own Windows PC.
@@ -111,8 +111,8 @@ Updater: the official `YFSW024.exe`, SHA-256
    down: `NORMAL`, then it stays.
 3. Item 161: **Expect** `NORMAL` (default); the values are `SLOW`, `NORMAL`, `FAST`, and the
    dial stops at both ends.
-4. Item 162: **Expect** `AUTO` (default); the values are `AUTO`, `WIENER`, `LMS`, and the
-   dial stops at both ends.
+4. Item 162: **Expect** `AUTO` (default); the values are `AUTO`, `WIENER`, `LMS`, `NLMS`,
+   and the dial stops at both ends.
 5. Open item 154 and turn the dial. **Expect:** nothing changes and nothing is saved.
    **Record:** pass/fail per line, and anything else you see.
 

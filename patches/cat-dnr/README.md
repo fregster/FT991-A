@@ -4,7 +4,7 @@ The DNR v2 CAT controls of ADR 0006 (`docs/cat/vendor-commands.md`, plan in issu
 
 | Command | Forms | Meaning | Same setting as |
 |---|---|---|---|
-| `YN` | `YN;` → `YN P1;`; set `YN P1;` | DNR engine: 0 AUTO, 1 LMS, 2 Wiener | menu 162 DNR ALGORITHM (`EX162`) |
+| `YN` | `YN;` → `YN P1;`; set `YN P1;` | DNR engine: 0 AUTO, 1 LMS, 2 Wiener, 3 NLMS | menu 162 DNR ALGORITHM (`EX162`) |
 | `YL` | `YL;` → `YL P1P1;`; set `YL P1P1;` | DNR level 01–15 | the stock `RL0` (DNR level, DSP ID 0x45) |
 
 A set gives no reply; any error answers `?;`. Neither command emits anything on its own.
@@ -31,18 +31,17 @@ entry points). Both handlers keep the stock handler contract (§3).
   | 0 | AUTO | 0 |
   | 1 | WIENER | 2 |
   | 2 | LMS | 1 |
-  | 3 (never written) | reads as AUTO | 0 |
+  | 3 | NLMS | 3 |
 
-- **Set** (`YN0;`–`YN2;`): the handler rewrites the work buffer to `EX162` plus the mapped
-  menu value (`EX1620`, `EX1622`, `EX1621`), sets r3l = 4 and jumps to the stock EX handler
+- **Set** (`YN0;`–`YN3;`): the handler rewrites the work buffer to `EX162` plus the mapped
+  menu value (`EX1620`, `EX1622`, `EX1621`, `EX1623`), sets r3l = 4 and jumps to the stock EX handler
   0x21854. From there everything is the stock EX set path: menu-dsp's case stores the
   value, 0x8420 writes the menu block to EEPROM (so the value survives a power cycle), and
   bit 7 of 0xFF200C runs the apply routine, which sends DSP ID 0x7B when the value changed
   (`patches/menu-dsp/README.md`). It is exactly what `EX162` does, including the EEPROM
   write on every set: do not set YN in a fast loop.
-- `YN3;` (NLMS) answers `?;` in this revision. NLMS is menu 162 value 3, which WS2's DSP
-  side (#192) defines; it comes as a separate small step that adds value 3 to menu 162 and
-  to YN together.
+- `YN3;` selects NLMS, menu 162 value 3 (#192): `EX1623`. The DSP acts on it only with
+  WS2's `dnr-v2b-nlms` image; an older DSP treats it as AUTO (`patches/menu-dsp/README.md`).
 - Any other parameter or length: `?;`.
 
 ### YL: an alias of `RL0`
