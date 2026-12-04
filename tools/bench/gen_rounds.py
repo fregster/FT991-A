@@ -169,11 +169,15 @@ MF: Final = Image(
     "MAIN",
     "final: release 1 plus DNR menus 160–162, scope settings to the TFT, display menus "
     "158–159, extended TX (item 154), TX flag, New-layout tile keys, PO in TX, waterfall "
-    "menus 155–157, AGC/NB/DNR state bits",
+    "menus 155–157, AGC/NB/DNR state bits, vendor CAT YN/YL",
     "main-final",
 )
 DF: Final = Image(
-    "DF", "DSP", "final: DNR v2 stage B (Wiener) with the v2a parameter rows", "dsp-final"
+    "DF",
+    "DSP",
+    "final: DNR v2 stage B (under AUTO, Wiener for voice and NLMS for CW and data) with the "
+    "v2a parameter rows, the bit-identical LMS kernel and the idle wait",
+    "dsp-final",
 )
 TF: Final = Image(
     "TF",
@@ -589,11 +593,13 @@ as round A 5.2.
 1. CW, DNR level 8, DNF on, weak tone, 30 minutes (`DF-long`). **Expect:** no change in
    sound, no reset, lock-up or dropout.
 
-### 5.7 DSP extras *(when they land)*
+### 5.7 DSP extras
 
-1. *(perf-lms, perf-idle: WS10 #115, #118, #119)* DNR off and on as 5.2 and 5.3.
+1. `perf-lms` and `perf-idle` (in DF; P1 has passed): DNR off and on as 5.2 and 5.3.
    **Expect:** identical to the recordings above (they change timing, not sound).
-2. *(NLMS, WS11 #149; APF, WS11)* the checks their procedures add, here.
+2. NLMS (`dnr-v2b-nlms`) is in DF but does not run in this session: MB sends no mode
+   class, so every mode takes stage A (5.3). C-M 5.3 checks NLMS on CW and data.
+3. *(APF, WS11)* the checks its procedure adds, here.
 """,
         "- DNR off is not identical to S (5.2): our code changes the audio chain;\n- audio drops out, mutes, clicks, howls or resets at any point.",
         [
@@ -620,7 +626,7 @@ as round A 5.2.
         "session C-M, last of the round",
         TRANSMIT,
         """Decide whether the final MAIN image MF can be released, and whether all three final
-images work together: the DNR menus drive Wiener in the final DSP, the display menus and
+images work together: the DNR menus drive Wiener and NLMS in the final DSP, the display menus and
 waterfall settings drive the final TFT, extended TX is opt-in, default-off and shown on
 the TFT, and nothing stock changes. After this session the radio is "final", as a user
 would have it.""",
@@ -647,13 +653,16 @@ would have it.""",
    tables give; `YN` follows menu 162 both ways and the DSP follows `YN` as it follows the
    menu; `YL` acts exactly as `RL0` and never switches DNR on or off; `YN3;` answers `?;`.
 
-### 5.3 Wiener and the DNR menus (`menu-dsp`, `dnr-v2b` 5.7 session 2)
+### 5.3 Wiener, NLMS and the DNR menus (`menu-dsp`, `dnr-v2b` 5.7 session 2)
 
 Signal generator on the antenna socket. Recordings `MF-<what>.wav`.
 
 1. AUTO, USB, levels 5 and 12, weak tone. **Expect:** Wiener: steadier background, no
    "watery" LMS artefacts, about 41 ms extra delay.
-2. AUTO, CW and DATA-USB at level 8. **Expect:** as DV (LMS path).
+2. AUTO, CW and DATA-USB, weak tone at levels 1, 8 and 15, then 0 (`MF-nlms-<mode>-L<nn>`).
+   **Expect:** NLMS (`dnr-v2b-nlms`): the noise falls as the level rises and the tone stays;
+   no howl, click or dropout; at level 0 the audio is as DNR off. Menu 162 LMS in CW at
+   level 8: as DV (stage A). Back to AUTO.
 3. USB → CW → USB at level 8. **Expect:** a gap of up to about 41 ms, then normal audio.
 4. Menu 160 FAST, then NORMAL. **Expect:** less delay at FAST; no reset.
 5. Menu 162 LMS in USB: as DV. WIENER in CW for 10 minutes (heaviest load): no crackle or
@@ -727,13 +736,13 @@ Dummy load connected, generator disconnected.
 - in NEW, a needle points outside its arc, or the meter area flickers or tears;
 - after 159 goes from NEW back to CLASSIC, the stock bar or peak hold stays wrong for more
   than a few seconds (`new-layout` 5.4: record it, it disproves the inferred redraw);
-- Wiener or any menu change gives silence, howl or a reset;
+- Wiener, NLMS or any menu change gives silence, howl or a reset;
 - `YN` or `YL` answers other than `cat-dnr` gives, or `YL` switches DNR on or off;
 - a stock CAT answer or menu item changes.""",
         [
             "5.1 boot, `smoke-test`, SHA-256",
             "5.2 menu list; CAT answers; `cat-conformance` summary and diff; keeps and reset; `cat-dnr` table, sounds and AI notes",
-            "5.3 Wiener recordings; menus 160–162; 30 min",
+            "5.3 Wiener and NLMS recordings; menus 160–162; 30 min",
             "5.4 layouts, style, tiles, waterfall settings 155–157, AGC/NB/DNR changes",
             "5.5 TX video; PO in TX video at changing power and 20 W; TUNER-tile holds and slide (or not in TF)",
             "5.6 extended TX: confirmation, indicator, points ON/OFF, reset (or skipped: no indicator)",
