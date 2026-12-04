@@ -58,7 +58,7 @@ Resulting cap (watts rounded down; reflected = cap × ρ²):
 
 | SWR | 2:1 | 2.33:1 | 3:1 | 3.44:1 | 4:1 | 4.56:1 | 5.06:1 | 5.67:1 | ≥ 5.9:1 |
 |---|---|---|---|---|---|---|---|---|---|
-| cap | 100 W | 74 W | 48 W | 39 W | 33 W | 19 W | 9 W | 6 W | 5 W |
+| cap | 100 W | 75 W | 48 W | 39 W | 33 W | 19 W | 9 W | 6 W | 5 W |
 | reflected | 11 W | 11.8 W | 12 W | 11.8 W | 11.9 W | 7.8 W | 4 W | 2.9 W | ≤ 3.2 W up to 9:1 |
 
 The 12 W budget is absolute, so on 2 m and 70 cm (50 W maximum) the cap does not bite
