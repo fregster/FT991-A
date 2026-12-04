@@ -148,7 +148,7 @@ with what has landed (the checklists mark the steps of a missing part "not in im
 | menu 158 start state, TFT side (WS8 PR 4): TF starts in the layout state that menu 158 selects (state 5 is SPECTRUM ONLY); the MAIN side (menu 158) is in MF; checked in C-M 5.4 | TFT | none yet |
 | New-layout status line and its badges (WS8 PR 3a); the meter and VFO-A digits are in TF (#215), checked in C-T 5.5 and C-M 5.8 | TFT | #219 |
 | New-layout painter (WS8 PR 3b), including the tiles that send touch codes 5–9; these unblock the `tile-keys` steps in C-M 5.5 | TFT | none yet |
-| Pending swap in DF: `dnr-v2b-noborrow` → `dnr-v2b-nlms` (nlms-refined kernel, #196). `dnr-v2a-params` stays (the NLMS kernel is calibrated to its tables), as do `perf-lms` and `perf-idle`; the two v2b sets conflict. Maintainer decision: AUTO DNR uses NLMS on CW and data. WS2 supplies the DF pin (after #218 and its step 2) and files the round-C step | DSP | #218 |
+| Pending swap in DF: `dnr-v2b-noborrow` → `dnr-v2b-nlms` (the nlms-refined kernel, already on integration via #205). `dnr-v2a-params` stays (the NLMS kernel is calibrated to its tables), as do `perf-lms` and `perf-idle`; the two v2b sets conflict. Maintainer decision: AUTO DNR uses NLMS on CW and data. Swap after WS2's step-2 PR (`dnr-v2b-nlms`) merges; WS2 supplies the DF pin and files the round-C step | DSP | #205 |
 | APF | DSP | none yet |
 
 ## Build exclusions
