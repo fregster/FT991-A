@@ -143,9 +143,8 @@ with what has landed (the checklists mark the steps of a missing part "not in im
 
 | part | chip | PR |
 |---|---|---|
-| scope-layout S2 states 3 and 4, and S3 (states 1, 2 and 5 are in TF); its TX step 5.9 runs in C-M | TFT | none yet |
 | spectrum-only layout, TFT side (draws menu 158 value 5; the MAIN side is in MF) | TFT | none yet |
-| `new-layout` art and its drawing (PR 2); it joins TF once its repack no longer overlaps `scope-layout-s2`'s (both start at 0x0C098A20); checks in C-T 5.5 and C-M 5.8 | TFT | none yet |
+| New-layout status line (PR 3a) and painter (PR 3b); the meter and VFO-A digits are in TF (#215), checked in C-T 5.5 and C-M 5.8 | TFT | none yet |
 | `perf-lms` / `perf-lms-dnroff` and `perf-idle` in DF (merged as patch sets; added once P1 passes) | DSP | none yet |
 | NLMS as a patch set, with the nlms-refined kernel (maintainer, #196; not the ftdx10 kernel). Maintainer decision: AUTO DNR uses NLMS on CW and data once it lands; WS2 files the round-C step | DSP | none yet |
 | APF | DSP | none yet |

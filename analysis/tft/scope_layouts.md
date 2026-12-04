@@ -608,7 +608,9 @@ inclusive pixel ranges on the 320×240 screen.
       needed.
     - That the stock fill 0x0C025B1C writes nothing in the ctx is **inferred**: its first
       calls only read ctx + 24, 54, 56 and 66. The stock sub display and the PR 2 hooks
-      call it the same way.
+      call it the same way. The emulator test stubs the fill (and SET_CLIP / SET_COLOUR,
+      whose ctx stores the stubs reproduce). Its "no other ctx byte" assertion therefore
+      covers our code only, not the stock fill.
   - **Text.** The `nl-text-9` strip becomes a mask font (`mask_font`): per glyph, its
     advance and its ink as rects relative to the pen and the baseline. Each rect is one
     stock fill in the colour of the moment, so one table serves every text colour and the
@@ -627,6 +629,17 @@ inclusive pixel ranges on the 320×240 screen.
     - `EXT TX` (magenta) in place of the clock.
 
     A clock nibble over 9 draws blank, in the model and the hook alike.
+  - **Data encoding, deliberate.** Two choices keep the hook's data from looking like code
+    or pointers to preflight. They are encoding choices, not exemptions; the checks run
+    unchanged and pass on `new-layout` alone.
+    - The lit-segment tables store each count plus 0x80 (`LIT_BIAS`), and the hook
+      subtracts it. Without the bias, four equal counts such as 0x0C0C0C0C would read as a
+      pointer into the freed block (T7).
+    - The bar-yellow colour word 0x00FFD200 sits last among the colours, just before the
+      label pointers. Its low half 0xD200 decodes as a `mov.l @(0,PC)`, and the next word
+      must not be a low-window colour (T6).
+    - Both are covered by the tests: the bar tables against the model, and the preflight
+      pins.
   - **Proof.** `tests/test_new_layout_status.py` runs the hook in `tests/sh2a_emu.py` over
     182 frames, each as frame 0x20 and 0x21, with the stock calls stubbed and a fill that
     paints. Every pixel of y 76–86 must equal the model's `render`, and y 59–75 must be
