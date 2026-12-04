@@ -121,9 +121,12 @@ def test_each_session_changes_one_chip_that_its_procedures_target() -> None:
 
 
 def test_sessions_come_after_the_sessions_they_need() -> None:
+    """A round session may also need a session outside the round, once that one can run."""
+    outside = {s.name: s for s in OUTSIDE}
     seen: set[str] = set()
     for session in SESSIONS:
-        assert set(session.after) <= seen, session.name
+        for need in session.after:
+            assert need in seen or set(outside[need].after) <= seen, (session.name, need)
         seen.add(session.name)
 
 

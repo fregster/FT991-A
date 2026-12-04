@@ -60,7 +60,7 @@ checklist; and every `ft991a build` command below matches a checklist's section 
 | B-D | DSP | `flash-dsp`, `smoke-test`, `tx-sanity`, `round-b-dsp` | B-M | `dsp-bundle` can be released | 4 h |
 | B-T | TFT | `flash-tft`, `smoke-test`, `round-b-tft` | B-D | `tft-bundle` can be released; release 1 works as a whole | 2 h |
 | C-T | TFT | `flash-tft`, `smoke-test`, `round-c-tft` | B-T | `tft-final` is safe under the release-1 MAIN and DSP | 2 h |
-| C-D | DSP | `flash-dsp`, `smoke-test`, `tx-sanity`, `round-c-dsp` | C-T | `dsp-final` is safe and correct on the LMS path | 3.5 h |
+| C-D | DSP | `flash-dsp`, `smoke-test`, `tx-sanity`, `round-c-dsp` | C-T, P1 | `dsp-final` is safe and correct on the LMS path | 3.5 h |
 | C-M | MAIN | `flash-main`, `smoke-test`, `cat-conformance`, `tx-sanity`, `rx-state-bits`, `round-c-main` | C-D | `main-final` can be released, and the three final images work together, including the TFT in transmit (`scope-layout` 5.9) | 5 h |
 
 ```
@@ -90,6 +90,8 @@ a round image.
     matter most there.
   - Rollback: `perf-dsp` section 7.
   - It waits for #181 (D and ID) and #182 (I with the IER.NMIE check) to merge.
+  - **Gate:** `dsp-final` carries `perf-lms` and `perf-idle`, so P1 must pass (images L, I
+    and IL) before C-D flashes DF.
 - **P2 (MAIN).** Nothing is flashed except the drill. `perf-main-pass-time` is passive:
   a logic analyser on the links, no CAT, on the stock radio. It can run in any MAIN
   sitting with stock MAIN, for example straight after A-M's drill.
@@ -146,8 +148,7 @@ with what has landed (the checklists mark the steps of a missing part "not in im
 | menu 158 start state, TFT side (WS8 PR 4): TF starts in the layout state that menu 158 selects (state 5 is SPECTRUM ONLY); the MAIN side (menu 158) is in MF; checked in C-M 5.4 | TFT | none yet |
 | New-layout status line and its badges (WS8 PR 3a); the meter and VFO-A digits are in TF (#215), checked in C-T 5.5 and C-M 5.8 | TFT | #219 |
 | New-layout painter (WS8 PR 3b), including the tiles that send touch codes 5–9; these unblock the `tile-keys` steps in C-M 5.5 | TFT | none yet |
-| `perf-lms` / `perf-lms-dnroff` and `perf-idle` in DF (merged as patch sets; added once P1 passes) | DSP | none yet |
-| NLMS as a patch set, with the nlms-refined kernel (maintainer, #196; not the ftdx10 kernel). Maintainer decision: AUTO DNR uses NLMS on CW and data once it lands; WS2 files the round-C step | DSP | none yet |
+| Pending swap in DF: `dnr-v2b-noborrow` → `dnr-v2b-nlms` (nlms-refined kernel, #196). `dnr-v2a-params` stays (the NLMS kernel is calibrated to its tables), as do `perf-lms` and `perf-idle`; the two v2b sets conflict. Maintainer decision: AUTO DNR uses NLMS on CW and data. WS2 supplies the DF pin (after #218 and its step 2) and files the round-C step | DSP | #218 |
 | APF | DSP | none yet |
 
 ## Build exclusions

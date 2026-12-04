@@ -132,9 +132,9 @@ as round A 5.2.
 1. CW, DNR level 8, DNF on, weak tone, 30 minutes (`DF-long`). **Expect:** no change in
    sound, no reset, lock-up or dropout.
 
-### 5.7 DSP extras *(when they land)*
+### 5.7 DSP extras
 
-1. *(perf-lms, perf-idle: WS10 #115, #118, #119)* DNR off and on as 5.2 and 5.3.
+1. `perf-lms` and `perf-idle` (in DF; P1 has passed): DNR off and on as 5.2 and 5.3.
    **Expect:** identical to the recordings above (they change timing, not sound).
 2. *(NLMS, WS11 #149; APF, WS11)* the checks their procedures add, here.
 
