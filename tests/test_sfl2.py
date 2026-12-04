@@ -11,7 +11,7 @@ from ft991a.sfl import KEY
 from ft991a.sfl2 import SALTS, Salt, Sfl2File
 
 HEADER = b"".join(f"*  line {i}".ljust(62).encode() + b"\r\n" for i in range(8))
-FTDX10, FTX1, SPA1 = SALTS
+FTDX10, FTX1, SPA1, FTDX101 = SALTS
 
 
 def sample(tag: str = "MC", body: bytes = b"S00E0000\r\nS9030000FC\r\n") -> Sfl2File:
@@ -19,11 +19,13 @@ def sample(tag: str = "MC", body: bytes = b"S00E0000\r\nS9030000FC\r\n") -> Sfl2
 
 
 def test_salts_are_data_per_model() -> None:
-    assert [s.model for s in SALTS] == [Model.FTDX10, Model.FTX1, Model.SPA1]
+    assert [s.model for s in SALTS] == [Model.FTDX10, Model.FTX1, Model.SPA1, Model.FTDX101]
     assert FTDX10.value == bytes.fromhex("a6ec9e13")
+    assert FTDX101.value == bytes.fromhex("0437d495")
     assert FTX1.value == bytes.fromhex("8f93c635")
     assert SPA1.value == bytes.fromhex("c86d6186")
     assert FTDX10.tags == {"MC", "PC", "ID", "SR", "AD"}
+    assert FTDX101.tags == {"MC", "PC", "MD", "SR", "AD"}
     assert FTX1.tags == {"MC", "PC", "ID", "SR"}
     assert SPA1.tags == {"CR"}
     assert all(s.evidence.startswith("analysis/") and ".md#" in s.evidence for s in SALTS)
@@ -35,6 +37,15 @@ def test_id_line_layout() -> None:
     assert len(line) == sfl2.LINE == 64
     assert sfl2.HEADER_SIZE == 0x200
     assert sfl2.BODY_OFFSET == 0x240
+
+
+def test_the_crc_is_written_without_leading_zeros() -> None:
+    line = sfl2.id_line("MD", 139036, 0x01A3A902)
+    assert line == b"MD              139036          1A3A902                       \r\n"
+    assert sfl2.parse_id_line(HEADER + line) == ("MD", 139036, 0x01A3A902)
+    padded = b"MD              139036          01A3A902".ljust(62) + b"\r\n"
+    with pytest.raises(FormatError, match="16/16/30-column layout"):
+        sfl2.parse_id_line(HEADER + padded)
 
 
 def test_crc_is_crc32_of_the_encoded_body_then_the_salt() -> None:
