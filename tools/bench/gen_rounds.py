@@ -839,7 +839,7 @@ def image_row(image: Image, products: Mapping[str, release.Product]) -> str:
     """
     product = products.get(image.product)
     if product is None:
-        msg = f"image {image.label}: no product {image.product!r} in {PRODUCTS}"
+        msg = f"image {image.label}: no product {image.product!r} in {PRODUCTS.as_posix()}"
         raise ValueError(msg)
     if product.target.value != TARGETS[image.chip]:
         msg = f"image {image.label}: product {image.product} targets {product.target.value}"
@@ -962,9 +962,9 @@ def render(root: Path) -> dict[str, str]:
     blocks = safety_blocks((root / TEMPLATE).read_text(encoding="utf-8"))
     loaded = release.load_products((root / PRODUCTS).read_text(encoding="utf-8"))
     products = {p.name: p for p in loaded}
-    files = {str(BENCH / "round-a-stock.md"): round_a(blocks)}
+    files = {(BENCH / "round-a-stock.md").as_posix(): round_a(blocks)}
     for session in SESSIONS:
-        files[str(BENCH / f"{session.ident}.md")] = session_text(session, blocks, products)
+        files[(BENCH / f"{session.ident}.md").as_posix()] = session_text(session, blocks, products)
     return files
 
 
