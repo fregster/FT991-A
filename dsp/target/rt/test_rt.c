@@ -10,7 +10,6 @@
 
 float rt_expf(float x);
 void *rt_memset(void *dst, int value, size_t n);
-void *rt_memcpy(void *restrict dst, const void *restrict src, size_t n);
 void *rt_memmove(void *dst, const void *src, size_t n);
 
 static int failures;
@@ -72,9 +71,8 @@ static void test_mem(void)
     for (i = 0; i < sizeof b; i++) {
         check(b[i] == 0xA5, "memset fills");
     }
-    check(rt_memcpy(b, a, sizeof a) == b && memcmp(a, b, sizeof a) == 0, "memcpy copies");
     (void)rt_memset(b, 0, 0);
-    check(b[0] == 0, "memset of 0 bytes writes nothing");
+    check(b[0] == 0xA5, "memset of 0 bytes writes nothing");
 
     (void)memcpy(want, a, sizeof a);
     (void)memmove(want + 8, want, 40);

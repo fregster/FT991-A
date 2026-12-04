@@ -6,14 +6,16 @@ GCC's output for ``dsp/target/dnr_v2b_noborrow``) is disassembled and run by
 ``wnr_process`` blocks in each mode, and single ``wnr_rfft`` / ``wnr_irfft`` calls. The
 test pins:
 
-- the cycles of the worst block (a frame block: analysis, gain and synthesis) and of every
-  other block, and of each transform: the measurements WS10 D10.9 (c) to (f) report
+- the cycles of the worst block (a frame block: analysis, gain and synthesis) and of the
+  costliest other block, and of each transform: the measurements WS10 D10.9 (c) to (f) report
   (``analysis/perf/NOTES.md`` section 9.7);
 - a digest of each mode's output, which an optimisation step that is bit-identical on the
   host must keep;
 - D10.9 (d): the hand-scheduled butterfly kernel ``wnr_bfly`` (``dsp/kernels/src/wnr_fft.c``)
   run on symbolic data, whose stores must be the very operation graphs of the C
-  definition (translation validation, as for D10.1), for every run shape the FFT uses.
+  definition (translation validation, as for D10.1), for every run shape the FFT uses;
+- D10.9 (e): likewise the windowed multiply-add ``wnr_wmac`` and the word copy ``wnr_copy``
+  (``dsp/kernels/src/wnr.c``) that window, overlap-add, copy and queue the samples.
 
 The interpreter models RCPSP as the correctly rounded reciprocal (TI specifies 8 bits), and
 no memory or cache stalls. Needs tic6x binutils (skipped otherwise); no firmware.
@@ -46,7 +48,9 @@ STATE, BUFFERS, INPUT, OUTPUT = 0x11A00000, 0x11A08000, 0x11A30000, 0x11A31000
 STACK = 0x11A3FFF0
 RETURN = 0x0BADF00C  # a return address no code occupies
 SIGN_BIT = 0x80000000
-IMAGES = ("dnr_v2b", "dnr_v2b_canary", "dnr_v2b_noborrow", "placement")
+WMAC_CYCLES, COPY_CYCLES, EMPTY_CALL = 28, 18, 7  # kernel cycles: 2 n + these, or none to do
+RPOST_CYCLES, IPRE_CYCLES, BITREV_CYCLES = 42, 39, 19  # 4 n + these (rpost, ipre), 2 n + this
+IMAGES = ("dnr_v2b", "dnr_v2b_canary", "dnr_v2b_nlms", "dnr_v2b_noborrow", "placement")
 
 
 def _assembler_driver() -> ModuleType:
@@ -73,15 +77,15 @@ class Pin:
     frame: int
     blocks: int  # enough for the start-up frames and some steady-state ones
     frame_block: int  # cycles of the worst block: one that processes a steady-state frame
-    other_block: int  # cycles of every block that processes no frame
+    other_block: int  # cycles of the costliest block that processes no frame
     rfft: int
     irfft: int
     output: str  # SHA-256 of the output samples' bits, first 16 hex digits
 
 
 PINS = (
-    Pin(0, 512, 64, 153_584, 1_636, 20_227, 25_233, "9fdd1e248dbd77a9"),
-    Pin(1, 256, 40, 78_570, 1_636, 10_465, 12_973, "60131da9814102bf"),
+    Pin(0, 512, 64, 110_072, 303, 8_413, 9_481, "9fdd1e248dbd77a9"),
+    Pin(1, 256, 40, 56_488, 303, 4_661, 5_217, "60131da9814102bf"),
 )
 
 
@@ -190,8 +194,9 @@ def test_wnr_process_cycles_and_output(pin: Pin) -> None:
         cycles.append(spent)
         for i in range(BLOCK):
             digest.update(dsp.word(OUTPUT + 4 * i).to_bytes(4, "little"))
-    frames = [c for c in cycles if c != pin.other_block]
+    frames = [c for c in cycles if c > pin.other_block]
     assert max(cycles) == pin.frame_block, sorted(set(cycles))
+    assert max(c for c in cycles if c <= pin.other_block) == pin.other_block, sorted(set(cycles))
     assert min(frames) > 10 * pin.other_block  # every other block only queues samples
     assert len(frames) >= pin.blocks * BLOCK // (pin.frame // 2) - 1
     assert digest.hexdigest()[:16] == pin.output
@@ -263,9 +268,201 @@ def test_butterfly_kernel_is_the_c_definition(
     assert all(machine.regs[r] == regs[r] for r in REGISTERS if int(r[1:]) < 16)
 
 
+CALLEE_SAVED = (
+    "a10",
+    "a11",
+    "a12",
+    "a13",
+    "a14",
+    "a15",
+    "b3",
+    "b10",
+    "b11",
+    "b12",
+    "b13",
+    "b14",
+    "b15",
+)
+
+
+def run_kernel(
+    name: str, pool: Pool, memory: dict[int, Value], args: tuple[int, ...], writable: range
+) -> tuple[Machine, int]:
+    """Run the image's kernel ``name`` on ``memory`` (reads outside it fail) with ``args`` in
+    A4, B4, A6, ...; check it keeps the callee-saved registers; return it and its cycles."""
+    dsp = Dsp()
+    regs: dict[str, Value] = dict.fromkeys(REGISTERS, 0)
+    regs.update(
+        zip(("a4", "b4", "a6", "b6", "a8", "b8", "a10"), (a & MASK32 for a in args), strict=False)
+    )
+    regs.update(b15=STACK, b3=RETURN)
+    machine = Machine(dsp.packets, pool, dict(regs), memory.__getitem__, writable.__contains__)
+    cycles = machine.call(dsp.symbols[name], RETURN)
+    assert all(machine.regs[r] == regs[r] for r in CALLEE_SAVED)
+    return machine, cycles
+
+
+def multiply_adds(
+    pool: Pool, memory: dict[int, Value], run: tuple[int, int, int, int, int, int, int]
+) -> dict[int, Value]:
+    """The stores of ``wnr_wmac(add, dst, astep, src, tab, tstep, count)`` by its C definition
+    (wnr.c): dst[n] = src[n] * tab[n tstep] + add[n astep]."""
+    add, dst, astep, src, tab, tstep, count = run
+    out: dict[int, Value] = {}
+    for n in range(count):
+        product = pool.fop("mpysp", memory[src + 4 * n], memory[tab + 4 * n * tstep])
+        out[dst + 4 * n] = pool.fop("addsp", product, memory[add + 4 * n * astep])
+    return out
+
+
+# (count, astep, tstep, where dst is): none; one; the window products (add -0.0, astep 0)
+# rising and falling, in place; the output block (tab 1.0, tstep 0); overlap-adds into the
+# ring (dst = add); and the largest of each
+WMAC_RUNS = (
+    (0, 1, 1, "apart"),
+    (1, 1, 1, "apart"),
+    (3, 0, -1, "src"),
+    (5, 1, 2, "add"),
+    (48, 0, 0, "apart"),
+    (128, 0, -2, "src"),
+    (256, 1, 1, "add"),
+)
+
+
+@pytest.mark.parametrize(
+    "shape", WMAC_RUNS, ids=[f"count{r[0]}-astep{r[1]}-tstep{r[2]}-{r[3]}" for r in WMAC_RUNS]
+)
+def test_multiply_add_kernel_is_the_c_definition(shape: tuple[int, int, int, str]) -> None:
+    """D10.9 (e): ``wnr_wmac`` (wnr.c) on symbolic data stores the C definition's operation
+    graphs, one element every 2 cycles."""
+    count, astep, tstep, where = shape
+    pool = Pool()
+    src, add, table = STATE, STATE + 0x1000, BUFFERS
+    memory: dict[int, Value] = {src + 4 * i: pool.symbol("src", i) for i in range(260)}
+    memory.update({add + 4 * i: pool.symbol("add", i) for i in range(260)})
+    # distinct concrete table bits, so a wrong table address changes the graph
+    memory.update({table + 4 * i: 0x3F000000 + 977 * i for i in range(520)})
+    dst = {"apart": STATE + 0x2000, "add": add, "src": src}[where]
+    tab = table + 4 * (256 if tstep < 0 else 0)
+    run = (add, dst, astep, src, tab, tstep, count)
+    machine, cycles = run_kernel("wnr_wmac", pool, memory, run, range(dst, dst + 4 * 260))
+    assert machine.stores == multiply_adds(pool, memory, run)
+    assert cycles == (2 * count + WMAC_CYCLES if count else EMPTY_CALL)
+
+
+@pytest.mark.parametrize("pairs", [0, 1, 3, 24, 128])
+def test_copy_kernel_copies(pairs: int) -> None:
+    """D10.9 (e): ``wnr_copy`` stores each word it loads, two every 2 cycles."""
+    pool = Pool()
+    src, dst = STATE, STATE + 0x1000
+    memory: dict[int, Value] = {src + 4 * i: pool.symbol("src", i) for i in range(260)}
+    machine, cycles = run_kernel(
+        "wnr_copy", pool, memory, (dst, src, pairs), range(dst, dst + 1040)
+    )
+    assert machine.stores == {dst + 4 * i: memory[src + 4 * i] for i in range(2 * pairs)}
+    assert cycles == (2 * pairs + COPY_CYCLES if pairs else EMPTY_CALL)
+
+
 @pytest.mark.parametrize("image", IMAGES)
 def test_the_fft_operands_are_doubleword_aligned(image: str) -> None:
     """LDDW/STDW need 8-byte alignment: the state holding work[] (whose offset wnr.c checks
     at compile time) must be placed at a multiple of 8 in every image."""
     layout = REPO_ROOT / "dsp" / "target" / image / f"{image}.layout"
     assert symbols(layout)["wnr"] % 8 == 0
+
+
+HALF, MINUS_HALF = 0x3F000000, 0xBF000000  # 0.5f and -0.5f
+
+
+def real_split(
+    pool: Pool, memory: dict[int, Value], run: tuple[int, int, int, int, int], *, inverse: bool
+) -> dict[int, Value]:
+    """The stores of ``wnr_rpost`` (or, ``inverse``, ``wnr_ipre``) by its C definition
+    (wnr_fft.c), for run = (lo, hi, count, tw, tstep)."""
+    lo, hi, count, tw, tstep = run
+    out: dict[int, Value] = {}
+
+    def mpy(x: Value, y: Value) -> Value:
+        return pool.fop("mpysp", x, y)
+
+    def add(x: Value, y: Value) -> Value:
+        return pool.fop("addsp", x, y)
+
+    def sub(x: Value, y: Value) -> Value:
+        return pool.fop("subsp", x, y)
+
+    for n in range(count):
+        a, c, w = lo + 8 * n, hi - 8 * n, tw + 8 * n * tstep
+        ar, ai, cr, ci = memory[a], memory[a + 4], memory[c], memory[c + 4]
+        wr, wi = memory[w], memory[w + 4]
+        if inverse:
+            ci = pool.xor(ci, SIGN_BIT)
+            er, ei = mpy(HALF, add(ar, cr)), mpy(HALF, add(ai, ci))
+            dr, di = sub(ar, cr), sub(ai, ci)
+            or_ = mpy(HALF, add(mpy(dr, wr), mpy(di, wi)))
+            oi = mpy(HALF, sub(mpy(di, wr), mpy(dr, wi)))
+            out[a], out[a + 4] = sub(er, oi), add(ei, or_)
+            out[c], out[c + 4] = add(er, oi), sub(or_, ei)
+        else:
+            er, ei = mpy(HALF, add(ar, cr)), mpy(HALF, sub(ai, ci))
+            or_, oi = mpy(HALF, add(ai, ci)), mpy(MINUS_HALF, sub(ar, cr))
+            tr = sub(mpy(wr, or_), mpy(wi, oi))
+            ti = add(mpy(wr, oi), mpy(wi, or_))
+            out[a], out[a + 4] = add(er, tr), add(ei, ti)
+            out[c], out[c + 4] = sub(er, tr), pool.xor(sub(ei, ti), SIGN_BIT)
+    return out
+
+
+# (count, tstep): one; a few; FAST (frame 256) and NORMAL (512) as wnr_rfft calls them
+SPLITS = ((1, 1), (2, 2), (3, 1), (63, 2), (127, 1))
+
+
+@pytest.mark.parametrize("inverse", [False, True], ids=["rpost", "ipre"])
+@pytest.mark.parametrize("shape", SPLITS, ids=[f"count{s[0]}-tstep{s[1]}" for s in SPLITS])
+def test_real_split_kernels_are_the_c_definition(shape: tuple[int, int], *, inverse: bool) -> None:
+    """WS10 D10.9 FFT: ``wnr_rpost`` and ``wnr_ipre`` (wnr_fft.c) on symbolic spectra store
+    the C definitions' operation graphs, one n every 4 cycles."""
+    count, tstep = shape
+    pool = Pool()
+    buf, table = STATE, BUFFERS
+    points = 2 * (count + 1)
+    memory: dict[int, Value] = {buf + 4 * i: pool.symbol("z", i) for i in range(2 * points)}
+    # distinct concrete twiddle bits, so a wrong table address changes the graph
+    memory.update({table + 4 * i: 0x3F000000 + 977 * i for i in range(520)})
+    run = (buf + 8, buf + 8 * (points - 1), count, table + 8 * tstep, tstep)
+    name = "wnr_ipre" if inverse else "wnr_rpost"
+    machine, cycles = run_kernel(name, pool, memory, run, range(buf, buf + 8 * points))
+    assert machine.stores == real_split(pool, memory, run, inverse=inverse)
+    assert cycles == 4 * count + (IPRE_CYCLES if inverse else RPOST_CYCLES)
+
+
+@pytest.mark.parametrize("points", [2, 4, 8, 128, 256])
+def test_bit_reversal_kernel_swaps_each_pair_once(points: int) -> None:
+    """WS10 D10.9 FFT: ``wnr_bitrev`` swaps z[i] and z[j], j the log2(points)-bit reversal
+    of i, for each i < j, and stores nothing else, one index every 2 cycles."""
+    pool = Pool()
+    z = STATE
+    bits_ = points.bit_length() - 1
+    memory: dict[int, Value] = {z + 4 * i: pool.symbol("z", i) for i in range(2 * points)}
+    machine, cycles = run_kernel(
+        "wnr_bitrev", pool, memory, (z, points, 32 - bits_), range(z, z + 8 * points)
+    )
+    want: dict[int, Value] = {}
+    for i in range(points):
+        j = int(f"{i:0{bits_}b}"[::-1], 2) if bits_ else 0
+        if i < j:
+            for k in (0, 4):
+                want[z + 8 * i + k], want[z + 8 * j + k] = (
+                    memory[z + 8 * j + k],
+                    memory[z + 8 * i + k],
+                )
+    assert machine.stores == want
+    assert cycles == 2 * points + BITREV_CYCLES
+
+
+@pytest.mark.parametrize("image", IMAGES)
+def test_the_twiddle_table_is_doubleword_aligned(image: str) -> None:
+    """wnr_rpost and wnr_ipre read twiddle pairs with LDDW: the table must be at a
+    multiple of 8 in every image."""
+    layout = REPO_ROOT / "dsp" / "target" / image / f"{image}.layout"
+    assert symbols(layout)["wnr_tw512"] % 8 == 0

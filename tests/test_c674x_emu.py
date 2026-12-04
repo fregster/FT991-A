@@ -94,3 +94,17 @@ def test_doubleword_loads_and_stores() -> None:
         run("lddw .D1T1 *a4,a1:a0", "nop 4", regs={"a4": DATA + 4})
     with pytest.raises(ModelError, match="not aligned"):
         run("stdw .D1T1 a1:a0,*a4", regs={"a4": DATA + 4})
+
+
+def test_bit_reversal() -> None:
+    machine = run("bitr .M1 a1,a2", "mv .L1 a2,a3", "mv .L1 a2,a4", regs={"a1": 0x0000_0003})
+    # one delay slot: the next packet still reads the old a2, the one after the result
+    assert (machine.regs["a3"], machine.regs["a4"]) == (0, 0xC000_0000)
+
+
+def test_xor_of_a_symbolic_value_and_a_mask_is_one_node() -> None:
+    pool = Pool(concrete=False)
+    x = pool.symbol("a4", 0)
+    assert pool.xor(0x8000_0000, x) is pool.xor(x, 0x8000_0000)
+    with pytest.raises(ModelError, match="xor of two symbolic values"):
+        pool.xor(x, pool.symbol("a4", 1))
