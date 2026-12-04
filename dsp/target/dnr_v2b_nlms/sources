@@ -1,0 +1,9 @@
+# C sources of DNR v2b, NLMS image (WS11 D11.3; repository-relative), in link order: the same
+# as dnr_v2b/sources; cflags adds -DDNR_V2B_NLMS.
+dsp/target/dnr_v2b/dnr_v2b.c
+dsp/kernels/src/wnr.c
+dsp/kernels/src/wnr_fft.c
+dsp/kernels/src/wnr_tables.c
+dsp/kernels/src/dnf.c
+dsp/target/rt/expf.c
+dsp/target/rt/string.c
