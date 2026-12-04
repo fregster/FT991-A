@@ -18,7 +18,7 @@ session C-M, last of the round. It merges the checks of every feature procedure 
 this page is all you work from for this image. The feature procedures stay as the
 reference for why each check exists; their own steps are not run separately.
 
-Covers: `menu-dsp`, `dnr-v2b` (5.7), `scope-frame` (with 5.5, menu items 155–157), `ext-tx`, `ext-tx-label` (5.2–5.5), `tx-status-bit`, `po-in-tx` (5.3–5.5), `new-layout` (5.2 in transmit, 5.3, 5.4), `tile-keys` (5.4–5.7, when TF sends tile codes 5–9), `rx-state-bits` (5.3), `cat-build-id`, `scope-spans`, `cat-conformance` (5.2–5.3), `tx-sanity`, `scope-layout` (5.9, when it lands), the display-menu and layout procedures (when they land).
+Covers: `menu-dsp`, `dnr-v2b` (5.7), `scope-frame` (with 5.5, menu items 155–157), `ext-tx`, `ext-tx-label` (5.2–5.5), `tx-status-bit`, `po-in-tx` (5.3–5.5), `new-layout` (5.2 in transmit, 5.3, 5.4), `tile-keys` (5.4–5.7, when TF sends tile codes 5–9), `rx-state-bits` (5.3), `cat-build-id`, `scope-spans`, `cat-conformance` (5.2–5.3), `tx-sanity`, `scope-layout` (5.9), the display-menu and layout procedures (when they land).
 
 ## Safety
 
@@ -209,7 +209,7 @@ with the stock numbers from round A (`round-a-stock` 5.1 step 4).
    is a stop condition.
    **Record:** the four tables of `tx-sanity` section 8, for this image.
 
-### 5.7 Scope layout in transmit (`scope-layout` 5.9) *(when S2 states 2–5 land in TF)*
+### 5.7 Scope layout in transmit (`scope-layout` 5.9)
 
 This is a TFT check, but it needs MAIN to send the
 transmit flag (`tx-status-bit`, in MF), so it runs here and not in session C-T. Run it
@@ -220,11 +220,8 @@ above has passed, with item 154 **OFF**. Dummy load connected, generator disconn
 1. Follow `scope-layout` step 5.9: Classic layout states 1 to 5 in turn, each with a
    10 s CW carrier and 10 s SSB with PTT and no audio. **Expect:** as `scope-layout` 5.9,
    and the main screen keeps updating through transmit in every state.
-2. If TF does not hold states 1–5 yet, write "not in TF" in the log row and skip this
-   step. It then runs in the session that flashes the TFT image that holds them, again
-   after an MF session.
 
-### 5.8 New-layout meter (`new-layout` 5.2 in transmit, 5.3, 5.4) *(when `new-layout` is in TF)*
+### 5.8 New-layout meter (`new-layout` 5.2 in transmit, 5.3, 5.4)
 
 The last transmit check of the round. It is a TFT check, but menu 159 (`menu-display`)
 and the PO needle in SWR (`po-in-tx`) need MF, so it runs here. Item 154 **OFF**, dummy
@@ -287,8 +284,8 @@ Copy into `docs/bench/logs/round-c-main-<YYYY-MM-DD>.md`, under the common heade
 | 5.5 TX video; PO in TX video at changing power and 20 W; TUNER-tile holds and slide (or not in TF) | |
 | 5.6 extended TX: confirmation, indicator, points ON/OFF, reset (or skipped: no indicator) | |
 | `tx-sanity` tables (item 154 OFF) | |
-| 5.7 Classic states 1–5 in transmit (or not in TF yet) | |
-| 5.8 New-layout meter: CLASSIC in TX; NEW needles in RX and TX; PO needle and wattmeter; back to CLASSIC within 1 s (or not in TF) | |
+| 5.7 Classic states 1–5 in transmit | |
+| 5.8 New-layout meter: CLASSIC in TX; NEW needles in RX and TX; PO needle and wattmeter; back to CLASSIC within 1 s | |
 | stop conditions hit | |
 | rollback done and checked (or the image left in the radio for the next session) | |
 | Result | PASS / FAIL / STOPPED |
