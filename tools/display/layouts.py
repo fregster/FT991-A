@@ -1881,8 +1881,107 @@ def touch_asm(areas: int) -> str:
     )
 
 
+#: The start state from menu 158 (§21). MAIN sends layout - 1 of item 158 in frame-0x21
+#: (and frame 'p') byte 0x52: bits 1-2 its bits 0-1, bit 4 its bit 2; bit 3 is item 159
+#: (1 = NEW). The TFT copies the 19 scope bytes on receipt to SCOPE_RECORD, frame 0x21 at
+#: 0x0C01A16C-0x0C01A17C and frame 'p' at 0x0C01A396-0x0C01A3A4, each through the stock
+#: copy routine MEMCPY with the destination from a literal-pool word read by that one
+#: ``mov.l`` only. Each site's ``mov.l`` loads r3 instead of r4, the ``mov.l`` of MEMCPY
+#: into r3 becomes a ``nop``, and the pool word holds START: the stock ``jsr/n @r3`` calls
+#: our routine, which does the copy itself (r5 = source, r6 = 19 as before).
+SCOPE_RECORD: Final = 0x0C31CFC9
+MEMCPY: Final = 0x0C01DEFC
+START: Final = 0x0C0B2C40
+#: (site of the destination ``mov.l``, site of the MEMCPY ``mov.l``, the pool word), and
+#: the stock opcodes at the first two sites.
+START_SITES: Final = (
+    (0x0C01A16C, 0x0C01A17A, 0x0C01A294, 0xD449, 0xD337),
+    (0x0C01A396, 0x0C01A3A2, 0x0C01A53C, 0xD469, 0xD360),
+)
+#: Byte 0x52 bits the routine compares (158 and 159), item 159's bit, and the state count.
+START_BITS: Final = 0x1E
+STYLE_NEW: Final = 0x08
+
+
+def start_value(byte52: int) -> int:
+    """The state byte that byte 0x52 selects: layout - 1 from bits 1-2 and 4.
+
+    The values 5-7, which MAIN never sends, give 0 (state 1).
+    """
+    value = (byte52 >> 1) & 3 | (byte52 >> 2) & 4
+    return value if value < STATE_BYTES else 0
+
+
+def start_state(old: int, new: int, state: int) -> int:
+    """The state byte after a frame carrying byte 0x52 ``new`` replaces ``old``.
+
+    Classic (bit 3 clear) takes the menu-158 value when bits 1-4 changed; otherwise
+    ``state`` is kept, so an unchanged value leaves a tap's state and NEW never touches it.
+    """
+    if (old ^ new) & START_BITS and not new & STYLE_NEW:
+        return start_value(new)
+    return state
+
+
+def start_asm() -> str:
+    """SH-2A source of the start-state routine (our code), linked at :data:`START`.
+
+    Called by the stock ``jsr/n @r3`` with r5 = the 19 received scope bytes and r6 = 19.
+    It reads the old byte 0x52, copies through MEMCPY exactly as stock (r4 = SCOPE_RECORD),
+    then applies :func:`start_state` to the state byte. It keeps r8-r15 and MEMCPY's r0, and
+    uses only r1-r3 after the copy (the callers set r1-r7 again before any use).
+    """
+    return "\n".join(
+        (
+            "\tsts.l pr,@-r15",
+            "\tmov.l r8,@-r15",
+            "\tmov.l 91f,r4",
+            "\tmov.b @r4,r8",
+            "\tmov.l 92f,r3",
+            "\tjsr/n @r3",
+            "\tmov.l 91f,r1",
+            "\tmov.b @r1,r1",
+            "\tmov r1,r2",
+            "\txor r8,r2",
+            f"\tmov #{START_BITS},r3",
+            "\ttst r3,r2",
+            "\tbt 9f",
+            f"\tmov #{STYLE_NEW},r3",
+            "\ttst r3,r1",
+            "\tbf 9f",
+            "\tmov r1,r2",
+            "\tshlr r2",
+            "\tmov #3,r3",
+            "\tand r3,r2",
+            "\tshlr2 r1",
+            "\tmov #4,r3",
+            "\tand r3,r1",
+            "\tor r1,r2",
+            f"\tmov #{STATE_BYTES},r3",
+            "\tcmp/hs r3,r2",
+            "\tbf 1f",
+            "\tmov #0,r2",
+            "1:\tmov.l 93f,r1",
+            "\tmov.b r2,@r1",
+            "9:\tmov.l @r15+,r8",
+            "\tlds.l @r15+,pr",
+            "\trts/n",
+            "\t.align 2",
+            f"91:\t.long 0x{SCOPE_RECORD:08X}",
+            f"92:\t.long 0x{MEMCPY:08X}",
+            f"93:\t.long 0x{STATE_BYTE:08X}",
+            "",
+        )
+    )
+
+
 def engine_tail() -> bytes:
-    """The data part of the tail, from :data:`HOOK_TABLE` to :data:`TAIL_END`."""
+    """The pointer tables of the tail, from :data:`HOOK_TABLE` to :data:`COLUMN_MAP`.
+
+    The byte tables (:func:`byte_tables`, :data:`COLUMN_MAP` to :data:`TAIL_END`) are a
+    second ``[[section]]`` with ``kind = "bytes"``: they hold no addresses, so preflight T7
+    does not read their words as pointers.
+    """
     parts = (
         hook_table(ENGINE_STATES),
         state_map(STATES),
@@ -1895,7 +1994,6 @@ def engine_tail() -> bytes:
         extra_records(),
         scroll_rows(ENGINE_STATES),
         rect_table(ENGINE_STATES),
-        byte_tables(),
     )
     return b"".join(parts)
 

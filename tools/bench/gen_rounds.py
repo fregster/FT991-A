@@ -506,8 +506,8 @@ and levels as round A 5.2, so each compares with its `S-` file.
    full-height scope, as `scope-layout` 5.8) → state 5 (SPECTRUM ONLY, full height,
    whatever menu 115 says) → state 1, exactly stock again. In state 5, menu 115 changes
    do not leave SPECTRUM ONLY. After a power cycle the radio starts in state 1. The meter
-   coming back in transmit is `scope-layout` 5.9, run in C-M. SPECTRUM ONLY from menu 158
-   waits for TF to read frame 0x52 bit 4 (C-M 5.4). In every state the waterfall keeps
+   coming back in transmit is `scope-layout` 5.9, run in C-M; the start state from menu
+   158 is `scope-layout` 5.10, run in C-M 5.4. In every state the waterfall keeps
    scrolling and there is no garbage at the edges.
 3. Menus, pop-ups and touch keys in every state. **Expect:** as stock.
 
@@ -662,8 +662,8 @@ Signal generator on the antenna socket. Recordings `MF-<what>.wav`.
 
 1. Menu 158 through ORIGINAL, COMPACT, FULL SCREEN, FULL COMPACT and SPECTRUM ONLY.
    **Expect:** the TFT changes layout at once and keeps it over a power cycle; scope taps
-   still cycle it at run time. SPECTRUM ONLY shows the spectrum-only layout *(when TF
-   reads frame 0x52 bit 4)*; until then it must look exactly like ORIGINAL.
+   still cycle it at run time. SPECTRUM ONLY shows the spectrum-only layout (state 5).
+   Follow `scope-layout` 5.10.
 2. Menu 159 NEW *(when the New-layout drawing lands)*. **Expect:** the New layout with its
    tiles; a tap on a tile toggles its function as the tile shows (`tile-keys` 5.4: ATT,
    IPO → AMP1 → AMP2 → IPO, TUNER on/off, SPLIT, VOX, each as its panel key). Holds do
@@ -834,7 +834,7 @@ def image_row(image: Image, products: Mapping[str, release.Product]) -> str:
     """
     product = products.get(image.product)
     if product is None:
-        msg = f"image {image.label}: no product {image.product!r} in {PRODUCTS}"
+        msg = f"image {image.label}: no product {image.product!r} in {PRODUCTS.as_posix()}"
         raise ValueError(msg)
     if product.target.value != TARGETS[image.chip]:
         msg = f"image {image.label}: product {image.product} targets {product.target.value}"
@@ -957,9 +957,9 @@ def render(root: Path) -> dict[str, str]:
     blocks = safety_blocks((root / TEMPLATE).read_text(encoding="utf-8"))
     loaded = release.load_products((root / PRODUCTS).read_text(encoding="utf-8"))
     products = {p.name: p for p in loaded}
-    files = {str(BENCH / "round-a-stock.md"): round_a(blocks)}
+    files = {(BENCH / "round-a-stock.md").as_posix(): round_a(blocks)}
     for session in SESSIONS:
-        files[str(BENCH / f"{session.ident}.md")] = session_text(session, blocks, products)
+        files[(BENCH / f"{session.ident}.md").as_posix()] = session_text(session, blocks, products)
     return files
 
 

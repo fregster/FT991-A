@@ -294,9 +294,9 @@ the scope 104 rows (y 97-201), all in the stock buffers (`analysis/tft/layout_st
 |---|---|---|
 | `scope-layout.toml` | `a012af96e07f4400515c4147717165eac3e6a9f1b1b89643be78d8aef8c58451` | `ae1b6f8e02af5f55096af061a3a69976f233534e700c52db24752345185cbb03` |
 | S1 + `tft-waterfall` | `7a200702466cc8f2c6961cdb69821f2f453ac6ee2a2badef5cef0bbd483b3f10` | `a7eca10339870c3f2e9d8336aa08085d74da4dac16a3164127e8c6143c9fa738` |
-| `scope-layout-s2.toml` | `9abd7aa11a80e606e753109f9238992c2b9b8ec8285b4372ff466ab54b96df55` | `5a7ab1f0266e95841b99644864f6e6a200541bce52f3232ae58ac37be68c3548` |
-| S1 + S2 | `b343c5211a4da0c5e12a88cd7754fee79622b998df8d6e500c1fc4d77c2cf586` | `076d9327092780bbecb7a56ca97b8a0f97daa521477efcbc6217dd9ad22ac88b` |
-| S1 + S2 + `tft-waterfall` | `6bc1561d81eb3f15299b651a1e195edf9d01d35f2e43c014d697669b98e524c3` | `d58d70cc48c14c4eada1de3390579683256786bc983744c4ba6eb6e299b357b6` |
+| `scope-layout-s2.toml` | `9abd7aa11a80e606e753109f9238992c2b9b8ec8285b4372ff466ab54b96df55` | `9c4d5326c25d9ddbe01bb9857ceab156c802725f1febd3440e7bd8150d6e8ba2` |
+| S1 + S2 | `b343c5211a4da0c5e12a88cd7754fee79622b998df8d6e500c1fc4d77c2cf586` | `610bb6e4673c4c7ef911253eb96b059881442c855d0172c7bae4765036e234f9` |
+| S1 + S2 + `tft-waterfall` | `6bc1561d81eb3f15299b651a1e195edf9d01d35f2e43c014d697669b98e524c3` | `0e36451fbff847dc151e107cc571e990a5ff16ebf4687486f105548ee02530bc` |
 
 ## Pins (TFT V02-00)
 
@@ -304,9 +304,9 @@ the scope 104 rows (y 97-201), all in the stock buffers (`analysis/tft/layout_st
 |---|---|
 | `scope-layout.toml` | `ae1b6f8e02af5f55096af061a3a69976f233534e700c52db24752345185cbb03` |
 | `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `a7eca10339870c3f2e9d8336aa08085d74da4dac16a3164127e8c6143c9fa738` |
-| `scope-layout-s2.toml` | `5a7ab1f0266e95841b99644864f6e6a200541bce52f3232ae58ac37be68c3548` |
-| `scope-layout.toml` + `scope-layout-s2.toml` | `076d9327092780bbecb7a56ca97b8a0f97daa521477efcbc6217dd9ad22ac88b` |
-| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `d58d70cc48c14c4eada1de3390579683256786bc983744c4ba6eb6e299b357b6` |
+| `scope-layout-s2.toml` | `9c4d5326c25d9ddbe01bb9857ceab156c802725f1febd3440e7bd8150d6e8ba2` |
+| `scope-layout.toml` + `scope-layout-s2.toml` | `610bb6e4673c4c7ef911253eb96b059881442c855d0172c7bae4765036e234f9` |
+| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `0e36451fbff847dc151e107cc571e990a5ff16ebf4687486f105548ee02530bc` |
 | `bench-trace.toml` + `../tft-waterfall/tft-waterfall.toml` (bench only) | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 The golden test `tests/golden/test_scope_layout.py` checks these pins, and checks the

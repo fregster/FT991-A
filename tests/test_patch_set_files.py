@@ -3,7 +3,10 @@
 This is the CI check that keeps ``evidence`` links honest when notes are edited.
 """
 
+import importlib.util
 import json
+import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -68,7 +71,7 @@ def test_schema_matches_the_parser() -> None:
     assert set(reserve["required"]) == set(reserve["properties"]) == patchset._RESERVE_KEYS  # noqa: SLF001
     section = SCHEMA["properties"]["section"]["items"]
     assert set(section["required"]) == patchset._SECTION_KEYS  # noqa: SLF001
-    assert set(section["properties"]) == patchset._SECTION_KEYS | {"extends"}  # noqa: SLF001
+    assert set(section["properties"]) == patchset._SECTION_KEYS | {"extends", "kind"}  # noqa: SLF001
     assert set(region["required"]) == set(region["properties"]) == patchset._REGION_KEYS  # noqa: SLF001
     assert set(entry["required"]) == patchset._ENTRY_KEYS  # noqa: SLF001
     assert set(entry["properties"]) == patchset._ENTRY_KEYS | patchset._EXPECTED_KEYS  # noqa: SLF001
@@ -81,3 +84,37 @@ def test_schema_matches_the_parser() -> None:
     assert set(asm["properties"]) == patchset._ASM_KEYS | {"symbols"}  # noqa: SLF001
     assert asm["properties"]["arch"]["enum"] == list(patchset.ARCHES)
     assert set(SCHEMA["$defs"]["typed"]["properties"]) == set(values.TYPES)
+
+
+def _scope_layout_byte_tables() -> bytes:
+    """S2's row and column maps (``tools/display/layouts.py`` ``byte_tables``)."""
+    spec = importlib.util.spec_from_file_location(
+        "ft991a_layouts", REPO_ROOT / "tools" / "display" / "layouts.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    tables: bytes = module.byte_tables()
+    return tables
+
+
+#: Every ``kind = "bytes"`` section, by (patch-set file, address), and the model that
+#: generates its bytes. T7 does not read these words as pointers, so a bytes section must
+#: never be written by hand (patches/README.md): a new one needs an entry here.
+BYTES_SECTIONS: dict[tuple[str, int], Callable[[], bytes]] = {
+    ("patches/scope-layout/scope-layout-s2.toml", 0x0C0B2A34): _scope_layout_byte_tables,
+}
+
+
+def test_every_bytes_section_is_generated_by_its_model() -> None:
+    found = {
+        (path.relative_to(REPO_ROOT).as_posix(), section.address): section.data
+        for path in PATCH_SETS
+        for section in PatchSet.from_bytes(path.read_bytes(), source=path.name).sections
+        if section.kind == patchset.SECTION_BYTES
+    }
+    assert set(found) == set(BYTES_SECTIONS)
+    for key, data in found.items():
+        assert data == BYTES_SECTIONS[key](), key

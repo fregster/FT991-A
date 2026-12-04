@@ -484,7 +484,7 @@ class Cpu:
         raise ModelError(msg)
 
     def _system(self, op: int, pc: int, *, in_slot: bool) -> bool:  # noqa: C901, PLR0911, PLR0912, PLR0915
-        """The forms stock start-up code uses (reset to the drawing context, §21 of
+        """The forms stock start-up code uses (reset to the drawing context, §22 of
         ``layout_state2.md``): system registers, GBR-relative moves, bit operations,
         ``movi20s`` and the carry arithmetic. Return whether ``op`` was one of them."""
         r = self.r

@@ -43,9 +43,8 @@ PRODUCTS = {
 
 def test_the_committed_checklists_are_what_the_generator_writes() -> None:
     files = gen.render(REPO_ROOT)
-    on_disk = {
-        str(p.relative_to(REPO_ROOT)) for p in (REPO_ROOT / "docs" / "bench").glob("round-*.md")
-    }
+    bench = REPO_ROOT / "docs" / "bench"
+    on_disk = {p.relative_to(REPO_ROOT).as_posix() for p in bench.glob("round-*.md")}
     assert set(files) == on_disk
     for path, text in files.items():
         assert (REPO_ROOT / path).read_text(encoding="utf-8") == text, (
