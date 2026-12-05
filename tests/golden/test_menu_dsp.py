@@ -28,7 +28,7 @@ SETS = [
     REPO_ROOT / "patches" / "menu-ext" / "menu-ext.toml",
     REPO_ROOT / "patches" / "menu-dsp" / "menu-dsp.toml",
 ]
-PIN = ("9608ee5220098f85d4ce7766cae6b6b6217abd40cbbf6aa478d3fa47ed0d3eb3", 721_056)
+PIN = ("0aca866e007ebb891ba93a802a85c6c7683d0b1185f5009bb291df3539f85f77", 721_076)
 
 CFG = 0xFFB46D
 RESPONSE, DNF, ALGORITHM = 159, 160, 161  # indices of items 160, 161 and 162
@@ -43,7 +43,7 @@ SHADOWS = {0x7C: 0xFF2D98, 0x7D: 0xFF2D99, 0x7A: 0xFF2D9A, 0x7B: 0xFF2D9B}
 CALLER = 0xABCDE0
 STACK = 0xFFC000
 DNF_TEXT = [b"SLOW            ", b"NORMAL          ", b"FAST            "]
-ALGO_TEXT = [b"AUTO            ", b"WIENER          ", b"LMS             "]
+ALGO_TEXT = [b"AUTO            ", b"WIENER          ", b"LMS             ", b"NLMS            "]
 POS_OF_WIRE = [1, 0, 2, 1]  # wire 0 NORMAL, 1 SLOW, 2 FAST; 3 (never written) reads NORMAL
 WIRE_OF_POS = [1, 0, 2]
 CLASS = [1, 1, 2, 2, 1, 1, 3, 3, 3, 3, 3, 1, 0, 0, 0, 0]  # low nibble of the mode byte
@@ -140,8 +140,7 @@ def test_dnf_item(image: bytes) -> None:
 
 
 def algorithm(cfg: int) -> int:
-    wire = cfg >> 3 & 3
-    return 0 if wire == 3 else wire
+    return cfg >> 3 & 3  # 0 AUTO, 1 WIENER, 2 LMS, 3 NLMS
 
 
 def with_algorithm(cfg: int, value: int) -> int:
@@ -153,7 +152,7 @@ def test_algorithm_item(image: bytes) -> None:
         value = algorithm(cfg)
         up = run(image, INC, ALGORITHM, cfg).read8(CFG)
         down = run(image, DEC, ALGORITHM, cfg).read8(CFG)
-        assert up == (cfg if value == 2 else with_algorithm(cfg, value + 1)), cfg
+        assert up == (cfg if value == 3 else with_algorithm(cfg, value + 1)), cfg
         assert down == (cfg if value == 0 else with_algorithm(cfg, value - 1)), cfg
         assert run(image, SET_DEFAULT, ALGORITHM, cfg).read8(CFG) == cfg & ~0x18
         assert run(image, IS_DEFAULT, ALGORITHM, cfg).c == (value == 0)
@@ -162,7 +161,7 @@ def test_algorithm_item(image: bytes) -> None:
         assert (read.pc, read.r8(8)) == (EX_DIGIT, value)
         for digit in range(0x30, 0x3A):
             cpu = run(image, EX_SET, ALGORITHM, cfg, digit)
-            if digit <= 0x32:
+            if digit <= 0x33:
                 assert (cpu.pc, cpu.read8(CFG)) == (EX_OK, with_algorithm(cfg, digit - 0x30))
             else:
                 assert (cpu.pc, cpu.read8(CFG)) == (EX_REFUSE, cfg)

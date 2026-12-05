@@ -1,7 +1,7 @@
-"""Codec for the newer Yaesu ``.SFL`` container (FTDX10, FTX-1 and their accessories).
+"""Codec for the newer Yaesu ``.SFL`` container (FTDX10, FTDX101, FTX-1 and accessories).
 
-Layout (``analysis/ftdx10/NOTES.md`` §1, ``analysis/ftx1/NOTES.md`` §1, verified on every
-pinned file):
+Layout (``analysis/ftdx10/NOTES.md`` §1, ``analysis/ftdx101/NOTES.md`` §1,
+``analysis/ftx1/NOTES.md`` §1, verified on every pinned file):
 
 ==========  ==================================================================
 offset      content
@@ -9,7 +9,8 @@ offset      content
 0x000       eight 64-byte text lines (62 characters and CRLF): a ``*`` box with the title,
             file name, product, version and date. Kept verbatim; not checksummed.
 0x200       the ID line, 64 bytes: the two-letter tag left-aligned in 16 columns, the
-            decimal file size in the next 16, the upper-case hex CRC in the next 30, CRLF
+            decimal file size in the next 16, the upper-case hex CRC in the next 30 (no
+            leading zeros: FTDX101 IFDSP V01.20 stores ``1A3A902``), CRLF
 0x240       the body: ``encoded = (plain + KEY[k]) mod 256`` with the FT-991A key
             (:data:`ft991a.sfl.KEY`), ``k = (offset - 0x240) mod 43``. Line breaks inside
             the payload are encoded like any other byte.
@@ -37,10 +38,11 @@ HEADER_SIZE: Final = 8 * LINE
 BODY_OFFSET: Final = HEADER_SIZE + LINE
 _LINE_END: Final = b"\r\n"
 _TAG_RE: Final = re.compile(r"[A-Z]{2}")
-_ID_RE: Final = re.compile(rb"([A-Z]{2}) +([0-9]+) +([0-9A-F]{8}) *\r\n")
+_ID_RE: Final = re.compile(rb"([A-Z]{2}) +([0-9]+) +([0-9A-F]{1,8}) *\r\n")
 _EVIDENCE_FTDX10: Final = (
     "analysis/ftdx10/NOTES.md#12-id-line-checksum-acceptance-test-passed-verified"
 )
+_EVIDENCE_FTDX101: Final = "analysis/ftdx101/NOTES.md#12-id-line-checksum-verified"
 _EVIDENCE_FTX1: Final = "analysis/ftx1/NOTES.md#1-the-new-sfl-container--verified"
 #: Each body offset modulo 43 has its own byte translation, so a whole body shifts at once.
 _DECODE: Final = tuple(bytes((i - key) & 0xFF for i in range(256)) for key in KEY)
@@ -67,6 +69,12 @@ SALTS: Final = (
     ),
     Salt("FTX-1", frozenset({"MC", "PC", "ID", "SR"}), bytes.fromhex("8f93c635"), _EVIDENCE_FTX1),
     Salt("SPA-1", frozenset({"CR"}), bytes.fromhex("c86d6186"), _EVIDENCE_FTX1),
+    Salt(
+        "FTDX101",
+        frozenset({"MC", "PC", "MD", "SR", "AD"}),
+        bytes.fromhex("0437d495"),
+        _EVIDENCE_FTDX101,
+    ),
 )
 
 
@@ -100,8 +108,8 @@ def crc(encoded_body: bytes, salt: bytes) -> int:
 
 
 def id_line(tag: str, size: int, value: int) -> bytes:
-    """The 64-byte ID line in the exact layout Yaesu's files use."""
-    text = f"{tag:<16}{size:<16}{value:08X}".ljust(LINE - len(_LINE_END))
+    """The 64-byte ID line in the exact layout Yaesu's files use (CRC hex without padding)."""
+    text = f"{tag:<16}{size:<16}{value:X}".ljust(LINE - len(_LINE_END))
     return text.encode("ascii") + _LINE_END
 
 

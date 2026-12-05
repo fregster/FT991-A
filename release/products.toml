@@ -74,7 +74,7 @@ patch_sets = [
   "patches/cat-ext/cat-ext.toml",
   "patches/cat-dnr/cat-dnr.toml",
 ]
-output_sha256 = "b94184831fb19a7f21fbd549b24d0ca87438736622b03a65bd3d2fb44695b230"
+output_sha256 = "53964b0c2633eea80423c0ec720dfc9e411abb2d4b5cfac1c47bd09961113318"
 bench = ["round-a-stock", "round-c-main"]
 requires = ["dsp-final", "tft-final"]
 
@@ -89,7 +89,7 @@ patch_sets = [
   "patches/perf-idle/perf-idle.toml",
   "patches/perf-lms/perf-lms.toml",
 ]
-output_sha256 = "4d8092261794b4284c3975732a16ae442495c55b72135f7866e98621377b2c5c"
+output_sha256 = "3d13a740bf3ae9e768c26b8223fef97317eccff37b32e1cc9e4ef0ec2e4fc4c9"
 bench = ["round-a-stock", "round-c-dsp"]
 requires = ["main-final"]
 
@@ -105,5 +105,5 @@ patch_sets = [
   "patches/ext-tx-label/ext-tx-label.toml",
   "patches/scope-layout/new-layout.toml",
 ]
-output_sha256 = "e3a28e8e740b2f423aa33d2d5d8d2db3f6d06a1ca5447ea0ac37ac568b1fd7b2"
+output_sha256 = "040aee77b6cf21bf4fcacf333981bbe762bd7e01463fae2a6fdda27ea5fc6cc5"
 bench = ["round-a-stock", "round-c-tft"]

@@ -36,6 +36,7 @@ will use.
 | D6.2 | **Placement and linking** into the WS2 free region as a new container section, with a symbol map. | The image validates. The new section does not overlap any WS2-proven region. Golden build. |
 | D6.3 | **Hook framework**: a branch-out and return at a WS2-specified call site that preserves the C6000 EABI and the interrupt state. | Hook disassembly matches the spec. A no-op kernel build is byte-checked and bench-tested to sound identical to stock. |
 | D6.4 | **DNR v2 stage B**: the WS5 NR kernel wired to the DNR level from the parameter block. | Cycle estimate within the WS2 budget with margin. WS9 bench procedure passed. |
+| D6.5 | **CW decoder DSP patch** (plan `docs/plans/swr-and-cw-decode.md`) C3: wrapper at the CW zero-in call 0x11809258, enable/bandwidth DSP ID, text ring, query/acknowledge; placement decided against v2b/NLMS. | Decoder off bit-identical; golden image pinned; translation validation; WS10 measures cycles. |
 
 ## Approach notes
 

@@ -863,6 +863,31 @@ all are zero in stock and in the S1 + S2 build) [verified]:
       and nothing loads either word as a literal.
     - 0x0C16F850 (`0c001973`) lies inside the pixel data 0x0C16F220-0x0C170030.
 
+- **Pad map beside the state byte after PR 3b** [verified, `tests/test_scope_pad_map.py`].
+  Every record a TFT release set writes in the pad (`[[patch]]`, `[[section]]`,
+  `[[reserve]]`) is checked against every other, and none overlap. The engine's records
+  after the state byte all lie in the census range 0x0C001B81-0x0C001BFF above, below S1's
+  filter at 0x0C001C00:
+
+  | range | record | set |
+  |---|---|---|
+  | 0x0C001B80 | state byte (run time) | S1 |
+  | 0x0C001B81-0x0C001B85 | wrap table (5 bytes) | S1 |
+  | 0x0C001B86 | history-clear flag (run time; zero in the image) | S2, PR 3b |
+  | 0x0C001B88-0x0C001B8C | path table (5 bytes) | S2 |
+  | 0x0C001B90-0x0C001BB1 | tap step (`advance_asm`, 34 bytes) | S1, PR 3b |
+  | 0x0C001BBC-0x0C001BBF | tap-rule word (0x0C0B20A0; 0 with S1 alone) | S2, PR 3b |
+  | 0x0C001BC0-0x0C001BEB | path routine (`path_asm`, 44 bytes) | S2 (3b: NEW term) |
+  | 0x0C001C00-0x0C001C3B | tap filter (`filter_asm`, 60 bytes) | S1 |
+
+  0x0C001B87, 0x0C001B8D-0x0C001B8F, 0x0C001BB2-0x0C001BBB and 0x0C001BEC-0x0C001BFF
+  (34 bytes) stay free. The clear flag is a run-time byte, not a record: only the tap rule
+  sets it and only the sweep routine reads and resets it. That the pad is writable is
+  **inferred**, as for the state byte (§7); if it is not, the flag stays 0 and the only
+  loss is the history clear. With S1 alone the tap-rule word is 0, so S1's
+  own step runs and its taps match the S1 of before PR 3b
+  (`tests/golden/test_scope_classic_unchanged.py`).
+
 ### 13.1 Decisions for (c2) (WS8 director, provisional pending the coordinator)
 
 - **SPECTRUM mode: option (b).**
@@ -1227,7 +1252,7 @@ All facts below come from static reading of stock TFT V02-00. The proofs are in
       `jsr/n` is safe.
     - r0, r2, r3 and r6 are set again on both paths before any use.
     - r4, the record, is kept.
-  - **The path routine** (22 bytes at 0x0C001BC0) reads the path byte of the current state
+  - **The path routine** (22 bytes at 0x0C001BC0; 44 since PR 3b, §13) reads the path byte of the current state
     from 0x0C001B88 + state byte:
     - 0 (auto) returns record byte 0 bit 6 in T, exactly the stock test (`bld #6`);
     - 1 forces WATER FALL;
@@ -1467,6 +1492,12 @@ rectangle, transmit), `test_scope_painters.py`, `test_scope_scroll.py`,
 
 ## 20. Freed-block allocation (one table for Classic and the New layout)
 
+The engine (`scope-layout-s2.toml`) owns its tables for every state index, Classic's 0-4 and
+the New layout's 5-6 (PR 3b, option E). Outside the freed block it also uses the pad: S1's
+tap step at 0x0C001B90-0x0C001BB1 (`advance_asm`, 34 bytes, `scope-layout.toml`), S2's
+tap-rule word at 0x0C001BBC and its path routine at 0x0C001BC0-0x0C001BEB (`path_asm`, 44
+bytes).
+
 The repack of frames 825-832 frees 0x0C098A20-0x0C0E3F80 (`images.md` §5). Classic (the
 engine and its art, `scope-layout-s2.toml`) grows **up** from the bottom; the New layout
 (`new-layout.toml`) grows **down** from the top. Each owner stays inside its range; a new
@@ -1476,20 +1507,37 @@ engine and its art, `scope-layout-s2.toml`) grows **up** from the bottom; the Ne
 |---|---|---|
 | 0x0C098A20-0x0C09E9DB | frames 825-832, row-RLE (the repack itself) | both (same record) |
 | 0x0C09E9DC-0x0C0B1FFF | state-2 art and WATER FALL sprites (32 images, up to 0x0C0B0EEC + its size) | Classic c1/c2 |
-| 0x0C0B2000-0x0C0B206F | bar-zone clear hook (`rect_asm`, 112 bytes) | Classic c2 |
-| 0x0C0B20A0-0x0C0B2B7F | engine tables (`engine_tail`, 2784 bytes) | Classic c2/S3a/S3b |
-| 0x0C0B2B80-0x0C0B2C0B | tap-area routine (`touch_asm`, 140 bytes) | Classic S3b |
-| 0x0C0B2C10-0x0C0B2C23 | tap areas (`touch_areas`, 20 bytes) | Classic S3b |
-| 0x0C0B2C40-0x0C0B2C8F | start-state routine (`start_asm`, 80 bytes, §22) | Classic |
-| 0x0C0B3000-0x0C0B31BF | painter (`paint_asm`, 448 bytes) | Classic S3a |
-| 0x0C0B3200-0x0C0B3303 | scroll hook (`scroll_asm`, 260 bytes) | Classic S3b |
+| 0x0C0B2000-0x0C0B207F | bar-zone clear hook (`rect_asm`, 128 bytes) | engine (Classic c2, 3b) |
+| 0x0C0B20A0-0x0C0B20E7 | tap rule (`tap_asm`, 72 bytes; sets the clear flag on a New toggle) | engine PR 3b |
+| 0x0C0B20E8-0x0C0B20FF | free | engine |
+| 0x0C0B2100-0x0C0B216F | tile routine (`tiles_asm`, 112 bytes; table 0's New entries 5-8) | engine PR 3c |
+| 0x0C0B2170-0x0C0B217F | free | engine |
+| 0x0C0B2180-0x0C0B21A7 | tile entries (`tile_entries`, 40 bytes, kind "bytes") | engine PR 3c |
+| 0x0C0B21A8-0x0C0B2B7F | free | engine |
+| 0x0C0B2B80-0x0C0B2C2B | tap-area routine (`touch_asm`, 172 bytes; calls the tile routine) | engine (Classic S3b, 3b, 3c) |
+| 0x0C0B2C40-0x0C0B2C87 | start-state routine (`start_asm`, 72 bytes, §22) | engine (Classic, 3b) |
+| 0x0C0B3000-0x0C0B31E3 | painter (`paint_asm`, 484 bytes; calls the sweep routine at column 0 of a fill-1 block) | engine (Classic S3a, 3b) |
+| 0x0C0B3200-0x0C0B3317 | scroll hook (`scroll_asm`, 280 bytes) | engine (Classic S3b, 3b) |
 | 0x0C0B3800-0x0C0C8B9B | full-screen art (19 images) | Classic S3b |
-| 0x0C0C8B9C-0x0C0CBFFF | free, reserved for Classic | Classic |
+| 0x0C0C8B9C-0x0C0C9887 | engine tables, seven states (`engine_tail`, 3308 bytes): hook table, state map (32 bytes), cell maps (Classic and New), painter blocks, extra records (Classic and New), scroll rows, bar rows | engine PR 3b |
+| 0x0C0C9888-0x0C0C99D3 | engine byte tables (`byte_tables`, 332 bytes, kind "bytes") | engine PR 3b |
+| 0x0C0C99D4-0x0C0C99EF | tap areas (`touch_areas`, 28 bytes) | engine PR 3b |
+| 0x0C0C9A00-0x0C0C9C93 | New scope code (`new_code`, 660 bytes): frame routine 0x0C0C9A00 (`frame_asm`), sweep routine 0x0C0C9B80 (`sweep_asm`) | engine PR 3b |
+| 0x0C0C9C94-0x0C0C9CFF | free, reserved for the engine | engine |
+| 0x0C0C9D00-0x0C0CA49F | New frequency marker lines (`centre-line-152-40`, `-167-40`, `-152-113`, `-167-113`, 4 images) | engine PR 3b |
+| 0x0C0CA4A0-0x0C0CBFFF | free, reserved for the engine | engine |
 | 0x0C0CC000-0x0C0CCD1F | VFO-A glyphs (`nl-a-*`, 11 images) | New layout PR 2 |
-| 0x0C0CCD20-0x0C0D5CFF | free, reserved for the New layout (PR 3b: painter blocks, tiles, tag) | New layout |
+| 0x0C0CCD20-0x0C0CCFFF | free, reserved for the New layout | New layout |
+| 0x0C0CD000-0x0C0CDFFF | tile and channel-badge mask font (`mask_font` of `nl-text-11`, 2325 bytes, kind "bytes"; 0x1000 reserved) | New layout PR 3c |
+| 0x0C0CE000-0x0C0CEFFF | tag and DG-ID mask font (`mask_font` of `nl-tag`, 3433 bytes, kind "bytes"; 0x1000 reserved) | New layout PR 3c |
+| 0x0C0CF000-0x0C0CFFFF | top section (`top_asm`, 1804 bytes; 0x1000 reserved): y 0-53 cleared, the arc box outline, the right-column badges, the VFO-B row and the status-line tag | New layout PR 3d |
+| 0x0C0D0000-0x0C0D07FF | VFO-B digit mask font (`mask_font` of `nl-digits-b`, partial, 917 bytes, kind "bytes"; 0x800 reserved) | New layout PR 3d |
+| 0x0C0D0800-0x0C0D59FF | free, reserved for the New layout | New layout |
+| 0x0C0D5A00-0x0C0D5CAB | frame routine's drawing-context save area (684 zero bytes, written at run time, §21) | engine PR 3b |
 | 0x0C0D5D00-0x0C0D5FAB | drawing-context save area (`ctx_save_asm`, 684 zero bytes, written at run time, §21) | New layout PR 3a |
 | 0x0C0D6000-0x0C0D7BFF | status-line mask font (`mask_font`, 1994 bytes; 0x1C00 reserved) | New layout PR 3a |
-| 0x0C0D7C00-0x0C0D8DFF | status-line hook and its tables (`status_asm`, 2332 bytes; 0x1200 reserved) | New layout PR 3a |
+| 0x0C0D7C00-0x0C0D89FF | status-line hook and its text tables (`status_asm`, 3516 bytes; 0xE00 reserved): entries +0 status line and tiles, +4 DG-ID text, +8 / +12 the meter hook's context save and labels, then the helper `bra` table at +16 that the top section calls through | New layout PR 3a, 3c, 3d |
+| 0x0C0D8A00-0x0C0D8DFF | status-line colours and bar tables (`status_tables`, 736 bytes, kind "bytes": colours, accent outline, label, fill and badge-text colours, bar tables; 0x400 reserved) | New layout PR 3c, 3d |
 | 0x0C0D8E00-0x0C0DBADB | digits hook, meter hook, needle routine and span blocks | New layout PR 2 |
 | 0x0C0DBADC-0x0C0E3F7F | generated images (13, packed down from the top) | New layout |
 
@@ -1540,7 +1588,41 @@ pointer is at 0x0C31CEA0. An earlier note said the fill writes nothing in the co
     point is **unverified**. The hook never sets a pen width, so it only meets that path
     if stock left a wide pen set.
 
+### 21.1 The fill's interior colour (PR 3d) [verified]
+
+An earlier reading had the fill paint the whole rect in the pen colour. That was wrong, and
+it only looked right because of the colour the context holds at boot.
+
+- **Edge and interior [verified, emulation].** The fill 0x0C025B1C paints the rect's 1 px
+  edge in the pen colour (ctx + 36, set by SET_COLOUR 0x0C0288B0) and everything inside it
+  in the RGB565 word at ctx + 60. A rect 2 px wide or high is all edge.
+  `tests/golden/test_stock_fill_ctx.py` runs the real SET_CLIP, SET_COLOUR, 0x0C055950 and
+  the fill on the booted context and checks every pixel of four rects.
+- **Setting it [verified, static and emulation].** 0x0C055950(ctx, colour) stores the
+  colour as given at ctx + 648 and its RGB565 form at ctx + 60 (through 0x0C055A54 when
+  ctx + 660 = 1). 0x0C055B38 sets ctx + 56 and + 644, and 0x0C02886C(ctx, a, b) calls
+  both. Stock sets the pen and the interior before each fill it makes. At boot ctx + 60 is
+  0 (black).
+- **Where stock leaves it [verified, emulation].** On the main screen the stock MULTI bar
+  routine (its fill at 0x0C013EBE) leaves ctx + 60 = white. A hook that only calls
+  SET_COLOUR before a fill therefore drew white interiors on the composed screen: the
+  VFO-A box hid the digits, and the tiles and the scope frame were black only where
+  ctx + 60 still held the boot value.
+- **Consequence [verified].** Every New-layout fill now calls `SET_FILL` (0x0C055950)
+  with the same colour as SET_COLOUR: the status hook's colour helper (which the top
+  section uses too), the needle routine (which the digits hook's box clear also goes
+  through; it puts ctx + 60 and + 648 back as it found them, since the meter and digits
+  hooks do not save the whole context) and the scope frame routine. The status hook and
+  the frame routine restore the whole 684-byte context afterwards anyway (§21).
+  `tests/golden/test_new_layout_screen.py` runs the whole stock main-screen routine on
+  tft-final and checks y 0-86 against the model pixel for pixel.
+
 ## 22. Start state from menu 158 [verified]
+
+> **PR 3b:** the routine no longer excludes NEW. A 158 change applies in both styles (under
+> NEW, byte 4 shows SPECTRUM ONLY and any other byte SPLIT, `scope_layouts.md` §7.13), so a
+> 159 change also re-applies 158 both ways. The NEW-exclusion text below describes #222 as
+> it merged.
 
 Item 158 (`patches/menu-display/`, WS7 #164) chooses the Classic layout state at power-on;
 C-M 5.4 asks that the TFT also change layout at once when the item changes, keep it over

@@ -1,0 +1,3 @@
+- Done: planned D11.12 (a weight clamp in the NLMS kernel) and D11.13 (the NLMS borrow layout, only when needed) in the WS11 brief, from the maintainer-approved memory plan (2026-12-04) and WS5 D5.6.
+- Next: D11.12 lab step: the clamp, and the clamp with a weaker leak, on `nlms-refined`.
+- Blocked: D11.13 waits on the canary bench session (`docs/bench/dnr-v2b.md` session 2 step 9). The weaker leak waits on a maintainer listening test.

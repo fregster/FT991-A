@@ -293,6 +293,10 @@ SDR file is left to the FTX-1 analysis (`analysis/ftx1/`).
 The menu has NB WIDTH 1/3/10 ms and NB REJECTION 10/30/40 dB (MAIN strings). The IFDSP function was not
 identified in this pass. NB may also act at IF rate in the FPGA [unverified].
 
+**Update (FTDX101 analysis, `analysis/ftdx101/NOTES.md` §4.2):** MAIN sends the NB settings as ID 0x6A
+(`0x1000 | width<<4 | rejection`) and the level as ID 0x6B. ID 0x6A lands on param +0x0E0, which is read by
+**0x11809274**, the likely NB entry point [inferred].
+
 ### 3.3 Auto-notch (DNF), contour, APF [partly located]
 
 - FT-991A 0x1180DA0C (DNR) also contains a block using param+0x0EC and the constants 111.265/111.286/0.05.
@@ -302,6 +306,9 @@ identified in this pass. NB may also act at IF rate in the FPGA [unverified].
 - Runtime biquad designers 0x11812A20 (100–1000 Hz) and 0x11812FC0 (700–4000 Hz) use 2π·f/12000, π/4 and dB
   constants (±3/6/9/22). They read param+0x0DA and +0x0D6, the same fields as FT-991A 0x11810B00/0x118113A0.
   These are likely the AF bass/treble (or contour/APF) designers. [inferred]
+  **Corrected by the FTDX101 analysis** (`analysis/ftdx101/NOTES.md` §4.2): they are the **AF high-cut
+  (0x11812FC0, +0x0D6 = ID 0x65/0x66, 700–4000 Hz) and low-cut (0x11812A20, +0x0DA = ID 0x67/0x68,
+  100–1000 Hz)** filters, from the MAIN senders and the menu bytes they read. [verified]
 - The IIR cascade sets were retuned. The FTDX10 has 7 selections with section counts 8,8,9,10,11,8,7
   (pointer tables 0x11824858/0x11824878); the FT-991A has a different set at 0x11831A30–0x11831A70.
   There are also new IF-passband edge tables (0x1181B708–0x1181B9F8: 21/23-entry ladders around
@@ -360,7 +367,7 @@ is copied.
 | Noise blanker | not located (DSP or FPGA) | — | FT-991A NB (not located either) | **unknown**; not portable if it is the FPGA IF-rate blanker | — |
 | AGC fast/mid/slow | not located | — | FT-991A AGC | unknown | — |
 | MAIN↔DSP parameter protocol | param block −0xBAB8 | same field offsets | same | **portable knowledge** for Phase 4: the FTDX10 MAIN menu/CAT code can name FT-991A fields | medium |
-| AF-FFT / decoders | AF CPU (RX) | FFT ≤8192, atan2 phase, ADC/DAC | FT-991A has decoders; no AF-FFT view | **partly portable** | high: needs DSP CPU headroom plus MAIN/display work on the small screen |
+| AF-FFT / decoders | AF CPU (RX) | FFT ≤8192, atan2 phase, ADC/DAC | FT-991A has no decoders [verified; corrected 2026-12-04, see `analysis/dsp/cw_decode.md` §1.1]; no AF-FFT view | **partly portable** | high: needs DSP CPU headroom plus MAIN/display work on the small screen |
 | 3DSS / waterfall | FPGA + PANEL CPU | direct-sampling FPGA spectrum, 800×480 render | DSP-computed scope (≤1024-point twiddles) on a small display | **not portable** (needs the FPGA, the direct-sampling front end and a large display); only UI ideas (RBW steps, sensitivity) carry over | — |
 | Hybrid SDR receive path | FPGA | — | none | **not portable** | — |
 
@@ -393,7 +400,8 @@ is copied.
   scope-draw path and the IFDSP EMIFA CS2 FIFO users.
 - Is the 12 kHz audio rate verified? Trace the McASP/PLL setup in both DSPs.
 - What exactly does the AF CPU do (AF-FFT vs decoders vs encoders)? What talks to it over SCI1/RSPI0?
-- Which model is AH068, whose updater code is shared? Probably a sibling radio; [unverified].
+- Which model is AH068, whose updater code is shared? **Answered: the FTDX101** (`analysis/ftdx101/NOTES.md`,
+  [verified strings]). The FTDX101 runs this exact IFDSP image (byte-identical body) on two DSPs.
 
 ## Files
 

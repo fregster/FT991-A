@@ -40,6 +40,7 @@ before anything else.
 | Official FT-991A firmware: MAIN V02.07, DSP V01.12, TFT V02.00 (each with its updater) | `firmware/ft991a-official/fw-{main,dsp,tfw}/extracted/` |
 | Official FT-991A manuals: operating manual, **CAT manual 1711-D**, update guides | `firmware/ft991a-official/docs/` |
 | FTX-1 and FTDX10 firmware (porting research) | `firmware/ftx1/extracted/`, `firmware/ftdx10/extracted/` |
+| FTDX101 firmware (porting research) | `firmware/FTDX101/` |
 | Icom IC-7300 and IC-7300MK2 firmware (comparison research) | `firmware/icom7300/extracted/`, `firmware/icom7300mk2/extracted/` |
 | Third-party mods (reference only) | `YaesuFT991ACUSTOM/` |
 | Decoded images and disassembly from earlier analysis | `analysis/*/out/` |
@@ -57,6 +58,9 @@ which defaults to the repo root.
 - `analysis/ftdx10/NOTES.md`: FTDX10. Its IFDSP shares the FT-991A DSP code base
   (function-level comparison is possible), and its MAIN is also H8SX. Also covers the
   newer `.SFL` format and its CRC-32.
+- `analysis/ftdx101/NOTES.md`: FTDX101. Its IFDSP is byte-identical to the FTDX10's (same
+  DNR); its extra C674x AF DSP runs the RTTY/PSK/CW decoders and AF-FFT, not NR. MAIN is H8SX
+  with the FT-991A parameter IDs (two IFDSP links).
 - `analysis/ftx1/NOTES.md`: FTX-1. Its DSP is an NXP RT600 / HiFi4, so the code is
   different; the algorithm sources are its FFT Wiener NR, DNF, AGC, contour and APF.
 - `analysis/icom7300mk2/NOTES.md`: Icom IC-7300MK2. `.dat` container decoded (autokey +

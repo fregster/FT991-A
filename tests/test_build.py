@@ -156,7 +156,7 @@ def test_refuses_a_third_party_base(monkeypatch: pytest.MonkeyPatch) -> None:
         apply_patch_sets(DSP_BASE, [dsp_set(ONE)])
 
 
-@pytest.mark.parametrize("model", [Model.FTDX10, Model.FTX1, Model.SPA1])
+@pytest.mark.parametrize("model", [Model.FTDX10, Model.FTDX101, Model.FTX1, Model.SPA1])
 def test_refuses_a_base_of_another_radio(monkeypatch: pytest.MonkeyPatch, model: Model) -> None:
     pin(monkeypatch, model=model)
     with pytest.raises(
