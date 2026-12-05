@@ -48,6 +48,7 @@ import pytest
 
 from c674x_emu import (
     CALLEE_SAVED,
+    INTERRUPT_CASES,
     LOAD_DELAY,
     MASK32,
     REGISTERS,
@@ -58,6 +59,7 @@ from c674x_emu import (
     Packet,
     Pool,
     Value,
+    interrupt,
     parse_listing,
 )
 from ft991a_lab import dnr_lms, nlms
@@ -363,8 +365,11 @@ class Outcome:
     phases: dict[str, int]
 
 
-def run(text: str, pool: Pool, taps: int, samples: int, block: Block) -> Outcome:
-    """Call the kernel in ``text`` (a listing) as dnr_process calls lms()."""
+def run(  # noqa: PLR0913 - one call's inputs
+    text: str, pool: Pool, taps: int, samples: int, block: Block, *, interrupts: str = "plain"
+) -> Outcome:
+    """Call the kernel in ``text`` (a listing) as dnr_process calls lms(), with
+    ``interrupts`` (a ``c674x_emu.interrupt`` case)."""
     memory: dict[int, Value] = {}
     for base, values in ((X, block.x), (W, block.w), (D, block.d)):
         for index, value in enumerate(values):
@@ -398,7 +403,7 @@ def run(text: str, pool: Pool, taps: int, samples: int, block: Block) -> Outcome
         return original(packet)
 
     machine.sploop = timed  # type: ignore[method-assign]
-    cycles = machine.call(CODE, RETURN)
+    cycles = interrupt(machine, interrupts).call(CODE, RETURN)
     written = {a: v for a, v in machine.stores.items() if a in outputs}
     saved = {
         name: machine.regs[name] for name in CALLEE_SAVED if machine.regs[name] != initial[name]
@@ -544,10 +549,15 @@ COUNTS = [(TAPS, SAMPLES), (4, 1), (8, 3), (12, 5), (4, 4), (16, 9), (TAPS, 1), 
 
 
 @needs_tic6x
+@pytest.mark.parametrize("interrupts", INTERRUPT_CASES)
 @pytest.mark.parametrize(("taps", "samples"), COUNTS)
-def test_kernel_equals_the_specification(taps: int, samples: int) -> None:
+def test_kernel_equals_the_specification(taps: int, samples: int, interrupts: str) -> None:
+    """D11.2, and WS10's interrupt audit (analysis/perf/NOTES.md 9.8): the same graphs when
+    interrupts land every result in flight between packets and pipe each SPLOOP down and
+    up again."""
     pool = NlmsPool()
-    outcome = run(kernel_listing(), pool, taps, samples, symbolic(pool, taps, samples))
+    block = symbolic(pool, taps, samples)
+    outcome = run(kernel_listing(), pool, taps, samples, block, interrupts=interrupts)
     result, written = reference(pool, taps, samples, symbolic(pool, taps, samples))
     assert outcome.result is result
     assert outcome.memory.keys() == written.keys()

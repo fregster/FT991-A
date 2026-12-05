@@ -21,7 +21,16 @@ from types import ModuleType
 
 import pytest
 
-from c674x_emu import CALLEE_SAVED, REGISTERS, Machine, ModelError, Pool, Value, parse_listing
+from c674x_emu import (
+    CALLEE_SAVED,
+    REGISTERS,
+    Machine,
+    ModelError,
+    Pool,
+    Value,
+    interrupt,
+    parse_listing,
+)
 from ft991a import evidence, known_files
 from ft991a.build import apply_patch_sets
 from ft991a.dsp_fw import DspFirmware
@@ -107,8 +116,10 @@ def run(  # noqa: PLR0913 - one call's inputs
     gie: int,
     nmie: int,
     int5: int,
+    interrupts: str = "plain",
 ) -> Machine:
-    """Run the listings ``texts`` from ``entry`` until control reaches ``stop``."""
+    """Run the listings ``texts`` from ``entry`` until control reaches ``stop``, with
+    ``interrupts`` (a ``c674x_emu.interrupt`` case)."""
     pool = Pool()
     words = {FLAG: flag, COUNT_WORD: count << 16 | 0x0005}
 
@@ -124,7 +135,7 @@ def run(  # noqa: PLR0913 - one call's inputs
         packets, pool, regs, memory=memory, writable=lambda _: False,
         csr=CSR_OTHER | gie, ier=IER_OTHER | nmie << 1 | int5 << 5,
     )  # fmt: skip
-    machine.call(entry, stop)
+    interrupt(machine, interrupts).call(entry, stop)
     return machine
 
 
@@ -156,9 +167,16 @@ def test_pads_keep_the_stock_tail_calls() -> None:
 
 
 @needs_tic6x
+@pytest.mark.parametrize("interrupts", ["plain", "first"])
 @pytest.mark.parametrize(INPUTS, CASES)
-def test_idles_exactly_when_nothing_waits(count: int, gie: int, nmie: int, int5: int) -> None:
-    machine = run(pads(), PAD1 + 4, RESTORE, flag=0, count=count, gie=gie, nmie=nmie, int5=int5)
+def test_idles_exactly_when_nothing_waits(
+    count: int, gie: int, nmie: int, int5: int, interrupts: str
+) -> None:
+    """The same decisions with every result landed at each packet boundary (NOTES 9.8)."""
+    machine = run(
+        pads(), PAD1 + 4, RESTORE, flag=0, count=count, gie=gie, nmie=nmie, int5=int5,
+        interrupts=interrupts,
+    )  # fmt: skip
     assert machine.idles == int(count == 0 and gie == 1 and nmie == 1 and int5 == 1)
     assert machine.stores == {}
     assert untouched(machine, (*CALLEE_SAVED, B3, "b15", "a4", "b4", "a6", "b6"))
