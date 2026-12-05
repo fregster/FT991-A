@@ -1,0 +1,60 @@
+# DNR output guard: DIAGNOSTIC, NOT FOR RELEASE (WS10, DF mute investigation). README.md.
+#
+# Checks every block the DNR hands to the rest of the audio chain. A sample that is a NaN,
+# an infinity or |x| >= 4.0 is replaced by +0.0; if any was, dnr_v2b's state is reset
+# (in_wiener = 0, lms_last = 2, dnf_reset_pending = 1) and a sticky counter is
+# incremented. Normal blocks pass bit for bit and nothing is written.
+#
+# The DNR call site 0x11809294 belongs to dnr-v2b, so this set hooks the next call in the
+# chain, contour at 0x1180929C: the guard runs on the same buffer, after the DNR and before
+# any later stage, then branches to contour with every register as at the call.
+#
+# DEPENDENCY: needs a dnr-v2b set (the guard's code sits in the stock DNF's code after the
+# NLMS kernel, dead only because dnr-v2b redirects all three calls into it, NOTES 7.4, and
+# the state it resets is dnr_v2b_nlms's, dnr_v2b_nlms.layout). Built for, and tested with,
+# the DF sets: dnr-v2b-nlms, dnr-v2a-params, perf-idle, perf-lms. Proof:
+# tests/golden/test_dnr_guard.py. Our own code (CLAUDE.md rule 5).
+
+format = 1
+name = "dnr-guard-diagnostic-not-for-release"
+description = "Diagnostic only, not for release: zero any non-finite or huge DNR output sample and reset the DNR state when that happens (DF mute investigation)"
+target = "dsp"
+base = "56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5"  # AH067_V0112.dat V01.12
+
+[[region]]
+name = "contour-callsite"
+start = 0x1180929C  # the chain's call to contour 0x11811E8C, right after the DNR call
+size = 4
+evidence = "patches/dnr-guard/README.md#call-site-verified"
+
+[[region]]
+name = "stock-dnf-code-after-nlms"
+start = 0x11807220  # after dnr-v2b-nlms's 1,824 bytes at 0x11806B00; the DNF family ends 0x1180779F
+size = 0x100
+evidence = "patches/dnr-guard/README.md#placement-verified"
+
+[[region]]
+name = "guard-state"
+start = 0x11837CF8  # region B, after dnr_v2b_nlms's .bss (ends 0x11837CF4)
+size = 8
+evidence = "patches/dnr-guard/README.md#state-addresses-verified"
+
+[[patch]]
+address = 0x1180929C
+expected = "93811110"
+replacement = "13f4fb1f"
+reason = "Contour call site, right after the DNR call: callp .S2 0x11811E8C,b3 -> callp .S2 0x11807220,b3 (dnr_guard, which checks the block and then branches to contour with every register as at the call); the parallel addaw (A4 = &buf) is untouched"
+evidence = "patches/dnr-guard/README.md#call-site-verified"
+
+[[patch]]
+address = 0x11807220
+expected_sha256 = "b85132391fec82621a2a776e37f90e46db130d60b8a7e01f0a14e68cd7f78eb8"  # 256 stock bytes of the DNF family (dead code with dnr-v2b)
+replacement = { arch = "tic6x", asm = "; dnr_guard: DIAGNOSTIC, NOT FOR RELEASE. A finite-value check on the DNR output.\n;\n; Our own code (CLAUDE.md rule 5). patches/dnr-guard/dnr-guard.toml retargets the audio\n; chain's contour call (0x1180929C, the call right after the DNR call 0x11809294) here and\n; places this file at 0x11807220, in the stock DNF's code after the NLMS kernel (dead once\n; dnr-v2b redirects all three calls into the DNF family; NOTES 7.4). Proof:\n; tests/golden/test_dnr_guard.py.\n;\n; Entered exactly as the callp entered contour 0x11811E8C: A4 = the 48-sample block the\n; DNR has just written, B3 = the return address in the chain. For each sample x, if the\n; bits of |x| are not below those of 4.0 (that is, x is a NaN, an infinity, or |x| >= 4.0),\n; the sample is set to +0.0 and a flag is raised. Every other sample is written back with\n; the bits it was read with. If the flag is up, dnr_v2b's state is put back to start:\n; in_wiener = 0 (Wiener re-initialises on its next block), lms_last = 2 (select_lms then\n; clears the shared LMS/NLMS weights, e_prev and nlms_power) and dnf_reset_pending = 1\n; (dnf_v2b re-initialises the DNF before its next block), and guard_count is incremented.\n; guard_count is valid only while guard_magic holds MAGIC (L2 is not cleared at power-on):\n; the first event after power-on writes MAGIC and sets the count to 1.\n;\n; Then every register this code used is restored and it branches to contour with B3, A4\n; and every other register as they were at the call, so contour runs exactly as it did.\n; The frame is ten words below B15 (B15 stays 8-aligned; *B15 itself is not written).\n; Link symbols: contour, in_wiener, lms_last, dnf_reset_pending, guard_count, guard_magic.\n\n        .set    MAGIC_LO, 0x4152                ; MAGIC = 0x47554152\n        .set    MAGIC_HI, 0x4755\n\n        .text\n        .global dnr_guard\ndnr_guard:\n        addk    .s2     -40,b15                 ; the frame\n        stw     .d2t1   a0,*+b15(4)\n        stw     .d2t1   a1,*+b15(8)\n        stw     .d2t1   a3,*+b15(12)\n        stw     .d2t1   a5,*+b15(16)\n        stw     .d2t1   a6,*+b15(20)\n        stw     .d2t1   a7,*+b15(24)\n        stw     .d2t2   b0,*+b15(28)\n        stw     .d2t2   b4,*+b15(32)\n        stw     .d2t2   b5,*+b15(36)\n        mv      .l1     a4,a5                   ; sample pointer\n||      mvk     .s2     48,b0                   ; samples left\n        mvkl    .s1     0x81000000,a6           ; bits of 4.0 (0x40800000), shifted left 1\n||      mvk     .l1     0,a1                    ; flag\n        mvkh    .s1     0x81000000,a6\nloop:\n        ldw     .d1t1   *a5,a3\n        nop     4\n        shl     .s1     a3,1,a7                 ; |x| bits, shifted left 1 (sign dropped)\n        cmpltu  .l1     a7,a6,a0                ; a0 = 1 if |x| < 4.0; 0 for NaN, Inf, huge\n        [!a0]   mvk     .s1     0,a3            ; bad: +0.0\n||      [!a0]   mvk     .l1     1,a1            ;      and raise the flag\n        stw     .d1t1   a3,*a5++\n||      sub     .l2     b0,1,b0\n        [b0]    b       .s2     loop\n        nop     5\n        [!a1]   b       .s1     done            ; no bad sample: state untouched\n        nop     5\n        mvkl    .s2     in_wiener,b4            ; reset dnr_v2b's state\n||      mvk     .s1     0,a0\n        mvkh    .s2     in_wiener,b4\n        stw     .d2t1   a0,*b4                  ; in_wiener = 0\n||      mvkl    .s2     lms_last,b5\n        mvkh    .s2     lms_last,b5\n||      mvk     .s1     2,a0\n        stw     .d2t1   a0,*b5                  ; lms_last = 2\n||      mvkl    .s2     dnf_reset_pending,b4\n        mvkh    .s2     dnf_reset_pending,b4\n        stw     .d2t1   a1,*b4                  ; dnf_reset_pending = 1 (A1 is 1)\n||      mvkl    .s2     guard_magic,b4\n        mvkh    .s2     guard_magic,b4\n||      mvkl    .s1     MAGIC_LO,a7\n        ldw     .d2t1   *b4,a0\n||      mvkh    .s1     MAGIC_HI << 16,a7\n||      mvkl    .s2     guard_count,b5\n        mvkh    .s2     guard_count,b5\n        ldw     .d2t1   *b5,a3\n        nop     3\n        cmpeq   .l1     a0,a7,a1                ; the count is valid\n        [!a1]   mvk     .s1     0,a3            ; no: start from 0\n||      [!a1]   stw     .d2t1   a7,*b4          ;     and mark it valid\n        add     .l1     1,a3,a3\n        stw     .d2t1   a3,*b5                  ; guard_count += 1\ndone:\n        ldw     .d2t1   *+b15(4),a0\n        ldw     .d2t1   *+b15(8),a1\n        ldw     .d2t1   *+b15(12),a3\n        ldw     .d2t1   *+b15(16),a5\n        ldw     .d2t1   *+b15(20),a6\n        ldw     .d2t1   *+b15(24),a7\n        ldw     .d2t2   *+b15(28),b0\n        ldw     .d2t2   *+b15(32),b4\n        ldw     .d2t2   *+b15(36),b5\n||      b       .s1     contour                 ; B3 untouched: contour returns to the chain\n        addk    .s2     40,b15                  ; pop the frame (the loads have issued)\n        nop     4\n", symbols = { contour = 0x11811E8C, dnf_reset_pending = 0x11837CEC, guard_count = 0x11837CF8, guard_magic = 0x11837CFC, in_wiener = 0x11837CF0, lms_last = 0x11837CE0 }, bytes = "52ecff07f4223c00f442bc00f462bc01f482bc02f4a23c03f4c2bc03f6e23c00f6023d02f622bd02d90f90022a1800002900000358a38000688040036402940100600000a02c8c03f8eb1800290080d158a384d0753694015ae0030092ffff2f00800000100e0090008000002b783e0228000000eac10802f50210002a70be02ebc1880228010000f50214002a763e02eac10802f50290002a7e3e02ebc1080228a9a003e5021000e9aaa3032a7cbe02eac18802e402940100400000780a9c0029008091f402909358208c01f4029401e4223c00e442bc00e462bc01e482bc02e4a23c03e4c2bc03e6e23c00e6023d02e722bd02907115005214800700600000", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "dnr_guard (dsp/target/dnr_guard/dnr_guard.s): zero any NaN, infinity or |x| >= 4.0 in the DNR output and, if there was one, reset dnr_v2b's Wiener, LMS/NLMS and DNF state and count the event"
+evidence = "patches/dnr-guard/README.md#placement-verified"
+
+[[reserve]]
+address = 0x11837CF8
+size = 8
+reason = "guard_count and guard_magic (the count is valid only while guard_magic = 0x47554152)"
+evidence = "patches/dnr-guard/README.md#state-addresses-verified"
