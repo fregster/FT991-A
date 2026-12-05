@@ -3,7 +3,8 @@
 A :class:`Channel` moves bytes: the serial adapter (:mod:`ft991a.cat.serial_port`) or the
 simulated radio (:mod:`ft991a.cat.sim`). :class:`CatClient` is the only thing in the
 package that writes to a channel, and it calls :func:`ft991a.cat.denylist.check` first,
-every time. There is no option to relax the check.
+every time. There is no option to relax the check. The one frame that does not pass it is
+the fixed ``TX1;`` of :meth:`CatClient.key`, which only the SWR scan calls (ADR 0014).
 """
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ if TYPE_CHECKING:
     from ft991a.cat.catalogue import Frame
 
 REJECTED: Final = "?;"
+#: The one transmit frame the client can send, and only through :meth:`CatClient.key`.
+KEY_FRAME: Final = "TX1;"
 
 
 class Channel(Protocol):
@@ -84,13 +87,21 @@ class CatClient:
             CatProtocolError: the radio answered something else.
         """
         self.__send(text, read=False)
-        reply = self.__receive(self.settle_s)
-        if reply == REJECTED:
-            msg = f"{text!r}: the radio answered ?;"
-            raise CatRejectedError(msg)
-        if reply != "":
-            msg = f"{text!r}: unexpected answer {reply!r} to a set"
-            raise CatProtocolError(msg)
+        self.__expect_silence(text)
+
+    def key(self) -> None:
+        """Key the transmitter with ``TX1;``, the one transmit frame the client sends.
+
+        The deny-list still refuses ``TX1;`` through :meth:`set`. Only the tier A SWR scan
+        (:mod:`ft991a.cat.swr_scan`) calls this, inside a guard that sends ``TX0;`` on every
+        exit path (ADR 0014); a test checks that nothing else in the package does.
+
+        Raises:
+            CatRejectedError: the radio answered ``?;``.
+            CatProtocolError: the radio answered something else.
+        """
+        self.__channel.write(KEY_FRAME.encode("ascii"))
+        self.__expect_silence(KEY_FRAME)
 
     def close(self) -> None:
         """Close the channel."""
@@ -103,6 +114,15 @@ class CatClient:
             raise MalformedFrameError(msg)
         self.__channel.write(text.encode("ascii"))
         return frame
+
+    def __expect_silence(self, text: str) -> None:
+        reply = self.__receive(self.settle_s)
+        if reply == REJECTED:
+            msg = f"{text!r}: the radio answered ?;"
+            raise CatRejectedError(msg)
+        if reply != "":
+            msg = f"{text!r}: unexpected answer {reply!r} to a set"
+            raise CatProtocolError(msg)
 
     def __receive(self, timeout_s: float) -> str:
         raw = self.__channel.read_frame(timeout_s)
