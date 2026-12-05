@@ -1,0 +1,39 @@
+# Shared main-loop stage table (WS7, D3.7 F0.4 convention). Every patch set that adds a
+# main-loop stage depends on this one and fills its own 4-byte slot; none patches 0x2793C.
+#
+# The last stage call of the main loop, `jsr @0x511C` at 0x2793C, becomes `jsr @mlx_run`.
+# mlx_run runs the stock stage 0x511C first, unchanged, then calls each filled slot of the
+# 16-longword table at 0x418C0 in order. An erased slot (0xFFFFFFFF) is skipped. With every
+# slot empty the radio behaves as stock (tests/golden/test_main_loop_ext.py). Slot registry
+# and stage contract: patches/main-loop-ext/README.md.
+
+format = 1
+name = "main-loop-ext"
+description = "Main-loop stage table: the last stage call (0x2793C) runs the stock stage, then 16 slots at 0x418C0; empty, it changes nothing."
+target = "main"
+base = "17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd"  # AH067_V0207.SFL V02.07
+
+[[region]]
+name = "main-loop-last-stage"
+start = 0x2793C
+size = 4
+evidence = "patches/main-loop-ext/README.md#hook-site-verified"
+
+[[region]]
+name = "main-loop-ext-code"
+start = 0x41800
+size = 0xC0
+evidence = "analysis/main/code_placement.md#1-free-flash-verified-unless-tagged"
+
+[[patch]]
+address = 0x2793C
+expected = { arch = "h8300-sx", asm = "\tjsr\t@last_stage:24\n", symbols = { last_stage = 0x511C }, bytes = "5e00511c", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+replacement = { arch = "h8300-sx", asm = "\tjsr\t@mlx_run:24\n", symbols = { mlx_run = 0x41800 }, bytes = "5e041800", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Last main-loop stage: call the dispatcher, which runs the stock stage 0x511C first and then every filled slot"
+evidence = "patches/main-loop-ext/README.md#hook-site-verified"
+
+[[section]]
+address = 0x41800
+data = { arch = "h8300-sx", asm = "mlx_run:\n\tjsr\t@last_stage:24\n\tmov.l\ter4,@-er7\n\tmov.l\t#slots,er4\n1:\tmov.l\t@er4+,er0\n\tbmi\t2f\n\tjsr\t@er0\n2:\tcmp.l\t#slots+64,er4\n\tbne\t1b\n\tmov.l\t@er7+,er4\n\trts\n", symbols = { last_stage = 0x511C, slots = 0x418C0 }, bytes = "5e00511c01006df47a04000418c001006d404b025d007a240004190046f001006d745470", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Dispatcher mlx_run: the stock stage 0x511C, then the 16 slots at 0x418C0 in order (erased = empty); preserves er4"
+evidence = "patches/main-loop-ext/README.md#dispatcher-verified"

@@ -24,6 +24,7 @@ VENDOR_READS: Final[Mapping[str, re.Pattern[str]]] = {
     "YI": re.compile(r"YI\d{2}[0-9A-Z-]{8};"),
     "YL": re.compile(r"YL(0\d|1[0-5]);"),
     "YN": re.compile(r"YN[0-3];"),
+    "YS": re.compile(r"YS[01](0\d\d|100)[012]\d\d;"),
     "YX": re.compile(r"YX[01];"),
 }
 

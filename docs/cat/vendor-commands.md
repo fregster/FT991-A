@@ -25,6 +25,7 @@ what can be checked from the registry and the patch sets today (see its docstrin
 | `YL` | DNR level | set, read | proposed (D7.3) | no | `patches/cat-dnr/` |
 | `YP` | DNR raw parameter (tuning) | set, read | reserved (deferred) | no | — |
 | `YX` | Extended-TX state | read only | proposed (D7.5) | no | `patches/ext-tx/` |
+| `YS` | SWR PROTECT state | read only | proposed (D7.7) | no | `patches/swr-protect/` |
 | `YW` | SWR sweep | set (start, stop), read (prepare, status, page) | reserved (D7.8 design; D7.9 implements) | yes | `patches/swr-sweep/` (D7.9) |
 
 Transmits values:
@@ -130,6 +131,25 @@ Deferred by the maintainer (#195): D7.3 does not build it, and the code stays re
 
 - It reports the opt-in menu setting of `SAFETY.md`, nothing else. CAT cannot turn
   extended TX on or off.
+
+### YS: SWR PROTECT state
+
+| form | text |
+|---|---|
+| set | none (`YS` plus anything answers `?;`) |
+| read | `YS;` |
+| answer | `YS P1 P2P2P2 P3 P4P4;` (without spaces, 10 characters in all) |
+
+- **P1:** the menu 163 SWR PROTECT setting: `1` ON, `0` OFF.
+- **P2:** the power cap in force now, in watts, three decimal digits. `100` means no cap
+  (receive, OFF, or no reading has capped this transmission).
+- **P3:** `1` the trip latch is set (RF inhibited until every PTT source is released);
+  `2` no latch now, but a trip happened since power-on; `0` no trip since power-on.
+- **P4:** the last reflection coefficient ρ the protection computed, in per cent, two
+  decimal digits, clamped to `99`. It is `00` until the first valid reading.
+- It reports state only. CAT cannot turn SWR PROTECT off or clear a trip: `EX163` sets are
+  refused (`patches/swr-protect/README.md`), and only the front-panel menu changes it.
+- A build without SWR PROTECT answers `?;`.
 
 ### YW: SWR sweep (reserved; transmits)
 

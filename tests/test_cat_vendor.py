@@ -56,7 +56,7 @@ def test_every_other_form_is_refused(code: str, variant: str) -> None:
     assert str(caught.value) == (f"{text!r} refused: vendor code {code} is sent only as {code};")
 
 
-@pytest.mark.parametrize("code", ["YP", "YS", "WA"])
+@pytest.mark.parametrize("code", ["YP", "YZ", "WA"])
 def test_reserved_and_unregistered_codes_stay_refused(code: str) -> None:
     with pytest.raises(DeniedCommandError, match="not a documented command"):
         check(f"{code};")
@@ -114,6 +114,18 @@ def test_yn_answer_grammar(answer: str, valid: bool) -> None:  # noqa: FBT001
 )
 def test_yl_answer_grammar(answer: str, valid: bool) -> None:  # noqa: FBT001
     assert (VENDOR_READS["YL"].fullmatch(answer) is not None) is valid
+
+
+@pytest.mark.parametrize(
+    ("answer", "valid"),
+    [
+        *[(a, True) for a in ("YS1100000;", "YS1050142;", "YS0100200;", "YS1099299;")],
+        *[(a, False) for a in ("YS2100000;", "YS1101000;", "YS1100300;", "YS110000;")],
+        *[(a, False) for a in ("YS11000000;", "YS;", "YS1A00000;")],
+    ],
+)
+def test_ys_answer_grammar(answer: str, valid: bool) -> None:  # noqa: FBT001
+    assert (VENDOR_READS["YS"].fullmatch(answer) is not None) is valid
 
 
 def test_a_stock_simulated_radio_answers_vendor_reads_with_a_rejection() -> None:

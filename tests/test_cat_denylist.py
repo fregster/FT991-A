@@ -38,7 +38,7 @@ def test_service_codes_are_denied_in_every_form(code: str, suffix: str) -> None:
             check(variant + suffix)
 
 
-@pytest.mark.parametrize("code", ["PE", "VE", *STUBS, "YS", "WA", "HZ"])
+@pytest.mark.parametrize("code", ["PE", "VE", *STUBS, "YZ", "WA", "HZ"])
 def test_undocumented_codes_are_denied(code: str) -> None:
     with pytest.raises(DeniedCommandError, match="not a documented command"):
         check(f"{code};")

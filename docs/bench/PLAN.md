@@ -83,6 +83,7 @@ a round image.
 | P2 | MAIN | `flash-main`, `smoke-test`, `perf-main-pass-time` | none | WS10: the MAIN super-loop pass time on stock, measured passively on the DSP and TFT links; whether MAIN or TFT pass-time work is worth doing | 2.5 h |
 | P3 | TFT | `flash-tft`, `smoke-test`, `perf-tft-paint` | B-T | WS10: the faster scope painters (P `perf-tft-paint`, PW with `tft-waterfall`) draw as stock and as W, and the sweep rate does not drop | 2 h |
 | B0 | MAIN | `flash-main`, `smoke-test`, `swr-scale` | A-M | SWR plan B0: what `RM6` means in true SWR, PO at 5 W and settling, on the stock radio; the scale the SWR scan and SWR PROTECT depend on | 3 h |
+| SP | MAIN | `flash-main`, `smoke-test`, `swr-protect`, `tx-sanity` | A-M | WS7 D7.7: SWR PROTECT (image P) caps, trips, holds during a tune and is stock when OFF; B-F0.1 and B-F0.3 | 3 h |
 
 - **P1 (DSP).** It needs A-D passed and logged, so the DSP rollback path is proven. MAIN
   and TFT are stock. None of these images adds or grows a `.dat` record: each is the stock
@@ -98,6 +99,10 @@ a round image.
   round D (when SWR PROTECT's bench is ready). Nothing is flashed; `flash-main` is A-M's
   stock drill, which still holds. It transmits at 5 W AM only, into the dummy load and the
   100, 150 and 300 Ω resistive loads, with the `swr-scan` tool and a serial terminal.
+- **SP (MAIN).** Runs after B0 has passed, because its expected caps use B0's SWR scale
+  (`swr-protect` needs `swr-scale` first). It flashes image P (`swr-protect` section 2),
+  transmits only into the dummy load and the resistive loads, and rolls back to stock.
+  SWR PROTECT joins `main-final` only after SP passes (ADR 0013).
 - **P2 (MAIN).** Nothing is flashed except the drill. `perf-main-pass-time` is passive:
   a logic analyser on the links, no CAT, on the stock radio. It can run in any MAIN
   sitting with stock MAIN, for example straight after A-M's drill.

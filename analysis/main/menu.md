@@ -270,7 +270,9 @@ Items:
 | 160 DNR RESPONSE | WS7 `menu-dsp` for WS6 (issue #84) | 0xFFB46D bit 0 / 0x282 | `patches/menu-dsp/`; DSP ID 0x7C |
 | 161 DNF SPEED | WS7 `menu-dsp` for WS6 (issue #84) | 0xFFB46D bits 1–2 / 0x282 | `patches/menu-dsp/`; DSP ID 0x7D |
 | 162 DNR ALGORITHM | WS7 `menu-dsp` for WS6 (issue #84) | 0xFFB46D bits 3–4 / 0x282 | `patches/menu-dsp/`; DSP ID 0x7B |
-| 163–169 | unallocated | — | free |
+| 163 SWR PROTECT | WS7 `swr-protect` (D7.7, ADR 0013; default ON) | 0xFFB445 bit 0, inverted (1 = OFF) / 0x25A | `patches/swr-protect/`, descriptor 0x40930; `EX163` sets refused; fail-safe storage, `f0_facts.md` F0.1 |
+| 164–165 | reserved: CW DECODE, CW DEC BW (plan C4) | 0xFFB46D bits 5–7 (plan) | — |
+| 166–169 | unallocated | — | free |
 
 The storage bytes are the end of the 200-byte menu block (§4.2 step 6), so the stock
 EEPROM save and load carry them without change. Items 158 and 159 share 0xFFB46C;
@@ -283,6 +285,16 @@ Run-time RAM (not saved), in the unused tail of the dirty bitmap (§7.2):
 | 0xFF2D98–0xFF2D9A | `menu-dsp` | shadows of DSP IDs 0x7C, 0x7D, 0x7A |
 | 0xFF2D9B | `menu-dsp` | shadow of DSP ID 0x7B (item 162) |
 | 0xFF2D9C–0xFF2D9F | unallocated | |
+
+Project RAM area 0xFFB500–0xFFB7FF (no stock reference, zeroed at start-up by 0x98A;
+`patches/swr-protect/README.md`, verified for D7.7):
+
+| Bytes | Owner | Use |
+|---|---|---|
+| 0xFFB500–0xFFB6FF | reserved: SWR sweep, 512 B (ADR 0015 §3) | |
+| 0xFFB700–0xFFB70F | `swr-protect` | cap, flags, window, counters (`patches/swr-protect/README.md`) |
+| 0xFFB710–0xFFB75F | reserved: CW decoder ring (plan C4) | |
+| 0xFFB760–0xFFB7FF | unallocated | |
 
 Frame 0x21 (and `p`) byte 0x52, built at 0x2F8C2 (stock: bit 6 = menu 115):
 
@@ -310,6 +322,10 @@ Code in free flash (`code_placement.md` §1):
 | 0x40600–0x406FF | `rx-state-bits` (not a menu item; uses 0x40600–0x40663) |
 | 0x40700–0x407FF | `cat-ext` vendor CAT table (not a menu item; code 0x40700–0x40797, slots 0x407C0–0x407FF) |
 | 0x40800–0x408FF | `cat-dnr` vendor CAT handlers YN and YL (not a menu item; uses 0x40800–0x40883 and 0x40890–0x408F3) |
+| 0x40900–0x40FFF | `swr-protect`, item 163, `YS`, stage and hooks (uses 0x40900–0x40D8D; `swr_curve` entry 0x40900, menu-independent, ADR 0015) |
+| 0x41000–0x417FF | reserved: SWR sweep (plan W3) |
+| 0x41800–0x418FF | `main-loop-ext` dispatcher and stage slot table (not a menu item; uses 0x41800–0x41823 and slots 0x418C0–0x418FF) |
+| 0x41900–0x41CFF | reserved: CW decoder (plan C4) |
 
 A new menu item claims a row here and a slot in its patch set's README before it is
 written.

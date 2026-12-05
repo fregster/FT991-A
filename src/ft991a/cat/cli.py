@@ -69,7 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
     diff.add_argument(
         "--include-vendor",
         action="store_true",
-        help="also compare the vendor reads (YI, YL, YN, YX)",
+        help="also compare the vendor reads (YI, YL, YN, YS, YX)",
     )
 
     commands.add_parser("deny-list", help="print the deny-list")

@@ -117,7 +117,7 @@ def transmitting_patch_dirs() -> set[str]:
 
 def test_every_row_says_whether_it_transmits() -> None:
     rows = registry_rows()
-    assert set(rows) == {"YI", "YN", "YL", "YP", "YX", "YW"}
+    assert set(rows) == {"YI", "YN", "YL", "YP", "YX", "YS", "YW"}
     assert {t for _, t, _ in rows.values()} == {"yes", "no"}
     assert [code for code, (_, t, _) in rows.items() if t == "yes"] == ["YW"]
 

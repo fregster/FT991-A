@@ -19,6 +19,9 @@
 "ext-tx-label/ext-tx-label + scope-layout/scope-layout + tft-waterfall/tft-waterfall" = "3648af0a00ffa440a0b760b6337b6f73e1e43f2c475d8a8f203eb72ae763b25d"
 "ext-tx-label/ext-tx-label + tft-waterfall/tft-waterfall" = "9515ad5d937db43c5ef270ae3aef960dac849b7a791b9de5993a31bbaf85ecad"
 
+[main-loop-ext]
+"main-loop-ext/main-loop-ext" = "e859f764006651619878fb5c53523899bce178ace7de39cc9f04835b31645590"
+
 [new-layout]
 "scope-layout/new-layout" = "e406a39f99d033a4156393a1530ba9830bfcf180d2c84286bc26a385ba822bf9"
 "scope-layout/new-layout + tft-waterfall/tft-waterfall" = "172107b21ee92f2343d813af93aa2b37ccf07f71769b5fe2132e874189e0a6ff"
@@ -40,6 +43,10 @@
 "scope-layout/scope-layout + scope-layout/scope-layout-s2" = "6693858a54acd26a4a6d9deaed98c821c654670cb3f6a8fbd1a7f6f7dcfe61e8"
 "scope-layout/scope-layout + scope-layout/scope-layout-s2 + tft-waterfall/tft-waterfall" = "6d5bf44e868c564bb4884736caaba5f4c27f24a9c96fc26078a278c11871b598"
 "scope-layout/scope-layout-s2" = "94fb773e6db3ea8dbe44d1b4b815b2f83e90c7a8bc6970594a9ec9f51dc58cbb"
+
+[swr-protect]
+"menu-ext/menu-ext + cat-ext/cat-ext + main-loop-ext/main-loop-ext + swr-protect/swr-protect" = "44d88008d82577e344adb6e5537217c1c9d5f9e7aa9d7a007dfb9cd6a67cfefa"
+"menu-ext/menu-ext + scope-spans/scope-spans + cat-build-id/cat-build-id + menu-dsp/menu-dsp + scope-frame/scope-frame + menu-display/menu-display + ext-tx/ext-tx-core + ext-tx/ext-tx-menu + tx-status-bit/tx-status-bit + tile-keys/tile-keys + po-in-tx/po-in-tx + menu-waterfall/menu-waterfall + rx-state-bits/rx-state-bits + cat-ext/cat-ext + cat-dnr/cat-dnr + main-loop-ext/main-loop-ext + swr-protect/swr-protect" = "0cfe25dc1db4865e783eea10ae916b8f714eddcf9b6a60822418296f8f709c00"
 
 [tft-waterfall]
 "tft-waterfall/tft-waterfall" = "363789e987ddcd6997ac68ff9a61712b1f096a4f726a1b79e4fc7ca5ff734c06"

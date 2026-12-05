@@ -22,6 +22,7 @@ class Why(Enum):
     BENCH = "bench only: an overlay, canary or diagnostic image, never released"
     SUPERSEDED = "superseded: a later set in the final product does the same job"
     ALTERNATIVE = "an alternative to a set in the final product (built instead of it)"
+    PENDING = "waiting for its own bench session; it joins the final product once that passes"
 
 
 #: Patch sets left out of the final products, each with its reason.
@@ -42,6 +43,14 @@ EXCLUDED: dict[str, tuple[Why, str]] = {
         "the borrow layout of dnr-v2b; the final uses the no-borrow layout of dnr-v2b-nlms",
     ),
     "patches/dnr-v2b/dnr-v2b-canary.toml": (Why.BENCH, "dnr-v2b bench session 2 canary"),
+    "patches/main-loop-ext/main-loop-ext.toml": (
+        Why.PENDING,
+        "only swr-protect fills a slot so far; joins main-final with it (bench session SP)",
+    ),
+    "patches/swr-protect/swr-protect.toml": (
+        Why.PENDING,
+        "ADR 0013: into main-final once docs/bench/swr-protect.md passes (session SP)",
+    ),
     "patches/dsp-noop-hook/dsp-noop-hook.toml": (
         Why.BENCH,
         "diagnostic for the DNR call site; adds nothing for users",

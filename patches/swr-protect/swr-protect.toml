@@ -1,0 +1,125 @@
+# SWR PROTECT (WS7 D7.7, ADR 0013): a software backstop that caps drive power by the
+# measured reflection and ends a transmission into a gross mismatch. Default ON; OFF is
+# stock. SAFETY.md has the user-facing rules. Build together with menu-ext, cat-ext and
+# main-loop-ext (the item, the YS slot and the stage slot); details and verification:
+# patches/swr-protect/README.md.
+#
+# - Cap: the single call of the stock tune override (0x31542) drives
+#   min(effective watts, cap); the cap comes from the 101-byte table that
+#   ft991a.swr_protect generates (ADR 0013 curve), indexed by the 5-sample average of rho.
+# - Stage (main-loop-ext slot 0, every 10-tick pass): the D7.6 host model step for step:
+#   hold on invalid samples (FWD < 10, settle window, ATU or ATAS tuning, RF enable off),
+#   cap only falls in TX, released at the end of TX; trip after 20 valid samples at
+#   rho >= 80 %.
+# - Trip: end TX once via the stock path 0x356CC (CAT TX request cleared first), then
+#   report the TX frequency refused at 0x35AE4 until every PTT source is released.
+# - Indicator: the stock HI-SWR bit (0xFF200D bit 4) is set while the cap is below the
+#   effective power.
+# - Menu 163 SWR PROTECT (0xFFB445 bit 0, 1 = OFF, so a zero byte is ON); EX163 reads,
+#   never sets. YS (read only): state, current cap and last trip.
+
+format = 1
+name = "swr-protect"
+description = "SWR PROTECT (ADR 0013): reflected-power cap at 0x31542, trip and inhibit, HI-SWR indicator, menu 163 (default ON) and read-only YS; needs menu-ext, cat-ext and main-loop-ext."
+target = "main"
+base = "17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd"  # AH067_V0207.SFL V02.07
+
+[[region]]
+name = "power-reference-tune-call"
+start = 0x31542
+size = 4
+evidence = "patches/swr-protect/README.md#cap-site-verified"
+
+[[region]]
+name = "meter-hi-swr-clear"
+start = 0x30B68
+size = 8
+evidence = "patches/swr-protect/README.md#hi-swr-indicator-verified"
+
+[[region]]
+name = "arbiter-in-tx-check"
+start = 0x355C6
+size = 8
+evidence = "patches/swr-protect/README.md#unkey-verified"
+
+[[region]]
+name = "sequencer-tx-frequency-check"
+start = 0x35AE4
+size = 4
+evidence = "patches/swr-protect/README.md#inhibit-verified"
+
+[[region]]
+name = "menu-ext-slot-9"
+start = 0x3F824
+size = 4
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[region]]
+name = "cat-ext-slot-2"
+start = 0x407D0
+size = 8
+evidence = "analysis/main/cat_dispatch.md#61-vendor-table-hook-sites-verified"
+
+[[region]]
+name = "swr-protect-code"
+start = 0x40900
+size = 0x700
+evidence = "analysis/main/code_placement.md#1-free-flash-verified-unless-tagged"
+
+[[region]]
+name = "main-loop-ext-slot-0"
+start = 0x418C0
+size = 4
+evidence = "patches/main-loop-ext/README.md#slot-registry-verified"
+
+[[patch]]
+address = 0x30B68
+expected = { arch = "h8300-sx", asm = "\tbclr\t#4,@meter:32\n", symbols = { meter = 0xFF200D }, bytes = "6a3800ff200d7240", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+replacement = { arch = "h8300-sx", asm = "\tjsr\t@hiswr:24\n\tnop\n\tnop\n", symbols = { hiswr = 0x40A58 }, bytes = "5e040a5800000000", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Meter maths (10-tick pass): clear the stock HI-SWR bit as before, then set it again while the cap is below the effective power, so RI, AI and the TFT show it"
+evidence = "patches/swr-protect/README.md#hi-swr-indicator-verified"
+
+[[patch]]
+address = 0x31542
+expected = { arch = "h8300-sx", asm = "\tjsr\t@tune_override:24\n", symbols = { tune_override = 0x31676 }, bytes = "5e031676", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+replacement = { arch = "h8300-sx", asm = "\tjsr\t@cap_hook:24\n", symbols = { cap_hook = 0x409CC }, bytes = "5e0409cc", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "Power reference: after the stock tune override, drive min(effective watts, cap); the stored setting and the RF PWR display are not on this path"
+evidence = "patches/swr-protect/README.md#cap-site-verified"
+
+[[patch]]
+address = 0x355C6
+expected = { arch = "h8300-sx", asm = "\tbtst\t#0,@conflict:32\n", symbols = { conflict = 0xFF2052 }, bytes = "6a3000ff20527300", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+replacement = { arch = "h8300-sx", asm = "\tjsr\t@unkey:24\n\tnop\n\tnop\n", symbols = { unkey = 0x409F4 }, bytes = "5e0409f400000000", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "PTT arbiter, in TX: the stock test, or once per trip clear the CAT TX request and end TX through the stock path 0x356CC (the following bne is unchanged)"
+evidence = "patches/swr-protect/README.md#unkey-verified"
+
+[[patch]]
+address = 0x35AE4
+expected = { arch = "h8300-sx", asm = "\tjsr\t@freq_check:24\n", symbols = { freq_check = 0x35BFC }, bytes = "5e035bfc", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+replacement = { arch = "h8300-sx", asm = "\tjsr\t@inhibit:24\n", symbols = { inhibit = 0x40A32 }, bytes = "5e040a32", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "TX sequencer RF-enable check: while the trip latch is set, report the TX frequency refused, exactly as stock does out of band, so RF enable stays off"
+evidence = "patches/swr-protect/README.md#inhibit-verified"
+
+[[section]]
+address = 0x3F824
+data = { arch = "h8300-sx", asm = "\t.long\tdesc\n", symbols = { desc = 0x40930 }, bytes = "00040930", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "menu-ext slot 9 (item 163) -> the SWR PROTECT descriptor"
+evidence = "analysis/main/menu.md#7-menu-extension-mx-wrappers-and-registry-verified"
+
+[[section]]
+address = 0x407D0
+data = { arch = "h8300-sx", asm = "\t.ascii\t\"YS\"\n\t.word\t0\n\t.long\tys\n", symbols = { ys = 0x40C6E }, bytes = "5953000000040c6e", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "cat-ext slot 2: YS -> its handler"
+evidence = "analysis/main/cat_dispatch.md#61-vendor-table-hook-sites-verified"
+
+[[section]]
+address = 0x40900
+data = { arch = "h8300-sx", asm = "swr_curve:\n\tmov.l\ter1,@-er7\n\tmov.l\ter2,@-er7\n\tmov.b\tr0h,r1l\n\tcmp.b\t#101,r0l\n\tbcs\t1f\n\tmov.b\t#100,r0l\n1:\textu.w\tr0\n\textu.l\ter0\n\tmov.l\t#table,er2\n\tadd.l\ter0,er2\n\tmov.b\t@er2,r0l\n\tmov.b\tr0l,r0h\n\tcmp.b\tr0l,r1l\n\tbcc\t2f\n\tmov.b\tr1l,r0l\n2:\tmov.l\t@er7+,er2\n\tmov.l\t@er7+,er1\n\trts\ndesc:\n\t.ascii\t\"163 TX GNRL     SWR PROTECT             \"\n\t.long\tm_inc, m_dec, m_isdef, m_setdef, m_fmt, m_exset, m_exread\n\t.byte\t1\n\t.align\t1\nm_inc:\nm_setdef:\n\tbclr\t#0,@setting:32\n\trts\nm_dec:\n\tbset\t#0,@setting:32\n\trts\nm_isdef:\n\tbtst\t#0,@setting:32\n\tbne\t1f\n\torc\t#1,ccr\n\trts\n1:\tandc\t#0xfe,ccr\n\trts\nm_fmt:\n\tmov.l\t#t_on,er1\n\tbtst\t#0,@setting:32\n\tbeq\t2f\n\tmov.l\t#t_off,er1\n2:\tjmp\t@value_copy:24\nm_exset:\n\tjmp\t@ex_refuse:24\nm_exread:\n\tmov.b\t#1,r0l\n\tbtst\t#0,@setting:32\n\tbeq\t3f\n\tmov.b\t#0,r0l\n3:\tjmp\t@ex_digit:24\ncap_hook:\n\tjsr\t@tune_override:24\n\tmov.b\tr0l,@eff:32\n\tbtst\t#0,@setting:32\n\tbne\t4f\n\tmov.w\tr1,@-er7\n\tmov.b\t@cap:32,r1l\n\tbeq\t5f\n\tcmp.b\tr0l,r1l\n\tbcc\t5f\n\tmov.b\tr1l,r0l\n5:\tmov.w\t@er7+,r1\n4:\trts\nunkey:\n\tbtst\t#0,@conflict:32\n\tbne\t7f\n\tbtst\t#0,@setting:32\n\tbne\t6f\n\tbtst\t#1,@flags:32\n\tbeq\t7f\n\tbclr\t#1,@flags:32\n\tbclr\t#7,@cat_tx:32\n\tjsr\t@notify_a:24\n\tjsr\t@notify_b:24\n\tandc\t#0xfb,ccr\n\trts\n6:\torc\t#0x04,ccr\n7:\trts\ninhibit:\n\tjsr\t@freq_check:24\n\tbcc\t8f\n\tbtst\t#0,@setting:32\n\tbne\t8f\n\tbtst\t#0,@flags:32\n\tbeq\t8f\n\tbclr\t#5,@permit:32\n\tandc\t#0xfe,ccr\n8:\trts\nhiswr:\n\tbclr\t#4,@meter:32\n\tbtst\t#0,@setting:32\n\tbne\t9f\n\tbtst\t#2,@flags:32\n\tbeq\t9f\n\tbset\t#4,@meter:32\n9:\trts\nptt_any:\n\tmov.b\t@ptt_a:32,r0l\n\tand.b\t#0xfa,r0l\n\tbne\t10f\n\tbtst\t#1,@ptt_b:32\n\tbne\t10f\n\tbtst\t#1,@ptt_c:32\n\tbne\t10f\n\tbtst\t#7,@cat_tx:32\n10:\trts\nstage:\n\tbtst\t#0,@setting:32\n\tbne\ts_off:16\n\tbtst\t#0,@ticks:32\n\tbeq\ts_ret:16\n\tbtst\t#7,@tx_state:32\n\tbne\ts_tx:16\n\tbclr\t#1,@flags:32\n\tbclr\t#2,@flags:32\n\tbtst\t#0,@flags:32\n\tbeq\ts_clear:16\n\tjsr\t@ptt_any:24\n\tbne\ts_clear:16\n\tbclr\t#0,@flags:32\ns_clear:\n\tmov.b\t#0,r0l\n\tmov.b\tr0l,@cap:32\n\tmov.b\tr0l,@settle:32\n\tmov.b\tr0l,@over:32\n\tmov.b\tr0l,@count:32\n\tmov.b\tr0l,@idx:32\ns_ret:\n\trts\ns_off:\n\tmov.b\t@flags:32,r0l\n\tand.b\t#0x08,r0l\n\tmov.b\tr0l,@flags:32\n\tbra\ts_clear:16\ns_tx:\n\tmov.b\t@settle:32,r1h\n\tmov.b\t#0,r0l\n\tbtst\t#2,@rf_out:32\n\tbeq\t11f\n\tmov.b\t#3,r0l\n\tcmp.b\t#3,r1h\n\tbcc\t11f\n\tmov.b\tr1h,r0l\n\tinc.b\tr0l\n11:\tmov.b\tr0l,@settle:32\n\tbtst\t#2,@rf_out:32\n\tbeq\ts_hold:16\n\tcmp.b\t#3,r1h\n\tbcs\ts_hold:16\n\tbtst\t#7,@atu:32\n\tbne\ts_hold:16\n\tbtst\t#5,@atas:32\n\tbne\ts_hold:16\n\tmov.b\t@fwd:32,r2l\n\tcmp.b\t#10,r2l\n\tbcs\ts_hold:16\n\tmov.b\t@ref:32,r1l\n\tmov.b\tr2l,r0l\n\tdec.b\tr0l\n\tcmp.b\tr0l,r1l\n\tbcs\t12f\n\tmov.b\tr0l,r1l\n12:\tmov.b\t#100,r0l\n\tmulxu.b\tr0l,r1\n\tdivxu.b\tr2l,r1\n\tmov.b\t@over:32,r0l\n\tcmp.b\t#80,r1l\n\tbcc\t13f\n\tmov.b\t#0,r0l\n\tbra\t14f\n13:\tcmp.b\t#0xff,r0l\n\tbeq\t14f\n\tinc.b\tr0l\n14:\tmov.b\tr0l,@over:32\n\tcmp.b\t#20,r0l\n\tbcs\t15f\n\tbtst\t#0,@flags:32\n\tbne\t15f\n\tmov.b\t@flags:32,r0l\n\tor.b\t#0x0b,r0l\n\tmov.b\tr0l,@flags:32\n\tmov.b\tr1l,@last:32\n15:\tmov.b\t@idx:32,r0l\n\tcmp.b\t#5,r0l\n\tbcs\t16f\n\tmov.b\t#0,r0l\n16:\textu.w\tr0\n\textu.l\ter0\n\tmov.l\t#win,er2\n\tadd.l\ter0,er2\n\tmov.b\tr1l,@er2\n\tinc.b\tr0l\n\tcmp.b\t#5,r0l\n\tbcs\t17f\n\tmov.b\t#0,r0l\n17:\tmov.b\tr0l,@idx:32\n\tmov.b\t@count:32,r0l\n\tcmp.b\t#5,r0l\n\tbcc\t18f\n\tinc.b\tr0l\n\tmov.b\tr0l,@count:32\n\tcmp.b\t#5,r0l\n\tbcs\ts_hold:16\n18:\tmov.l\t#win,er2\n\tmov.w\t#0,r0\n\tmov.b\t#5,r3l\n19:\tmov.b\t@er2+,r1l\n\textu.w\tr1\n\tadd.w\tr1,r0\n\tdec.b\tr3l\n\tbne\t19b\n\tmov.b\t#5,r1l\n\tdivxu.b\tr1l,r0\n\tmov.b\t#0xff,r0h\n\tjsr\t@swr_curve:24\n\tmov.b\tr0h,r0l\n\tmov.b\t@cap:32,r1l\n\tbeq\t21f\n\tcmp.b\tr1l,r0l\n\tbcc\ts_hold:16\n21:\tmov.b\tr0l,@cap:32\ns_hold:\n\tbclr\t#2,@flags:32\n\tmov.b\t@cap:32,r0l\n\tbeq\t22f\n\tmov.b\t@eff:32,r1l\n\tcmp.b\tr1l,r0l\n\tbcc\t22f\n\tbset\t#2,@flags:32\n22:\trts\nys:\n\tcmp.b\t#0,r3l\n\tbeq\t28f\n\tjmp\t@reject:24\n28:\tmov.b\t#0x31,r0l\n\tbtst\t#0,@setting:32\n\tbeq\t23f\n\tmov.b\t#0x30,r0l\n23:\tmov.b\tr0l,@params:32\n\tmov.b\t@cap:32,r0l\n\tbne\t24f\n\tmov.b\t#100,r0l\n24:\textu.w\tr0\n\tmov.b\t#100,r1l\n\tdivxu.b\tr1l,r0\n\tadd.b\t#0x30,r0l\n\tmov.b\tr0l,@(params+1):32\n\tmov.b\tr0h,r0l\n\textu.w\tr0\n\tmov.b\t#10,r1l\n\tdivxu.b\tr1l,r0\n\tadd.b\t#0x30,r0l\n\tmov.b\tr0l,@(params+2):32\n\tadd.b\t#0x30,r0h\n\tmov.b\tr0h,@(params+3):32\n\tmov.b\t#0x30,r0l\n\tbtst\t#3,@flags:32\n\tbeq\t25f\n\tmov.b\t#0x32,r0l\n25:\tbtst\t#0,@flags:32\n\tbeq\t26f\n\tmov.b\t#0x31,r0l\n26:\tmov.b\tr0l,@(params+4):32\n\tmov.b\t@last:32,r0l\n\tcmp.b\t#100,r0l\n\tbcs\t27f\n\tmov.b\t#99,r0l\n27:\textu.w\tr0\n\tdivxu.b\tr1l,r0\n\tadd.b\t#0x30,r0l\n\tmov.b\tr0l,@(params+5):32\n\tadd.b\t#0x30,r0h\n\tmov.b\tr0h,@(params+6):32\n\tmov.b\t#0x3b,r0l\n\tmov.b\tr0l,@(params+7):32\n\tmov.b\t#10,r0l\n\tjmp\t@answer:24\nt_on:\n\t.ascii\t\"ON              \"\nt_off:\n\t.ascii\t\"OFF             \"\ntable:\n\t.byte\t100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 97, 92, 87, 83, 78, 75, 71, 68, 64, 61, 59, 56, 54, 52, 49, 48, 46, 44, 42, 41, 39, 38, 36, 35, 34, 33, 29, 26, 22, 19, 15, 12, 9, 8, 7, 6, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5\n\t.align\t1\n", symbols = { answer = 0x2040C, atas = 0xFF204E, atu = 0xFF2021, cap = 0xFFB700, cat_tx = 0xFF202E, conflict = 0xFF2052, count = 0xFFB704, eff = 0xFFB70B, ex_digit = 0x1E37A, ex_refuse = 0x1C958, flags = 0xFFB701, freq_check = 0x35BFC, fwd = 0xFF24CF, idx = 0xFFB705, last = 0xFFB70C, meter = 0xFF200D, notify_a = 0x35D12, notify_b = 0x35D62, over = 0xFFB703, params = 0xFF8FF6, permit = 0xFF2011, ptt_a = 0xFF2012, ptt_b = 0xFF2013, ptt_c = 0xFF2015, ref = 0xFF2D80, reject = 0x203FA, rf_out = 0xFFFBA4, setting = 0xFFB445, settle = 0xFFB702, ticks = 0xFF2007, tune_override = 0x31676, tx_state = 0xFF200B, value_copy = 0x19936, win = 0xFFB706 }, bytes = "01006df101006df20c09a8654502f864175017707a0200040d280a8268280c801c8944020c9801006d7201006d71547031363320545820474e524c20202020205357522050524f544543542020202020202020202020202000040976000409800004098a000409760004099c000409b6000409ba01006a3800ffb445720054706a3800ffb445700054706a3000ffb445730046040401547006fe54707a0100040d086a3000ffb445730047067a0100040d185a0199365a01c958f8016a3000ffb44573004702f8005a01e37a5e0316766aa800ffb70b6a3000ffb445730046126df16a2900ffb70047061c8944020c986d7154706a3000ff2052730046326a3000ffb445730046266a3000ffb7017310471e6a3800ffb70172106a3800ff202e72705e035d125e035d6206fb5470040454705e035bfc441e6a3000ffb445730046146a3000ffb7017300470a6a3800ff2011725006fe54706a3800ff200d72406a3000ffb445730046126a3000ffb701732047086a3800ff200d704054706a2800ff2012e8fa461c6a3000ff2013731046126a3000ff2015731046086a3000ff202e737054706a3000ffb4457300586000666a3000ff20077300587000586a3000ff200b7370586000606a3800ffb70172106a3800ffb70172206a3000ffb7017300587000105e040a7e586000086a3800ffb7017200f8006aa800ffb7006aa800ffb7026aa800ffb7036aa800ffb7046aa800ffb70554706a2800ffb701e8086aa800ffb7015800ffcc6a2100ffb702f8006a3000fffba47320470af803a10344040c180a086aa800ffb7026a3000fffba47320587000f2a103585000ec6a3000ff20217370586000e06a3000ff204e7350586000d46a2a00ff24cfaa0a585000c86a2900ff2d800ca81a081c8945020c89f864508151a16a2800ffb703a9504404f8004006a8ff47020a086aa800ffb703a814451e6a3000ffb701730046146a2800ffb701c80b6aa800ffb7016aa900ffb70c6a2800ffb705a8054502f800175017707a0200ffb7060a8268a90a08a8054502f8006aa800ffb7056a2800ffb704a805440e0a086aa800ffb704a805585000367a0200ffb70679000000fb056c29175109101a0b46f6f9055190f0ff5e0409000c086a2900ffb70047061c98584000066aa800ffb7006a3800ffb70172206a2800ffb70047126a2900ffb70b1c9844086a3800ffb70170205470ab0047045a0203faf8316a3000ffb44573004702f8306aa800ff8ff66a2800ffb7004602f8641750f964519088306aa800ff8ff70c081750f90a519088306aa800ff8ff880306aa000ff8ff9f8306a3000ffb70173304702f8326a3000ffb70173004702f8316aa800ff8ffa6a2800ffb70ca8644502f8631750519088306aa800ff8ffb80306aa000ff8ffcf83b6aa800ff8ffdf80a5a02040c4f4e20202020202020202020202020204f4646202020202020202020202020206464646464646464646464646464646464646464646464646464646464646464646464615c57534e4b4744403d3b38363431302e2c2a292726242322211d1a16130f0c0908070605050505050505050505050505050505050505050505050505050505050500", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "SWR PROTECT: swr_curve at 0x40900 (the menu-independent curve and cap, ADR 0015), item 163 descriptor and cases, the cap, unkey, inhibit and HI-SWR helpers, the main-loop stage, the YS handler and the 101-byte cap table generated by ft991a.swr_protect"
+evidence = "patches/swr-protect/README.md#how-it-works-verified"
+
+[[section]]
+address = 0x418C0
+data = { arch = "h8300-sx", asm = "\t.long\tstage\n", symbols = { stage = 0x40AA6 }, bytes = "00040aa6", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "main-loop-ext slot 0 -> the SWR PROTECT stage"
+evidence = "patches/main-loop-ext/README.md#slot-registry-verified"

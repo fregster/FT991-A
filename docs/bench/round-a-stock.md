@@ -123,7 +123,7 @@ Updater, TFT: the official `TFW.exe` V02.00, SHA-256
 1. Flash **S-MAIN** with `flash-main` (stock to stock), do the reset, run `smoke-test`.
    **Expect:** passes. **Record:** updater messages and time taken.
 2. `cat-conformance` 5.1: record `stock.json` and `stock-2.json` and diff them.
-   **Expect:** `fail 0`; `denied 2`; `skipped 4` (`YI;`, `YL;`, `YN;`, `YX;`); `0 difference(s)`.
+   **Expect:** `fail 0`; `denied 2`; `skipped 5` (`YI;`, `YL;`, `YN;`, `YS;`, `YX;`); `0 difference(s)`.
 3. Menu: go to item 153 and turn one step clockwise. **Expect:** item 001. `EX153;`
    answers with its value; `EX154;` answers `?;`. Menu 116 turned down stops at 50 kHz.
 4. `tx-sanity` on S-MAIN (dummy load): the stock numbers for power, ALC, spectral purity
