@@ -1,0 +1,8 @@
+- Done: D11.1c (lab), PR #272: `nlms-refined`'s 2.7–3.2 s burst recovery.
+  - Cause confirmed: D11.1b's smoothed power `ps` (tau 0.5 s). Without smoothing, or with only `ps` swapped for the no-burst value, recovery is 0–0.32 s.
+  - Chosen on the tuning set: `nlms-refined-ceil`, a ceiling `ps = min(ps, 8·p)` in the energy pass only; the D11.2 tap loop is unchanged. About +10 cycles per block (inferred).
+  - Held-out: recovery 0–0.32 s on voice, CW and data; 30 D11.1 FAIL cells (from 32); full scale, headroom (≥ +7.8 dBFS) and level independence kept.
+  - **The frozen gate is not met**: peak gain after the burst is up to 1.1 dB above the (still suppressed) `nlms-refined`; one cell 0.20 s against stage A's 0.00 s; two new voice + impulsive FAIL cells (−1.3 and −1.5 dB).
+- Next: the maintainer's decision (`lab/reports/d11.1c-nlms-burst-recovery.md` §8): adopt `nlms-refined-ceil` anyway (then D11.2b kernel change and a D11.3 re-pin), keep `nlms-refined`, or re-run with a revised frozen gate.
+- Blocked: D11.2b and any D11.3 re-pin wait on that decision. The D11.2 kernel and the pinned `dnr-v2b-nlms` image are unchanged.
+- Bench: none now. If the ceiling is adopted, round C's DF pin changes and a CW burst-recovery step is wanted.
