@@ -1,4 +1,4 @@
-- Done: D11.1c (lab), PR #<n>: `nlms-refined`'s 2.7–3.2 s burst recovery.
+- Done: D11.1c (lab), PR #272: `nlms-refined`'s 2.7–3.2 s burst recovery.
   - Cause confirmed: D11.1b's smoothed power `ps` (tau 0.5 s). Without smoothing, or with only `ps` swapped for the no-burst value, recovery is 0–0.32 s.
   - Chosen on the tuning set: `nlms-refined-ceil`, a ceiling `ps = min(ps, 8·p)` in the energy pass only; the D11.2 tap loop is unchanged. About +10 cycles per block (inferred).
   - Held-out: recovery 0–0.32 s on voice, CW and data; 30 D11.1 FAIL cells (from 32); full scale, headroom (≥ +7.8 dBFS) and level independence kept.
