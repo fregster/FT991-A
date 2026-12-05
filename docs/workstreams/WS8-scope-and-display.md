@@ -43,6 +43,8 @@ and span code). Audio spectrum: WS2 D2.4, WS3 D3.3, WS7 D7.1 (CAT namespace).
 | D8.2 | **Audio-spectrum over CAT.** The DSP computes AF bins (reusing its FFT), MAIN relays them through a vendor command, and a host viewer draws a spectrum and waterfall. | Host tests with simulated data. Bench test. CPU budget respected. |
 | D8.3 | **The selected scope and TFT improvements**, built as patch sets. | Per-item gates set in D8.1. |
 | D8.4 | **Full 10-bit ADC samples** for the scope and waterfall. Use the existing 10-bit getter (0x0C00250A) instead of the top-8-bit value, and carry the extra resolution through D8.3's reference-level/range window, so a narrow window doesn't band into a few colours. Display-only. Builds on D8.3 item 1. | Host model shows the gain from 10-bit samples at narrow windows (number of distinct colours used, banding). Wide-window output identical to D8.3 alone (golden test). Bench: no extra sweep time or display lag. |
+| D8.5 | **TFT facts for the CW decoder** (plan `docs/plans/swr-and-cw-decode.md`) F0.9: font-4 glyph coverage; whether frame bytes 20–29 draw outside C4FM. | Notes merged, tagged verified. |
+| D8.6 | **Shared panel for CW text and the SWR sweep plot** (plan `docs/plans/swr-and-cw-decode.md`, W5 and C7): one panel in the lower half of the waterfall area, as a layout state, showing decoded CW text or the latest sweep plot. One MAIN→TFT data path, one layout reservation, one paired release. Design now; **build decision after the sweep (W4) and CW decoder (C6) benches pass**. | Maintainer approves the design and then decides to build; paired MAIN+TFT release; bench. |
 
 ## Risks and open questions
 

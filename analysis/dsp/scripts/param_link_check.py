@@ -10,8 +10,9 @@ code. Nothing from the firmware is executed. It:
  2. replays the uncalled duplicate 0x1180EEB4 and checks that it enables the same ids;
  3. lists every MVKL/MVKH address formed in the parameter array 0x1183200C-0x1183210B
     (as ids) and in the gate table 0x1183210C-0x1183220B, with their sites;
- 4. checks the facts NOTES 12 relies on: the memset length, that ids 0x7A-0x7D are neither
-    gated nor addressed, and the 0xF0 reply bytes.
+ 4. checks the facts NOTES 12 relies on: the memset length, that ids 0x7A-0x7D (v2b) and
+    0x73-0x75 (CW decoder, NOTES 12.6) are neither gated nor addressed, and the 0xF0 reply
+    bytes.
 
 Usage: python3 -I param_link_check.py AH067_V0112.dat /path/to/tic6x-elf-objdump
 Exit status 0 when every check holds, 1 otherwise. Lab-notebook code.
@@ -159,6 +160,10 @@ def main():
             words.get(0x1180EF86) == '5b12' and words.get(0x1180EFA0) == '2b22',
         'ids 0x7A-0x7D not gated': not set(range(0x7A, 0x7E)) & set(gates),
         'ids 0x7A-0x7D not addressed': not set(range(0x7A, 0x7E)) & set(ids),
+        # CW decoder ids proposed by WS2 D2.6 (NOTES 12.6): C, Q and A
+        'ids 0x73-0x75 not gated': not set(range(0x73, 0x76)) & set(gates),
+        'ids 0x73-0x75 not addressed': not set(range(0x73, 0x76)) & set(ids),
+        'ids 0x73-0x75 have no start-up default': not {PARAM + 2 * i for i in range(0x73, 0x76)} & set(init),
         '0xF0 reply 0x0C then 0x01 (mvk 12 at 0x1180EC94, mvk 1 at 0x1180EC96)':
             words.get(0x1180EC94) == '8e26' and words.get(0x1180EC96) == '2626',
     }

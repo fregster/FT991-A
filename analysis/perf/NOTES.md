@@ -1092,3 +1092,124 @@ FAST; from the (a2) baseline, 216.4k (−86.7 %) and 101.6k (−84.8 %). What re
 worst NORMAL block [measured, per-function profile]: `wnr_bins` 12,190, the butterflies
 11,018 and their driver 2,460, `wnr_wmac` 3,366, `cfft` 1,118, `wnr_bitrev` 1,062,
 `wnr_copy` 655, the split and merge steps 1,097, the rest of `wnr_process` 274.
+
+## 10. D10.10: stock CW APF FIR loops (stage 0x1180692C): already at the identical floor
+
+Date: 2026-12-04. Brief: a light pass, rewriting the APF FIR loops as SPLOOPs if that
+gives a cheap saving. Result: **stopped before writing code.** The stock FIR inner loops
+are already SPLOOPs at the bit-identical floor, so a loop rewrite has no tap cost to win.
+No patch set was built. The input is `analysis/features/apf_stock.md` (WS11 D11.5a).
+
+### 10.1 The run routine 0x11814970 [verified, listing]
+
+All seven FIRs (A_t and B_t at 291/189/101 taps, C at 91) run through the one routine
+0x11814970, called three times per sample from 0x118062D4 (`callp` at 0x11806470/
+0x11806498, 0x118064F8 and 0x11806514). Per call it:
+
+1. stores x at `line[idx]`, then sets `idx = (idx + 1) mod N` through the signed remainder
+   0x118168E0 (a SUBC loop run in the delay slots of stacked branches);
+2. runs `Σ line[(idx + k) mod N] · table[k]` as **two `sploopd 4` loops** (0x118149C2 and
+   0x118149F6), split at the wrap of the circular line, with the second skipped when it
+   is empty. Each body is `ldw ‖ ldw; (nop 4); mpysp; nop 3; addsp a3,a5,a5`. The
+   accumulator a5 starts at +0.0 and the second loop continues it, so the sum is one
+   chain in tap order.
+
+The first loop sits in a fetch packet with the PROT bit set (header 0xE1700004 at
+0x118149DC), so its load pair costs 4 NOP cycles, the same as the second loop's explicit
+`nop 4`.
+
+**ii = 4 is the floor for this sum [verified, SPRUFE8B].** ADDSP has 3 delay slots, so an
+`addsp` that reads the previous one's result can issue at most every 4 cycles. Keeping
+stock's operations in stock's order (one accumulator, tap order, +0.0 start), as WS10's
+identical class requires, leaves nothing to gain inside the loop. The D11.5a estimate of
+"4 cycles per tap" was right; it was not a sign of a slow loop.
+
+### 10.2 Measured cost [measured in the interpreter; remainder stub inferred]
+
+`analysis/perf/scripts/apf_fir_cost.py` runs stock 0x11814880–0x11814A1F in
+`tests/c674x_emu.py` on concrete random data (seed 1) and checks each result bit for bit
+against a plain float sum in the same order. All runs matched. The script adds four
+model extensions locally (§10.4). The remainder 0x118168E0 is a stub that charges 16
+cycles, counted by hand from the listing [inferred]; the CALLP's own 6 cycles are
+modelled.
+
+| FIR | taps N | cycles per call | of which overhead |
+|---|---|---|---|
+| A_1, B_1 | 291 | 1,243 | 79 |
+| A_2, B_2 | 189 | 835 | 79 |
+| A_3, B_3 | 101 | 483 | 79 |
+| C | 91 | 443 | 79 |
+
+That is 4N + 79 per call (4N + 68 when idx = N − 1 and the second loop is skipped,
+1 call in N). The 79 cycles of overhead are about 22 for the remainder and its CALLP,
+about 12 for the two loop drains, and the rest for setup and return.
+
+Per 48-sample block in CW with APF on, FIRs only (three calls per sample):
+
+| type | menu 111 | taps per sample | FIR cycles per block | of which taps (4 per tap) | of which overhead |
+|---|---|---|---|---|---|
+| 1 | NARROW | 673 | 140,592 | 129,216 | 11,376 |
+| 2 | MEDIUM | 469 | 101,424 | 90,048 | 11,376 |
+| 3 | WIDE | 293 | 67,632 | 56,256 | 11,376 |
+
+These are 9.5 %, 6.9 % and 4.6 % of the 1,474,560-cycle block. The rest of the stage
+(three `sinf` calls, phase updates, mixers, gain) is not measured: about 6–10k cycles
+per block, inferred in `apf_stock.md` §5. The interpreter does not model cache or memory
+stalls; their share on the radio is unverified.
+
+### 10.3 What an identical rewrite could still save [inferred]
+
+1. **Overhead trim, in place (light).** Replace the remainder call with a compare and
+   conditional subtract, and run one SPLOOP with an in-loop wrap of the line pointer
+   (`ldw *p++`, `cmpeq p,end`, `[c] mv start,p`: a 3-cycle recurrence, which fits
+   ii = 4). Estimated 4N + ~25 per call: about **7.8k cycles per block** saved for every
+   type (0.5 % of the block; 5.5 % of the NARROW FIR cost, 11.5 % of WIDE). Doing just
+   the remainder saves about 2.9k. Proving stock by translation validation first needs
+   §10.4's four extensions in `tests/c674x_emu.py` and a model of SUBC/NORM, or a
+   proof that treats the remainder as an uninterpreted function.
+2. **Several independent chains (not light).** The only way under 4 cycles per tap,
+   with every sum kept in stock's order, is to run independent sums side by side.
+   Within one sample, A → B → C are dependent. Across samples they are not: A(n + 1)
+   needs only x(n + 1) and φ1, so one kernel can run A(n + 1), B(n) and C(n − 1) as
+   three accumulators. C (91 taps) fits inside N ≥ 101. Each line keeps its own pointer
+   and wrap, which costs 9 of the 16 .L/.S slots and 6 of the 8 load slots per 4-cycle
+   iteration. That gives about 4N + ~150–250 per sample instead of 2 × 4N + 364 + 237:
+   about **−75k (NARROW), −55k (MEDIUM), −39k (WIDE)** cycles per block (±2.4k). It needs a
+   rewrite of the per-sample routine 0x118062D4 and the stage loop 0x11806AC0 (pipeline
+   fill and drain inside each block). It also moves φ1's `sinf` one sample ahead of φ2
+   and φ3's, which is identical only if 0x11813B20 is a pure function [unverified: it
+   calls 0x11816E60 and 0x118172A0]. The proof would cover the whole per-sample routine,
+   with `sinf` as an uninterpreted function. Several days' work, not a light pass.
+   Interleaving several outputs of one FIR (four chains, about 1 cycle per tap) would
+   need a linear copy of each line, N + 47 floats; there is no verified free RAM for
+   that.
+
+### 10.4 Interpreter gaps found [verified against SPRUFE8B; not fixed in `tests/`]
+
+Running stock needed four things that `tests/c674x_emu.py` refuses. Each is modelled only
+inside the lab script:
+
+- **SPLOOPD** (SPRUFE8B 7.5.1.2, 7.9.3, table 7-4): ILC is written in parallel with the
+  SPLOOPD, and for ii ≥ 4 the loop runs ILC + 1 times. The interpreter handles only
+  SPLOOP.
+- **A protected load inside an SPLOOP body**: the interpreter refuses it as outside the
+  model. Table 3-14 says PROT adds 4 NOP cycles after every load in the fetch packet; the
+  script treats it as a load plus `nop 4`. SPRUFE8B 7.7.3.3 mentions "the NOP cycles
+  associated with … protected LD instructions" in an SPLOOP context, so the form is
+  allowed. How a protected load is held in the loop buffer is not described
+  [inferred].
+- **Post-loop code inside the epilog** (`spkernel 0,3` with dynlen 10, ii 4, followed by
+  `bnop …,5`): the script allows it only when the post-loop code is a lone BNOP whose
+  NOP cycles cover the rest of the epilog.
+- **Cross-path reads of load results.** SPRUFE8B 7.15.2: "No stall is required or
+  inserted when the register being read has data placed by a load instruction." 7.16's
+  assembler rule ("cannot be written in the previous cycle") is about that stall, so
+  a loop-buffer instruction may read a just-loaded register over the cross path, as
+  stock's `mpysp .M1X a0,b0,a3` does in the cycle b0 lands. The interpreter refuses this
+  in the loop buffer, and outside it charges a 1-cycle stall that does not exist. That
+  is conservative for the proofs: it rejects some valid code and over-counts some
+  cycles; it never accepts invalid code. For whoever audits the interpreter.
+
+With `drain=True` (§9.7) the stock routine still gives the same results. The interpreter
+models interrupts only at packet boundaries outside the loop buffer, so this does not
+test interrupts inside the SPLOOPs.
