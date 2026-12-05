@@ -1,6 +1,7 @@
 """The ``YW`` grammar and its conformance cases (WS7 D7.8, ``docs/cat/yw-sweep.md``)."""
 
 import re
+from pathlib import Path
 
 import pytest
 
@@ -31,7 +32,6 @@ from ft991a.cat.yw import (
     Reason,
     State,
     Status,
-    Step,
     Sweep,
     check_sweep,
     page_answer,
@@ -42,8 +42,9 @@ from ft991a.cat.yw import (
     start_frame,
     status_answer,
 )
+from ft991a.cat.yw_bench import fill
 from ft991a.cat.yw_sim import SweepSimulatedRadio
-from yw_runner import ask, fill, run_case
+from yw_runner import bench
 
 SWEEP = Sweep(1234, 14_100_000, 100_000, 11, "5")
 
@@ -66,6 +67,7 @@ def test_forms() -> None:
 def test_codes_are_stable() -> None:
     assert [int(s) for s in State] == [0, 1, 2, 3, 4, 5]
     assert [int(f) for f in Flag] == [0, 1, 2, 3, 4]
+    assert 36 not in set(Reason)  # PROTECT_OFF, dropped by ADR 0015 before release; never reuse
     assert {r.name: int(r) for r in Reason} == {
         "NONE": 0,
         "FINISHED": 1,
@@ -84,7 +86,6 @@ def test_codes_are_stable() -> None:
         "TUNER_ON": 33,
         "SPLIT_ON": 34,
         "CLARIFIER_ON": 35,
-        "PROTECT_OFF": 36,
         "HOST_STOP": 40,
         "CAT_SET": 41,
         "REJECTED_FRAME": 42,
@@ -230,13 +231,13 @@ def test_prepare_answer() -> None:
 # --------------------------------------------------------------------------- conformance
 
 
-@pytest.mark.parametrize("case", CONFORMANCE, ids=lambda case: case.name)
-def test_conformance_case_passes_on_the_model(case: Case) -> None:
-    radio = SweepSimulatedRadio()
-    log = run_case(radio, case)
-    assert log
-    assert radio.tx == "0"
-    assert radio.drive_w == 0
+def test_every_conformance_case_passes_on_the_model(tmp_path: Path) -> None:
+    for case in CONFORMANCE:
+        radio = SweepSimulatedRadio()
+        [result] = bench(radio, tmp_path, (case,))
+        assert result.passed, (case.name, result.detail)
+        assert result.exchanges
+        assert (radio.tx, radio.drive_w, radio.keys) == ("0", 0, 0)
 
 
 @pytest.mark.parametrize("case", CONFORMANCE, ids=lambda case: case.name)
@@ -245,13 +246,18 @@ def test_a_case_that_sends_a_start_form_is_marked_as_keying(case: Case) -> None:
     assert case.keys is starts
 
 
-def test_only_marked_cases_key_the_model() -> None:
+def test_only_marked_cases_key_the_model(tmp_path: Path) -> None:
     for case in CONFORMANCE:
         radio = SweepSimulatedRadio()
-        run_case(radio, case)
-        assert radio.keys == 0  # never through stock TX1
+        bench(radio, tmp_path, (case,))
         if not case.keys:
             assert radio.sweeps == 0, case.name
+
+
+def test_no_case_sends_a_keying_stock_frame() -> None:
+    for case in CONFORMANCE:
+        for step in case.steps:
+            assert step.send not in {"TX1;", "TX2;", "MX1;"}
 
 
 def test_cases_cover_the_cat_checkable_controls() -> None:
@@ -267,13 +273,6 @@ def test_every_frame_fits_the_receive_record() -> None:
             assert len(fill(step.send, {"token": "0001", "ag": "000"})) <= MAX_FRAME
 
 
-def test_the_runner_reports_a_mismatch_and_a_step_that_never_settles() -> None:
-    radio = SweepSimulatedRadio()
-    with pytest.raises(AssertionError, match="wanted"):
-        run_case(radio, Case("x", (), (Step(STATUS, "YW1.*"),), keys=False))
-    never = Step(STATUS, r"YW.*", until="never", repeats=3)
-    with pytest.raises(AssertionError, match="never reached"):
-        run_case(radio, Case("y", (), (never,), keys=False))
-    assert ask(radio, "FA;") == "FA014200000;"
+def test_fill() -> None:
     assert fill(r"FA{fa}\d{6}", {"fa": "1"}) == r"FA1\d{6}"
     assert re.fullmatch(fill(r"\d{2}", {}), "12")

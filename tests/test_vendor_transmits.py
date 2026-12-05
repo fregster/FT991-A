@@ -5,8 +5,9 @@ What can be checked today, without a firmware patch for the transmitting code:
 - **Registry:** every row says ``yes`` or ``no``; ``YW`` is the only ``yes``.
 - **Definitions:** a ``no`` code's definition never describes keying; the ``yes`` code's
   definition has a two-step start, a stop form, and maps all twelve ADR 0012 controls.
-- **Client:** the PC client cannot send any form of a transmitting code (it is reserved),
-  and the registered reads it may send are all ``no`` codes.
+- **Client:** the client's read and set refuse every form of a transmitting code, and the
+  registered reads it may send are all ``no`` codes. The one way ``YW`` reaches a radio is
+  the bench entry point (ADR 0015 §4), checked in ``tests/test_cat_yw_bench.py``.
 - **Patch sets:** no MAIN patch set writes a keying bit or calls a keying routine, except a
   patch set listed for a ``yes`` code. The scan resolves ``@0x...`` and ``@symbol``
   operands of ``bset``/``bst``/``bnot``/``bist``, byte stores and ``jsr``/``jmp``; it cannot

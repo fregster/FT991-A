@@ -37,6 +37,7 @@ from ft991a.cat.yw_sim import (
     Event,
     SweepSimulatedRadio,
 )
+from ft991a.swr_protect import TRIP_RHO_PERCENT, cap_watts
 from yw_runner import ask
 
 if TYPE_CHECKING:
@@ -123,7 +124,7 @@ def test_a_full_sweep() -> None:
     assert {page(radio, i)[1:] for i in range(11)} == {(120, Flag.VALID)}
     assert ask(radio, "YW3011;") == "?;"
     assert radio.state["MS;"] == "MS2;"  # control 9: restored
-    assert radio.state["FA;"] == "FA014200000;"
+    assert radio.state["FA;"] == "FA014150000;"  # ADR 0015: parked on the minimum
     assert radio.state["MD0;"] == "MD02;"
     assert radio.tx == "0"
 
@@ -296,13 +297,25 @@ def test_1_only_a_prepare_answered_then_echoed_at_once_starts(
 
 
 @pytest.mark.parametrize(
-    ("stored", "cap", "drive"),
-    [(50, 100, 10), (100, 100, 10), (5, 100, 5), (8, 100, 8), (50, 6, 6), (5, 5, 5), (7, 6, 6)],
+    ("stored", "rho", "drive"),
+    [
+        (50, 0, 10),
+        (100, 0, 10),
+        (5, 0, 5),
+        (8, 0, 8),
+        (50, 66, 10),  # cap 12 W
+        (50, 68, 8),
+        (50, 70, 6),
+        (50, 72, 5),
+        (5, 72, 5),
+        (7, 70, 6),
+    ],
 )
-def test_2_power_is_the_lowest_of_10_w_the_setting_and_the_protect_cap(
-    stored: int, cap: int, drive: int
+def test_2_power_is_the_lowest_of_10_w_the_setting_and_the_protect_curve(
+    stored: int, rho: int, drive: int
 ) -> None:
-    radio = SweepSimulatedRadio(cap_w=lambda _f: cap, answers={"PC;": f"PC{stored:03d};"})
+    assert drive == min(10, stored, cap_watts(rho))
+    radio = SweepSimulatedRadio(rho=lambda _f: rho, answers={"PC;": f"PC{stored:03d};"})
     start(radio)
     assert radio.drive_w == drive
     run(radio, 3_000)
@@ -312,10 +325,17 @@ def test_2_power_is_the_lowest_of_10_w_the_setting_and_the_protect_cap(
 
 
 def test_2_the_cap_follows_the_frequency() -> None:
-    radio = SweepSimulatedRadio(cap_w=lambda f: 5 if f >= 14_150_000 else 33)
+    radio = SweepSimulatedRadio(rho=lambda f: 72 if f >= 14_150_000 else 60)
     start(radio)
     run(radio, 3_000)
     assert radio.drive_log == [10] * 5 + [5] * 6
+
+
+@pytest.mark.parametrize("protect_on", [True, False])
+def test_2_the_curve_applies_whatever_the_protect_menu_says(protect_on: bool) -> None:  # noqa: FBT001
+    radio = SweepSimulatedRadio(protect_on=protect_on, rho=lambda _f: 70)
+    assert start(radio) == ""  # ADR 0015 §2: no refusal with PROTECT off
+    assert radio.drive_w == 6
 
 
 # --------------------------------------------------------------------------- control 3
@@ -588,8 +608,18 @@ def test_7_over_range_is_not_invalid() -> None:
     assert {page(radio, i) for i in range(11)} == {(None, 120, Flag.OVER_RANGE)}
 
 
+@pytest.mark.parametrize(
+    ("rho", "trips"), [(TRIP_RHO_PERCENT - 1, False), (TRIP_RHO_PERCENT, True)]
+)
+def test_7_swr_trip_level(rho: int, trips: bool) -> None:  # noqa: FBT001
+    radio = SweepSimulatedRadio(rho=lambda _f: rho)
+    start(radio)
+    run(radio, 3_000)
+    assert (status(radio)[1] is Reason.SWR_TRIP) is trips
+
+
 def test_7_swr_trip() -> None:
-    radio = SweepSimulatedRadio(trip=lambda f: f >= 14_120_000)
+    radio = SweepSimulatedRadio(rho=lambda f: 80 if f >= 14_120_000 else 0)
     start(radio)
     run(radio, 3_000)
     assert status(radio) == (State.STOPPED, Reason.SWR_TRIP, 3, 11)
@@ -698,6 +728,65 @@ def test_9_frames_while_unkeying() -> None:
     assert radio.keys == 0
 
 
+@pytest.mark.parametrize(
+    ("swr", "original", "parked"),
+    [
+        # a single minimum wins wherever the original frequency is
+        ({14_160_000: 10}, 14_200_000, 14_160_000),
+        # a tie goes to the point nearest the original frequency
+        ({14_120_000: 10, 14_180_000: 10}, 14_200_000, 14_180_000),
+        ({14_120_000: 10, 14_180_000: 10}, 14_100_000, 14_120_000),
+        # equally near: the lower frequency
+        ({14_140_000: 10, 14_160_000: 10}, 14_150_000, 14_140_000),
+    ],
+)
+def test_9_a_complete_sweep_parks_on_the_minimum(
+    swr: dict[int, int], original: int, parked: int
+) -> None:
+    radio = SweepSimulatedRadio(
+        load=lambda f: (120, swr.get(f, 50), False),
+        answers={"FA;": f"FA{original:09d};", "MD0;": "MD01;", "MS;": "MS2;"},
+    )
+    start(radio)
+    run(radio, 3_000)
+    assert status(radio)[:2] == (State.DONE, Reason.FINISHED)
+    assert radio.state["FA;"] == f"FA{parked:09d};"
+    assert (radio.state["MD0;"], radio.state["MS;"], radio.state["PC;"]) == (
+        "MD01;",
+        "MS2;",
+        "PC050;",
+    )
+
+
+def test_9_invalid_points_are_never_the_minimum() -> None:
+    loads = {14_100_000: (5, 0, False), 14_110_000: (120, 255, True)}
+    radio = SweepSimulatedRadio(load=lambda f: loads.get(f, (120, 40, False)))
+    start(radio)
+    run(radio, 3_000)
+    assert status(radio)[:2] == (State.DONE, Reason.FINISHED)
+    assert radio.state["FA;"] == "FA014200000;"  # the tie at 40 goes nearest the original
+
+
+def test_9_no_valid_point_restores_the_original_frequency() -> None:
+    radio = SweepSimulatedRadio(load=lambda _f: (120, 255, True))
+    radio.state["FA;"] = "FA014050000;"
+    start(radio)
+    run(radio, 3_000)
+    assert status(radio)[:2] == (State.DONE, Reason.FINISHED)
+    assert radio.state["FA;"] == "FA014050000;"
+
+
+def test_9_a_stopped_sweep_restores_the_original_frequency() -> None:
+    radio = SweepSimulatedRadio(load=lambda f: (120, 10 if f == 14_100_000 else 50, False))
+    start(radio)
+    run(radio, 600)
+    assert page(radio, 0)[2] is Flag.VALID
+    ask(radio, STOP)
+    radio.advance(UNKEY_MS)
+    assert status(radio)[:2] == (State.STOPPED, Reason.HOST_STOP)
+    assert radio.state["FA;"] == "FA014200000;"
+
+
 # --------------------------------------------------------------------------- control 10
 
 
@@ -765,7 +854,7 @@ def test_11_preconditions_at_prepare(setup: dict[str, str], reason: Reason) -> N
     assert status(radio)[:2] == (State.IDLE, reason)
 
 
-def test_11_memory_mode_receiving_and_protect() -> None:
+def test_11_memory_mode_and_receiving() -> None:
     radio = SweepSimulatedRadio()
     radio.vfo_state = "1"
     assert ask(radio, PREPARE) == "?;"
@@ -775,9 +864,6 @@ def test_11_memory_mode_receiving_and_protect() -> None:
     assert ask(radio, PREPARE) == "?;"
     assert status(radio)[1] is Reason.TRANSMITTING
     ask(radio, "TX0;")
-    off = SweepSimulatedRadio(protect_on=False)
-    assert ask(off, PREPARE) == "?;"
-    assert status(off)[1] is Reason.PROTECT_OFF
 
 
 def test_11_rechecked_at_start() -> None:

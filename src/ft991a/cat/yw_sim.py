@@ -16,8 +16,11 @@ What the model takes as inputs, because other deliverables own them:
   the firmware does, never the sweep's own region check.
 - ``filter_slots``: the frequency ranges of one LPF slot each (``f0_facts.md`` §6.3); a sweep
   must stay in one.
-- ``cap_w`` and ``trip``: the SWR PROTECT cap and trip latch (ADR 0013, D7.6/D7.7) at a
-  frequency.
+- ``rho``: the reflection coefficient in whole percent at a frequency. The sweep's power cap
+  is the SWR PROTECT curve at that rho (:func:`ft991a.swr_protect.cap_watts`, D7.6), applied
+  whether or not the SWR PROTECT menu item is on (ADR 0015 §2). A rho at or above the trip
+  level (:data:`ft991a.swr_protect.TRIP_RHO_PERCENT`) trips at once; the model leaves the
+  200 ms trip window to D7.7.
 - ``load``: the meters at a frequency, as for the tier A scan.
 - Settling, key-up and unkey times: provisional until bench B0.
 """
@@ -47,6 +50,7 @@ from ft991a.cat.yw import (
     parse_start,
     status_answer,
 )
+from ft991a.swr_protect import TRIP_RHO_PERCENT, cap_watts
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -141,11 +145,12 @@ class SweepSimulatedRadio(TxSimulatedRadio):
         tx_ranges: the stock region transmit table (see the module docstring).
         filter_slots: LPF slot ranges; a sweep must lie in one (default: ``tx_ranges``).
         ext_tx: the opt-in extended-TX menu item; it widens only the stock band-edge check.
-        protect_on: the SWR PROTECT menu item; the sweep refuses while it is OFF.
-        cap_w: the SWR PROTECT cap at a frequency, in watts (default: no cap).
-        trip: the SWR PROTECT trip latch at a frequency (default: never).
+        protect_on: the SWR PROTECT menu item. It does not change the sweep: the curve
+            always applies (ADR 0015 §2).
+        rho: the reflection coefficient in whole percent at a frequency (default: 0).
         tokens: the token source (default: a fixed sequence, never 0000).
         answers: as for :class:`ft991a.cat.sim.SimulatedRadio`.
+        faults: as for :class:`ft991a.cat.sim.SimulatedRadio`.
     """
 
     def __init__(  # noqa: PLR0913 (each argument is one modelled input)
@@ -156,19 +161,18 @@ class SweepSimulatedRadio(TxSimulatedRadio):
         filter_slots: Sequence[tuple[int, int]] | None = None,
         ext_tx: bool = False,
         protect_on: bool = True,
-        cap_w: Callable[[int], int] | None = None,
-        trip: Callable[[int], bool] | None = None,
+        rho: Callable[[int], int] | None = None,
         tokens: Iterator[int] | None = None,
         answers: Mapping[str, str] | None = None,
+        faults: Mapping[str, bytes] | None = None,
     ) -> None:
         """Start in receive, idle, at time 0; see the class docstring."""
-        super().__init__(load=load, answers=answers)
+        super().__init__(load=load, answers=answers, faults=faults)
         self.tx_ranges = list(tx_ranges)
         self.filter_slots = list(filter_slots if filter_slots is not None else tx_ranges)
         self.ext_tx = ext_tx
         self.protect_on = protect_on
-        self.cap_w: Callable[[int], int] = cap_w or (lambda _freq_hz: 100)
-        self.trip: Callable[[int], bool] = trip or (lambda _freq_hz: False)
+        self.rho: Callable[[int], int] = rho or (lambda _freq_hz: 0)
         self.tokens = tokens or _token_stream()
         self.now_ms = 0
         #: Times the sweep keyed the transmitter (stock ``TX1;`` counts in ``keys``).
@@ -294,7 +298,6 @@ class SweepSimulatedRadio(TxSimulatedRadio):
             (self.state["AC;"][4] != "0", Reason.TUNER_ON),
             (self.state["FT;"] != "FT0;", Reason.SPLIT_ON),
             (self.state["RT;"] != "RT0;" or self.state["XT;"] != "XT0;", Reason.CLARIFIER_ON),
-            (not self.protect_on, Reason.PROTECT_OFF),
         )
         return next((reason for failed, reason in checks if failed), None)
 
@@ -361,7 +364,7 @@ class SweepSimulatedRadio(TxSimulatedRadio):
         freq = self.points[self.index]
         self.state["FA;"] = f"FA{freq:09d};"
         stored = int(self.state["PC;"][2:-1])
-        self.drive_w = min(MAX_POWER_W, stored, self.cap_w(freq))
+        self.drive_w = min(MAX_POWER_W, stored, cap_watts(self.rho(freq)))
         self.drive_log.append(self.drive_w)
         self._previous = None
 
@@ -390,12 +393,28 @@ class SweepSimulatedRadio(TxSimulatedRadio):
         self.tx = "0"
         self.state.update(self._saved)
         done = self.reason is Reason.FINISHED
+        if done and (park := self.minimum()) is not None:
+            self.state["FA;"] = f"FA{park:09d};"
         self.sweep_state = State.DONE if done else State.STOPPED
+
+    def minimum(self) -> int | None:
+        """The frequency a complete sweep parks on (ADR 0015 §1), or ``None`` if no point is valid.
+
+        The valid point with the lowest SWR; a tie goes to the point nearest the original
+        frequency, and then to the lower frequency.
+        """
+        original = int(self._saved["FA;"][2:-1])
+        valid = [
+            (swr, abs(freq - original), freq)
+            for freq, (swr, _po, flag) in zip(self.points, self.results, strict=True)
+            if flag is Flag.VALID and swr is not None
+        ]
+        return min(valid)[2] if valid else None
 
     def _measure(self) -> None:
         freq = self.points[self.index]
         po, swr, high = self.load(freq)
-        if self.trip(freq):
+        if self.rho(freq) >= TRIP_RHO_PERCENT:
             self._record(None, po, Flag.OVER_RANGE)
             self._stop(Reason.SWR_TRIP)
             return

@@ -10,10 +10,10 @@ The design is in ``docs/cat/yw-sweep.md``; this module holds what host code and 
 - :data:`CONFORMANCE`, the cases the WS9 suite runs against a radio in bench round D. Every
   case that sends a start form may key the transmitter, so it runs only into a dummy load.
 
-The client (:mod:`ft991a.cat.transport`) refuses every ``YW`` frame, as it refuses every
-reserved vendor code. Sending them from the PC needs its own decision (ADR 0014,
-Consequences), so the cases are data here and the tests run them against the simulator
-(:mod:`ft991a.cat.yw_sim`).
+The client's :meth:`~ft991a.cat.transport.CatClient.read` and ``set`` refuse every ``YW``
+frame. The cases go to a radio only through :func:`ft991a.cat.yw_bench.run_yw_bench`, under
+the dummy-load bench procedure (ADR 0015 §4); their other frames pass the deny-list, so no
+case sends ``TX1;``. The tests run them against the simulator (:mod:`ft991a.cat.yw_sim`).
 """
 
 from __future__ import annotations
@@ -100,7 +100,6 @@ class Reason(IntEnum):
     TUNER_ON = 33
     SPLIT_ON = 34
     CLARIFIER_ON = 35
-    PROTECT_OFF = 36
     # stops (state UNKEYING, then STOPPED)
     HOST_STOP = 40  # YW0; or TX0;
     CAT_SET = 41  # any other set, a second prepare or start, TX1; or MX1;
@@ -453,7 +452,7 @@ CONFORMANCE: Final[tuple[Case, ...]] = (
         keys=False,
     ),
     Case(
-        "a full sweep: meter forced to SWR, every point paged, then restored",
+        "a full sweep: meter forced to SWR, every point paged, parked, then restored",
         (1, 3, 5, 9, 10, 12),
         (
             *_saved(),
@@ -466,7 +465,10 @@ CONFORMANCE: Final[tuple[Case, ...]] = (
             Step(page_frame(0), r"YW3000014100000(\d{6}0|999\d{3}[1-3]);"),
             Step(page_frame(10), r"YW3010014200000(\d{6}0|999\d{3}[1-3]);"),
             Step(page_frame(11), r"\?;"),
-            *_restored(),
+            Step("TX;", "TX0;"),
+            Step("FA;", r"FA0141\d0000;|FA014200000;"),  # parked on the minimum (ADR 0015)
+            Step("MD0;", "MD0{md};"),
+            Step("MS;", "MS{ms};"),
         ),
         keys=True,
     ),
@@ -506,13 +508,7 @@ CONFORMANCE: Final[tuple[Case, ...]] = (
     Case(
         "a rejected frame stops the sweep",
         (7, 9),
-        _stopped_by(Step("QQ;", r"\?;"), reason=Reason.REJECTED_FRAME),
-        keys=True,
-    ),
-    Case(
-        "TX1 during a sweep stops it and does not key",
-        (7, 8, 9),
-        _stopped_by(Step("TX1;", r"\?;"), reason=Reason.CAT_SET),
+        _stopped_by(Step("YW9;", r"\?;"), reason=Reason.REJECTED_FRAME),
         keys=True,
     ),
 )
