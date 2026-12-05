@@ -10,12 +10,13 @@ There have been two rounds.
   to accept it and chose one more lab round.
 - **Round 2** (part A):
   1. A fresh held-out seed range (130,000 onward, same cells and run counts) was
-     committed first (`34ede6f`), before any model change. The commit order is the
-     record.
+     committed and merged into `integration` with PR #250, before any model change.
+     The commit order is the record.
   2. The round-1 held-out set joined the development set, which now has 726 runs.
-  3. The model was rebuilt and tuned on that development set, then committed
-     (`2c73993`).
-  4. The new held-out set was run once (`cbe42fd`). Nothing has been tuned since.
+  3. The model was rebuilt and tuned on that development set, then committed on
+     branch `ws5-d56b-cw-fading` (`feat(lab): round-2 CW detector built for fading`).
+  4. The new held-out set was run once, in the next commit (`test(lab): round-2
+     held-out verdict for the CW decoder`). Nothing has been tuned since.
 
 Generated reports (do not edit by hand):
 
@@ -156,7 +157,7 @@ Two changes keep the worst block within budget.
 
 Even so, G15 has only 2.9 % to spare.
 
-## A5. Held-out verdict, round 2 (run once after `2c73993`; no tuning since)
+## A5. Held-out verdict, round 2 (run once after the model commit; no tuning since)
 
 Seeds 130,000 onward; 486 runs. These seeds were never used during development.
 

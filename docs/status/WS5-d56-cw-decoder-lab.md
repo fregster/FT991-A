@@ -5,15 +5,15 @@
   - **Round 1** held-out verdict (seeds 70,000 onward): 13 of 16 gates met; G1, G4 and
     G5 failed. The maintainer declined the model and chose one more round.
   - **Round 2** (the record is the commit order):
-    - a fresh held-out range, seeds 130,000 onward (`34ede6f`);
+    - a fresh held-out range, seeds 130,000 onward (merged with PR #250, before any model change);
     - the old held-out set joined the development set (726 runs);
     - a new detector built for fading: a coherent one-pole, a gated noise tracker, an
-      onset threshold near the noise, and edge re-dating (`2c73993`).
+      onset threshold near the noise, and edge re-dating (branch `ws5-d56b-cw-fading`).
   - Round-2 development results: 15 of 16 gates met.
     - G1 is 1.1 %, G4 6.5 % and G5 20.9 %.
     - For comparison, the round-1 model on the same set gave G1 3.4 %, G4 8.3 % and
       G5 39.3 %.
-  - **Round-2 held-out verdict (run once, `cbe42fd`): 13 of 16 gates met.**
+  - **Round-2 held-out verdict (run once, after the model commit): 13 of 16 gates met.**
     - G4 now passes (5.9 %).
     - G1 fails at 2.02 % (one error over the limit).
     - G3 fails at 5.3 %.
