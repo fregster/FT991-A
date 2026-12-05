@@ -1,13 +1,13 @@
 {
-  "about": "Our own waterfall colour ramps for patches/tft-waterfall/ (WS8 D8.3 item 3). Each ramp is a list of control points [position 0..1, red, green, blue] from the weakest signal (index 0) to the strongest (63), in menu 118 order. tools/display/waterfall.py interpolates them linearly in sRGB to 64 steps and rounds to RGB565. Picked by hand for this project; no colour table is copied from Yaesu or other software. Version 2 (2026-12-05): the brightness and hue change is concentrated between about 0.25 and 0.75, where the noise floor (about 80 of 255 counts at full range) and real signals sit, so a signal 20-40 counts above the noise no longer stays in one shade.",
+  "about": "Our own waterfall colour ramps for patches/tft-waterfall/ (WS8 D8.3 item 3). Each ramp is a list of control points [position 0..1, red, green, blue] from the weakest signal (index 0) to the strongest (63), in menu 118 order. tools/display/waterfall.py interpolates them linearly in sRGB to 64 steps and rounds to RGB565. Picked by hand for this project; no colour table is copied from Yaesu or other software. Version 2 (2026-12-05): the brightness and hue change is concentrated between about 0.25 and 0.75, where the noise floor (about 80 of 255 counts at full range) and real signals sit, so a signal 20-40 counts above the noise no longer stays in one shade. Version 3 (2026-12-05, from a bench photo at full range: noise floor about 50 counts, S9 about 115): the change moves down to about 0.14-0.5; multi follows the maintainer's S-unit bands, S1-S3 blue (0.20-0.26), S3-S6 green (0.27-0.36), S7-S9 orange (0.39-0.46) and S9+ red (0.47 up), estimated at about 8 counts per S unit, to be confirmed on the bench.",
   "ramps": {
-    "blue": [[0.0, 0, 0, 0], [0.22, 0, 8, 50], [0.36, 0, 30, 150], [0.48, 0, 95, 255], [0.6, 0, 190, 255], [0.72, 120, 240, 255], [0.85, 225, 255, 255], [1.0, 255, 255, 255]],
-    "gray": [[0.0, 0, 0, 0], [0.25, 30, 30, 30], [0.75, 235, 235, 235], [1.0, 255, 255, 255]],
-    "green": [[0.0, 0, 0, 0], [0.22, 0, 40, 10], [0.38, 0, 110, 30], [0.55, 40, 210, 60], [0.72, 170, 255, 120], [1.0, 255, 255, 240]],
-    "orange": [[0.0, 0, 0, 0], [0.22, 45, 12, 0], [0.38, 140, 45, 0], [0.55, 250, 130, 0], [0.72, 255, 210, 90], [1.0, 255, 255, 230]],
-    "purple": [[0.0, 0, 0, 0], [0.22, 30, 0, 50], [0.38, 100, 10, 160], [0.55, 190, 80, 255], [0.72, 235, 170, 255], [1.0, 255, 250, 255]],
-    "red": [[0.0, 0, 0, 0], [0.22, 50, 0, 0], [0.38, 150, 0, 0], [0.55, 255, 50, 20], [0.72, 255, 160, 110], [1.0, 255, 250, 235]],
-    "sky-blue": [[0.0, 0, 0, 0], [0.22, 0, 25, 45], [0.38, 0, 80, 130], [0.55, 40, 170, 240], [0.72, 170, 230, 255], [1.0, 250, 255, 255]],
-    "multi": [[0.0, 0, 0, 0], [0.2, 0, 0, 80], [0.32, 0, 30, 200], [0.42, 0, 130, 255], [0.5, 0, 220, 200], [0.58, 40, 230, 40], [0.66, 220, 240, 0], [0.75, 255, 150, 0], [0.85, 255, 30, 0], [1.0, 255, 255, 255]]
+    "blue": [[0.0, 0, 0, 0], [0.14, 0, 8, 50], [0.241, 0, 30, 150], [0.327, 0, 95, 255], [0.414, 0, 190, 255], [0.5, 120, 240, 255], [0.732, 225, 255, 255], [1.0, 255, 255, 255]],
+    "gray": [[0.0, 0, 0, 0], [0.16, 40, 40, 40], [0.6, 225, 225, 225], [1.0, 255, 255, 255]],
+    "green": [[0.0, 0, 0, 0], [0.14, 0, 40, 10], [0.255, 0, 110, 30], [0.378, 40, 210, 60], [0.5, 170, 255, 120], [1.0, 255, 255, 240]],
+    "orange": [[0.0, 0, 0, 0], [0.14, 45, 12, 0], [0.255, 140, 45, 0], [0.378, 250, 130, 0], [0.5, 255, 210, 90], [1.0, 255, 255, 230]],
+    "purple": [[0.0, 0, 0, 0], [0.14, 30, 0, 50], [0.255, 100, 10, 160], [0.378, 190, 80, 255], [0.5, 235, 170, 255], [1.0, 255, 250, 255]],
+    "red": [[0.0, 0, 0, 0], [0.14, 50, 0, 0], [0.255, 150, 0, 0], [0.378, 255, 50, 20], [0.5, 255, 160, 110], [1.0, 255, 250, 235]],
+    "sky-blue": [[0.0, 0, 0, 0], [0.14, 0, 25, 45], [0.255, 0, 80, 130], [0.378, 40, 170, 240], [0.5, 140, 215, 250], [1.0, 250, 255, 255]],
+    "multi": [[0.0, 0, 0, 0], [0.14, 0, 0, 70], [0.2, 0, 30, 170], [0.25, 0, 110, 255], [0.28, 0, 190, 110], [0.35, 70, 230, 30], [0.38, 230, 220, 0], [0.41, 255, 150, 0], [0.45, 255, 100, 0], [0.48, 255, 25, 0], [0.7, 255, 0, 90], [1.0, 255, 255, 255]]
   }
 }

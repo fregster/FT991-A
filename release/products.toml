@@ -49,7 +49,7 @@ version = "1.0.0"
 description = "Release-1 TFT: 64-step waterfall, full-range window, averaged trace and the frame-0x21 settings from MAIN (TFT)."
 target = "display"
 patch_sets = ["patches/tft-waterfall/tft-waterfall.toml"]
-output_sha256 = "e796086c978025caf82a6eee0d79edf799333241e190eb9f308cbbfe7965f068"
+output_sha256 = "ce9f22e428fc3933f8d4d19f57341c9e33271048e8051c7f90a6fa664417c289"
 bench = ["round-a-stock", "round-b-tft"]
 
 [[product]]
@@ -105,5 +105,5 @@ patch_sets = [
   "patches/ext-tx-label/ext-tx-label.toml",
   "patches/scope-layout/new-layout.toml",
 ]
-output_sha256 = "1bbfff8b02e4ea97622d76f56027e2dece8376bfc423cfbd73976d18a6aef740"
+output_sha256 = "ea2ff000e6c44f7b5fcc118a025d187750a92020a4b4b7fcc3b55e5b254ca859"
 bench = ["round-a-stock", "round-c-tft"]

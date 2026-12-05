@@ -211,7 +211,7 @@ C4FM and C4FM EMERGENCY, each in all seven accent colours. The soft keys show as
 | build | SHA-256 |
 |---|---|
 | `new-layout.toml` | `c6a7b83bb787af5ebfb64d9a960c9d234962237762f7bd4c9bda2bb9f4dd5477` |
-| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `9806142c2b2e331464ab7ee11634370b5422acebf41862494ce456220e89e3be` |
+| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `4f1a83c28d2ae19a26dc69c63065c7111229177ad4aaf722b7bff8b6879c0e30` |
 
 Preflight T6 warns on about 20 `mov.l`-shaped halfwords inside the generated pixel data
 (T6 skips the pixel data of images in the table, and these images have no table slot).
