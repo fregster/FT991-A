@@ -39,12 +39,14 @@ import pytest
 
 from c674x_emu import (
     CALLEE_SAVED,
+    INTERRUPT_CASES,
     MASK32,
     REGISTERS,
     Machine,
     ModelError,
     Pool,
     Value,
+    interrupt,
     parse_listing,
 )
 from ft991a import evidence, known_files
@@ -148,11 +150,13 @@ def run(  # noqa: PLR0913 - the call's inputs
     rng: random.Random | None,
     *,
     latch_word: int = 0x0000_0004,
+    interrupts: str = "plain",
 ) -> Outcome:
     """Call the routine in ``packets`` (a listing) as dnr_process does.
 
     ``latch_word`` is the word at 0x1182F5C4: the latched level in its low half and
-    ``prev`` in its high half (level 4, prev 0 by default: DNR on).
+    ``prev`` in its high half (level 4, prev 0 by default: DNR on). ``interrupts`` is a
+    ``c674x_emu.interrupt`` case.
     """
     memory, beta, e_prev = inputs(pool, rng)
     memory[LATCHED] = latch_word
@@ -171,7 +175,7 @@ def run(  # noqa: PLR0913 - the call's inputs
         memory=lambda address: memory.get(address, pool.symbol("undef", address)),
         writable=lambda address: address in outputs or address in stack,
     )  # fmt: skip
-    cycles = machine.call(LMS, RETURN)
+    cycles = interrupt(machine, interrupts).call(LMS, RETURN)
     written = {a: v for a, v in machine.stores.items() if a in outputs}
     saved = {
         name: machine.regs[name] for name in CALLEE_SAVED if machine.regs[name] != initial[name]
@@ -223,10 +227,13 @@ def rewrite(path: Path = SET) -> str:
 
 
 @needs_tic6x
+@pytest.mark.parametrize("interrupts", INTERRUPT_CASES)
 @pytest.mark.parametrize(("taps", "samples"), COUNTS)
-def test_rewrite_equals_the_reference(taps: int, samples: int) -> None:
+def test_rewrite_equals_the_reference(taps: int, samples: int, interrupts: str) -> None:
+    """D10.1, and the interrupt audit (NOTES 9.8): the same graphs when interrupts land
+    every result in flight between packets and pipe the tap SPLOOP down and up again."""
     pool = Pool()
-    outcome = run(rewrite(), pool, taps, samples, None)
+    outcome = run(rewrite(), pool, taps, samples, None, interrupts=interrupts)
     result, written = reference(pool, taps, samples, None)
     assert outcome.result is result
     assert outcome.memory.keys() == written.keys()
@@ -353,11 +360,16 @@ def test_dnroff_is_perf_lms_plus_the_skip() -> None:
 
 
 @needs_tic6x
+@pytest.mark.parametrize("interrupts", ["plain", "last"])
 @pytest.mark.parametrize("word", ON_WORDS)
 @pytest.mark.parametrize(("taps", "samples"), COUNTS)
-def test_dnroff_equals_the_reference_while_on(taps: int, samples: int, word: int) -> None:
+def test_dnroff_equals_the_reference_while_on(
+    taps: int, samples: int, word: int, interrupts: str
+) -> None:
     pool = Pool()
-    outcome = run(rewrite(DNROFF), pool, taps, samples, None, latch_word=word)
+    outcome = run(
+        rewrite(DNROFF), pool, taps, samples, None, latch_word=word, interrupts=interrupts
+    )
     result, written = reference(pool, taps, samples, None)
     assert outcome.result is result
     assert outcome.memory.keys() == written.keys()

@@ -1173,6 +1173,113 @@ worst NORMAL block [measured, per-function profile]: `wnr_bins` 12,190, the butt
 11,018 and their driver 2,460, `wnr_wmac` 3,366, `cfft` 1,118, `wnr_bitrev` 1,062,
 `wnr_copy` 655, the split and merge steps 1,097, the rest of `wnr_process` 274.
 
+### 9.8 Interrupt audit of the hand-scheduled kernels [verified: interpreter, the proofs' shapes]
+
+(f) found that the DSP main loop runs with GIE set (§4.1) and that hand-pipelined code
+outside an SPLOOP must be single-assignment (§9.7). This pass runs every hand-scheduled
+kernel we ship, and the code around each loop, through an interrupt model on the shapes of
+its existing proof.
+
+**How SPLOOP takes an interrupt [verified: SPRUFE8B §7.13, §7.9.2, §7.14].**
+
+- §7.13.1: an interrupt is taken only on a stage boundary, outside a branch's delay slots,
+  not while the loop is loading, draining or reloading, not in the first 3 cycles after
+  SPLOOPD/SPLOOPW, and (SPLOOP, SPLOOPD) only while ILC ≥ ⌈dynlen / ii⌉. Interrupts are
+  disabled automatically 2 cycles before an SPLOOP.
+- §7.13.4 (pipe-down): the buffer stops starting iterations and drains the ones already
+  started through the epilog, in their own schedule; then every pending register write
+  completes and the handler runs. IRP holds the SPLOOP packet's address.
+- §7.9.2: after the drain, ILC holds the iterations not yet started. §7.13.2 and §7.13.5
+  (pipe-up): the return re-enters at the SPLOOP and pipes the loop up again with that
+  count; instructions in parallel with the SPLOOP, and SPMASKed instructions from program
+  memory, execute as NOPs; the handler must restore ILC (and RILC, ITSR).
+- So an interrupted SPLOOP of N iterations is the same loop with k iterations, all writes
+  landed, then the loop with N − k [inferred from the clauses above]. **Multiple assignment
+  inside an SPLOOP body is safe** as long as each value stays within its own iteration: the
+  epilog keeps every started iteration's timing. **It is not safe** when a value crosses
+  from one iteration to a later one while a write to the register is in flight: after the
+  pipe-down that write has landed, and the first iteration after the pipe-up reads the
+  newer value. A positive control (below) shows the model catches exactly that case.
+
+**The interpreter.** `tests/c674x_emu.py` gained `Machine.sploop_interrupt`. It interrupts
+every SPLOOP at one stage boundary, as above: started iterations finish through the
+epilog, every write lands, and the loop runs again with the rest. It offers every boundary
+from the first (one iteration started) up to the last with ILC ≥ ⌈dynlen / ii⌉. That is a
+superset of §7.13.1's set, because the model does not exclude the loading stages, so it
+covers either reading of "loading". `c674x_emu.interrupt(machine, case)` turns it on
+together with (f)'s `drain` (every result lands at each packet boundary outside a branch's
+delay slots), which covers the call set-up, the code between the loops, and the code after
+each epilog.
+
+- **(f)'s drain mode under-approximated SPLOOPs [verified, code].** It drained only
+  between packets issued from program memory. The SPLOOP path never drained, so it treated
+  every loop as uninterruptible. It never flagged a loop that was safe on the hardware.
+- **Draining at every cycle inside the buffer would over-approximate [verified, scratch
+  run].** Landing everything at every cycle inside the loop buffer (the non-SPLOOP rule
+  applied naively) breaks all six FFT and sample kernels (`wnr_bfly`, `wnr_wmac`,
+  `wnr_copy`, `wnr_rpost`, `wnr_ipre`, `wnr_bitrev`). Each one relies on SPLOOP's
+  stage-boundary pipe-down for its intra-iteration multiple assignment, which §7.13.4
+  makes safe. The model above is the one the hardware has.
+- **Positive control [verified,
+  `test_model_breaks_a_value_carried_across_iterations_in_flight`].** An ii = 2 SPLOOP
+  stores a6 one cycle after its own MPYSP issues, so it stores the square from two
+  iterations back. Interrupted at the first boundary, the iteration after the pipe-up
+  stores the previous iteration's square instead, and the test sees it.
+
+**Results.** Each kernel's translation validation (stores equal the hash-consed graphs of
+the C or the specification, callee-saved registers kept) runs plain and with interrupts at
+the first, second and last boundary ("first", "second", "last") in every SPLOOP, with
+`drain` on. Cycle pins are checked only plain, because an interrupt adds the drain and the
+pipe-up. Where a shape has at least 24 trips, the tests also check that the interrupt was
+taken. In a scratch run (not committed: about 3 minutes per kernel family) every boundary
+of every SPLOOP was tried for every proof shape of the FFT and sample kernels, and every
+boundary up to taps + 50 (plus the last five) for perf-lms and the NLMS kernel. All passed.
+
+| Kernel | In dsp-final | Interrupt model | Tag |
+|---|---|---|---|
+| D10.1 `lms()` rewrite (`patches/perf-lms/`), SPLOOP | yes | pass: 9 shapes × 4 cases; scratch sweep of every boundary, 6 shapes (≈ 9.4k interrupts) | verified |
+| `perf-lms-dnroff` (alternative, not in the final) | no | pass: while-on shapes, plain and "last" | verified |
+| D10.2 perf-idle pads | yes | pass: 32 cases with `drain`. The only overlap is the LDHU into a1, issued in `b pad2`'s delay slots and still in flight at PAD2's first packet; nothing reads a1 before the `[!b1] mvk` that may overwrite it three packets later, so landing it early changes nothing. No SPLOOP | verified |
+| D10.9 (d) `wnr_bfly`, SPLOOP ii 4 | yes (in `dnr-v2b-nlms`) | pass: 24 shapes × 4 cases; every boundary at count 16 (committed) and every boundary of every shape (scratch) | verified |
+| D10.9 (e) `wnr_wmac`, SPLOOP ii 2 | yes | pass: 7 shapes × 4; every boundary at 24 | verified |
+| D10.9 (e) `wnr_copy`, SPLOOP ii 2 | yes | pass: 5 shapes × 4; every boundary at 24 | verified |
+| D10.9 (e2) `wnr_bitrev`, SPLOOP ii 2 | yes | pass: 5 shapes × 4; every boundary at 32 | verified |
+| D10.9 (e2) `wnr_rpost`, `wnr_ipre`, SPLOOP ii 4 | yes | pass: 5 shapes × 2 × 4; every boundary at 24 | verified |
+| D10.9 (f) `wnr_bins`, branch loop | yes | pass: (f)'s own `drain` test (25 shapes); no SPLOOP | verified |
+| WS11 `feat_nlms` NLMS kernel (owner WS11), 5 SPLOOPs | yes (`dnr-v2b-nlms`) | pass: 9 shapes × 4, built and as placed (3 shapes × 4); scratch sweep, 5 shapes (≈ 10.7k interrupts) | verified |
+| WS11 `lms_entry` dispatcher (owner WS11) | yes | pass: both paths, every level, with `drain`; no SPLOOP | verified |
+
+Also run, not committed [verified, scratch]:
+
+- The whole `wnr_process` stream of each mode (GCC's code with every kernel, concrete
+  data) with `drain` and SPLOOP interrupts at boundaries 0, 3 and −1 keeps its output
+  digests (1,372 and 1,141 SPLOOP interrupts taken).
+- The `dnr_v2b_nlms` chain tests with interrupts all pass; only the cycle pin of
+  `test_an_nlms_block_costs_less_than_a_wiener_frame` moves, as interrupts add cycles.
+
+**Interpreter limits checked against these kernels [verified: sources, SPRUFE8B].** None of
+the following reaches a proof here:
+
+- No kernel uses SPLOOPD or SPLOOPW (the interpreter runs only unconditional SPLOOP).
+- No SPLOOP body holds a protected-load packet, and no kernel starts post-loop code inside
+  its epilog. The interpreter refuses both, and every run above completed.
+- The interpreter adds a stall for a cross-path read of a register written in the previous
+  cycle even when a load wrote it. SPRUFE8B §7.15.2 says no stall is inserted in that
+  case. This is conservative: it can only over-count cycles outside the buffer or refuse
+  code, never accept a wrong result.
+
+**Not covered.**
+
+- Two interrupts in one loop, and different boundaries in different loops of one run, are
+  not enumerated. Each pipe-up is a fresh loop of the remaining count, so they compose,
+  but that is inferred.
+- Stock `lms()` (not ours, and already run with interrupts on every radio) passed under
+  the model in a scratch run at boundaries 0 and −1; the committed stock tests stay plain.
+- The interrupt handlers themselves were not checked against §7.13's rules here: they must
+  save and restore ILC, RILC and ITSR. §2.6 found 194 SPLOOPs in stock `.text`, so stock
+  handlers already meet these rules [inferred].
+- Stalls and memory effects of the handler are outside the model.
+
 ## 10. D10.10: stock CW APF FIR loops (stage 0x1180692C): already at the identical floor
 
 Date: 2026-12-04. Brief: a light pass, rewriting the APF FIR loops as SPLOOPs if that

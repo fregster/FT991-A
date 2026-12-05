@@ -33,13 +33,23 @@ import struct
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
-from c674x_emu import MASK32, REGISTERS, Machine, Pool, Value, parse_listing
+from c674x_emu import (
+    INTERRUPT_CASES,
+    MASK32,
+    REGISTERS,
+    Machine,
+    Pool,
+    Value,
+    interrupt,
+    parse_listing,
+)
 from ft991a.patchset import PatchSet
 
 REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "patches").is_dir())
@@ -54,6 +64,7 @@ RETURN = 0x0BADF00C  # a return address no code occupies
 SIGN_BIT = 0x80000000
 WMAC_CYCLES, COPY_CYCLES, EMPTY_CALL = 28, 18, 7  # kernel cycles: 2 n + these, or none to do
 RPOST_CYCLES, IPRE_CYCLES, BITREV_CYCLES = 42, 39, 19  # 4 n + these (rpost, ipre), 2 n + this
+MIN_INTERRUPTED = 24  # trips from which every SPLOOP kernel here can be interrupted
 IMAGES = ("dnr_v2b", "dnr_v2b_canary", "dnr_v2b_nlms", "dnr_v2b_noborrow", "placement")
 
 
@@ -243,12 +254,16 @@ def butterflies(
 RUNS = ((1, 1, 1, 1), (2, 4, 0, 2), (3, 1, 2, 4), (5, 1, 1, 8), (128, 2, 0, 1), (64, 1, 1, 128))
 
 
+@pytest.mark.parametrize("interrupts", INTERRUPT_CASES)
 @pytest.mark.parametrize("quarter", [False, True], ids=["direct", "quarter"])
 @pytest.mark.parametrize("mask", [0, SIGN_BIT], ids=["forward", "inverse"])
 @pytest.mark.parametrize("shape", RUNS, ids=[f"count{r[0]}-zstep{r[1]}-tstep{r[2]}" for r in RUNS])
 def test_butterfly_kernel_is_the_c_definition(
-    shape: tuple[int, int, int, int], mask: int, *, quarter: bool
+    shape: tuple[int, int, int, int], mask: int, *, quarter: bool, interrupts: str | int
 ) -> None:
+    """D10.9 (d), and the interrupt audit: the stores do not change when interrupts land
+    every result in flight between packets and pipe the SPLOOP down and up again
+    (``c674x_emu.interrupt``)."""
     count, zstep, tstep, half = shape
     dsp = Dsp()
     pool = Pool()
@@ -265,9 +280,10 @@ def test_butterfly_kernel_is_the_c_definition(
     machine = Machine(
         dsp.packets, pool, dict(regs), memory.__getitem__, lambda a: za <= a < za + 4 * 1100
     )
-    cycles = machine.call(dsp.symbols["wnr_bfly"], RETURN)
+    cycles = interrupt(machine, interrupts).call(dsp.symbols["wnr_bfly"], RETURN)
     assert machine.stores == butterflies(pool, memory, run)
-    assert cycles == 4 * count + 31
+    assert interrupts != "plain" or cycles == 4 * count + 31
+    assert machine.sploop_interrupts == (interrupts != "plain") or count < MIN_INTERRUPTED
     # it uses only A16-A31 and B16-B29: A0-A15 and B0-B15 (arguments included) are kept
     assert all(machine.regs[r] == regs[r] for r in REGISTERS if int(r[1:]) < 16)
 
@@ -289,11 +305,18 @@ CALLEE_SAVED = (
 )
 
 
-def run_kernel(
-    name: str, pool: Pool, memory: dict[int, Value], args: tuple[int, ...], writable: range
+def run_kernel(  # noqa: PLR0913 - one call's inputs
+    name: str,
+    pool: Pool,
+    memory: dict[int, Value],
+    args: tuple[int, ...],
+    writable: range,
+    *,
+    interrupts: str | int = "plain",
 ) -> tuple[Machine, int]:
     """Run the image's kernel ``name`` on ``memory`` (reads outside it fail) with ``args`` in
-    A4, B4, A6, ...; check it keeps the callee-saved registers; return it and its cycles."""
+    A4, B4, A6, ... and ``interrupts`` (``c674x_emu.interrupt``); check it keeps the
+    callee-saved registers; return it and its cycles."""
     dsp = Dsp()
     regs: dict[str, Value] = dict.fromkeys(REGISTERS, 0)
     regs.update(
@@ -301,7 +324,7 @@ def run_kernel(
     )
     regs.update(b15=STACK, b3=RETURN)
     machine = Machine(dsp.packets, pool, dict(regs), memory.__getitem__, writable.__contains__)
-    cycles = machine.call(dsp.symbols[name], RETURN)
+    cycles = interrupt(machine, interrupts).call(dsp.symbols[name], RETURN)
     assert all(machine.regs[r] == regs[r] for r in CALLEE_SAVED)
     return machine, cycles
 
@@ -333,10 +356,13 @@ WMAC_RUNS = (
 )
 
 
+@pytest.mark.parametrize("interrupts", INTERRUPT_CASES)
 @pytest.mark.parametrize(
     "shape", WMAC_RUNS, ids=[f"count{r[0]}-astep{r[1]}-tstep{r[2]}-{r[3]}" for r in WMAC_RUNS]
 )
-def test_multiply_add_kernel_is_the_c_definition(shape: tuple[int, int, int, str]) -> None:
+def test_multiply_add_kernel_is_the_c_definition(
+    shape: tuple[int, int, int, str], interrupts: str | int
+) -> None:
     """D10.9 (e): ``wnr_wmac`` (wnr.c) on symbolic data stores the C definition's operation
     graphs, one element every 2 cycles."""
     count, astep, tstep, where = shape
@@ -349,22 +375,27 @@ def test_multiply_add_kernel_is_the_c_definition(shape: tuple[int, int, int, str
     dst = {"apart": STATE + 0x2000, "add": add, "src": src}[where]
     tab = table + 4 * (256 if tstep < 0 else 0)
     run = (add, dst, astep, src, tab, tstep, count)
-    machine, cycles = run_kernel("wnr_wmac", pool, memory, run, range(dst, dst + 4 * 260))
+    machine, cycles = run_kernel(
+        "wnr_wmac", pool, memory, run, range(dst, dst + 4 * 260), interrupts=interrupts
+    )
     assert machine.stores == multiply_adds(pool, memory, run)
-    assert cycles == (2 * count + WMAC_CYCLES if count else EMPTY_CALL)
+    assert interrupts != "plain" or cycles == (2 * count + WMAC_CYCLES if count else EMPTY_CALL)
+    assert machine.sploop_interrupts == (interrupts != "plain") or count < MIN_INTERRUPTED
 
 
+@pytest.mark.parametrize("interrupts", INTERRUPT_CASES)
 @pytest.mark.parametrize("pairs", [0, 1, 3, 24, 128])
-def test_copy_kernel_copies(pairs: int) -> None:
+def test_copy_kernel_copies(pairs: int, interrupts: str | int) -> None:
     """D10.9 (e): ``wnr_copy`` stores each word it loads, two every 2 cycles."""
     pool = Pool()
     src, dst = STATE, STATE + 0x1000
     memory: dict[int, Value] = {src + 4 * i: pool.symbol("src", i) for i in range(260)}
     machine, cycles = run_kernel(
-        "wnr_copy", pool, memory, (dst, src, pairs), range(dst, dst + 1040)
+        "wnr_copy", pool, memory, (dst, src, pairs), range(dst, dst + 1040), interrupts=interrupts
     )
     assert machine.stores == {dst + 4 * i: memory[src + 4 * i] for i in range(2 * pairs)}
-    assert cycles == (2 * pairs + COPY_CYCLES if pairs else EMPTY_CALL)
+    assert interrupts != "plain" or cycles == (2 * pairs + COPY_CYCLES if pairs else EMPTY_CALL)
+    assert machine.sploop_interrupts == (interrupts != "plain") or pairs < MIN_INTERRUPTED
 
 
 @pytest.mark.parametrize("image", IMAGES)
@@ -421,9 +452,12 @@ def real_split(
 SPLITS = ((1, 1), (2, 2), (3, 1), (63, 2), (127, 1))
 
 
+@pytest.mark.parametrize("interrupts", INTERRUPT_CASES)
 @pytest.mark.parametrize("inverse", [False, True], ids=["rpost", "ipre"])
 @pytest.mark.parametrize("shape", SPLITS, ids=[f"count{s[0]}-tstep{s[1]}" for s in SPLITS])
-def test_real_split_kernels_are_the_c_definition(shape: tuple[int, int], *, inverse: bool) -> None:
+def test_real_split_kernels_are_the_c_definition(
+    shape: tuple[int, int], *, inverse: bool, interrupts: str | int
+) -> None:
     """WS10 D10.9 FFT: ``wnr_rpost`` and ``wnr_ipre`` (wnr_fft.c) on symbolic spectra store
     the C definitions' operation graphs, one n every 4 cycles."""
     count, tstep = shape
@@ -435,13 +469,17 @@ def test_real_split_kernels_are_the_c_definition(shape: tuple[int, int], *, inve
     memory.update({table + 4 * i: 0x3F000000 + 977 * i for i in range(520)})
     run = (buf + 8, buf + 8 * (points - 1), count, table + 8 * tstep, tstep)
     name = "wnr_ipre" if inverse else "wnr_rpost"
-    machine, cycles = run_kernel(name, pool, memory, run, range(buf, buf + 8 * points))
+    machine, cycles = run_kernel(
+        name, pool, memory, run, range(buf, buf + 8 * points), interrupts=interrupts
+    )
     assert machine.stores == real_split(pool, memory, run, inverse=inverse)
-    assert cycles == 4 * count + (IPRE_CYCLES if inverse else RPOST_CYCLES)
+    assert interrupts != "plain" or cycles == 4 * count + (IPRE_CYCLES if inverse else RPOST_CYCLES)
+    assert machine.sploop_interrupts == (interrupts != "plain") or count < MIN_INTERRUPTED
 
 
+@pytest.mark.parametrize("interrupts", INTERRUPT_CASES)
 @pytest.mark.parametrize("points", [2, 4, 8, 128, 256])
-def test_bit_reversal_kernel_swaps_each_pair_once(points: int) -> None:
+def test_bit_reversal_kernel_swaps_each_pair_once(points: int, interrupts: str | int) -> None:
     """WS10 D10.9 FFT: ``wnr_bitrev`` swaps z[i] and z[j], j the log2(points)-bit reversal
     of i, for each i < j, and stores nothing else, one index every 2 cycles."""
     pool = Pool()
@@ -449,7 +487,12 @@ def test_bit_reversal_kernel_swaps_each_pair_once(points: int) -> None:
     bits_ = points.bit_length() - 1
     memory: dict[int, Value] = {z + 4 * i: pool.symbol("z", i) for i in range(2 * points)}
     machine, cycles = run_kernel(
-        "wnr_bitrev", pool, memory, (z, points, 32 - bits_), range(z, z + 8 * points)
+        "wnr_bitrev",
+        pool,
+        memory,
+        (z, points, 32 - bits_),
+        range(z, z + 8 * points),
+        interrupts=interrupts,
     )
     want: dict[int, Value] = {}
     for i in range(points):
@@ -461,7 +504,70 @@ def test_bit_reversal_kernel_swaps_each_pair_once(points: int) -> None:
                     memory[z + 8 * i + k],
                 )
     assert machine.stores == want
-    assert cycles == 2 * points + BITREV_CYCLES
+    assert interrupts != "plain" or cycles == 2 * points + BITREV_CYCLES
+    assert machine.sploop_interrupts == (interrupts != "plain") or points < MIN_INTERRUPTED
+
+
+#: One shape per SPLOOP kernel, long enough to be interrupted at several stage boundaries
+EVERY_BOUNDARY = (
+    ("wnr_bfly", 16, lambda k: test_butterfly_kernel_is_the_c_definition(
+        (16, 1, 1, 16), SIGN_BIT, quarter=True, interrupts=k)),
+    ("wnr_wmac", 24, lambda k: test_multiply_add_kernel_is_the_c_definition(
+        (24, 1, 1, "add"), k)),
+    ("wnr_copy", 24, lambda k: test_copy_kernel_copies(24, k)),
+    ("wnr_rpost", 24, lambda k: test_real_split_kernels_are_the_c_definition(
+        (24, 1), inverse=False, interrupts=k)),
+    ("wnr_ipre", 24, lambda k: test_real_split_kernels_are_the_c_definition(
+        (24, 1), inverse=True, interrupts=k)),
+    ("wnr_bitrev", 32, lambda k: test_bit_reversal_kernel_swaps_each_pair_once(32, k)),
+)  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("name", "trips", "check"), EVERY_BOUNDARY, ids=[e[0] for e in EVERY_BOUNDARY]
+)
+def test_sploop_kernels_survive_an_interrupt_at_every_stage_boundary(
+    name: str, trips: int, check: Callable[[int], None]
+) -> None:
+    """The interrupt audit (NOTES 9.8): each SPLOOP kernel keeps its stores whichever stage
+    boundary an interrupt drains it at (``c674x_emu.Machine.sploop_interrupt``)."""
+    assert name.startswith("wnr_")
+    for boundary in range(trips):  # past the last boundary the machine repeats the last
+        check(boundary)
+
+
+def test_model_breaks_a_value_carried_across_iterations_in_flight() -> None:
+    """Positive control for the SPLOOP interrupt model. Each iteration loads x, squares it,
+    and stores a6 one cycle after its own MPYSP issues: a6 then still holds the square of
+    two iterations back, a value that crosses iterations while a write to it is in flight.
+    Uninterrupted, the store of iteration i is x[i-2]^2. An interrupt drains the started
+    iterations and lands every write (SPRUFE8B 7.13.4), so the first iteration after the
+    pipe-up stores x[i-1]^2: the model must see the difference."""
+    rows = (
+        "mvc .S2 b0,ilc", "nop 4", "sploop 2",
+        "ldw .D1T2 *a4++(4),b5", "nop 5", "mpysp .M1X b5,b5,a6",
+        "stw .D2T1 a6,*b4++(4)", "|| spkernel 3,0",
+        "nop 4", "b .S2 b3", "nop 5",
+    )  # fmt: skip
+    text = "\n".join(f"{0x1000 + 4 * i:x}:\t00000000\t{r}" for i, r in enumerate(rows))
+    source, sink, trips = 0x2000, 0x3000, 12
+    pool = Pool()
+    stored: dict[str | int, list[Value]] = {}
+    for case in ("plain", 0):
+        regs: dict[str, Value] = dict.fromkeys(REGISTERS, 0)
+        regs.update(b0=trips, a4=source, b4=sink, a6=pool.symbol("a6"), b3=RETURN)
+        machine = Machine(
+            parse_listing(text), pool, regs, lambda a: pool.symbol("x", a),
+            lambda a: sink <= a < sink + 4 * trips,
+        )  # fmt: skip
+        interrupt(machine, case).call(0x1000, RETURN)
+        assert machine.sploop_interrupts == (case != "plain")
+        stored[case] = [machine.stores[sink + 4 * i] for i in range(trips)]
+    x = [pool.symbol("x", source + 4 * i) for i in range(trips)]
+    square = [pool.fop("mpysp", v, v) for v in x]
+    assert stored["plain"][2:] == square[:-2]
+    assert stored[0][1] == square[0]  # boundary 1: one iteration started, then the pipe-up
+    assert stored[0][2:] == square[:-2]
 
 
 @pytest.mark.parametrize("image", IMAGES)

@@ -14,6 +14,13 @@ assembled code, with:
   into the epilog. Only post-loop code that starts after the epilog is modelled. A branch
   issued before the loop that lands while it runs idles the buffer and continues at the
   target (SPRUFE8B 7.14);
+- interrupts, for code that runs with GIE set: ``drain`` lands every result in flight at
+  each packet boundary outside a branch's delay slots, and ``sploop_interrupt`` interrupts
+  every SPLOOP at one stage boundary as SPRUFE8B 7.13 describes: the iterations already
+  started finish through their epilog in their own schedule, every pending write lands,
+  and the loop pipes up again from the SPLOOP with the rest. So multiple assignment inside
+  an SPLOOP body is safe, except where a value crosses from one iteration to a later one
+  while a write is in flight (:func:`interrupt` sets up both);
 - control registers: MVC reads CSR and IER from :class:`Machine` fields; IDLE is counted
   and then taken to end at once, as when an interrupt is serviced (SPRUFE8B); CALLP is a
   branch whose 5 delay slots are NOPs and which writes the return register;
@@ -328,6 +335,22 @@ def _decode(address: int, body: str, prot: bool) -> Insn:  # noqa: FBT001
     )  # fmt: skip
 
 
+#: The interrupt cases a kernel proof runs (:func:`interrupt`).
+INTERRUPT_CASES: Final = ("plain", "first", "second", "last")
+
+
+def interrupt(machine: Machine, case: str | int) -> Machine:
+    """Set ``machine`` up for ``case``: no interrupts ("plain"), or an interrupt at every
+    packet boundary outside a branch's delay slots and one in every SPLOOP at its first,
+    second or last stage boundary where one can be taken (an integer picks the boundary as
+    :attr:`Machine.sploop_interrupt` does)."""
+    if case != "plain":
+        machine.drain = True
+        named = {"first": 0, "second": 1, "last": -1}
+        machine.sploop_interrupt = case if isinstance(case, int) else named[case]
+    return machine
+
+
 # --------------------------------------------------------------------------- machine
 _MEM = re.compile(
     r"^\*(?P<pre>\+\+|--|\+|-)?(?P<base>[ab]\d+)(?P<post>\+\+|--)?"
@@ -366,6 +389,9 @@ class Machine:
     ier: int = 0  # read by MVC; bit n enables INTn
     idles: int = 0  # IDLE instructions executed (each taken to end at an interrupt)
     drain: bool = False  # an interrupt at every packet boundary outside branch delay slots
+    #: an interrupt in every SPLOOP, at this stage boundary (see _sploop_interrupt_point)
+    sploop_interrupt: int | None = None
+    sploop_interrupts: int = 0  # SPLOOPs drained for an interrupt and piped up again
     _symbolic_pred: tuple[Value | None, bool] = (None, False)
     _packet_end: int = 0  # the address after the execute packet being issued
 
@@ -726,7 +752,7 @@ class Machine:
         return address & MASK32
 
     # --------------------------------------------------------------- SPLOOP
-    def sploop(self, packet: Packet) -> int:  # noqa: C901, PLR0912, PLR0915 - one rule check per branch
+    def sploop(self, packet: Packet) -> int:  # noqa: C901, PLR0915 - one rule check per branch
         """Run an unconditional SPLOOP; return the address of the post-loop code."""
         insn = packet.insns[0]
         if insn.pred is not None or len(packet.insns) != 1:
@@ -767,21 +793,27 @@ class Machine:
         if trips and delay < dynlen - ii:
             msg = f"0x{kernel.address:08X}: post-loop code inside the epilog is not modelled"
             raise ModelError(msg)
+        loading = -(-dynlen // ii)  # ceil(dynlen / ii): the loading stages (SPRUFE8B 7.13.1)
+        started = self._sploop_interrupt_point(trips, loading)
+        if started is not None:
+            # SPRUFE8B 7.13.1 and 7.13.4: at a stage boundary the buffer stops starting
+            # iterations and drains the ones in flight through their own epilog, every pending
+            # register write completes, and the interrupt is taken; IRP is the SPLOOP's
+            # packet. 7.9.2: ILC then holds the iterations not started. 7.13.2 and 7.13.5: the
+            # return pipes the loop up again from the SPLOOP with that ILC (the handler
+            # restores ILC). So the run is the same loop with ``started`` trips, then all
+            # writes landed, then the loop again with the rest.
+            self._buffer(body, ii, started, self.cycle + 1, None)
+            self.cycle += 1
+            self.drain_pending()
+            self.sploop_interrupts += 1
+            trips -= started
         start = self.cycle + 1
-        end = start + trips * ii + delay if trips else start + -(-dynlen // ii) * ii
+        end = start + trips * ii + delay if trips else start + loading * ii
         # SPRUFE8B 7.14: a branch taken while the buffer is active idles the buffer and
         # execution continues at the target (example 7-16 branches around a loop this way).
         taken = self.branch if self.branch is not None and self.branch[0] < end else None
-        timeline: dict[int, list[tuple[Packet, int]]] = {}
-        for iteration in range(trips):
-            for part, at in body:
-                timeline.setdefault(start + iteration * ii + at, []).append((part, iteration))
-        for cycle in sorted(timeline):
-            if taken is not None and cycle >= taken[0]:
-                break
-            self.cycle = cycle
-            self.land(cycle)
-            self.execute([(part, cycle) for part, _ in timeline[cycle]], in_buffer=True)
+        self._buffer(body, ii, trips, start, taken)
         self.ilc = 0
         if taken is not None:
             self.branch = None
@@ -789,6 +821,45 @@ class Machine:
             return taken[1]
         self.cycle = end
         return address
+
+    def _sploop_interrupt_point(self, trips: int, loading: int) -> int | None:
+        """The iterations started when an interrupt drains this SPLOOP, or None.
+
+        SPRUFE8B 7.13.1: only on a stage boundary, never in a branch's delay slots, and only
+        while ILC (the iterations not yet started, 7.9.2) >= ceil(dynlen / ii). 7.13.1 also
+        rules out the loading stages; the model does not, so it offers every boundary from
+        the first (one iteration started) and covers whichever reading of "loading" is
+        right. :attr:`sploop_interrupt` picks the boundary: 0 is the first, 1 the next, -1
+        the last, and so on, clamped to the range. A loop too short to be interrupted runs
+        plainly."""
+        if self.sploop_interrupt is None or self.branch is not None:
+            return None
+        first, last = 1, trips - loading
+        if first > last:
+            return None
+        wanted = self.sploop_interrupt
+        point = first + wanted if wanted >= 0 else last + 1 + wanted
+        return min(max(point, first), last)
+
+    def _buffer(
+        self,
+        body: list[tuple[Packet, int]],
+        ii: int,
+        trips: int,
+        start: int,
+        taken: tuple[int, int] | None,
+    ) -> None:
+        """Issue ``trips`` overlapped iterations of ``body`` from cycle ``start``."""
+        timeline: dict[int, list[Packet]] = {}
+        for iteration in range(trips):
+            for part, at in body:
+                timeline.setdefault(start + iteration * ii + at, []).append(part)
+        for cycle in sorted(timeline):
+            if taken is not None and cycle >= taken[0]:
+                break
+            self.cycle = cycle
+            self.land(cycle)
+            self.execute([(part, cycle) for part in timeline[cycle]], in_buffer=True)
 
 
 def _count_reads(insn: Insn, crossings: dict[str, str], reads: dict[str, int]) -> None:
