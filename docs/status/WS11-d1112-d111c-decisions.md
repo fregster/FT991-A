@@ -1,0 +1,3 @@
+- Done: recorded two maintainer decisions from 2026-12-05 in the WS11 brief. D11.12 (the weight clamp) is closed and not built (#271). D11.1c `nlms-refined-ceil` is adopted as the D11.2 specification despite its frozen gate failing 3 of 6 items (#272); this is an override, not a pass. D11.2b is added.
+- Next: D11.2b, the kernel update and the D11.3 re-pin.
+- Bench: round C waits for the D11.2b re-pin of `dnr-v2b-nlms` and gains a burst-recovery step.
