@@ -456,6 +456,81 @@ Pointers to 0x0C00262E sit in four literal pools: 0x0C0023CC, 0x0C003238, 0x0C00
 - A different idea is not on the selected list: one 2-D DMA per rectangle instead of one
   waited DMA per row. It is timing-only and was not analysed further.
 
+### 6.4 D10.8 result: the column loops (`patches/perf-tft-paint/`) [verified]
+
+Date: 2026-12-04. Instruction counts are the steps of our SH-2A interpreter
+(`tests/sh2a_emu.py`) running the stock image and the built one [verified]. Cycles are not
+modelled: the TFT clock (144 MHz) and its wait states are unverified, so times below are
+[inferred] at one instruction per cycle, which is optimistic for taken branches and
+memory.
+
+- **What is replaced.** Only each painter's column loops: SPECTRUM 0x0C015B44–0x0C015C49
+  and WATER FALL 0x0C015D88–0x0C015E8D, up to the shared epilogue (0x0C015C4A,
+  0x0C015E8E), which stays stock [verified]. The first loop instruction (`mov #0,r2` at
+  0x0C015B42 / 0x0C015D86) stays as a dead store. The entries, sprite selection, x reset
+  and level clamp are stock bytes, so the loops are entered in the same state in both
+  images. 108 bytes of our code per painter; the remaining 154 stock bytes of each old
+  loop are left in place and are not reached.
+- **Inputs of the loops** [verified, `test_perf_tft_paint.py`]: r1 = one of the painter's
+  seven sprites (the prefix run for every level byte, every sprite selection and indexes
+  −1, 0, 1, 2, 7 reaches exactly the 7 × N pairs), the level variable (0..N−1, already
+  stored by the clamp), the x variable, and r13 = the point index (its bit 0 picks the
+  second column).
+- **x and the level are only written by the painters** [verified for literal-pool
+  references: the words 0x0C31CE68/6C/70/74 appear only in the painters' pools, and no
+  pool word lies near them; computed addresses not modelled, so inferred overall]. So
+  holding them in registers inside the loop is safe, and both keep their stock final
+  values: the level is not written again, x ends at x + 1, or x + 2 when the second
+  column runs. No store of the loops can reach x, the level or a sprite for x in
+  −65,536..298 (the stores go to buffer + 598 r + 2x; the WATER FALL buffer 0x0C318A76
+  is 17,394 bytes below its variables, which needs x ≥ 329, and the prefix resets x ≥ 299
+  to 0) [verified arithmetic]. x below 0 is never produced by the painters [inferred].
+- **Our loop.** Column pointer and buffer pointer advance by the sprite stride (118 or 58
+  bytes) and 598 bytes in registers; the key compare is against the sign-extended key
+  0xFFFFF81F, since `mov.w` sign-extends, and the key is written as 0. On an odd point
+  with x + 1 < 299 the two columns x and x + 1, which stock fills with the same pixels,
+  are written in one pass (`mov.w r0,@r2` and `mov.w r0,@(2,r2)`). Per pixel: 8
+  instructions on one column, 9 per pixel pair, plus one for a key pixel.
+- **Proof** [verified]:
+  - `tests/golden/test_perf_tft_paint.py` (pre-commit): only the two regions differ; every
+    (sprite, level) pair on even and odd points at x = 0, 150, 297, 298; every x 0..298 and
+    −1, −2, −300, 1000 on even, odd and negative points; whole calls (prefix and epilogue)
+    for 5 sprite selections × 6 level bytes × 6 index/x pairs. Same bytes written, same
+    r8–r15, MACH, MACL and FPSCR.
+  - `analysis/perf/scripts/d108_exhaustive.py`: the full product, every (sprite, level)
+    pair × every x from −2 to 298 × even and odd point, both painters: **370,832 cases, 0
+    mismatches** (run 2026-12-04, 10 processes, about 7 minutes; 1,003M stock steps
+    against 154M of ours).
+- **Instructions per call** (level byte 128, sprite 1, x = 10; one column on an even
+  point, two on an odd point) [verified]:
+
+  | painter | stock, even | ours, even | stock, odd | ours, odd |
+  |---|---|---|---|---|
+  | SPECTRUM (59 rows) | 2,275 | 543 | 4,378 | 603 |
+  | WATER FALL (29 rows) | 1,165 | 318 | 2,203 | 348 |
+
+  Per 201-point sweep, both painters on every point, half the points odd: about 1.01M
+  instructions before and 0.18M after, about 0.83M saved [inferred: point count and
+  parity mix from §6.2]. At one instruction per cycle and 144 MHz that is about 5.8 ms
+  of IRQ1 per sweep saved [inferred; clock unverified].
+- **Composition with WS8** [verified]: no byte of `perf-tft-paint` overlaps `tft-waterfall`,
+  `scope-layout`, `scope-layout-s2`, `ext-tx-label` or `new-layout`, and tft-final's sets
+  build with it in either order (pinned in the test). But `scope-layout-s2` turns both
+  stock painter entries into jumps to WS8's own painter (0x0C0B3000), so in tft-final the
+  stock loops, ours included, are never reached: whole calls in tft-final are the same with
+  or without this set. The set speeds up only images without S2, such as tft-bundle
+  (release 1, `tft-waterfall` alone).
+- **WS8's painter in tft-final** (measured the same way, for WS8; not changed here)
+  [verified counts]: state 1 (stock layout) 630 / 1,151 (SPECTRUM, even / odd) and
+  374 / 640 (WATER FALL), about 10 instructions a pixel with the second column run as a
+  second pass. Its general column (S3a: split, row map, fill), used by the 104-row
+  spectrum of states 3–5 and the mapped WATER FALL spectrum of state 2, costs about 34
+  instructions a pixel: 3,625 / 7,127 per SPECTRUM call in state 3 (byte 2), close to
+  stock's per-pixel cost. Two changes in WS8's code would carry D10.8's saving into
+  tft-final: write both columns in one pass on odd points, and hoist the per-row block
+  reads (row count, split, fill, map pointer, `movi20 #598`) of the general column out of
+  its loop. Raised with the coordinator as a WS8 item.
+
 ## 7. MAIN (H8SX), optional items
 
 - **0x2A2B0, synthesiser write** [verified code]:
