@@ -15,7 +15,8 @@ equal whatever the hardware's float details.
 
 - **Toolchain only (CI when binutils are built):** the patch set's bytes, disassembled,
   equal :func:`reference` for the real trip counts (128 taps, 48 samples) and for edge
-  counts, preserve the callee-saved registers and write nothing else.
+  counts, preserve the callee-saved registers and the five scratch registers that
+  ``dnr_process`` keeps across its call (:data:`CALLER_LIVE`), and write nothing else.
 - **With firmware:** stock ``lms()`` equals the same :func:`reference`, so the rewrite
   equals stock; and both give bit-identical concrete results on random data.
 
@@ -59,8 +60,8 @@ Loader = Callable[[str, str], bytes]
 REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "patches").is_dir())
 SET = REPO_ROOT / "patches" / "perf-lms" / "perf-lms.toml"
 DNROFF = REPO_ROOT / "patches" / "perf-lms" / "perf-lms-dnroff.toml"
-IMAGE = ("bab8d0043287eced982863071c1b8e122b5ee311c53946ea601aefd34643ea88", 123_972)
-DNROFF_IMAGE = ("96b1638d07842c2728e26c75de6a6b7018cd58e5122da3de783ec298525cecf6", 123_972)
+IMAGE = ("6c26f7ecb9bb4084fac10af953b5a7c5899422439bbeead16cbadca7b5f54a31", 123_972)
+DNROFF_IMAGE = ("7c0039b1a23a67c125ca08ace365574561ef8bfd3d9186436e06c2a100d4e14a", 123_972)
 
 
 def _assembler_driver() -> ModuleType:
@@ -90,6 +91,12 @@ RETURN = 0x0BAD0000
 PLUS_10, MINUS_10 = 0x41200000, 0xC1200000
 LATCHED = 0x1182F5C4  # u16 dnr_level_latched, then u16 prev; A11 holds this at the call
 X_WORDS = TAPS + SAMPLES
+#: Scratch registers (C6000 ABI) that dnr_process sets before its lms() call and reads after
+#: it: the TI compiler kept values there because stock lms() never writes them. Any lms()
+#: replacement must leave them alone. The first perf-lms wrote A16, A17, B19 and B20, and
+#: lms_entry's NLMS path A2 (issue: DF DNR audio faults); see
+#: test_dnr_process_keeps_these_registers_across_the_call.
+CALLER_LIVE = ("a2", "a16", "a17", "b19", "b20")
 
 
 def seeded(seed: int) -> random.Random:
@@ -123,6 +130,7 @@ class Outcome:
     memory: dict[int, Value]
     callee_saved: dict[str, Value]
     cycles: int
+    caller_live: frozenset[str]  # CALLER_LIVE registers changed (names: the values are huge)
 
 
 def inputs(pool: Pool, rng: random.Random | None) -> tuple[dict[int, Value], Value, Value]:
@@ -180,7 +188,8 @@ def run(  # noqa: PLR0913 - the call's inputs
     saved = {
         name: machine.regs[name] for name in CALLEE_SAVED if machine.regs[name] != initial[name]
     }
-    return Outcome(machine.regs["a4"], written, saved, cycles)
+    live = frozenset(name for name in CALLER_LIVE if machine.regs[name] is not initial[name])
+    return Outcome(machine.regs["a4"], written, saved, cycles, live)
 
 
 def reference(
@@ -239,6 +248,7 @@ def test_rewrite_equals_the_reference(taps: int, samples: int, interrupts: str) 
     assert outcome.memory.keys() == written.keys()
     assert all(outcome.memory[a] is written[a] for a in written)
     assert outcome.callee_saved == {}
+    assert outcome.caller_live == frozenset()
 
 
 @needs_tic6x
@@ -253,8 +263,8 @@ def test_rewrite_matches_plain_float_arithmetic() -> None:
 @needs_tic6x
 def test_model_refuses_a_cross_path_read_in_the_loop_buffer() -> None:
     # x lands in b30 and is read over the cross path in its landing cycle (c5)
-    text = rewrite().replace("ldw .D1T1 *a16++(4),a17", "ldw .D1T2 *a16++(4),b30")
-    text = text.replace("mpysp .M1 a18,a17,a19", "mpysp .M1X a18,b30,a19")
+    text = rewrite().replace("ldw .D1T1 *a6++(4),a8", "ldw .D1T2 *a6++(4),b30")
+    text = text.replace("mpysp .M1 a18,a8,a19", "mpysp .M1X a18,b30,a19")
     assert "b30" in text
     with pytest.raises(ModelError, match="fresh b30 cross-path"):
         run(text, Pool(), 4, 1, None)
@@ -263,10 +273,11 @@ def test_model_refuses_a_cross_path_read_in_the_loop_buffer() -> None:
 @needs_tic6x
 def test_model_refuses_two_cross_path_registers_on_one_side() -> None:
     """The first D10.1 schedule read a6 and a8 over 2X in one packet (SPRUFE8B 2.4 allows
-    one source per side per cycle); the fix moved ``mv .d2x a8,b20`` one packet later."""
+    one source per side per cycle); the fix moved ``mv .d2x a8,b20`` (now ``b7``, see
+    :data:`CALLER_LIVE`) one packet later."""
     fixed = rewrite()
-    assert "|| or .D2X 0,a8,b20" in fixed
-    old = fixed.replace("|| or .D1X 0,b8,a9", "|| or .D2X 0,a8,b20", 1)
+    assert "|| or .D2X 0,a8,b7" in fixed
+    old = fixed.replace("|| or .D1X 0,b8,a9", "|| or .D2X 0,a8,b7", 1)
     with pytest.raises(ModelError, match=r"two cross-path reads on side b \(a6 and a8\)"):
         run(old, Pool(), 4, 1, None)
 
@@ -294,6 +305,7 @@ def test_stock_equals_the_reference(firmware_file: Loader, taps: int, samples: i
     assert outcome.memory.keys() == written.keys()
     assert all(outcome.memory[a] is written[a] for a in written)
     assert outcome.callee_saved == {}
+    assert outcome.caller_live == frozenset()
 
 
 @needs_tic6x
@@ -351,7 +363,7 @@ def test_dnroff_is_perf_lms_plus_the_skip() -> None:
         instructions(rewrite(), 0x1180D940, 0x1180D9F4),
         instructions(rewrite(DNROFF), 0x1180D944, 0x1180D9F8),
     )
-    added = ["|| ldhu .D1T1 *+a11(0),a2", "[!a2] b .S1 ret"]
+    added = ["|| ldhu .D1T2 *+a11(0),b1", "[!b1] b .S1 ret"]
     assert old.count("nop 1") == 2  # the packet before SPLOOP, and the final padding word
     assert "nop 1" not in new
     assert [i for i in new if i not in added] == [i for i in old if i != "nop 1"]
@@ -375,6 +387,7 @@ def test_dnroff_equals_the_reference_while_on(
     assert outcome.memory.keys() == written.keys()
     assert all(outcome.memory[a] is written[a] for a in written)
     assert outcome.callee_saved == {}
+    assert outcome.caller_live == frozenset()
 
 
 @needs_tic6x
@@ -388,6 +401,7 @@ def test_dnroff_returns_e_prev_and_writes_nothing_while_off(
     assert outcome.result is pool.symbol("e_prev")
     assert outcome.memory == {}
     assert outcome.callee_saved == {}
+    assert outcome.caller_live == frozenset()
     assert outcome.cycles < 40  # perf-lms: about 26,800; stock: about 180,000
 
 
@@ -401,7 +415,7 @@ def test_dnroff_matches_perf_lms_bit_for_bit_and_cycle_for_cycle_while_on() -> N
 @needs_tic6x
 def test_dnroff_reads_only_the_latch() -> None:
     pool = Pool()
-    text = rewrite(DNROFF).replace("*+a11(0),a2", "*+a11(4),a2")  # the next word is symbolic
+    text = rewrite(DNROFF).replace("*+a11(0),b1", "*+a11(4),b1")  # the next word is symbolic
     with pytest.raises(ModelError, match="halfword load"):
         run(text, pool, 4, 1, None)
 
@@ -435,6 +449,38 @@ def test_a11_holds_the_latch_address_at_the_call(firmware_file: Loader) -> None:
     helper = listing(image.read(BIQUAD, BIQUAD_END - BIQUAD), BIQUAD)
     assert "a11" not in helper
     assert "callp" not in helper
+
+
+DNR_PROCESS_END = 0x1180DE78  # one past dnr_process's last packet (analysis/dsp/NOTES.md 8.1)
+REGISTER = re.compile(r"\b([ab](?:3[01]|[12]?\d))\b")
+
+
+def named(text: str, start: int, end: int) -> list[tuple[int, str, set[str]]]:
+    """(address, instruction, registers it names) for the rows of ``text`` in [start, end)."""
+    return [(a, i, set(REGISTER.findall(i))) for a, i in rows(text) if start <= a < end]
+
+
+@needs_tic6x
+@pytest.mark.firmware
+def test_dnr_process_keeps_these_registers_across_the_call(firmware_file: Loader) -> None:
+    """:data:`CALLER_LIVE` from the firmware: the registers dnr_process names that stock
+    lms() never names, other than the callee-saved ones, are A2, A16, A17, B19, B20 and B21.
+    The first five are set before the call and read after it; B21 is written first after
+    it. So stock lms() hands those five back unchanged, and a replacement must too."""
+    image = DspFirmware.from_bytes(firmware_file("AH067_V0112.dat", "V01.12"))
+    packet = DNR_PROCESS & ~0x1F
+    text = listing(image.read(packet, DNR_PROCESS_END - packet), packet)
+    body = named(text, DNR_PROCESS, DNR_PROCESS_END)
+    lms_regs = set().union(*(r for _, _, r in named(stock(firmware_file), LMS, LMS + 0x100)))
+    outside = set().union(*(r for _, _, r in body)) - lms_regs - set(CALLEE_SAVED)
+    assert outside == {*CALLER_LIVE, "b21"}
+    before = set().union(*(r for a, _, r in body if a < CALL))
+    after = [(i, r) for a, i, r in body if a > CALL]
+    assert set(CALLER_LIVE) <= before
+    for name in CALLER_LIVE:
+        first = next(i for i, r in after if name in r)
+        assert not first.endswith(f",{name}"), (name, first)  # read, not written
+    assert next(i for i, r in after if "b21" in r) == "or .L2 0,b20,b21"  # written first
 
 
 @pytest.mark.firmware

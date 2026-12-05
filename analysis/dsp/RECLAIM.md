@@ -235,7 +235,7 @@ else in the stock image dead [inferred, tool].
 |---|---|---|
 | verified (static) | blob 1 (loaded, 9,856), DNF RAM under every dnr-v2b set (15,480, already §7.3), `.cinit` after boot (13,836) | **39,172** (of which 9,856 loaded) |
 | inferred (reachability tool) | dead stock `.text`, whole packets (9,760); `.cinit` destinations not addressed (620) | **10,380** (9,760 loaded; 9,504 in the NLMS image, whose kernel overlays 256 B of it) |
-| verified (static) under stage B / NLMS only | DNF family code: 2,976 whole packets beyond row 5. The NLMS image already uses 0x11806B00–0x118071DF (1,760 B, including 256 B of row 5) | **1,472** still free in the NLMS image (0x118071E0–0x1180779F) |
+| verified (static) under stage B / NLMS only | DNF family code: 2,976 whole packets beyond row 5. The NLMS image already uses 0x11806B00–0x1180721F (1,824 B, including 256 B of row 5) | **1,408** still free in the NLMS image (0x11807220–0x1180779F) |
 | unverified | shared RAM 131,072; top of L2 32,768 (already §7.3) | 163,840 |
 
 ## 6. Immediate win for the NLMS image (no new verification)

@@ -61,6 +61,38 @@ C6000 ABI argument order A4, B4, A6, B6, A8, B8, A10, B10, A12. The call at 0x11
 written only by `.cinit` (record at 0x1181A8AC); no code stores to it [verified]. Sample n
 uses x[n..n+127], so the highest index read is 174.
 
+### 2.1a Registers `dnr_process` keeps across the call [verified]
+
+Stock `lms()` (0x1180D900–0x1180DA0B) writes only A0, A1, A3–A9, B0–B9 and B16–B18; it
+saves and restores B10 on the stack and returns through B3, which it keeps in A1. The TI
+compiler used that: `dnr_process` (0x1180DA0C–0x1180DE77) sets A2, A16, A17, B19 and B20
+before the `callp` at 0x1180DC90 (0x1180DBD8–0x1180DC88) and reads them after it, before
+any write:
+
+| Register | Set before the call | First read after it | Use |
+|---|---|---|---|
+| B20 | 0x1180DC58/74: 0x1182FDD8, the x history | 0x1180DCA8 `or b20,b21`; 0x1180DCC2 `mv b20,b4` | the 128-word history shift (SPLOOPD copy) |
+| A2 | 0x1180DC78 `add -4,a6,a2` | 0x1180DCB4 `mv a2,b7` (then `stw a4,*b7`); 0x1180DD90 `add a2,b19,a2` | the `e_prev` store; the gain pointer |
+| A16 | 0x1180DC60/70: 0x1182F7D8, the weights | 0x1180DCF6 `mv a16,b5` | the OFF→ON weight reset (STDW SPLOOPD) |
+| A17 | 0x1180DC68/7C: 0x1182F9D8, y_out | 0x1180DD78 `sub a17,a13,a0`; 0x1180DD98, 0x1180DE10 | the crossfade's `y` pointer |
+| B19 | 0x1180DBD8 `add 4,a11,b19`: 0x1182F5C8 | 0x1180DD36 `mv b19,b5`; 0x1180DD90 | the reset; the gain pointer |
+
+`dnr_process` names no other register outside stock `lms()`'s set and the callee-saved
+A10–A15, B10–B15, except B21, which it writes (0x1180DCA8) before reading. So any `lms()`
+replacement must hand A2, A16, A17, B19 and B20 back unchanged, although the ABI calls
+them scratch. `tests/golden/test_perf_lms.py`,
+`test_dnr_process_keeps_these_registers_across_the_call` (firmware), derives the set from
+the listing, and every `lms()` proof checks it (`CALLER_LIVE`).
+
+History: perf-lms (D10.1/D10.4) and the NLMS path of `lms_entry` (D11.3) first wrote
+these registers, and the round-C image DF lost its DNR audio on the radio (2026-12-05:
+silence with bursts at NLMS level 1, saturation at level 4, persistent mute). Run block by
+block in our C674x interpreter, the DF image faulted in `dnr_process` right after the call
+(an unaligned load through B20 at 0x1180DCC8 on the NLMS path; an unaligned STDW through
+A16 at 0x1180DD0C on the stage-A path's OFF→ON reset). perf-lms now uses A6, A8, B5 and B7
+instead and perf-lms-dnroff B1 for the latch; `lms_entry` saves the five (and B3) in a
+24-byte stack frame around the NLMS kernel.
+
 ### 2.2 Inner tap loop 0x1180D974–0x1180D9B7 [verified]
 
 The fetch-packet header is the last word of each 8-word packet. Headers 0xE8000000

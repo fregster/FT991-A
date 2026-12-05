@@ -97,11 +97,11 @@ flashing. Never commit images. `<stock>` is the official `AH067_V0112.dat`.
 | label | what | how to get it | expected SHA-256 |
 |---|---|---|---|
 | **S** | stock DSP V01.12 | official download | `56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5` |
-| **L** | perf-lms (D10.1) | `uv run ft991a build <stock> patches/perf-lms/perf-lms.toml -o build-L` | `bab8d0043287eced982863071c1b8e122b5ee311c53946ea601aefd34643ea88` (123,972 bytes) |
+| **L** | perf-lms (D10.1) | `uv run ft991a build <stock> patches/perf-lms/perf-lms.toml -o build-L` | `6c26f7ecb9bb4084fac10af953b5a7c5899422439bbeead16cbadca7b5f54a31` (123,972 bytes) |
 | **I** | perf-idle (D10.2) | `uv run ft991a build <stock> patches/perf-idle/perf-idle.toml -o build-I` | `43fc4efb3f7a6d00d64343e189c21fa0d14315d8b2514d2490ac08644a34329c` (123,972 bytes) |
-| **IL** | perf-idle + perf-lms | `uv run ft991a build <stock> patches/perf-idle/perf-idle.toml patches/perf-lms/perf-lms.toml -o build-IL` | `edb978d280c6f66d80b9f8f96386612d49d728595201dbb4059824ee89f364a9` (123,972 bytes) |
-| **D** | perf-lms-dnroff (D10.4) | `uv run ft991a build <stock> patches/perf-lms/perf-lms-dnroff.toml -o build-D` | `96b1638d07842c2728e26c75de6a6b7018cd58e5122da3de783ec298525cecf6` (123,972 bytes) |
-| **ID** | perf-idle + perf-lms-dnroff | `uv run ft991a build <stock> patches/perf-idle/perf-idle.toml patches/perf-lms/perf-lms-dnroff.toml -o build-ID` | `3e8ab4ef6cb229a01c39118d39dc2cb140f6060a4e88c274a9c4edebcdc1b5e8` (123,972 bytes) |
+| **IL** | perf-idle + perf-lms | `uv run ft991a build <stock> patches/perf-idle/perf-idle.toml patches/perf-lms/perf-lms.toml -o build-IL` | `e5d7a36d04b57ba0fa39b9f595b29a0d11b658f7b788b26907edf79b055aef17` (123,972 bytes) |
+| **D** | perf-lms-dnroff (D10.4) | `uv run ft991a build <stock> patches/perf-lms/perf-lms-dnroff.toml -o build-D` | `7c0039b1a23a67c125ca08ace365574561ef8bfd3d9186436e06c2a100d4e14a` (123,972 bytes) |
+| **ID** | perf-idle + perf-lms-dnroff | `uv run ft991a build <stock> patches/perf-idle/perf-idle.toml patches/perf-lms/perf-lms-dnroff.toml -o build-ID` | `b3e2a431da566d44b410c791f86363e6c6f13fc6d70a320d445a25362f680049` (123,972 bytes) |
 
 Compare each built image with the hash in its `manifest.json` **and** with this table (the
 same values are pinned in the patch READMEs and golden tests). A mismatch is a stop

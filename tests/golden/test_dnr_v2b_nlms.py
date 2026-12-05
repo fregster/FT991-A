@@ -10,8 +10,10 @@ the stock DNF's code, which is dead because the same set redirects all three cal
   stock-DNF-code dependency holds; the scratch overlays ``wnr`` and nothing else; and
   everything but the NLMS parts equals stage B's set.
 - **With tic6x binutils:** the placed bytes are ``lms_entry.s`` + ``feat_nlms.s`` linked
-  with the layout's addresses; ``lms_entry`` reaches each target with every register but
-  A0 unchanged; the kernel, at its real address and scratch, equals D11.2's specification;
+  with the layout's addresses; ``lms_entry`` reaches the stock ``lms()`` with every
+  register but A0 unchanged, and calls the kernel inside a stack frame so that the whole
+  NLMS call equals D11.2's specification and hands back every register dnr_process keeps
+  across it (``test_perf_lms.CALLER_LIVE``) and every callee-saved one; the kernel, at its real address and scratch, equals D11.2's specification;
   and dnr_v2b, run in the C674x interpreter against a double of dnr_process
   (``dnr_process_double.s``: the stock routine's SPLOOPD filters are outside the model),
   switches between Wiener, stage A and NLMS with nothing carried across, zeroes the
@@ -21,6 +23,7 @@ the stock DNF's code, which is dead because the same set redirects all three cal
   with ``dnr-v2a-params``, and with each ``perf-lms`` set) and changes nothing undeclared.
 """
 
+import dataclasses
 import functools
 import hashlib
 import importlib.util
@@ -36,8 +39,10 @@ from types import ModuleType
 
 import pytest
 import test_feat_nlms as feat
+from test_perf_lms import CALLER_LIVE
 
 from c674x_emu import (
+    CALLEE_SAVED,
     INTERRUPT_CASES,
     REGISTERS,
     Insn,
@@ -65,10 +70,10 @@ DOUBLE = Path(__file__).with_name("dnr_process_double.s")
 
 CODE_ADDRESS = 0x1181EC00  # the C image (stage B's address)
 ENTRY = 0x11806B00  # lms_entry
-KTABLE = 0x11806B60  # nlms_ktable, the two fetch packets after lms_entry's 96 B
+KTABLE = 0x11806BA0  # nlms_ktable, the two fetch packets after lms_entry's 160 B
 KTABLE_BYTES = 64
 KERNEL = KTABLE + KTABLE_BYTES  # nlms_lms, last, so it assembles as it does alone
-PLACED = 0x6E0  # lms_entry (96 B) + nlms_ktable (64 B) + the kernel (1,600 B)
+PLACED = 0x720  # lms_entry (160 B) + nlms_ktable (64 B) + the kernel (1,600 B)
 LATCHED = 0x1182F5C4  # u16 latched DNR level; A11 at the call [verified, perf NOTES 3.1]
 STOCK_LMS = 0x1180D900
 LMS_CALL = 0x1180DC90  # dnr_process's only call to lms() [verified, NOTES 8.1]
@@ -87,12 +92,12 @@ CALLS = {
     LMS_CALL: (STOCK_LMS, "lms_entry"),
 }
 #: Built on stock V01.12: (SHA-256, size) alone, with dnr-v2a-params, with each perf-lms set.
-IMAGE = ("45153d887f76a5f6de30bbce4383d1a19bb29dc230bb8df29d0945dac634dd4c", 135_876)
-WITH_PARAMS = ("d02f846e9ad10447c85b31365752709438a7d7033b929a745692f7f54638d68b", 135_876)
+IMAGE = ("bcecb79b52c862376c055184e9b0f3d0688d86703a8152183ef4e72e4f661fe8", 135_876)
+WITH_PARAMS = ("2ee6912d310d572e3b944dc7d192a92354f250a1d20ec31c848248d82256e8df", 135_876)
 WITH_PERF = {
-    "perf-lms.toml": ("fe5b27accd6bde8d5315ff7ed904e108b450b497d3599213bc2f66d1bb236981", 135_876),
+    "perf-lms.toml": ("8e51b7e9cf9712e90fed68c10da75b949493d21b750cfe73b357a83b24bdf12f", 135_876),
     "perf-lms-dnroff.toml": (
-        "1ff1ea2a21b42f659a45de98f820bb42a4fb29bfdfe1ca0e1b1af6f334915966",
+        "fb89ed3d2e889d3df1877980112b7a32fd3744ad3fdcc68361e97bf3b27b7000",
         135_876,
     ),
 }
@@ -193,7 +198,7 @@ def test_the_stock_dnf_code_is_dead_in_this_set() -> None:
     """The placement's dependency: all three calls into the DNF family leave it."""
     found = entries()
     placed = found[ENTRY]
-    assert placed.expected is None  # 1,760 stock bytes: pinned by SHA-256
+    assert placed.expected is None  # 1,824 stock bytes: pinned by SHA-256
     assert len(placed.replacement) == PLACED
     assert FAMILY[0] <= ENTRY
     assert FAMILY[1] >= ENTRY + PLACED
@@ -325,6 +330,20 @@ def test_params_give_the_tables_the_kernel_was_specified_on() -> None:
                 assert entry.replacement == word, level
 
 
+SP = 0x11835000  # B15 at the call (any 8-aligned address)
+FRAME = range(SP - 20, SP + 4)  # lms_entry's six words, *+B15(4..24) after B15 -= 24
+#: lms_entry's frame after the push: offset from the new B15 -> the register saved there.
+SAVED = {24: "b3", 20: "a2", 16: "a16", 12: "a17", 8: "b19", 4: "b20"}
+CALL_CYCLES = 33  # lms_entry to the kernel on the NLMS path
+
+
+def _placed_words() -> dict[int, int]:
+    placed = entries()[ENTRY].replacement
+    return {
+        ENTRY + i: int.from_bytes(placed[i : i + 4], "little") for i in range(0, len(placed), 4)
+    }
+
+
 def _lms_entry(
     select: int, level: int, interrupts: str = "plain"
 ) -> tuple[feat.NlmsMachine, dict[str, Value], int]:
@@ -333,13 +352,11 @@ def _lms_entry(
     registers and the cycles to the target."""
     pool = Pool()
     regs: dict[str, Value] = {name: pool.symbol(name) for name in REGISTERS}
-    regs["a11"] = LATCHED
+    regs.update(a11=LATCHED, b15=SP)
     initial = dict(regs)
     flag = address_of("lms_select")
     placed = entries()[ENTRY].replacement
-    image = {
-        ENTRY + i: int.from_bytes(placed[i : i + 4], "little") for i in range(0, len(placed), 4)
-    }
+    image = _placed_words()
 
     def memory(address: int) -> Value:
         if address == flag:
@@ -353,7 +370,7 @@ def _lms_entry(
         pool,
         regs,
         memory=memory,
-        writable=lambda a: a == address_of("wnr"),
+        writable=lambda a: a == address_of("wnr") or a in FRAME,
     )
     cycles = interrupt(machine, interrupts).call(ENTRY, STOCK_LMS if select == 0 else KERNEL)
     return machine, initial, cycles
@@ -369,7 +386,7 @@ def test_lms_entry_reaches_the_stock_lms_with_every_register_kept(interrupts: st
     assert machine.stores == {}
 
 
-ARGUMENTS = ("a4", "b4", "a6", "b6", "a8", "b8", "a10", "b10", "a11", "a12", "b3", "b14", "b15")
+ARGUMENTS = ("a4", "b4", "a6", "b6", "a8", "b8", "a10", "b10", "a11", "a12", "b14")
 
 
 @needs_tic6x
@@ -377,14 +394,80 @@ ARGUMENTS = ("a4", "b4", "a6", "b6", "a8", "b8", "a10", "b10", "a11", "a12", "b3
 @pytest.mark.parametrize("level", [*range(16), 16, 999, 0x7FFF, 0xFFFF])
 def test_lms_entry_sets_k_for_the_latched_level(level: int, interrupts: str) -> None:
     """The kernel's K input (nlms_scratch+0) is K[min(level, 15)], as process_block clamps;
-    only scratch registers change, and the kernel is entered with every argument kept. The
-    same with an interrupt at every packet boundary (NOTES 9.8)."""
+    the kernel is entered with every argument kept, B3 pointing back into lms_entry, and
+    B3, A2, A16, A17, B19 and B20 saved in a 24-byte frame. The same with an interrupt at
+    every packet boundary (NOTES 9.8)."""
     machine, initial, cycles = _lms_entry(1, level, interrupts)
-    assert cycles == 26
-    assert machine.stores == {address_of("wnr"): ktable()[min(level, 15)]}
+    assert cycles == CALL_CYCLES
+    frame = {SP - 24 + offset: initial[name] for offset, name in SAVED.items()}
+    assert machine.stores == {address_of("wnr"): ktable()[min(level, 15)], **frame}
     assert all(machine.regs[n] is initial[n] for n in ARGUMENTS)
+    assert machine.regs["b15"] == SP - 24
+    assert ENTRY < concrete(machine.regs["b3"]) < KTABLE  # the restore, in lms_entry
     changed = {n for n in REGISTERS if machine.regs[n] is not initial[n]}
-    assert changed <= {"a0", "a1", "a2", "a3", "b0"}  # the kernel's scratch (feat_nlms.s)
+    assert changed <= {"a0", "a1", "a2", "a3", "b0", "b3", "b15"}
+
+
+def _nlms_call(
+    taps: int, samples: int, level: int, interrupts: str
+) -> tuple[feat.NlmsPool, Value, dict[int, Value], dict[str, Value], dict[str, Value]]:
+    """dnr_process's call on the NLMS path, lms_entry through the kernel and back: the
+    pool, the result (A4), the outputs written, and the registers before and after."""
+    pool = feat.NlmsPool()
+    block = feat.symbolic(pool, taps, samples)
+    scratch = address_of("wnr")
+    memory: dict[int, Value] = dict(_placed_words())
+    for base, values in ((feat.X, block.x), (feat.W, block.w), (feat.D, block.d)):
+        for index, value in enumerate(values):
+            memory[base + 4 * index] = value
+    memory[feat.MU], memory[feat.LEAK] = block.mu, block.leak
+    memory[scratch + 4] = block.ps
+    memory[address_of("lms_select")] = 1
+    memory[LATCHED] = level & 0xFFFF
+    regs: dict[str, Value] = {name: pool.symbol(name) for name in REGISTERS}
+    regs.update(
+        a4=feat.X, b4=feat.W, a6=feat.D, b6=feat.E_OUT, a8=feat.Y_OUT, b8=block.beta,
+        a10=block.e_prev, a11=LATCHED, b10=taps, a12=samples, b14=feat.DP, b15=SP,
+        b3=feat.RETURN,
+    )  # fmt: skip
+    initial = dict(regs)
+    outputs = (
+        {feat.W + 4 * i for i in range(taps)}
+        | {scratch + 4}
+        | {base + 4 * n for base in (feat.Y_OUT, feat.E_OUT) for n in range(samples)}
+    )
+    placed = entries()[ENTRY].replacement
+    text = listing(placed[: KTABLE - ENTRY], ENTRY) + listing(placed[KERNEL - ENTRY :], KERNEL)
+    machine = feat.NlmsMachine(
+        parse_listing(text), pool, regs,
+        memory=lambda address: memory.get(address, pool.symbol("undef", address)),
+        writable=lambda a: a in outputs or a in FRAME or scratch <= a < scratch + feat.SCRATCH_BYTES,
+    )  # fmt: skip
+    interrupt(machine, interrupts).call(ENTRY, feat.RETURN)
+    written = {a: v for a, v in machine.stores.items() if a in outputs}
+    return pool, machine.regs["a4"], written, initial, machine.regs
+
+
+@needs_tic6x
+@pytest.mark.parametrize("interrupts", INTERRUPT_CASES)
+@pytest.mark.parametrize(("taps", "samples", "level"), [(128, 48, 4), (4, 1, 15), (4, 0, 1)])
+def test_the_nlms_call_hands_back_what_dnr_process_keeps(
+    monkeypatch: pytest.MonkeyPatch, taps: int, samples: int, level: int, interrupts: str
+) -> None:
+    """The whole NLMS call equals the specification with K = K[level] and returns with
+    every register dnr_process keeps across it (A2, A16, A17, B19 and B20,
+    ``test_perf_lms.CALLER_LIVE``), the callee-saved ones, B3 and B15 as they were. Before
+    the fix the kernel wrote all five, and dnr_process then shifted its delay line, stored
+    e_prev, reset the weights and read y through stale pointers (the DF DNR audio faults)."""
+    monkeypatch.setattr(feat, "PS_ADDR", address_of("wnr") + 4)  # where reference() writes ps
+    pool, result, written, before, after = _nlms_call(taps, samples, level, interrupts)
+    block = dataclasses.replace(feat.symbolic(pool, taps, samples), k=ktable()[min(level, 15)])
+    want, want_written = feat.reference(pool, taps, samples, block)
+    assert result is want
+    assert written.keys() == want_written.keys()
+    assert all(written[a] is want_written[a] for a in want_written)
+    kept = (*CALLER_LIVE, *CALLEE_SAVED, "b3")
+    assert [n for n in kept if after[n] != before[n]] == []  # names only: the values are huge
 
 
 @needs_tic6x
@@ -733,7 +816,7 @@ def test_nlms_with_dnr_off_runs_stage_a() -> None:
 def test_an_nlms_block_costs_less_than_a_wiener_frame() -> None:
     """NLMS replaces lms() in non-Wiener blocks only, so the worst block is still Wiener's.
 
-    With the double for dnr_process (not stock's cost): an NLMS block is 16,128 cycles and
+    With the double for dnr_process (not stock's cost): an NLMS block is 16,147 cycles and
     a stage-A block, with D10.1's lms(), 30,827."""
     data = signal(1)
     chain = Chain(nlms=True)
@@ -742,7 +825,7 @@ def test_an_nlms_block_costs_less_than_a_wiener_frame() -> None:
     nlms = chain.cycles
     chain.set_params(level=8, mode_class=CW, algo=LMS)
     chain.block(data[0])
-    assert (nlms, chain.cycles) == (16_128, 30_827)
+    assert (nlms, chain.cycles) == (16_147, 30_827)
     assert nlms < 103_646  # D10.9's 256-point Wiener frame block (test_wnr_cycles.py)
 
 

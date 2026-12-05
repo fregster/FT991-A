@@ -38,8 +38,30 @@ Rules kept from stock (`analysis/perf/NOTES.md` §2):
   sample); clip `y` to ±10, store `y`, then `e = d − y`, clip `e` to ±10, store `e`;
 - `mu` (DP+404) and `leak` (DP+400) are loaded once per sample, as stock does;
 - the return value is the last clipped `e`, or `e_prev` when there are no samples;
-- it uses scratch registers only (A0–A9, A16–A31, B0–B9, B16–B31), reads A10, A12 and
-  B10 without writing them, and never touches the stack.
+- it reads A10, A12 and B10 without writing them, never touches the stack, and writes
+  none of A2, A16, A17, B19 and B20 (next section).
+
+### Registers `dnr_process` keeps across the call [verified]
+
+The C6000 ABI makes A0–A9, A16–A31, B0–B9 and B16–B31 scratch, and the first version of
+this routine used A16, A17, B19 and B20 freely. That broke the radio's DNR (round-C image
+DF: silence with bursts, saturated audio, persistent mute). The TI compiler that built
+the stock firmware allocated registers across the call: stock `lms()` writes only A0, A1,
+A3–A9, B0–B9 and B16–B18 (B3 and B10 it restores), so `dnr_process` sets A2, A16, A17, B19
+and B20 before the call at 0x1180DC90 and reads them after it: B20 for the delay-line
+shift, A2 for the `e_prev` store and the crossfade gain pointer, A16 for the OFF→ON weight
+reset, A17 for the crossfade's `y` pointer and B19 for the reset and the gain pointer.
+`dnr_process` names no other register outside stock `lms()`'s set and the callee-saved
+ones, except B21, which it writes before reading. Evidence: the stock listing
+0x1180DA0C–0x1180DE77, checked by `test_dnr_process_keeps_these_registers_across_the_call`
+(firmware), and the real DF image run block by block in our C674x interpreter, which
+faulted at 0x1180DCC8 (NLMS path, delay-line shift through B20) and 0x1180DD0C (stage A,
+reset through A16) before the fix and runs cleanly after it.
+
+The fix renames the four: A16→A6, A17→A8, B19→B5 and B20→B7, all registers stock `lms()`
+itself writes, read only after their argument values are copied out. Every
+symbolic-equality check now also requires A2, A16, A17, B19 and B20 to come back unchanged
+(`CALLER_LIVE`). The schedule, cycle count and output bits are unchanged.
 
 The whole loop runs on the A side. A loop-buffer instruction may not read a register
 over the cross path one cycle after that register was written (SPRUFE8B §7.16). The
@@ -62,7 +84,7 @@ Hardware facts relied on, all **verified**:
 
 Assembled by `tools/toolchain/assemble.py` (GNU binutils 2.43.1) and disassembled with
 `tic6x-elf-objdump -D -EL`. This is our code, not Yaesu's. The 256 bytes have SHA-256
-`8a4cf2f2b60b4b96ebfe51e21a83bab242822eb4c300f2df28188be13fe67097`.
+`0100f99f6e51e9f85d5e93cff62f983903cb8b59c4bb82f650abe3ff3f254b1a`.
 
 ```
 1180d900: 00b00ad9   cmplt .L1 0,a12,a1          ; a1 = samples > 0
@@ -74,15 +96,15 @@ Assembled by `tools/toolchain/assemble.py` (GNU binutils 2.43.1) and disassemble
 1180d918: 90001e91   [!a1] b .S1 0x1180d9f4      ; no samples: return e_prev
 1180d91c: 0a9806a3   || or .S2 0,b6,b21          ; b21 = &e_out
 1180d920: 03a80fd9   || or .L1 0,a10,a7          ; a7 = e = e_prev
-1180d924: 09981fdb   || or .L2X 0,a6,b19         ; b19 = &d
+1180d924: 02981fdb   || or .L2X 0,a6,b5          ; b5 = &d
 1180d928: 04a018f0   || or .D1X 0,b8,a9          ; a9 = beta
 1180d92c: 7b00002b   [!b2] mvk .S2 0,b22         ; taps <= 0: ILC = 0 runs no taps
 1180d930: 0f000029   || mvk .S1 0,a30
-1180d934: 0a2018f2   || or .D2X 0,a8,b20         ; b20 = &y_out (2X: one source per packet)
+1180d934: 03a018f2   || or .D2X 0,a8,b7          ; b7 = &y_out (2X: one source per packet)
 1180d938: 0f209068   mvkh .S1 1092616192,a30     ; a30 = +10.0f
 1180d93c: 0ffbff88   set .S1 a30,31,31,a31       ; a31 = -10.0f
 1180d940: 0900656d   ldw .D2T1 *+b14(404),a18    ; sample: mu
-1180d944: 080c06a1   || or .S1 0,a3,a16          ; x pointer for mu*x
+1180d944: 030c06a1   || or .S1 0,a3,a6           ; x pointer for mu*x
 1180d948: 088c1fdb   || or .L2X 0,a3,b17         ; x pointer for w'*x
 1180d94c: 0ec818f1   || or .D1X 0,b18,a29        ; w store pointer
 1180d950: 06d803a3   || mvc .S2 b22,ilc          ; 4 cycles before SPLOOP
@@ -91,12 +113,12 @@ Assembled by `tools/toolchain/assemble.py` (GNU binutils 2.43.1) and disassemble
 1180d95c: 0c00646d   ldw .D2T1 *+b14(400),a24    ; leak
 1180d960: 08480fdb   || or .L2 0,b18,b16         ; w load pointer
 1180d964: 018c8058   || add .L1 4,a3,a3          ; next sample's &x[n]
-1180d968: 02cc36e4   ldw .D2T1 *b19++(4),a5      ; d[n]
+1180d968: 029436e4   ldw .D2T1 *b5++(4),a5       ; d[n]
 1180d96c: 00000000   nop 1
 1180d970: 01838000   sploop 4                    ; one tap every 4 cycles
-1180d974: 08c03664   ldw .D1T1 *a16++(4),a17     ;  c0  x
+1180d974: 04183664   ldw .D1T1 *a6++(4),a8       ;  c0  x
 1180d978: 00006000   nop 4
-1180d97c: 09c64e00   mpysp .M1 a18,a17,a19       ;  c5  mu*x
+1180d97c: 09a24e00   mpysp .M1 a18,a8,a19        ;  c5  mu*x
 1180d980: 00004000   nop 3
 1180d984: 0b4036e4   ldw .D2T1 *b16++(4),a22     ;  c9  w
 1180d988: 0ace8e00   mpysp .M1 a20,a19,a21       ; c10  g1*(mu*x)
@@ -118,7 +140,7 @@ Assembled by `tools/toolchain/assemble.py` (GNU binutils 2.43.1) and disassemble
 1180d9c8: 00ff8ea0   cmpltsp .S1 a28,a31,a1
 1180d9cc: 8e7c0fd8   [a1] or .L1 0,a31,a28
 1180d9d0: 03f0a239   subsp .L1 a5,a28,a7         ; e = d - y
-1180d9d4: 0e5036f4   || stw .D2T1 a28,*b20++(4)  ; store y
+1180d9d4: 0e1c36f4   || stw .D2T1 a28,*b7++(4)   ; store y
 1180d9d8: 00002000   nop 2
 1180d9dc: cffff010   [a0] b .S1 0x1180d940       ; next sample (5 delay slots below)
 1180d9e0: 00f8ee60   cmpgtsp .S1 a7,a30,a1       ; clip e
@@ -147,7 +169,7 @@ operation graphs, so identical graphs mean bit-identical outputs.
 
 | Check | Needs | Trip counts |
 |---|---|---|
-| Rewrite = reference model: return value, every word of `w`, `y` and `e`, nothing else written, callee-saved registers kept | binutils | 128×48 (the real call), 1×1, 2×3, 5×2, 4×1, 0×3, −3×2, 3×0, 2×−1 |
+| Rewrite = reference model: return value, every word of `w`, `y` and `e`, nothing else written, callee-saved registers and A2, A16, A17, B19, B20 kept | binutils | 128×48 (the real call), 1×1, 2×3, 5×2, 4×1, 0×3, −3×2, 3×0, 2×−1 |
 | Stock = the same reference model | binutils, firmware | the same |
 | Stock and rewrite agree bit for bit on random float32 data; stock > 6× the rewrite's cycles | binutils, firmware | 128×48 |
 | Rewrite = plain float32 arithmetic; under 28,000 cycles | binutils | 128×48 |
@@ -164,7 +186,7 @@ uv run ft991a build path/to/AH067_V0112.dat patches/perf-lms/perf-lms.toml -o bu
 ```
 
 Pinned output: SHA-256
-`bab8d0043287eced982863071c1b8e122b5ee311c53946ea601aefd34643ea88`, 123,972 bytes. The
+`6c26f7ecb9bb4084fac10af953b5a7c5899422439bbeead16cbadca7b5f54a31`, 123,972 bytes. The
 size is the same as stock; only the bytes of `lms()` change.
 
 ## Release gate
@@ -206,16 +228,16 @@ rewritten routine needs no new space, and the set composes with `dnr-v2a` and
 
 The variant is the listing above with two instructions added and the `nop 1` before
 `SPLOOP` and the final padding word removed. The 256 bytes have SHA-256
-`4fb230bb64ac9bcd9add9db8c3bde5ec7db6ffa3475b151c55cfbfa1497df80a`. The changed packets:
+`edeb6c7914d3dd71560eb5677f2b822b32b0dc40385450ee1e4108282c37bb1c`. The changed packets:
 
 ```
 1180d92c: 7b00002b   [!b2] mvk .S2 0,b22
 1180d930: 0f000029   || mvk .S1 0,a30            ; mvkl 0x41200000
-1180d934: 0a2018f3   || or .D2X 0,a8,b20         ; b20 = &y_out (moved here as in perf-lms)
-1180d938: 012c0204   || ldhu .D1T1 *+a11(0),a2   ; a2 = latched DNR level (lands 5 cycles later)
+1180d934: 03a018f3   || or .D2X 0,a8,b7          ; b7 = &y_out (moved here as in perf-lms)
+1180d938: 00ac0206   || ldhu .D1T2 *+a11(0),b1   ; b1 = latched DNR level (lands 5 cycles later)
 ...
-1180d96c: 02cc36e4   ldw .D2T1 *b19++(4),a5
-1180d970: b0001310   [!a2] b .S1 0x1180d9f8      ; off: branch around the loop to ret
+1180d96c: 029436e4   ldw .D2T1 *b5++(4),a5
+1180d970: 50001310   [!b1] b .S1 0x1180d9f8      ; off: branch around the loop to ret
 1180d974: 01838000   sploop 4
 ...
 1180d9f8: 008ca363   bnop .S2 b3,5               ; ret
@@ -224,7 +246,8 @@ The variant is the listing above with two instructions added and the `nop 1` bef
 
 - **On** (`latched ≠ 0`): the branch is not taken, and the code is perf-lms
   instruction for instruction. It takes the same number of cycles, because the branch replaces a `nop 1`.
-  A2 is not used anywhere else, so for the later samples the branch is never taken.
+  B1 is not used anywhere else, so for the later samples the branch is never taken. (The
+  first version used A2, which `dnr_process` keeps across the call; see above.)
   An untaken branch blocks interrupts for its 5 delay slots (§7.14), once per sample.
 - **Off** (`latched == 0`): the branch is issued in the cycle before `SPLOOP` and lands
   4 cycles into the loop. That time covers only the first `ldw` of iteration 0, so
@@ -250,7 +273,7 @@ D10.4 only changes which stale state is faded in.
 
 | Check (`tests/golden/test_perf_lms.py`) | Needs |
 |---|---|
-| The listing is perf-lms plus `ldhu *+a11(0),a2` and `[!a2] b ret`, and nothing else | binutils |
+| The listing is perf-lms plus `ldhu *+a11(0),b1` and `[!b1] b ret`, and nothing else | binutils |
 | On (three latch words): equals the reference model for all nine trip-count pairs; callee-saved kept | binutils |
 | Off (prev 0 and 7): returns `e_prev` itself, writes nothing, < 40 cycles, for all nine pairs | binutils |
 | On, random data: perf-lms and the variant agree bit for bit and cycle for cycle | binutils |
@@ -263,7 +286,7 @@ uv run ft991a build path/to/AH067_V0112.dat patches/perf-lms/perf-lms-dnroff.tom
 ```
 
 Pinned output: SHA-256
-`96b1638d07842c2728e26c75de6a6b7018cd58e5122da3de783ec298525cecf6`, 123,972 bytes.
+`7c0039b1a23a67c125ca08ace365574561ef8bfd3d9186436e06c2a100d4e14a`, 123,972 bytes.
 
 Release gate: the tests above, and the D10.5 bench steps for D10.4. Switch DNR off and
 on repeatedly at several levels and listen at the switch-on instant, compared with stock.

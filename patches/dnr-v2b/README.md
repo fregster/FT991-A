@@ -266,17 +266,23 @@ the stock `lms()` 0x1180D900 (0) or at the kernel (otherwise):
 - the stock path takes 13 cycles; every register the callee reads (A11 included) and B3
   are unchanged; only A0 is used, and stock `lms()`, perf-lms and perf-lms-dnroff all write
   A0 before reading it;
-- the NLMS path takes 26 cycles. It first stores the kernel's `K` input: `K[min(level,
-  15)]` from `nlms_ktable` (`dsp/target/dnr_v2b_nlms/nlms_ktable.s`, `NLMS_REFINED.scale`)
-  to `nlms_scratch+0`. The level is the u16 at `*A11`, which `dnr_process` latched for this
-  block before calling `lms()` [verified, perf NOTES §3.1 step 1]. It uses only A0–A3
-  and B0, which the kernel treats as scratch.
+- the NLMS path takes 33 cycles to the kernel and 12 back. It pushes a 24-byte stack
+  frame holding B3, A2, A16, A17, B19 and B20, then stores the kernel's `K` input:
+  `K[min(level, 15)]` from `nlms_ktable` (`dsp/target/dnr_v2b_nlms/nlms_ktable.s`,
+  `NLMS_REFINED.scale`) to `nlms_scratch+0`. The level is the u16 at `*A11`, which
+  `dnr_process` latched for this block before calling `lms()` [verified, perf NOTES §3.1
+  step 1]. It calls the kernel with B3 pointing back into `lms_entry`, then restores the
+  six registers, pops the frame and returns.
+- why the frame: `dnr_process` keeps A2, A16, A17, B19 and B20 across the call, because
+  stock `lms()` never writes them [verified, perf NOTES §2.1a]. The kernel writes all five
+  (they are ABI scratch). The first version jumped to the kernel without saving them, and
+  on the radio the DF image's DNR went silent, saturated or muted (2026-12-05).
 
 `perf-lms.toml` or `perf-lms-dnroff.toml` can replace `lms()` underneath.
 
-**Placement and its dependency.** `lms_entry` (96 B), `nlms_ktable` (64 B) and the
-kernel (1,600 B from 0x11806BA0, byte for byte its pin in `feat_nlms.pin`) overwrite the
-first 1,760 B of the stock DNF's code (3,232 B). The table sits between `lms_entry` and the
+**Placement and its dependency.** `lms_entry` (160 B), `nlms_ktable` (64 B) and the
+kernel (1,600 B from 0x11806BE0, byte for byte its pin in `feat_nlms.pin`) overwrite the
+first 1,824 B of the stock DNF's code (3,232 B). The table sits between `lms_entry` and the
 kernel so that the kernel is the last thing assembled, as when it is pinned alone. The stock bytes are pinned
 by SHA-256.
 - That code is dead **only because this set redirects all three calls into the DNF family**
@@ -288,8 +294,8 @@ by SHA-256.
   and `nlms_power` take 12 B of region B, which leaves 780 B.
 
 **Shared RAM, and nothing carried across a switch.**
-- *The scratch.* The kernel's 1,472 B of scratch are the start of `wnr` (Wiener's state,
-  8-byte aligned).
+- *The scratch.* The kernel's 2,728 B of scratch (`dsp/target/feat_nlms/README.md`) are
+  the start of `wnr` (Wiener's state, 6,224 B, 8-byte aligned).
   - The kernel writes its scratch before reading it in every call (D11.2's proof, which
     treats unwritten memory as unknown).
   - Every non-Wiener block clears `in_wiener`, so the next Wiener block re-initialises
@@ -317,8 +323,8 @@ the earlier `nlms-ftdx10`. It uses the FTDX10 step and leak tables, so it needs
 | What | Pin | Checked by |
 |---|---|---|
 | Kernel alone (1,600 B, linked at 0x11840000) | `feat_nlms.pin`: `4ce170fb69c3e4bc89f979c66ef9d8396676cb34e1bcff9a760c7f3cb2d08105` | `tests/golden/test_feat_nlms.py` |
-| Kernel at its placement | assembled bytes equal `feat_nlms.s` at 0x11806BA0 with scratch at `wnr` | `tests/golden/test_dnr_v2b_nlms.py` |
-| Stock bytes replaced (1,760 B at 0x11806B00) | `expected_sha256` `7c73e72d1e23bf03c21c3bcee42cb575c19984a6d5f41b134e9d6c3943d15c4b` | the patch engine, at build |
+| Kernel at its placement | assembled bytes equal `feat_nlms.s` at 0x11806BE0 with scratch at `wnr` | `tests/golden/test_dnr_v2b_nlms.py` |
+| Stock bytes replaced (1,824 B at 0x11806B00) | `expected_sha256` `3e0206b4998dc81411925e241f4bc088addf5d96e232796e4ce80e1cd24453ad` | the patch engine, at build |
 | K table | `NLMS_REFINED.scale(0..15)` | `tests/golden/test_dnr_v2b_nlms.py` |
 | Leak and step tables under `dnr-v2a-params.toml` | `FTDX10_TABLES_UNSCALED`, all 17 levels, patched or already stock | `tests/golden/test_dnr_v2b_nlms.py` |
 | Stage-B C with the flag (11,684 B) | `dsp/target/dnr_v2b_nlms/dnr_v2b_nlms.sha256`: `934386d642c07ab88bfcf2ad9ba2b0560dad32441037f547957024a3e0626d31` | `rebuild committed code` (CI) |
@@ -337,9 +343,12 @@ pins).
   the no-borrow set.
 - *With binutils:*
   - the placed bytes are the two sources linked with the layout's addresses;
-  - `lms_entry` keeps every register but A0;
-  - the kernel, at 0x11806B20 with its real scratch, equals D11.2's specification
-    (symbolic).
+  - `lms_entry`'s stock path keeps every register but A0;
+  - the kernel, at 0x11806BE0 with its real scratch, equals D11.2's specification
+    (symbolic);
+  - the whole NLMS call (`lms_entry`, the kernel and back) equals the specification and
+    hands back A2, A16, A17, B19, B20, B3 and every callee-saved register, plain and under
+    every interrupt case.
 - *Interpreter runs of `dnr_v2b`:* these use a test double of `dnr_process`
   (`tests/golden/dnr_process_double.s`), because the stock routine's SPLOOPD filters are
   outside the interpreter. They show:
@@ -352,7 +361,8 @@ pins).
     exactly as if they had not happened (output, `ps` and DNR state); a mutant without
     the copy into scratch+4 fails this test;
   - `lms_entry` stores `K[min(level, 15)]` for levels 0–15, 16, 999, 0x7FFF and 0xFFFF,
-    keeps every argument register, and the table equals `NLMS_REFINED.scale`;
+    keeps every argument register, saves the six registers in its frame, and the table
+    equals `NLMS_REFINED.scale`;
   - AUTO routes by class;
   - with explicit WIENER and LMS, under random switching, levels and classes, the
     output and the DNR state equal stage B's bit for bit.
@@ -361,7 +371,7 @@ pins).
 **Not verified:**
 - The stock `dnr_process` around the call is not run in the interpreter: the double
   stands in for it, with stock's buffers and arguments.
-- Cycles with the double: an NLMS block is 16,128 and a stage-A block (D10.1 `lms()`)
+- Cycles with the double: an NLMS block is 16,147 (16,128 before lms_entry saved the registers dnr_process keeps) and a stage-A block (D10.1 `lms()`)
   30,827. With #212's FFT, the worst Wiener frame block in the same harness is 105,834
   (NORMAL) and 78,628 (FAST); the first Wiener block after NLMS (re-initialisation) is
   9,169 and has no frame, and the blocks after it equal a fresh start cycle for cycle. Stock
@@ -377,8 +387,8 @@ Built on stock DSP V01.12 (`tests/golden/test_dnr_v2b.py` pins all six):
 | `dnr-v2b-noborrow` | `8a9209a15fe36bc2859dd24415b877aabb22f7cbfaa17a8d0cf5bcf81068b332` | `6aae622dea707026dd095318356b605dedecb788c38e1a7121fb209f7195970a` | 135,300 |
 | `dnr-v2b` | `1e354eb71532da4fcc0f1af0d94c1a9da4ad96c0bab36dd6f6ff8ed14d74d605` | `07867444905719f91398e4162e129b4218a689eb6445740dac8d997affd87df5` | 135,300 |
 | `dnr-v2b-canary` | `cad2a2240d7613cd61d2108ae724a8abfadb54bfae648fd77a40aa81ead359d5` | `966ac734613769548c1bca95740fbde8aca50801c464a732857e4d6f73dc0aca` | 135,844 |
-| `dnr-v2b-nlms` | `45153d887f76a5f6de30bbce4383d1a19bb29dc230bb8df29d0945dac634dd4c` | `d02f846e9ad10447c85b31365752709438a7d7033b929a745692f7f54638d68b` | 135,876 |
+| `dnr-v2b-nlms` | `bcecb79b52c862376c055184e9b0f3d0688d86703a8152183ef4e72e4f661fe8` | `2ee6912d310d572e3b944dc7d192a92354f250a1d20ec31c848248d82256e8df` | 135,876 |
 
-`dnr-v2b-nlms` with `perf-lms.toml`: `fe5b27accd6bde8d5315ff7ed904e108b450b497d3599213bc2f66d1bb236981`;
-with `perf-lms-dnroff.toml`: `1ff1ea2a21b42f659a45de98f820bb42a4fb29bfdfe1ca0e1b1af6f334915966`
+`dnr-v2b-nlms` with `perf-lms.toml`: `8e51b7e9cf9712e90fed68c10da75b949493d21b750cfe73b357a83b24bdf12f`;
+with `perf-lms-dnroff.toml`: `fb89ed3d2e889d3df1877980112b7a32fd3744ad3fdcc68361e97bf3b27b7000`
 (`tests/golden/test_dnr_v2b_nlms.py`).
