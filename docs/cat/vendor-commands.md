@@ -11,15 +11,28 @@ code is two upper-case letters with a Y or W prefix and is listed once, and that
 collides with the FT-991A firmware table or with the codes of newer Yaesu radios (ADR 0006,
 Context).
 
+The **transmits** column follows [ADR 0012](../adr/0012-vendor-commands-that-transmit.md):
+only a code marked `yes` may reach a keying path, and it must meet all twelve controls of
+that ADR, each mapped in its definition below. `tests/test_vendor_transmits.py` checks
+what can be checked from the registry and the patch sets today (see its docstring).
+
 ## Registry
 
-| code | name | forms | status | patch set |
-|---|---|---|---|---|
-| `YI` | Build identification | read only | proposed (D7.2) | `patches/cat-build-id/` |
-| `YN` | DNR engine | set, read | proposed (D7.3) | `patches/cat-dnr/` |
-| `YL` | DNR level | set, read | proposed (D7.3) | `patches/cat-dnr/` |
-| `YP` | DNR raw parameter (tuning) | set, read | reserved (deferred) | — |
-| `YX` | Extended-TX state | read only | proposed (D7.5) | `patches/ext-tx/` |
+| code | name | forms | status | transmits | patch set |
+|---|---|---|---|---|---|
+| `YI` | Build identification | read only | proposed (D7.2) | no | `patches/cat-build-id/` |
+| `YN` | DNR engine | set, read | proposed (D7.3) | no | `patches/cat-dnr/` |
+| `YL` | DNR level | set, read | proposed (D7.3) | no | `patches/cat-dnr/` |
+| `YP` | DNR raw parameter (tuning) | set, read | reserved (deferred) | no | — |
+| `YX` | Extended-TX state | read only | proposed (D7.5) | no | `patches/ext-tx/` |
+| `YW` | SWR sweep | set (start, stop), read (prepare, status, page) | reserved (D7.8 design; D7.9 implements) | yes | `patches/swr-sweep/` (D7.9) |
+
+Transmits values:
+
+- **no:** the command never keys the transmitter (ADR 0006 as amended by ADR 0012);
+- **yes:** the command may key the transmitter, under every control of ADR 0012. The
+  definition below maps each control to the grammar and to the firmware behaviour that
+  enforces it.
 
 Status values:
 
@@ -117,3 +130,83 @@ Deferred by the maintainer (#195): D7.3 does not build it, and the code stays re
 
 - It reports the opt-in menu setting of `SAFETY.md`, nothing else. CAT cannot turn
   extended TX on or off.
+
+### YW: SWR sweep (reserved; transmits)
+
+The full design is [`yw-sweep.md`](yw-sweep.md); the grammar, codes and conformance cases
+are in `src/ft991a/cat/yw.py`, and the host model is `src/ft991a/cat/yw_sim.py`. `YW`
+keys the transmitter: it runs an SWR sweep inside MAIN, at low power, on frequencies the
+host names and the radio checks. It is **reserved** until D7.9 implements it. The PC
+client's normal read and set refuse every `YW` frame; only the bench conformance entry point
+(`src/ft991a/cat/yw_bench.py`) may send them, under the dummy-load procedure
+`docs/bench/swr-sweep.md` (ADR 0015 (PR #268) §4).
+
+| form | send | answer |
+|---|---|---|
+| prepare | `YW1;` | `YW1 P1×4;` (8 characters): a one-time token `0001`–`9999` |
+| start | `YW2 P1×4 P2×9 P3×7 P4×3 P5;` (28 characters) | none on success |
+| status (poll, dead man) | `YW;` | `YW P1 P2×2 P3×3 P4×3;` (12 characters) |
+| page | `YW3 P1×3;` | `YW3 P1×3 P2×9 P3×3 P4×3 P5;` (23 characters) |
+| stop | `YW0;` | none, in every state |
+
+Any error answers `?;`. After a refused prepare or start, `YW;` gives the reason.
+
+- **Start:** P1 the token, P2 the start frequency in Hz (as `FA`), P3 the span in Hz
+  (from points − 1 up to 1 000 000), P4 the points (002–101), P5 the carrier mode as the
+  `MD` code: `4` FM or `5` AM. Point i is at P2 + i × P3 ÷ (P4 − 1), rounded down.
+- **Status:** P1 the state (0 idle, 1 prepared, 2 sweeping, 3 unkeying, 4 done,
+  5 stopped), P2 the reason (below), P3 the points measured, P4 the points in the sweep.
+- **Page:** P1 the point index, P2 its frequency in Hz, P3 the raw RM6-equivalent
+  (000–255) **only when P5 is 0**, otherwise `999`; P4 the raw PO (000–255), `999` if
+  none; P5 the flag: 0 valid, 1 low PO, 2 over range, 3 no reading (point timed out),
+  4 not reached. An index beyond the sweep, or before any sweep since power-on, answers
+  `?;`.
+
+Reason codes (P2 of the status answer):
+
+| code | meaning | code | meaning |
+|---|---|---|---|
+| 00 | none | 34 | split on |
+| 01 | finished | 35 | RIT or XIT on |
+| 10 | malformed start | 36 | not used (was "SWR PROTECT off"; dropped by ADR 0015 before release, never reused) |
+| 11 | no prepare (none, cancelled, or token already used) | 40 | stopped by `YW0;` or `TX0;` |
+| 12 | token does not match | 41 | stopped by another set (including `TX1;`, a second prepare or start) |
+| 13 | token older than 2 s | 42 | stopped by a frame the radio rejected |
+| 20 | span out of range | 44 | dead man: no `YW;` for more than 500 ms |
+| 21 | points out of range | 45 | 60 s session limit |
+| 22 | mode not AM or FM | 46 | stock TOT |
+| 23 | range not inside one range of the stock region table | 50 | PTT, key or front-panel action |
+| 24 | range crosses an LPF slot | 51 | menu, band or mode change |
+| 30 | transmitting | 52 | another TX source |
+| 31 | not in VFO mode | 53 | PLL unlock |
+| 32 | scanning | 54 | TX-enable output dropped |
+| 33 | tuner on or tuning | 55 | invalid readings on 2 consecutive points |
+| | | 56 | SWR PROTECT trip |
+| | | 57 | stock band-edge check refused a step |
+
+- **After a sweep:** a complete sweep with at least one valid point leaves the VFO on the
+  valid point with the lowest SWR (a tie goes to the point nearest the original frequency,
+  then to the lower one); a stopped sweep, or one with no valid point, restores the
+  original frequency. Mode, power, split and meter selection are always restored, once
+  receive is confirmed (ADR 0015 §1).
+- **RAM:** 512 B in the project area from 0xFFB500 (ADR 0015 §3; `f0_facts.md` F0.5).
+- **Persistence:** none. Everything is RAM-only; a reset or power cycle leaves the radio
+  in receive with no sweep, no token and no results (ADR 0012 control 8).
+- **Auto-information:** none, as for every vendor command.
+
+#### ADR 0012 controls
+
+| # | control | in the grammar | D7.9 enforces |
+|---|---|---|---|
+| 1 | deliberate start | `YW1;` gives a token; `YW2` must echo it within 2 s, on the same port, with no frame between (reasons 11–13) | token in RAM, cleared by any other dispatched frame on either port and by its use |
+| 2 | low, fixed power (amended by ADR 0015 §2) | no power field | min(10 W, stored power, SWR PROTECT curve) at the stock power path 0x31542, whether or not the SWR PROTECT menu item is on (D7.7 exposes the curve as a routine); stored setting untouched |
+| 3 | carrier mode | P5 of start: AM or FM only (22) | sets the mode before keying, restores it after |
+| 4 | stock limits | whole range checked before keying, refused never clipped (23, 24) | checks the stock **region** table even with extended TX on; the stock band-edge check still runs each step (57) |
+| 5 | bounded | span ≤ 1 MHz, points ≤ 101 (20, 21) | 60 s session (45), 500 ms per point (flag 3), TOT ceiling 60 s (46) |
+| 6 | dead man | `YW;` on the session port every ≤ 500 ms | unkeys when the poll stops (44) |
+| 7 | stop on anything | `YW0;`, `TX0;` (40); any other set (41); noise (42) | the stops 40–57; `TX1;`/`MX1;` answer `?;` until receive is confirmed |
+| 8 | never resumes | a new prepare/start pair only | RAM-only state; zeroed at start-up |
+| 9 | restore after receive (amended by ADR 0015 §1) | state 3 until the TX flag clears | mode, meter restored only then, never on a timeout; FA parked on the minimum after a complete sweep with a valid point, otherwise restored |
+| 10 | honest data | flag in every page; SWR field `999` unless valid | PO threshold, over-range by value 255 or the high-SWR bit |
+| 11 | preconditions | prepare and start refused (30–35) | VFO, receive, no scan, tuner off, no split, RIT/XIT off |
+| 12 | visible | state 2 while keyed | the stock TX display; meter forced to SWR (`MS3`) |
