@@ -214,7 +214,7 @@ report only. Nothing was changed. The round-2 held-out set has now been seen.
 
 # Part B: round 1 (kept for reference)
 
-Round-1 model `f1aef89`, judged on the held-out seeds from 70,000 onward
+Round-1 model (its commit in PR #250), judged on the held-out seeds from 70,000 onward
 (`cwdec-heldout1-results.md`). Sections B1–B6 are the round-1 report as it stood.
 Their development figures are for the round-1 development set (240 runs), and their
 section numbers refer to B1–B6.
@@ -226,7 +226,7 @@ section numbers refer to B1–B6.
 | Morse table | `morse.py` | Written from ITU-R M.1677-1: letters, figures, punctuation, É and the procedure signs. A heap-ordered tree index; `<HH>` is handled on its own. |
 | Signal generator | `cw_signals.py` | Seeded. Machine, Farnsworth and hand-sent keying; QSB, off-pitch, drift, QRM, level, noise only and carrier only. The development and held-out seed ranges do not overlap. |
 | Metrics | `cw_metrics.py` | CER and WER (edit distance, pooled per cell), false characters per minute, acquisition, latency, WPM error. |
-| Gates | `cwdec_gates.py`, `cwdec-gates.md` | Proposed before the model existed (`cf5f1b8`); set by the maintainer (`2640864`). |
+| Gates | `cwdec_gates.py`, `cwdec-gates.md` | Proposed before the model existed; set by the maintainer (both commits in PR #250, in that order). |
 | Reference model | `cwdec.py` | Section 2. |
 | Cost model | `cwdec_cost.py` | C674x cycles and memory, priced on the nominal and serial bases. |
 | Evaluation | `cwdec_eval.py` | Runs a set, computes every gate and writes the results report. It refuses the held-out set until `STATUS = "SET"`. |
@@ -361,7 +361,7 @@ for 25, 50, 100 and 250 Hz.
     (48 ms in all); the model replays it in one go.
   - The character split is limited to one cut, so its cost has a fixed bound.
 
-## B6. Held-out verdict (run once, after `f1aef89`; no tuning since)
+## B6. Held-out verdict (run once, after the round-1 model commit in PR #250; no tuning since)
 
 Held-out set: 486 runs, four per gated cell, 50 characters each.
 

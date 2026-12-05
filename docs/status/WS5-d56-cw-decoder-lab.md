@@ -22,12 +22,11 @@
   - Cost is 9,715 serial cycles in the worst block, and state is 1,438 B.
   - Reports: `lab/reports/cwdec-dev.md`, `cwdec-dev-results.md`,
     `cwdec-heldout2-results.md` and `cwdec-heldout1-results.md`.
-- Next: the maintainer decides. The options are:
-  - accept the round-2 model for C2 with the misses on record;
-  - relax or redefine G5. An element-level bound of about 11 % CER makes ≤ 10 %
-    probably unreachable for this class of decoder;
-  - fund a cold-start fix for the Farnsworth word threshold and acquisition, which would
-    need a third held-out range.
-
-  After that, C2 (the C kernel).
+- **Decision (maintainer, 2026-12-05): accept the round-2 model for C2.**
+  - The G1, G3 and G5 misses stay on record against the gates as set.
+  - G5 is **not** redefined.
+- Next:
+  - C2 (WS5 D5.7, the C kernel against this model), once this PR merges;
+  - then a small follow-up round (D5.6c): the cold-start fix for the word threshold and
+    acquisition, aimed at G1 and G3, with a third held-out range.
 - Blocked: nothing.
