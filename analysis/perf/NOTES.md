@@ -531,6 +531,87 @@ memory.
   reads (row count, split, fill, map pointer, `movi20 #598`) of the general column out of
   its loop. Raised with the coordinator as a WS8 item.
 
+### 6.5 D10.6: where the waterfall buffer is drawn, and why the ring buffer stops here [verified]
+
+Date: 2026-12-04. Static reading of the stock listing and a literal census of the pinned
+TFT V02-00 image (every aligned 32-bit word), plus one measurement in our SH-2A
+interpreter. Tags per item; computed addresses are not modelled by the census.
+
+**Who touches buffer A (0x0C3146B8, 29 rows × 598 bytes) in stock** [verified, census]:
+the word 0x0C3146B8 occurs only at 0x0C016000 and 0x0C01622C (both in the pool of the
+waterfall line painter 0x0C015E98) and at 0x0C2693C4, the buffer field of the .data
+descriptor 0x0C2693B4, which `_INITSCT` copies to RAM 0x0C37D274 (.data ROM 0x0C260920 →
+RAM 0x0C3747E0, `analysis/tft/NOTES.md`).
+
+- **The line painter (writer).** At a sweep start (index ≤ 0) it sets the column variable
+  0x0C37D2C4 and a row variable 0x0C37D2C8 to 0 (0x0C015F38–0x0C015F42), then scrolls
+  with 28 calls of the copy routine 0x0C01DEFC through the pool word 0x0C016004
+  (0x0C015F44–0x0C015F86, §6.1). On every point it writes one or two pixels at
+  A + 598·row + 2·column (0x0C016036–0x0C0160A6). The row variable is only ever 0: it
+  is referenced only by the pool words 0x0C015FFC and 0x0C016230, written only with 0,
+  and its .data image (ROM 0x0C269408) is 0.
+- **The consumer (reader): the scope routine 0x0C01584C, WATER FALL branch.** It calls the
+  blitter 0x0C025A00 at 0x0C015972 (pool 0x0C015AB0) with r4 = the word at 0x0C31CEA0
+  (the target), r5 = the cell 0x0C37D2A8 (pool 0x0C015AB8), x 10 (r6), y 168 (r7), and
+  w 299, h 29 and 0 on the stack. The cell's .data image (ROM 0x0C2693E8) is 0x0C37D274,
+  the descriptor {type 12, w 299, h 29, 16 bpp, size 0x89D2, buffer 0x0C3146B8}. The
+  blitter reads the buffer from descriptor + 16 (0x0C025A9E) and hands the descriptor,
+  the buffer and x, y, w, h to 0x0C052C30, which reads the descriptor's h at + 4
+  (0x0C052D14). Before that it adds w·h to the counter 0x0C37FEF4 (0x0C025A1E–0x0C025A2A).
+- Neither the cell 0x0C37D2A8 nor the descriptor 0x0C37D274 has another reference in the
+  image [verified, census], so in stock **this one call is the only place A is drawn**.
+  How often 0x0C01584C runs per sweep is not established [unverified]; WS8 traces it
+  from the main-screen redraw (`analysis/tft/layout_state2.md` §11).
+
+**Stock cost of the scroll** [verified, interpreter]: one 598-byte copy is 1,165
+instructions (the 16-bit shift-merge path of §6.1), 28 copies 32,508; with the loop
+around them (26 instructions a row) about 33.2k instructions per sweep. That is about
+0.23 ms at 144 MHz and one instruction per cycle [inferred; clock unverified]. After D10.8
+the painters cost about 0.18M per sweep on the same images, so the scroll is about 15 %
+of what remains there, and about 3 % of what D10.8 removed.
+
+**What a ring buffer would change on a stock-layout image** [inferred design, not built]:
+- At the sweep start, row variable = (row − 1) mod 29 instead of 0, and no copies. The
+  line painter's pixel write already uses the row variable, so it needs no change.
+- The blit becomes two calls: rows row..28 at y 168 (h 29 − row, buffer A + 598·row), then
+  rows 0..row − 1 at y 197 − row (h row, buffer A). The descriptor's h and buffer are
+  rewritten around the calls and restored. The counter at 0x0C37FEF4 gets the same total.
+- Proving "rendered frames equal stock" needs the row copy of 0x0C052C30 modelled (or
+  emulated with its DMA helper stubbed). That routine has not been read [unverified].
+- The extra blitter call costs something on every redraw of the scope, and the redraw
+  rate against the sweep rate is unknown, so the net saving is at most about 33k
+  instructions per sweep [inferred].
+
+**Why D10.6 stops here: it cannot compose with tft-final** [verified from the patch sets].
+- `scope-layout-s2` owns both ends:
+  - the copy pool word 0x0C016004 points at WS8's scroll hook (0x0C0B3200). Per state it
+    moves W − 1 rows (W = 29, 50, 52 or 74), one copy-routine call per row [inferred from
+    `tools/display/layouts.py::scroll_asm`]. In state 4 the waterfall runs across A + B
+    and a tail in C;
+  - the pool word 0x0C015AB0 sends every blitter call of 0x0C01584C to WS8's blit hook,
+    which rewrites the waterfall descriptor's h and buffer per state and adds a second blit
+    for the tail (hook kind 3).
+- In states 3–5 SPECTRUM mode, A + B rows 1–45 are the top of the 104-row spectrum, not a
+  waterfall. `new-layout`'s sweep code also clears A. The word 0x0C3146B8 appears 9 times
+  in `scope-layout-s2.toml` alone.
+- A ring patch at the sweep start shares no byte with S2 (S2 changes only the pool word),
+  so the build would accept the pair. But it would skip WS8's scroll hook in every state,
+  and WS8's blit hook would draw the ring unrotated. Every waterfall state would be wrong
+  in a clean build. Making it right means changing WS8's scroll hook and blit hook, which
+  this brief may not do.
+- **Options** (for the coordinator):
+  - (A) A stock-layout-only set (`perf-tft-scroll`) for images without S2, built to refuse
+    S2 by also claiming the pool word 0x0C016004, which the ring no longer uses. It
+    needs 0x0C052C30 read and modelled for the frame proof. Saves at most about 33k
+    instructions per sweep on tft-bundle-class images. Medium effort, small gain.
+  - (B) Do it in WS8's engine. The scroll hook keeps a head per state instead of moving
+    W − 1 rows, and the blit hook draws the parts with its existing extra blit; state 4
+    needs up to three parts across A + B and C. Saves about 1.19k instructions a row:
+    about 33k (W 29) to 87k (W 74) per sweep [inferred]. A WS8 item.
+  - (C) Drop D10.6 until a bench measurement shows IRQ1 time matters (the D10.5
+    procedures, or a pin on the TFT if one is found).
+  - **Recommendation:** (C), with (B) offered to WS8 if the bench asks for it.
+
 ## 7. MAIN (H8SX), optional items
 
 - **0x2A2B0, synthesiser write** [verified code]:
@@ -577,9 +658,8 @@ time matters. Neither is selected.
 - The exact cost of an idle main-loop pass (§4.2): estimated, not counted.
 - Whether IDLE with GIE = 0 returns on an enabled interrupt (§4.2): TI documentation to be
   checked by D10.2.
-- How the waterfall buffer 0x0C3146B8 is drawn to the screen. A ring buffer (D10.6) also
-  needs that consumer changed to a two-part blit, and the consumer is not yet located
-  [unverified].
+- How the waterfall buffer 0x0C3146B8 is drawn to the screen: located in §6.5 (2026-12-04).
+  The row copy of 0x0C052C30 and the scope redraw rate are still unread [unverified].
 
 ## 9. Wiener stage B (`dsp/target/dnr_v2b`): where the cycles go (D10.9 input)
 
