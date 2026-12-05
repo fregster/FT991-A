@@ -80,13 +80,13 @@ graph LR
 
 | resource | SWR PROTECT | SWR sweep | CW decoder |
 |---|---|---|---|
-| MAIN flash row | 0x40900–0x40BFF | 0x40C00–0x413FF (≤ 2 KB) | 0x41400–0x417FF |
-| MAIN RAM | about 9 B (5-sample window, D7.6) | about 250 B | 64 B ring |
+| MAIN flash row | 0x40900–0x40FFF (D7.7, #269) | 0x41000–0x417FF (2 KB) | 0x41900–0x41CFF (D7.7) |
+| MAIN RAM | 0xFFB700–0xFFB70F (D7.7) | 0xFFB500–0xFFB6FF, 512 B (ADR 0015) | 0xFFB710–0xFFB75F |
 | settings bits | 0xFFB445 bit 0, inverted (1 = OFF), subject to F0.1 | none (RAM-only, ADR 0012) | 0xFFB46D bits 5–7 (ON, BW ×4) |
-| menu items | SWR PROTECT | none | CW DECODE, CW DEC BW (163/164 suggested) |
+| menu items | 163 SWR PROTECT (D7.7) | none | 164 CW DECODE, 165 CW DEC BW |
 | CAT codes (proposed; WS7 registers) | `YS` read-only status | `YW` sweep (marked **transmits**) | `YC` read decoded text |
 | DSP | none | none | IDs `C`/`Q`/`A` (WS2 allocates); placement per WS6 |
-| shared | main-loop stage slots: `main-loop-ext` table at flash row 0x41800 (D3.7 F0.4 design; WS7 registers) | | |
+| shared | `patches/main-loop-ext/` (D7.7): dispatcher at 0x41800, 16 slots at 0x418C0; slot 0 SWR PROTECT, slot 1 sweep, slot 2 CW | | |
 
 The flash rows follow the allocations on the current worktrees, which go up to 0x408FF.
 WS7 confirms or moves them.
@@ -148,7 +148,7 @@ controls. `FT3` is accepted in TX, and LPF relays can switch while keyed (bench 
 | C1 | **Lab:** test signals (noise, QSB, 15–40 WPM, hand-sent jitter, off-pitch ±100 Hz, QRM), a host model (decimate to about 1 kHz, a narrow filter at the CW pitch, an envelope and adaptive threshold, two-cluster timing, a Morse tree generated from ITU-R M.1677-1), metrics (character error rate against SNR, false characters per minute on noise, acquisition time). **Gates frozen before tuning** | WS5 | gates met on held-out sets; maintainer decides to build |
 | C2 | **C kernel** under ADR 0007, with host identity against C1 and emulator cycles and size | WS5, WS10 reviews | ≤ 6k cycles per block, ≤ 3 KB code, identity proven |
 | C3 | **DSP patch:** the wrapper at the CW zero-in call 0x11809258, enable and bandwidth via a new DSP ID, the text ring and query/acknowledge. Decoder off is bit-identical. Placement decided by WS6 (borrow layout region B for state, dead DNF code or DNF RAM for code) | WS6 (WS10 measures) | golden image pinned; translation validation |
-| C4 | **MAIN text path:** query/reply hooks (F0.7), poller, ring, the `YC` read and menu items 163/164. DSP IDs 0x73 `C`, 0x74 `Q` and 0x75 `A` (WS2 D2.6). A reply's first byte stays in 0x20–0x7E or is 0, never 0x15 (MAIN restarts on it, D3.7), so no raw WPM value goes there | WS7 | interpreter tests: off is stock; poll and ack against a model DSP; a 0x15 first byte is never possible |
+| C4 | **MAIN text path:** query/reply hooks (F0.7), poller, ring, the `YC` read and menu items 164/165. DSP IDs 0x73 `C`, 0x74 `Q` and 0x75 `A` (WS2 D2.6). A reply's first byte stays in 0x20–0x7E or is 0, never 0x15 (MAIN restarts on it, D3.7), so no raw WPM value goes there | WS7 | interpreter tests: off is stock; poll and ack against a model DSP; a 0x15 first byte is never possible |
 | C5 | **Header ticker:** decoded text in the 12-character header field in VFO mode (MAIN only, no TFT patch) | WS7, WS8 reviews | interpreter test of the frame bytes; TFT draw path unchanged |
 | C6 | **Bench `cw-decode`:** the seven procedures in `analysis/dsp/cw_decode.md` §6 (decoder-off image, known-WPM signals, link stress, TX/RX edges, mixed install orders, memory and C4FM, a 30-minute soak) | WS9 | PASS log |
 | C7 | **CW text in the shared panel** (see "Shared panel" below): several lines of decoded text, beyond the 12-character header ticker | WS8 | build decision after W4 and C6 pass; paired MAIN+TFT release |
