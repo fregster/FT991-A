@@ -12,6 +12,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
+import combined_pins
 import pytest
 
 from ft991a import fonts, known_files, preflight, tft_images
@@ -27,11 +28,8 @@ NEW_LAYOUT = REPO_ROOT / "patches" / "scope-layout" / "new-layout.toml"
 WATERFALL = REPO_ROOT / "patches" / "tft-waterfall" / "tft-waterfall.toml"
 TABLE_825 = tft_images.TABLE + 4 * 825
 
-#: patch-set files built together -> output SHA-256
-PINS = {
-    (NEW_LAYOUT,): "91e8bc8f47106d3e39df35b36e65fcf9a220736946858d8282030879f18f05d6",
-    (NEW_LAYOUT, WATERFALL): "fa01fdee14f4fd98b7c940144a9837df07ee578698b5ddf6d09623213bd39352",
-}
+#: patch-set files built together -> output SHA-256 (tests/golden/combined_pins.toml)
+PINS = combined_pins.section("new-layout")
 
 
 def _sets(paths: tuple[Path, ...]) -> list[PatchSet]:
@@ -45,7 +43,9 @@ def _stock(firmware_file: Loader) -> bytes:
 
 @pytest.fixture(name="loaded", scope="module")
 def _loaded() -> dict[str, object]:
-    return dict(fonts.load(REPO_ROOT, ["saira-italic", "saira-medium"]))
+    return dict(
+        fonts.load(REPO_ROOT, ["saira-italic", "saira-medium", "saira-semicondensed-italic"])
+    )
 
 
 @pytest.mark.parametrize("paths", list(PINS), ids=lambda p: "+".join(x.stem for x in p))
@@ -59,7 +59,7 @@ def test_builds_pass_preflight_and_match_their_pins(
     assert report.passed
     t7 = next(c for c in report.checks if c.ident == "T7")
     assert t7.status is Status.PASS
-    assert "13 derived image(s) decode as derived" in t7.detail
+    assert "23 derived image(s) decode as derived" in t7.detail
     # issue #157: T5/T6 skip the cells, headers and pixel data of every derived image,
     # slotted or not, so no mov.l-shaped pixel in the frame block is reported as code
     for ident in ("T5", "T6"):
@@ -71,10 +71,113 @@ def test_builds_pass_preflight_and_match_their_pins(
         assert next(c for c in report.checks if c.ident == "T6").status is Status.PASS
 
 
-def test_only_the_frame_block_and_its_table_entries_change(
+#: The literal-pool words the hooks take over (scope_layouts.md §7.8, §7.5): each holds a
+#: stock routine (meter 0x0C014EBE, VFO-A digits 0x0C0136AC) and becomes its hook's address.
+HOOKED = {
+    0x0C00A704: (0x0C014EBE, 0x0C0D9200),
+    0x0C00AF2C: (0x0C014EBE, 0x0C0D9200),
+    0x0C009C24: (0x0C0136AC, 0x0C0D8E00),
+    0x0C008BEC: (0x0C00A082, 0x0C0D7C00),
+    0x0C009C28: (0x0C013B86, 0x0C0D7C04),
+}
+
+
+def _unhooked(image: bytes, reference: bytes) -> bytes:
+    """``image`` with the hooked literals put back as in ``reference``, after checking them."""
+    out = bytearray(image)
+    for word, (stock, hook) in HOOKED.items():
+        at = word - BASE
+        assert reference[at : at + 4] == stock.to_bytes(4, "big")
+        assert image[at : at + 4] == hook.to_bytes(4, "big")
+        out[at : at + 4] = reference[at : at + 4]
+    return bytes(out)
+
+
+def test_the_digits_literal_is_only_called_through(stock: bytes) -> None:
+    """0x0C009C24 is the only word holding the stock digit routine, loaded once for a jsr/n."""
+    target = (0x0C0136AC).to_bytes(4, "big")
+    holders = [BASE + i for i in range(0, len(stock) - 3, 2) if stock[i : i + 4] == target]
+    assert holders == [0x0C009C24]
+    sites = []
+    for offset in range(0, len(stock) - 1, 2):
+        op = int.from_bytes(stock[offset : offset + 2], "big")
+        if op >> 12 == 0xD and ((BASE + offset) & ~3) + 4 + 4 * (op & 0xFF) == 0x0C009C24:
+            sites.append(offset)
+    assert [BASE + s for s in sites] == [0x0C009B3C]
+    register = (int.from_bytes(stock[sites[0] : sites[0] + 2], "big") >> 8) & 0xF
+    assert int.from_bytes(stock[sites[0] + 2 : sites[0] + 4], "big") == 0x404B | register << 8
+
+
+def test_the_dgid_literal_is_only_called_through(stock: bytes) -> None:
+    """0x0C009C28 is the only word holding the stock DG-ID routine, read by one ``mov.l`` +
+    ``jsr/n`` in the top bar, and by no ``mova`` or PC-relative ``mov.w``."""
+    target = (0x0C013B86).to_bytes(4, "big")
+    holders = [BASE + i for i in range(0, len(stock) - 3, 2) if stock[i : i + 4] == target]
+    assert holders == [0x0C009C28]
+    sites = _pc_loads(stock, 0x0C009C28)
+    assert sites == [0x0C009B46]
+    at = sites[0] - BASE
+    register = (int.from_bytes(stock[at : at + 2], "big") >> 8) & 0xF
+    assert int.from_bytes(stock[at + 2 : at + 4], "big") == 0x404B | register << 8
+    words = []
+    for offset in range(0, len(stock) - 1, 2):
+        op = int.from_bytes(stock[offset : offset + 2], "big")
+        if op >> 12 == 0x9 and BASE + offset + 4 + 2 * (op & 0xFF) in (0x0C009C28, 0x0C009C2A):
+            words.append(BASE + offset)
+    assert words == []
+
+
+def _pc_loads(stock: bytes, word: int) -> list[int]:
+    """Every ``mov.l @(disp,PC)`` and ``mova`` whose target is ``word`` (at even offsets)."""
+    sites = []
+    for offset in range(0, len(stock) - 1, 2):
+        op = int.from_bytes(stock[offset : offset + 2], "big")
+        target = ((BASE + offset) & ~3) + 4 + 4 * (op & 0xFF)
+        if op >> 12 == 0xD and target == word:
+            sites.append(BASE + offset)
+        if op >> 8 == 0xC7 and target == word:  # mova: an address taken, not a call
+            sites.append(-(BASE + offset))
+    return sites
+
+
+#: The stock sub display, its literal-pool word, and the main-screen and MENU routines.
+SUB, SUB_WORD, MAIN_SCREEN, MENU = 0x0C00A082, 0x0C008BEC, 0x0C008A04, 0x0C008B58
+#: The pool data that decodes as a mov.w aimed at the word (bytes of the 0x0C019D02 literal).
+POOL_DATA = 0x0C008BE6
+
+
+def test_the_sub_display_literal_is_only_called_through(stock: bytes) -> None:
+    """0x0C008BEC is read by five ``mov.l`` + ``jsr/n``: four main-screen calls, one MENU call.
+
+    The other holder of 0x0C00A082 (0x0C008EE0) is read only after the main-screen routine,
+    so on frames 0x20 and 0x21 every sub-display call goes through the hooked word.
+    """
+    target = SUB.to_bytes(4, "big")
+    holders = [BASE + i for i in range(0, len(stock) - 3, 2) if stock[i : i + 4] == target]
+    assert holders == [SUB_WORD, 0x0C008EE0]
+    sites = _pc_loads(stock, SUB_WORD)
+    assert sites == [0x0C008A66, 0x0C008ABA, 0x0C008AE4, 0x0C008B0E, 0x0C008B96]
+    for site in sites:
+        at = site - BASE
+        register = (int.from_bytes(stock[at : at + 2], "big") >> 8) & 0xF
+        assert int.from_bytes(stock[at + 2 : at + 4], "big") == 0x404B | register << 8
+        assert MAIN_SCREEN < site < MENU or site > MENU
+    assert all(s > MENU for s in _pc_loads(stock, 0x0C008EE0))
+    # no PC-relative 16-bit read of either half: the one mov.w-shaped halfword is pool data
+    words = []
+    for offset in range(0, len(stock) - 1, 2):
+        op = int.from_bytes(stock[offset : offset + 2], "big")
+        if op >> 12 == 0x9 and BASE + offset + 4 + 2 * (op & 0xFF) in (SUB_WORD, SUB_WORD + 2):
+            words.append(BASE + offset)
+    assert words == [POOL_DATA]
+    assert stock[POOL_DATA - 2 - BASE : POOL_DATA + 2 - BASE] == bytes.fromhex("0c019d02")
+
+
+def test_only_the_frame_block_its_table_entries_and_the_hooked_literals_change(
     stock: bytes, loaded: dict[str, object]
 ) -> None:
     image = apply_patch_sets(stock, _sets((NEW_LAYOUT,)), loaded).image  # type: ignore[arg-type]
+    image = _unhooked(image, stock)
     start, end = (a - BASE for a in tft_images.FRAME_BLOCK)
     table = TABLE_825 - BASE
     assert image[:start] == stock[:start]
@@ -85,6 +188,7 @@ def test_only_the_frame_block_and_its_table_entries_change(
 def test_tft_waterfall_bytes_are_untouched(stock: bytes, loaded: dict[str, object]) -> None:
     alone = apply_patch_sets(stock, _sets((WATERFALL,))).image
     both = apply_patch_sets(stock, _sets((NEW_LAYOUT, WATERFALL)), loaded).image  # type: ignore[arg-type]
+    both = _unhooked(both, alone)
     start, end = (a - BASE for a in tft_images.FRAME_BLOCK)
     table = TABLE_825 - BASE
     assert both[:start] == alone[:start]

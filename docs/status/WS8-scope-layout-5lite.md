@@ -1,0 +1,12 @@
+- Done: 5-lite, Classic state 5 SPECTRUM ONLY (interim).
+  - A scope tap switches between state 1 (stock) and state 5. State 5 is the stock SPECTRUM display, whatever menu 115 says, with the meter kept.
+  - S1: the tap cycle is a table (1 ↔ 5).
+  - S2: a per-state scope path byte (auto / force WATER FALL / force SPECTRUM). The stock mode test at 0x0C015850 calls a 22-byte routine in the pad.
+  - 32 pad bytes, plus 14 bytes replaced in place.
+  - Proven by differential emulation against stock (tests/golden/test_scope_path.py).
+  - S1's and S2's pins change; the old ones are listed in patches/scope-layout/README.md.
+- Next: c2, state 2 selectable, cycle 1 → 2 → 5. Then S3: the split-buffer mechanism first, then states 3, 4 and 5-full.
+- Blocked: menu 158 value 5 is WS7's (#159). Until it lands, state 5 is reachable only by tap.
+- Bench: docs/bench/scope-layout.md v4.
+  - 5.6 (L2W) now covers state 5. Its step 3, the first tap showing SPECTRUM ONLY, is the run-time writability gate for the pad.
+  - WS9 owns docs/bench/PLAN.md: its T2 session may add 5.6 with the new L2W pin.

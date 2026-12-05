@@ -16,9 +16,9 @@ Context).
 | code | name | forms | status | patch set |
 |---|---|---|---|---|
 | `YI` | Build identification | read only | proposed (D7.2) | `patches/cat-build-id/` |
-| `YN` | DNR engine | set, read | reserved (D7.3) | — |
-| `YL` | DNR level | set, read | reserved (D7.3) | — |
-| `YP` | DNR raw parameter (tuning) | set, read | reserved (D7.3) | — |
+| `YN` | DNR engine | set, read | proposed (D7.3) | `patches/cat-dnr/` |
+| `YL` | DNR level | set, read | proposed (D7.3) | `patches/cat-dnr/` |
+| `YP` | DNR raw parameter (tuning) | set, read | reserved (deferred) | — |
 | `YX` | Extended-TX state | read only | proposed (D7.5) | `patches/ext-tx/` |
 
 Status values:
@@ -52,29 +52,59 @@ as in the CAT manual: `P1P1` is two characters.
 |---|---|---|
 | `CATID001` | `cat-build-id` revision 1 | D7.2 spike: `YI` only |
 
-### YN: DNR engine (reserved, D7.3)
+### YN: DNR engine
 
-`YN P1;` sets and `YN;` reads. P1 is one digit:
+| form | text |
+|---|---|
+| set | `YN P1;` (no reply) |
+| read | `YN;` |
+| answer | `YN P1;` (4 characters) |
 
-- `0`: auto, the maintainer's default (Wiener for voice modes, LMS for CW and data);
-- `1`: LMS (DNR v2 stage A);
-- `2`: Wiener (DNR v2 stage B).
+P1 is one digit:
 
-A value the installed build does not support answers `?;`.
+| P1 | engine | menu 162 DNR ALGORITHM |
+|---|---|---|
+| `0` | auto, the maintainer's default: Wiener on voice, NLMS on CW/data (with a DSP without NLMS: LMS on CW and data) | `AUTO` |
+| `1` | LMS (DNR v2 stage A) | `LMS` |
+| `2` | Wiener (DNR v2 stage B) | `WIENER` |
+| `3` | NLMS (WS11), in every mode, voice included (#192); a DSP without NLMS treats it as AUTO | `NLMS` |
 
-### YL: DNR level (reserved, D7.3)
+- YN reads and writes **the same setting as menu 162** (`EX162`). The numbering differs
+  from the menu's (the menu stores 0 AUTO, 1 WIENER, 2 LMS, 3 NLMS); the handler maps between them.
+  So `YN1;` and `EX1622;` do the same thing, and `YN;` and `EX162;` read the same setting.
+- **Persistence:** saved. A set goes through the stock `EX` set path: the menu block is
+  written to EEPROM (on every set, as for `EX`, so do not set it in a fast loop) and the
+  DSP gets the new value at once, exactly as from the menu.
+- A build without menu 162 answers `?;` to every `YN` form.
+- Any other parameter, or any other length, answers `?;`.
 
-`YL P1P1;` sets and `YL;` reads, two digits. The range is provisional (01–15, the scale
-of the stock `RL` command) and is fixed in D7.3, when the Wiener level scale is known.
+### YL: DNR level
 
-### YP: DNR raw parameter (reserved, D7.3, tuning only)
+| form | text |
+|---|---|
+| set | `YL P1P1;` (no reply) |
+| read | `YL;` |
+| answer | `YL P1P1;` (5 characters) |
+
+- P1P1 is the stock DNR level, `01`–`15`: the level of the stock `RL0` command and of the
+  DNR knob (DSP ID 0x45), used by every engine (`patches/dnr-v2b/README.md`).
+- YL is an **alias of `RL0`**: a set is checked and applied exactly as `RL0P1P1;`, and a
+  read answers the level `RL0;` reads. `RL` itself is unchanged and answers as before.
+- `00` is not "off": it answers `?;`, as `RL000;` does. DNR on and off stays with the
+  stock `NR` command.
+- **Persistence:** as `RL` (the level is part of the VFO record).
+- Any other length, a non-digit or a value outside 01–15 answers `?;`.
+
+### YP: DNR raw parameter (reserved, deferred; tuning only)
+
+Deferred by the maintainer (#195): D7.3 does not build it, and the code stays reserved.
 
 - `YP P1P1P1 P2P2P2P2P2P2P2P2;` sets parameter P1 (three decimal digits) to P2, a
   32-bit value as eight upper-case hexadecimal digits in the byte order the DSP receives.
 - `YP P1P1P1;` reads it.
 - An unknown index answers `?;`.
 - The values are RAM-only and return to the build's defaults at power-on.
-- D7.3 publishes the parameter table here. No index reaches calibration, identity or
+- If it is built, its parameter table is published here. No index reaches calibration, identity or
   transmit settings.
 
 ### YX: extended-TX state

@@ -20,6 +20,9 @@ Every statement below is tagged as **[verified]** (checked directly in bytes or 
   inside what looks like EDMA PaRAM templates at 0x1181E970. It also holds 0x60180000–0x60500000 (the EMIFA CS2 region,
   possibly an FPGA or codec interface). **[inferred]** The part is a C6746 or C6748-class device (or the DSP side of an OMAP-L13x).
   The exact part number is not determinable from the image.
+  **Vendor documentation:** Yaesu's FT-991A product page states that the DSP is a TI **TMS320C6746**
+  (3000 MIPS / 2250 MFLOPS, the 375 MHz speed grade). The firmware itself cannot tell C6745/6746/6747/6748
+  apart, and its PLL set-up and constants give 368.64 MHz [inferred]. See `RECLAIM.md` §3.
 - There are no ASCII strings or version IDs in the DSP image.
 - The code was built with the TI C6000 compiler: COFF-ABI `.cinit`, `callp`-based register save/restore helpers
   at 0x11817240/0x11817260, and RTS math tables at 0x1181EA44.
@@ -351,6 +354,29 @@ retarget the two init calls to a stub that fills the range with a canary pattern
 the no-op DNR hook check the canary every block and toggle the GPIO timing pin
 (0x01E26018 bit 17) or mute on a mismatch; run all modes, TX/RX and band changes.
 
+### 7.5 Reclaimable space survey, first pass
+
+The full survey is in `RECLAIM.md`, with the tool `scripts/reach.py` (reachability from
+`c_int00`, the vectors, switch tables and `.cinit` code pointers). Summary:
+
+- **`.cinit` after boot** (0x118172E0–0x1181A8EB, 13,836 B): run-time RAM once `_auto_init`
+  has run. The only reference is the base formed in `c_int00` at 0x11816E14 [verified (static)].
+- **Blob 1** (0x1181A8F0–0x1181CF6F, 9,856 B): its own loaded record, which nothing in the
+  image reaches [verified (static)]. Its purpose is unknown.
+- **Dead stock `.text`**: 11,960 B in 114 spans, 9,760 B of them in whole fetch packets.
+  Almost all are whole functions with no caller: unused EDMA3/McASP/UART driver entry
+  points, copies of application functions, and RTS pieces [inferred].
+- Under every dnr-v2b set, the DNF family code becomes dead, and nothing else does. The
+  DNF RAM (15,480 B) is unused by the NLMS image. Moving `wnr_buf` there frees 1,152 B of
+  region A at once.
+- **Shared RAM** (128 KB at 0x80000000, C6746 per Yaesu): never referenced or powered by
+  the application [verified (static)]. Usability is [unverified]; there is a bench procedure
+  in `RECLAIM.md` §7.2.
+
+Correction to §10.3: 0x1180DF48 (the +0x0EC transmit function) has **no static caller**.
+No branch, call, code constant or data word reaches 0x1180DE78–0x1180E08B [inferred,
+`reach.py`]. 0x1180E0D0 is live.
+
 ## 8. DNR symbols and hook specification (WS2 D2.5, DNR part)
 
 This is the symbol table WS4 needs before WS1's `re/symbols/dsp.toml` (D1.4) exists. Every
@@ -611,6 +637,12 @@ function, 0x1180DF48 (just after the DNR's epilogue at 0x1180DE70), used with
 0x1180E0D0 (FTDX10 0x11810734, 0.49). The FTDX10 "bass/treble designers" are the AF
 low-cut and high-cut filters. [inferred]
 
+Stage 1 in detail (WS2 D2.6, `cw_dsp_facts.md` §1–§2) [verified]: field 0x22 (0x11832050)
+is the peak tone minus the pitch, in 10 Hz units (s16, −99…+99, clamped at ±990 Hz,
+updated every 128 ms), forced to 0 when a count from the spectrum pass exceeds 10 ("no
+distinct peak" [inferred]); the zero-in reads only
+bits 0–11 of +0x090, so the 0x80 high byte MAIN always sends has no effect.
+
 ### 10.3 Other functions
 
 | address | FTDX10 | role | param | tag |
@@ -833,6 +865,24 @@ recorder status reports.
   that window. Writing gates from a patch also makes 0xFA–0xFD read back the stored values,
   which MAIN can use to detect a patched DSP.
 
+### 12.6 Parameter ID registry (allocated IDs)
+
+New MAIN→DSP IDs are allocated here, from the free block of §12.5. A patched DSP opens the
+gates of its write IDs itself (§12.5).
+
+| ID | owner | use | status |
+|---|---|---|---|
+| 0x73 | CW decoder (plan C3/C4) | `C` control write; query 0xF3 reads it back | allocated by WS2 D2.6 (`cw_dsp_facts.md` §4) |
+| 0x74 | CW decoder | `Q` text out: query 0xF4, lo = ASCII, hi = sequence; **gate stays closed** | allocated by WS2 D2.6 |
+| 0x75 | CW decoder | `A` acknowledge write | allocated by WS2 D2.6 |
+| 0x76, 0x77 | — | free | |
+| 0x78, 0x79 | — | free; suggested for WS7 `YP` (issue #195), not allocated | |
+| 0x7A–0x7D | DNR v2b (#84) | mode class, algorithm, response, DNF speed (`patches/dnr-v2b/README.md`) | agreed, in use |
+| 0x7E, 0x7F | — | free | |
+
+`scripts/param_link_check.py` checks that 0x73–0x75 and 0x7A–0x7D are neither gated nor
+addressed by the stock image [verified].
+
 ## 13. Facts from WS5's models (issues #31, #72, #76, #78)
 
 WS5 found these facts while modelling the stock stages (lab reports `d5.5-*.md` and the
@@ -898,6 +948,8 @@ Xtensa listing; WS2 has not re-checked them yet.
 
 - `scripts/dnr_hook_check.py`: checks the DNR symbols, stage A patch sites and chain call
   sites (§8) in `AH067_V0112.dat`; seed for WS1's drift tests.
+- `scripts/reach.py`: code reachability and unreached spans, optionally under a patch
+  set's redirections, plus the `.cinit` destination check (§7.5, `RECLAIM.md`).
 - `scripts/gap_scan.py`: whole-image scan for anything that reaches an L2 range (§7.4;
   optional `LO HI` arguments in hex).
 - `scripts/dnf_ram_scan.py`: the stock DNF RAM checks of §7.4 (issue #60).
@@ -905,6 +957,9 @@ Xtensa listing; WS2 has not re-checked them yet.
 - `scripts/parse_cinit.py`, `scripts/classify_cinit.py`: decode the .cinit records.
 - `scripts/dump_words.py`: word/float dump of the flat image.
 - `scripts/param_link_check.py`: gate table, defaults and link facts of §12 (issue #8).
+- `scripts/cw_zeroin_check.py`: the CW zero-in and ID 0x42 facts of `cw_dsp_facts.md` (WS2 D2.6).
+- `cw_dsp_facts.md`: WS2 D2.6 (plan F0.8): field 0x22 (0x11832050), the 0x80 high byte of
+  ID 0x42, space left after NLMS, and the CW decoder's IDs.
 - `scripts/dnr_tables.py`: DNR tables, stock vs custom, with derived τ and μβ.
 - `scripts/README_build_disassembler.txt`: how the tic6x objdump was built and used.
 - `out/`: section dumps (`stock/`, `custom/`), full disassembly, excerpts, and table dumps.

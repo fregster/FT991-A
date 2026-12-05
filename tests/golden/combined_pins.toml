@@ -1,0 +1,43 @@
+# Combined-image pins: patch sets built together on stock -> output SHA-256.
+#
+# One line per build, so two pull requests that each move a pin touch different lines.
+# A key names the patch sets in build order, each as its path under patches/ without
+# ".toml", joined by " + ". A section is the test that owns its pins; sections and the
+# keys inside each are sorted (tests/golden/test_combined_pins.py checks this, and checks
+# release/products.toml against every build both files pin).
+
+[cat-dnr]
+"cat-ext/cat-ext + cat-dnr/cat-dnr" = "a772dd4745aa901ae8c9d5540e6f6016c768d1e06b697b7ae1eacd1b760af28b"
+"menu-ext/menu-ext + menu-dsp/menu-dsp + cat-ext/cat-ext + cat-dnr/cat-dnr" = "cf7960ecbf755ce5627c60648d0e3718226f5b0916d3bd367638be70ce79d347"
+"menu-ext/menu-ext + scope-spans/scope-spans + cat-build-id/cat-build-id + menu-dsp/menu-dsp + scope-frame/scope-frame + menu-display/menu-display + ext-tx/ext-tx-core + ext-tx/ext-tx-menu + tx-status-bit/tx-status-bit + tile-keys/tile-keys + po-in-tx/po-in-tx + menu-waterfall/menu-waterfall + rx-state-bits/rx-state-bits + cat-ext/cat-ext + cat-dnr/cat-dnr" = "53964b0c2633eea80423c0ec720dfc9e411abb2d4b5cfac1c47bd09961113318"
+
+[ext-tx-label]
+"ext-tx-label/ext-tx-label" = "1ce7b965bd796b6b51027ce510a9bebbb8804ea6ca8ae7c210c2c15cb2ed4310"
+"ext-tx-label/ext-tx-label + scope-layout/new-layout" = "343da675b3b7c9e00bcf2a25fe3d978cc0afd1290cebf3cc87ab4d4650ef70c1"
+"ext-tx-label/ext-tx-label + scope-layout/new-layout + scope-layout/scope-layout + scope-layout/scope-layout-s2 + tft-waterfall/tft-waterfall" = "040aee77b6cf21bf4fcacf333981bbe762bd7e01463fae2a6fdda27ea5fc6cc5"
+"ext-tx-label/ext-tx-label + scope-layout/scope-layout + scope-layout/scope-layout-s2 + tft-waterfall/tft-waterfall" = "241b732411d28aa5e5bd4dfe9503e91f96284d24437c0dd0e21c11fe0f7f1ae8"
+"ext-tx-label/ext-tx-label + scope-layout/scope-layout + tft-waterfall/tft-waterfall" = "3648af0a00ffa440a0b760b6337b6f73e1e43f2c475d8a8f203eb72ae763b25d"
+"ext-tx-label/ext-tx-label + tft-waterfall/tft-waterfall" = "9515ad5d937db43c5ef270ae3aef960dac849b7a791b9de5993a31bbaf85ecad"
+
+[new-layout]
+"scope-layout/new-layout" = "e406a39f99d033a4156393a1530ba9830bfcf180d2c84286bc26a385ba822bf9"
+"scope-layout/new-layout + tft-waterfall/tft-waterfall" = "172107b21ee92f2343d813af93aa2b37ccf07f71769b5fe2132e874189e0a6ff"
+
+[scope-frame]
+"scope-frame/scope-frame" = "eaa6fb05333452c2e867c9adb8fcb9409ec46e9c947b7a08a0b373cf0451886d"
+"scope-frame/scope-frame + scope-frame/bench-defaults" = "94c62790f862d76c1ce7492b318c20a9d9f3ea55589bb89b0413fd85aab51083"
+
+[scope-layout]
+"scope-layout/bench-trace + tft-waterfall/tft-waterfall" = "ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617"
+"scope-layout/scope-layout" = "11e805f1ef14fa152eb7178999e6873a83b948d5ee098c800041120c99adc46f"
+"scope-layout/scope-layout + tft-waterfall/tft-waterfall" = "652f8b9f358bbe449ec2e3dbd302895b24b324b748289ca936fb4a6a90e30dd0"
+
+[scope-layout-s2]
+"scope-layout/scope-layout + scope-layout/scope-layout-s2" = "6693858a54acd26a4a6d9deaed98c821c654670cb3f6a8fbd1a7f6f7dcfe61e8"
+"scope-layout/scope-layout + scope-layout/scope-layout-s2 + tft-waterfall/tft-waterfall" = "6d5bf44e868c564bb4884736caaba5f4c27f24a9c96fc26078a278c11871b598"
+"scope-layout/scope-layout-s2" = "94fb773e6db3ea8dbe44d1b4b815b2f83e90c7a8bc6970594a9ec9f51dc58cbb"
+
+[tft-waterfall]
+"tft-waterfall/tft-waterfall" = "363789e987ddcd6997ac68ff9a61712b1f096a4f726a1b79e4fc7ca5ff734c06"
+"tft-waterfall/tft-waterfall + tft-waterfall/bench-averaged" = "2d3c1b656bd15353a49abd10ab2a15f617dd2043d4bb8961263c59e301b315b6"
+"tft-waterfall/tft-waterfall + tft-waterfall/bench-window" = "18531014755de3e0361e88a3c3d478fec0d8b51e25b78ec196f4b04dec438573"

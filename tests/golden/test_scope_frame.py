@@ -9,6 +9,7 @@ declared bytes, and the two new records follow the stock records. The pins are t
 from collections.abc import Callable
 from pathlib import Path
 
+import combined_pins
 import pytest
 
 from ft991a import evidence, known_files
@@ -22,13 +23,8 @@ REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "patches").
 SETS = REPO_ROOT / "patches" / "scope-frame"
 SIZE = 716_616
 
-#: patch-set files built together -> output SHA-256
-PINS = {
-    ("scope-frame.toml",): "eaa6fb05333452c2e867c9adb8fcb9409ec46e9c947b7a08a0b373cf0451886d",
-    ("scope-frame.toml", "bench-defaults.toml"): (
-        "94c62790f862d76c1ce7492b318c20a9d9f3ea55589bb89b0413fd85aab51083"
-    ),
-}
+#: patch-set files built together -> output SHA-256 (tests/golden/combined_pins.toml)
+PINS = {tuple(p.name for p in k): v for k, v in combined_pins.section("scope-frame").items()}
 HOOK = 0x3E200
 CALL = bytes.fromhex("5e03e200")  # jsr @0x3E200:24 at 0x2F936
 

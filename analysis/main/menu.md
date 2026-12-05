@@ -262,9 +262,9 @@ Items:
 | Item | Owner | Storage (RAM / EEPROM) | Status |
 |---|---|---|---|
 | 154 EXT TX | WS7 `ext-tx-menu` (opt-in, default off, `SAFETY.md`) | 0xFFB468 / 0x27D | `patches/ext-tx/ext-tx-menu.toml`, descriptor 0x3F840 |
-| 155 | WS8: waterfall reference level | 0xFFB469 / 0x27E (proposed by WS8) | reserved |
-| 156 | WS8: waterfall range | 0xFFB46A / 0x27F (proposed by WS8) | reserved |
-| 157 | WS8: waterfall trace mode | 0xFFB46B / 0x280 (proposed by WS8) | reserved |
+| 155 WF REF LEVEL | WS7 `menu-waterfall` for WS8 (issue #167) | 0xFFB469 / 0x27E | `patches/menu-waterfall/`; steps 0–9 stored as 16 × step, sent by `scope-frame` in frame 0x21 byte 0x62 |
+| 156 WF RANGE | WS7 `menu-waterfall` for WS8 (issue #167) | 0xFFB46A / 0x27F | `patches/menu-waterfall/`; FULL, 1/2 … 1/10 stored as 16 × step, frame 0x21 byte 0x63 |
+| 157 WF TRACE | WS7 `menu-waterfall` for WS8 (issue #167) | 0xFFB46B / 0x280 | `patches/menu-waterfall/`; 0 RAW, 1 AVERAGE, 2 PEAK HOLD, frame 0x21 byte 0x64 |
 | 158 SCOPE LAYOUT | WS7 `menu-display` for WS8 (issues #81, #159) | 0xFFB46C bits 0–1 and 3 / 0x281 | `patches/menu-display/`; values 1–5; frame 0x21 byte 0x52 bits 1–2 and 4 |
 | 159 DISPLAY STYLE | WS7 `menu-display` for WS8 (issue #81) | 0xFFB46C bit 2 / 0x281 | `patches/menu-display/`; frame 0x21 byte 0x52 bit 3 |
 | 160 DNR RESPONSE | WS7 `menu-dsp` for WS6 (issue #84) | 0xFFB46D bit 0 / 0x282 | `patches/menu-dsp/`; DSP ID 0x7C |
@@ -303,9 +303,13 @@ Code in free flash (`code_placement.md` §1):
 | 0x3E200–0x3EFFF | WS8 |
 | 0x3F000–0x3F7FF | `menu-ext` core (uses 0x3F000–0x3F22F) |
 | 0x3F800–0x3F83F | slot table (one longword per item 154–169) |
-| 0x3F840–0x3F9FF | `ext-tx` menu item: item 154 descriptor, cases, indicator helper and disarm hooks (uses 0x3F840–0x3F993) |
+| 0x3F840–0x3F9FF | `ext-tx` menu item: item 154 descriptor, cases, indicator helpers and disarm hooks (uses 0x3F840–0x3F993 and 0x3F9A0–0x3F9BF) |
 | 0x3FA00–0x3FDFF | `menu-display`, items 158 and 159 (uses 0x3FA00–0x3FC7B) |
-| 0x3FE00–0x401FF | `menu-dsp`, items 160–162 and the DSP senders (uses 0x3FE00–0x401E1) |
+| 0x3FE00–0x401FF | `menu-dsp`, items 160–162 and the DSP senders (uses 0x3FE00–0x401EB) |
+| 0x40200–0x405FF | `menu-waterfall`, items 155–157 (uses 0x40200–0x405E7) |
+| 0x40600–0x406FF | `rx-state-bits` (not a menu item; uses 0x40600–0x40663) |
+| 0x40700–0x407FF | `cat-ext` vendor CAT table (not a menu item; code 0x40700–0x40797, slots 0x407C0–0x407FF) |
+| 0x40800–0x408FF | `cat-dnr` vendor CAT handlers YN and YL (not a menu item; uses 0x40800–0x40883 and 0x40890–0x408F3) |
 
 A new menu item claims a row here and a slot in its patch set's README before it is
 written.

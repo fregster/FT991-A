@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, integration] # integration too: squash merges there must stay green on every OS
   pull_request:
 
 permissions: {}
@@ -65,13 +65,20 @@ jobs:
           HYPOTHESIS_PROFILE: ci
 
   mutation:
-    name: mutation testing (score gate)
-    # Pull requests into the integration branch skip this slow gate; the batch pull request
-    # from integration into main runs it on the combined code (CONTRIBUTING.md).
-    if: github.base_ref != 'integration'
+    name: mutation testing (shard ${{ matrix.shard }} of 8)
+    # Pull requests into the integration branch, and pushes to it, skip this slow gate; the
+    # batch pull request from integration into main runs it on the combined code
+    # (CONTRIBUTING.md). The mutants run in eight parallel shards, one per job; every module
+    # belongs to exactly one shard (tools/mutation_gate.py), and the score job below gates
+    # on all of them together, so the gate is the same as one unsharded run.
+    if: github.base_ref != 'integration' && github.ref != 'refs/heads/integration'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,8 +87,56 @@ jobs:
         with:
           enable-cache: false
       - run: uv sync --locked
-      - run: uv run mutmut run --max-children 4
-      - run: uv run python tools/mutation_gate.py
+      - name: Run this shard's mutants
+        env:
+          SHARD: ${{ matrix.shard }}
+        # A mutant that turns a size into a huge one (for example w * h into w ** h in the
+        # image generators) used to exhaust the runner's memory and kill the runner: batch 3
+        # lost three runs that way. Capping each process's address space at 6 GiB turns that
+        # into a MemoryError, so the mutant's tests fail and it counts as killed.
+        run: |
+          ulimit -v 6291456
+          mapfile -t names < <(uv run python tools/mutation_gate.py patterns --shards 8 --index "$SHARD")
+          uv run mutmut run --max-children 4 "${names[@]}"
+      - name: Collect this shard's results
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: uv run python tools/mutation_gate.py collect --shards 8 --index "$SHARD" --out "mutation-shard-$SHARD.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-shard-${{ matrix.shard }}
+          path: mutation-shard-${{ matrix.shard }}.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  mutation-score:
+    name: mutation testing (score gate)
+    needs: mutation
+    # always(): a required check that is skipped counts as passing, so this job must run,
+    # and fail, when a shard failed or was cancelled.
+    if: always() && github.base_ref != 'integration' && github.ref != 'refs/heads/integration'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Every shard must have succeeded
+        env:
+          SHARDS: ${{ needs.mutation.result }}
+        run: |
+          if [ "$SHARDS" != success ]; then echo "mutation shards: $SHARDS"; exit 1; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - run: uv sync --locked
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutation-shard-*
+          merge-multiple: true
+          path: mutation-results
+      - run: uv run python tools/mutation_gate.py --shards 8 --from mutation-results/mutation-shard-*.txt
 
   audit:
     name: dependency audit (pip-audit)

@@ -9,13 +9,16 @@ reach it (:attr:`SimulatedRadio.received`).
 from __future__ import annotations
 
 from collections import deque
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, override
 
 from ft991a.cat.catalogue import CATALOGUE, Command, classify, fixed_width, read_frames
 from ft991a.cat.catalogue import variable_width as _variable_width
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
+
+    #: A load on the antenna socket: frequency in Hz to (``RM5`` PO, ``RM6`` SWR, ``RI0`` flag).
+    Load = Callable[[int], tuple[int, int, bool]]
 
 #: Realistic answers for a few frames; everything else is filled with zeros.
 DEFAULT_ANSWERS: Final[Mapping[str, str]] = {
@@ -114,3 +117,137 @@ class SimulatedRadio:
             return "?;"
         self.state[key] = f"{frame.code}{_set_to_answer(frame.code, frame.params)};"
         return ""
+
+
+def dip_load(centre_hz: int, width_hz: int, *, po: int = 120) -> Load:
+    """A model antenna: best match at ``centre_hz``, ``RM6`` rising with the square of the offset.
+
+    ``RM6`` is 10 at the centre and reaches 255 (over range, high-SWR flag set) at
+    ``width_hz`` away from it. ``RM5`` is ``po`` everywhere.
+    """
+
+    def load(freq_hz: int) -> tuple[int, int, bool]:
+        swr = min(255, 10 + round(245 * ((freq_hz - centre_hz) / width_hz) ** 2))
+        return po, swr, swr == 255  # noqa: PLR2004 (the top of the meter scale)
+
+    return load
+
+
+class TxSimulatedRadio(SimulatedRadio):
+    """A :class:`SimulatedRadio` that can transmit, for the SWR scan (WS9 D9.5).
+
+    It models the stock behaviour the scan depends on (WS3 SWR-scan note, PR #240):
+
+    - ``TX1;`` keys and ``TX0;`` unkeys; ``TX;`` answers 0, 1, or 2 (another source is
+      transmitting, which ``TX0;`` does not clear).
+    - ``FA`` sets are refused (``?;``) while transmitting, as the stock TX gate does.
+    - ``RM5;``, ``RM6;`` and ``RI0;`` answer 0 in receive. In transmit each ``RM5;`` read
+      takes a new sample, which the following ``RM6;`` and ``RI0;`` report. The first
+      ``settle_reads`` samples after keying are still 0 (stale meters); after that
+      ``load`` gives the values for the VFO-A frequency.
+    - ``IF;`` is built from the current VFO-A frequency, mode, clarifiers, ``vfo_state``
+      and ``shift``.
+    - With ``power_limit``, a ``PC`` set above it is clamped, as the radio clamps AM power.
+
+    Args:
+        load: the load model (default: a flat good match, ``RM5`` 120, ``RM6`` 20).
+        settle_reads: ``RM5;`` reads that still answer 0 after each key-up.
+        on_key: called after every ``TX1;`` with the radio and the key count, so a test can
+            inject faults or state changes at a given point.
+        power_limit: highest ``PC`` value the radio accepts.
+        vfo_state: ``IF`` P7 (``0`` VFO, ``1`` memory, ...).
+        shift: ``IF`` P10 (``0`` simplex, ``1`` plus, ``2`` minus).
+        answers: as for :class:`SimulatedRadio`.
+        faults: as for :class:`SimulatedRadio`.
+    """
+
+    def __init__(  # noqa: PLR0913 (each argument is one modelled behaviour)
+        self,
+        *,
+        load: Load | None = None,
+        settle_reads: int = 1,
+        on_key: Callable[[TxSimulatedRadio, int], None] | None = None,
+        power_limit: int | None = None,
+        vfo_state: str = "0",
+        shift: str = "0",
+        answers: Mapping[str, str] | None = None,
+        faults: Mapping[str, bytes] | None = None,
+    ) -> None:
+        """Start in receive, on VFO-A, at 50 W, TX TOT 1 min; see the class docstring."""
+        defaults = {"PC;": "PC050;", "EX036;": "EX03601;"}  # TX TOT 1 min
+        super().__init__(answers={**defaults, **(answers or {})}, faults=faults)
+        self.load: Load = load or (lambda _freq_hz: (120, 20, False))
+        self.settle_reads = settle_reads
+        self.on_key = on_key
+        self.power_limit = power_limit
+        self.vfo_state = vfo_state
+        self.shift = shift
+        self.tx = "0"
+        self.keys = 0
+        self._meter_reads: int  # set at every key-up
+        self._sample: tuple[int, int, bool] | None
+
+    @override
+    def _process(self, text: str) -> str:
+        if text in {"TX;", "TX0;", "TX1;"}:
+            return self._transmit(text)
+        if text.startswith("FA") and text != "FA;" and self.tx != "0":
+            return "?;"
+        if text == "IF;":
+            return self._info()
+        if text in {"RM5;", "RM6;", "RI0;"}:
+            return self._meter(text)
+        if text.startswith("PC") and self.power_limit is not None and text[2:-1].isdigit():
+            text = f"PC{min(int(text[2:-1]), self.power_limit):03d};"
+        return super()._process(text)
+
+    def _transmit(self, text: str) -> str:
+        if text == "TX;":
+            return f"TX{self.tx};"
+        if text == "TX0;":
+            if self.tx == "1":  # another source (TX2) is not CAT's to clear
+                self.tx = "0"
+            return ""
+        self.tx = "1"
+        self.keys += 1
+        self._meter_reads = 0
+        self._sample = None
+        if self.on_key is not None:
+            self.on_key(self, self.keys)
+        return ""
+
+    def _meter(self, text: str) -> str:
+        po, swr, high = 0, 0, False
+        if self.tx == "1":
+            if text == "RM5;":  # one sample per RM5 read; RM6 and RI0 report it
+                self._meter_reads += 1
+                fresh = self._meter_reads > self.settle_reads
+                self._sample = self.load(self._freq_hz()) if fresh else None
+            po, swr, high = (po, swr, high) if self._sample is None else self._sample
+        value = {"RM5;": f"RM5{po:03d}", "RM6;": f"RM6{swr:03d}", "RI0;": f"RI0{int(high)}"}
+        return value[text] + ";"
+
+    def _freq_hz(self) -> int:
+        return int(self.state["FA;"].removeprefix("FA").removesuffix(";"))
+
+    def _info(self) -> str:
+        freq = self.state["FA;"][2:-1]
+        mode = self.state["MD0;"][3]
+        rit, xit = self.state["RT;"][2], self.state["XT;"][2]
+        return f"IF000{freq}+0000{rit}{xit}{mode}{self.vfo_state}000{self.shift};"
+
+
+class VirtualClock:
+    """A clock that only moves when something sleeps: simulated scans run at once."""
+
+    def __init__(self) -> None:
+        """Start at zero."""
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        """The current virtual time in seconds."""
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        """Move the clock on by ``seconds`` without waiting."""
+        self.now += seconds

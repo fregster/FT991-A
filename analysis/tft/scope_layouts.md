@@ -214,7 +214,9 @@ Patch set `patches/scope-layout/scope-layout.toml`. Nothing is drawn differently
   - For 0xF0 it reports a miss (`*r11 = 0`, returns −1). Both press paths then do exactly
     what they do for a stock scope tap: nothing is queued and MAIN sees no difference.
   - When the previous event was "not pressed" (touch record +16 is zero, which means
-    touch-down), it also advances the state byte at 0x0C001B80: 0 → 1 → 2 → 3 → 0.
+    touch-down), it also advances the state byte at 0x0C001B80. The first version did
+    0 → 1 → 2 → 3 → 0 (`and #3`). Since 5-lite it reads the next state from a table at
+    0x0C001B81, one byte per state byte 0-4 (`layout_state2.md` §16).
   - A finger held or slid onto the scope does not advance the state again.
 - **State byte 0x0C001B80** is a zero byte in the pad: state 1 (stock) at power-on. Nothing
   reads it in S1.
@@ -538,13 +540,140 @@ inclusive pixel ranges on the 320×240 screen.
 |---|---|---|
 | arc meter box | (1,1)–(129,53) | art 126×50 at (2,2); radius about 104 px, sweep narrowed until every label fits (rule below) |
 | right column | x 132–170, badges 39×10 at y 3, 15, 27, 38; C4FM sub-mode (136,48) 27×5 | state, mode, VFO-B / CLAR |
-| VFO-A digits | x 172–318, y 4–28 | Saira italic, fitted to the width |
+| VFO-A digits | x 172–318, y 4–28 | Saira Semi Condensed Italic 30 px/em (#169): 8 tabular digits and 2 points in 140 px, 22 ink rows |
 | VFO-B digits | right-aligned to x 318, y 33–49, grey | |
 | tiles (drawn) | 78×20 at x = 2 + 79·i, y 55–74 | label and value on one line, same size, e.g. `ATT OFF` |
 | status line | y 76–87, text at y 77 | |
 | scope frame | (2,89)–(317,203) | spectrum 40 rows (y 90–129), divider y 130, waterfall 71 rows (y 131–201) |
 | R/T markers | y 92 | |
 | soft keys | stock, y 206 / 209 | unchanged |
+
+- **VFO-A digits at run time (PR 2).**
+  - The stock routine 0x0C0136AC draws eight 32×31 digit images and two points at y 18
+    [verified, `status_block.md` §2]. Its only caller, 0x0C009B3C, loads it from the
+    literal-pool word 0x0C009C24 with one `mov.l` and a `jsr/n`, r4 = the common block. No
+    other word in the image holds 0x0C0136AC [verified, golden test on the stock file].
+  - When frame byte 2 bit 4 (DG-ID text) is set, the caller calls 0x0C013B86 instead
+    [verified, code at 0x0C009B2E]. The hook is then not called, so the New layout's DG-ID
+    tag needs its own hook (it comes with the memory tag, §7.10).
+  - `new-layout.toml` points that word at our hook at 0x0C0D8E00, which uses the meter
+    hook's style test: a frame-0x21 record with byte 0 bit 3 set means 159 = NEW.
+    - **Classic:** the hook jumps to the stock routine with r4 unchanged.
+    - **New:** it fills x 172–318, y 4–28 black, through the needle routine with a one-step
+      block. It then blits each non-blank slot of `MMM.kkk.hh`. A nibble of 10 or more, or a
+      leading MHz zero, is blank, as `vfo_a_slots`.
+  - The stock blit 0x0C025A00 draws a whole image from its cell. It passes the header's
+    data pointer to the draw call 0x0C052C30 and takes no source offset [verified, code at
+    0x0C025A9E]. Each character is therefore its own image (`nl-a-0` … `nl-a-dot`, at
+    0x0C0CC000–0x0C0CCD20).
+  - `tests/test_new_layout_needle.py` runs the hook in the emulator over 16 frames, including
+    keypad blanks and the po-in-tx nibbles. It checks the blits pixel for pixel against the
+    model's `digits:vfo-a` ink. The stock calls are stubbed, so what the blit draws on the
+    real screen is unverified until the bench.
+  - The stock leading-zero rule (fb8 b6) is not copied yet: the hook blanks leading MHz
+    zeros as the model does [inferred to match the stock look; bench].
+
+- **Status line at run time (PR 3a).**
+  - **Site [verified, golden test `test_the_sub_display_literal_is_only_called_through`].**
+    The stock sub display 0x0C00A082 draws y 59–86 (VFO-B, CLAR, C4FM text, §1). The
+    literal-pool word 0x0C008BEC holds it and is read only by five `mov.l @(disp,PC)` each
+    followed by `jsr/n` on the same register: 0x0C008A66, 0x0C008ABA, 0x0C008AE4 and
+    0x0C008B0E (the four fb1 branches of the main screen 0x0C008A04) and 0x0C008B96 (the
+    MENU routine 0x0C008B58). Nothing else reads it with a PC-relative load or `mova`. The
+    only other holder of 0x0C00A082, 0x0C008EE0, is read only after 0x0C008B58. The clock
+    literal 0x0C009C1C stays `ext-tx-label`'s.
+  - **Gate.** Rule P0 first: the screen-frame byte 0x0C37D30C must be 0x20 or 0x21, so the
+    MENU call (and every other page) stays stock. Then the style test of the other hooks: a
+    frame-0x21 record with byte 0 bit 3 set. Otherwise the hook jumps to the stock routine
+    with r4 unchanged.
+  - **Overdraw, not skip.** With 159 = NEW the hook calls the stock routine first, so all its
+    side effects happen exactly as in Classic. This includes the blit-area counter
+    0x0C37FEF4, which the blit 0x0C025A00 accumulates; its only other reader, 0x0C0259F8,
+    has no caller [verified, literal and `bsr` census]. The hook then sets its own clip to
+    x 0–319, y 59–86 and fills it black, which covers every stock sub-display and icon-band
+    pixel of those rows. That is checked by emulation in `tests/test_new_layout_status.py`.
+    The status line follows, in the same call of 0x0C008A04, before the soft keys and the
+    meter box [verified, code order].
+    - That the pass draws to a back buffer, which 0x0C0279E4 / 0x0C0279C0 present, is
+      **inferred** (`layout_state2.md` §6). Bench `new-layout` 5.6 step 7 watches for
+      flicker, and a failure there is a stop condition.
+  - **Drawing context [verified, `layout_state2.md` §21].**
+    - SET_CLIP stores only the clip rect at ctx + 24 (8 bytes, through the copy
+      0x0C056B48). SET_COLOUR stores only ctx + 640 (the colour as given) and ctx + 36 (the
+      colour, or its converted form).
+    - The fill 0x0C025B1C writes the context too: its outline step clears ctx + 50, and a
+      wide pen uses ctx + 452 to + 604 as scratch. (An earlier version of this note said
+      the fill writes nothing in the context, tagged inferred. That was wrong.)
+    - The context is 684 bytes. After the stock call the hook copies all of it to a save
+      area at 0x0C0D5D00 and copies it back after the overdraw, so the context ends exactly
+      as the stock sub display left it, whatever our calls write inside it. The soft keys
+      and the meter box therefore inherit the stock state, and no proof about their own
+      setup is needed. This makes the fill's own context writes irrelevant [verified].
+    - The hook reads each saved word back. If one did not stick (an image that is not
+      writable at run time, which is **inferred** not to happen, as for the scope state
+      byte), it returns before drawing, so the stock sub display stays.
+  - **Text.** The `nl-text-9` strip becomes a mask font (`mask_font`): per glyph, its
+    advance and its ink as rects relative to the pen and the baseline. Each rect is one
+    stock fill in the colour of the moment, so one table serves every text colour and the
+    stock blit is not used.
+    - The model's `glyph_rects` is checked to be exactly the strip's ink.
+    - About 40–60 fill rects per badge string; a busy status line takes a few hundred fills
+      per redraw. Whether that costs visible time is **unverified** until the bench.
+  - **Content.** As `_status_line`:
+    - the accent rule;
+    - `RF` / `MLT`;
+    - the 32-segment bar, with the §7.9 zones from five 8-byte entries and two lit-segment
+      tables;
+    - the VFO-B text in memory states, else the AGC/NB/DNR badges;
+    - HI-SWR, or else the tone and REC/PLAY badges;
+    - VOX, and the GPS mark;
+    - `EXT TX` (magenta) in place of the clock.
+
+    A clock nibble over 9 draws blank, in the model and the hook alike.
+  - **Data encoding (PR 3c).** The colour words and the bar tables are plain values, so
+    they sit in a `kind = "bytes"` section of their own at 0x0C0D8A00 (`status_tables`),
+    in their natural encoding: 12 colour words (0x00RRGGBB), the five bar entries, then the
+    lit-segment count of every meter value. The hook reaches them through one pool pointer
+    each. Preflight's bytes-section rules apply (patches/README.md): T7 does not read its
+    words as pointers and T6 does not read its halfwords as loads, and a test regenerates
+    the bytes from the model (`tests/test_patch_set_files.py`). Until PR 3c they were in the
+    code section, with each lit count stored plus 0x80 and the yellow word placed last, only
+    so preflight would not read them as code or pointers; both workarounds are gone.
+  - **Proof.** `tests/test_new_layout_status.py` runs the hook in `tests/sh2a_emu.py` over
+    182 frames, each as frame 0x20 and 0x21, with the stock calls stubbed and a fill that
+    paints. Every pixel of y 76–86 must equal the model's `render`, and y 59–75 must be
+    black. Other pages and Classic must reach the stock routine with r4 unchanged, without
+    drawing. The fill stub scribbles on all 684 context bytes, and every one must come back
+    as the stock routine left them; a save area that does not keep its words must leave the
+    stock sub display. The callee-saved registers and the stack must be preserved.
+    `tests/golden/test_stock_fill_ctx.py` runs the real stock fill (`layout_state2.md` §21).
+
+- **Tiles at run time (PR 3c).**
+  - **Drawing.** The status hook's band now starts at y 54 (never higher: y 53 is the arc
+    box's bottom edge), and after the clear it draws the four tiles of `_tiles` (y 55–74,
+    x 2 + 79 i, 78 wide): the fill, the accent outline (menu 006, values 7–15 as BLUE), the
+    label in the accent's label colour and the value white when active, else grey, in a
+    second mask font from the `nl-text-11` strip at 0x0C0CD000 (`kind = "bytes"`). The 17
+    (label, value) records are `tile_records`; the hook picks one per tile from frame
+    bytes 36 and 37 exactly as `tiles` does.
+  - **Draw order [verified, disassembly of 0x0C008A04].** On the main screen (fb1 = 0) the
+    header 0x0C009562 and the top bar 0x0C009B50 are drawn before the sub display (our
+    hook), and the soft keys and the meter box after it. So nothing stock draws over the
+    tiles later in the same pass. For fb1 = 1, 2 or 3 the lower-page routines draw from
+    y 87 and select their own touch tables (0x0C01D31E) [verified].
+  - **Taps.** The engine's tap-area routine (`touch_asm`) calls a tile routine
+    (0x0C0B2100, `tiles_asm`) once it has the layout index. Under NEW it copies four
+    entries (x 1 + 79 i, y 52, 78 × 27; codes 5 ATT, 6 IPO, 7 TUNER, 8 SPLIT/RPT) from a
+    `kind = "bytes"` section at 0x0C0B2180 into table 0 after its five stock entries, sets
+    entry 8's code to 9 (VOX) by `tile_code`, and raises the count from 5 to 9. On Classic it
+    puts the count back to 5 and zeroes the four entries. The hit test reads the count at
+    0x0C01DA8E and 0x0C01DB5E, after the hook at 0x0C01DA20 [verified], so the change takes
+    effect on the same tap. Codes 5–9 are a bare `rts` in stock MAIN; they act only with
+    the MAIN patch `tile-keys` (above, `tile_codes.md` §8).
+  - **Proof.** `tests/test_new_layout_status.py` checks every tile state (ATT × preamp ×
+    tuner, and the 32 tile-4 cases) pixel for pixel against `render` over y 54–86;
+    `tests/golden/test_scope_touch.py` checks every New tap against the model's touch table;
+    the Classic hit-test grid (`hits`, pinned before PR 3c) is unchanged.
 
 - **The stock clear of y 201–205 must go.** The routine 0x0C00AC28 clears those rows
   (`status_block.md` §3). In v2 they hold waterfall rows 201 and the frame, so ending the
@@ -713,7 +842,8 @@ uses our 64-step palettes and the ref-level window (`patches/tft-waterfall/`).
 
 - **The painter.** The full-height painter is 0x0C015A12 (59 rows); the half-height painter is
   0x0C015C54 (29 rows, WATER FALL mode). Each computes
-  `level = clamp(round(H·v/255) − 1, 0, H − 1)` for H = 59 or 29, then copies column `level`
+  `level = clamp(floor(H·v/255) − 1, 0, H − 1)` for H = 59 or 29 (the magic multiply
+  0x80808081 with `shad` −7; `layout_state2.md` §8), then copies column `level`
   of an H×H RGB565 sprite into the scope column: row r takes `sprite[r][level]`, and 0xF81F
   is written as 0 (`display_options.md` §2.4).
 - **Seven sprites per height**, one per menu 117 colour:
@@ -801,7 +931,8 @@ ref/range window.
 - **The new colour depends only on the row.** A level-coloured fill colours each pixel by the
   height of its row, not by its column, so it is again a per-row table. For row height
   h = 0 … H − 1 above the floor, the row stands for the 8-bit sample
-  `v_h ≈ (h + 1) · 255 / H`, the inverse of `level = round(H·v/255) − 1`. Its colour is
+  `v_h = ⌈(h + 1) · 255 / H⌉`, the lowest sample whose `level = floor(H·v/255) − 1`
+  reaches row h. Its colour is
   `palette[clamp(((4·v_h − 4·ref) · (16 + k)) >> 8, 0, 63)]`, the waterfall formula from
   `patches/tft-waterfall/` (`display_options.md` §13–§14), with 4·v_h in place of the 10-bit
   sample. Index 0, which covers everything below `ref`, uses the plain floor colour.
@@ -820,6 +951,14 @@ ref/range window.
   painter (index = f(row) for each pixel) gives the same pixels, at up to 299 × 40 =
   11 960 lookups per sweep. That costs about the same as the stock copy, but it needs new
   painter code. Per-row is chosen while the floor is fixed.
+- **Superseded by a per-row colour table (WS8 director, 2026-12-02).** The H×H sprite needs
+  RAM: 3.2 KB at H = 40 and 25.5 KB at H = 113 (SPECTRUM ONLY, §7.13). The verified-writable
+  buffers A+B and C are fully used by the scope rows, so no verified RAM is left for a
+  sprite. The New layout's painter therefore reads a **row colour table** instead: row h of a
+  column is `colour[h]` when h ≤ level, else 0. That gives exactly the sprite's pixels (host
+  test `test_the_row_table_painter_matches_the_sprite`) at the same cost per pixel, one read
+  and one write. The tables are 2 bytes per row (80 + 226 bytes) and live in the spare buffer
+  rows of §7.13 [verified writable]. `level_sprite` stays in the host model as the reference.
 - **The cap.** The stock white cap (§7.6) would hide the matching colour at the top of the
   bar, so the New layout draws **no cap**. A 1 px light cap is a bench option. [proposal]
 - **Accuracy.** A spectrum row covers 255/H counts of the 8-bit sample, so the top-pixel
@@ -924,8 +1063,130 @@ on the bench. [design]
     - Cost: frame 0x20 is resent when PO7 changes. Whether a stock TFT flickers then is a
       bench item (`docs/bench/po-in-tx.md`). [unverified]
 - **Split needles are drawn by code.** Each band has its own needle: a line from the inner
-  to the outer radius of its band, drawn over a copy of the scale art. Sweep angles come from
-  the band's own scale. There is one sin/cos table for both bands (§7.4 budget). [design]
+  to the outer radius of its band, drawn over a fresh blit of the scale art. [design] How
+  it is drawn and where its positions come from are below.
+
+#### Needle calibration: the stock bar meter's own table and scales
+
+Read statically from stock TFT V02-00; `tests/golden/test_meter_calibration.py` checks every
+step on the user's image (found by hash, skipped when absent).
+
+- **The value [verified].** The meter routine 0x0C014EBE reads ADC channel 0 through
+  0x0C0024F0(0) and keeps the byte v at 0x0C31CEA4.
+- **The table T [verified].**
+  - T is 256 u32 words at RAM 0x0C37D3C0, in .data. The start-up section-copy entry at
+    0x0C260914 copies ROM 0x0C260920–0x0C2A0010 to RAM 0x0C3747E0. The init routine refers
+    to that entry by literal (0x0C01DE24/28), so T's initial image is ROM 0x0C269500.
+  - T rises from 1 at v = 0 to 75 at v = 255.
+  - The only words in the image equal to 0x0C37D3C0 are two literal-pool entries,
+    0x0C015010 and 0x0C01532C. Both are loads inside 0x0C014EBE, so no stock code writes T
+    by literal. A computed write is not excluded, but none is known [inferred none]. Our
+    code reads T at run time, as stock does, so it follows T whatever happens.
+- **The bar [verified].**
+  - The routine blits the bar art (images 129, 135, 143) at (3, 90), 38 rows high, clipped
+    to 3 (T[v] − 1) + 49 columns (0x0C014FAA and 0x0C0150B6: −1, ×3, +49).
+  - The art is 75 segments, 2 px wide on a 3 px pitch from column 46. So exactly T[v]
+    segments light, and the bar ends at column 46 + 3 (T[v] − 1).
+- **The printed scales [verified: measured on images 136–141; values read from the art].**
+  - Each scale image carries the S scale on top and one TX scale below.
+  - S: S1, S3, S5, S7, S9 at columns 58, 82, 106, 130, 154 (12 px, 4 segments, per two S
+    units), and +20, +40, +60 at 190, 226, 262.
+  - PO: 0, 10, 50, 100, 150 W at 46, 100, 172, 217, 262.
+  - SWR: 1.0, 1.5, 2.0, 3.0, 5.0 at 46, 91, 115, 154, 190 (∞ is a label only).
+  - COMP: 0, 5, 10, 15, 20 dB at 46, 91, 133, 175, 217.
+  - ID: 0, 5, 10, 15, 20 A at 46, 96, 146, 196, 246.
+  - VDD: 0 and 10 V at 46 and 172; the 13.8 V wedge is centred on 229.5.
+  - ALC: a wedge from 44 whose top row ends at 164 (the ALC zone).
+  - The table is `STOCK_SCALES` in `tools/display/new_layout.py`.
+- **The rule [verified chain].** Every arc puts its ticks and labels at the fraction
+  (column − 46) / 216 of the stock column for the same value. The S arc already did; the
+  TX arcs were regenerated for this. The needle sits at
+
+  `at = min(T[v] − 1, 72) / 72`
+
+  73 positions, the last two segments staying at the scale's end. So the needle points
+  wherever the stock bar would end on the same printed scale, for every meter, with no
+  calibration constant of our own.
+  - The golden test checks it end to end: for each label on a segment, the stock bar can
+    end there, and the needle's fraction then equals the label's fraction.
+  - ID ticks (10 px pitch) and the VDD marker do not fall on segments, so the needle shows
+    them to within one segment (3 columns of 216), as the stock bar does.
+- **Final visual check** at the single bench round: steady signals and the PO, SWR and
+  VDD meters against the stock bar meter (Classic look).
+
+#### Needle drawing (design for PR 2)
+
+- **Positions are data.** For each band, the build computes the needle's two end points at
+  each of the 73 positions from the band's own arc geometry, then rasterises the 1 px line
+  into row spans (y, first x, last x), at most one per row. The host model
+  (`needle_spans`) and the TFT code use the same table.
+- **Drawing uses the stock fill path, the one the meter routine uses** to clear the bar
+  zone (0x0C015128–0x0C015182) [verified call sequence, roles inferred from the code]:
+  - 0x0C0287BC(ctx, rect) sets the clip: the rect intersected with the surface, or the
+    whole surface for rect = 0;
+  - 0x0C0288B0(ctx, colour) sets the fill colour, 0x00RRGGBB;
+  - 0x0C025B1C(ctx, rect) fills the rect intersected with the clip;
+  - ctx is the word at 0x0C31CEA0, as for every meter blit.
+- **Per update:** blit the band's arc art, set the clip to the band's box, set the needle
+  colour, fill one rect per span, then reset the clip with rect = 0. Stock leaves the clip
+  on its bar-zone rect, so our routine always sets its own clip first.
+- **Why not plot pixels directly:** the fills go through the same path and ordering as
+  every stock draw, so they cannot race a blit.
+- **The rect's far edges are inclusive [verified].** The stock chain 0x0C03740C →
+  0x0C025B1C → 0x0C053AC8 fills w = x1 − x0 + 1 and h = y1 − y0 + 1 (the other path,
+  0x0C05380C, is the same, verified static), so (t, t) fills exactly row t, and the bar
+  clear's (106, 112) clears 7 rows. Proven by emulating the stock fill:
+  `test_the_stock_fill_includes_the_far_edges` (the engine's S3a work; `layout_state2.md`
+  §3.1, §18). `band_block` writes inclusive rects (`RECT_FAR_EDGE` = 0).
+- **The routine** is `needle_asm` (our code; r4 = band block, r5 = step, clamped to 0..72).
+  It saves r10–r14 and PR and applies stock's FPSCR mask after every call.
+  `tests/test_new_layout_needle.py` runs it in `tests/sh2a_emu.py` with the three stock
+  calls stubbed: every step of both bands makes exactly the model's calls, in order
+  (clip, colour, one fill per span, clip reset), and keeps r8–r15. It is placed by
+  `new-layout.toml` at 0x0C0D9400, with the band blocks at 0x0C0D9500 and 0x0C0DAA08, below
+  the art.
+- **The meter hook** (`meter_asm`, our code, 0x0C0D9200). The stock meter routine 0x0C014EBE
+  has two callers, each loading it from one literal-pool word (0x0C00A704, 0x0C00AF2C) for
+  one `jsr/n`, with r4 = the common block [verified on the image:
+  `test_the_meter_literals_are_only_called_through`]. Both words now hold the hook.
+  - **Gate:** it asks 0x0C019D02 for the frame-0x21 record, as the painters do. With no
+    record, or with record byte 0 bit 3 clear (159 = CLASSIC), it jumps to the stock routine
+    with r4 and the return address untouched, so Classic draws exactly as stock.
+  - **New:** it reads v through 0x0C0024F0(0) and stores it at 0x0C31CEA4, as stock does.
+    It blits the outer arc (S in receive; in transmit the meter in frame byte 3's high
+    nibble, an unknown value showing PO) and draws its needle at T[v] − 1. It then blits
+    the PO arc and, in transmit, draws the PO needle at T[PO7 << 1] − 1 when MAIN's marker
+    is set (#172), else at T[v] − 1 when METER = PO (stage N2); otherwise that needle stays
+    hidden. The needle routine clamps every step to 0..72.
+  - **Proof:** `tests/test_new_layout_needle.py` runs the hook, the needle routine and the
+    band blocks in `tests/sh2a_emu.py` with the stock calls stubbed. In receive, TX, N2,
+    #172 and unknown-selection cases the calls (record, ADC, blits with cell, x, y, w, h and
+    flag, then each needle's clip, colour, fills and clip reset) are exactly the model's
+    `_meter`. r8–r15 are kept, v is stored, and with the Classic gate the only other call is
+    the stock routine.
+  - **Preflight T6 has nothing to review:** the cells are stored as offsets from 0x0C0D9400
+    and T's address is computed with `movi20`, so no literal-pool halfword reads as a
+    `mov.l` (0xDnxx) with a low-window slot.
+  - **Labels (PR 3c).** The meter hook now saves the whole drawing context first (the status
+    hook's entry +8, each word read back; if one does not stick, the stock meter routine
+    runs instead) and, after the needles, calls entry +12: the outer scale's name at (4, 10)
+    in grey (`S` in receive, the selected TX meter in transmit), and `PO` at (4, 50), grey
+    in receive or `PO TX` in red on the TX bit, in the `nl-text-9` mask font, clipped to the
+    arc art (2, 2)–(127, 51). Then the context is copied back. Checked pixel for pixel
+    against `_meter`'s `scale-name` and `tx-cue` roles for every selection, RX and TX.
+  - **Not done here:** the rest of the New screen. In New mode stock's bar width and peak-hold state are not updated;
+    Classic redraws them when it is selected again [inferred; bench `new-layout` step 5.4,
+    since emulating the stock redraw needs S3a's emulator extension].
+- **PO in transmit.** The inner needle takes its position from one accessor, `po_step`:
+  1. MAIN's po-in-tx value (#172, `analysis/tft/po_in_tx.md`) when frame byte 2 bit 1 (TX)
+     and byte 10 bit 4 (marker) are both set: PO7 = (byte 10 bits 7–5) << 4 | byte 14
+     bits 3–0, and the position is from T[PO7 << 1]. That is the PO bar stock would show,
+     so with METER = PO both needles agree (bench check);
+  2. otherwise stage N2: METER = PO, from the same T[v];
+  3. otherwise parked (hidden).
+- **Masking.** In transmit the New layout masks byte 10 bits 7–4 and byte 14 bits 3–0 out of
+  the VFO-A frequency and the band decode (§7.9), with one helper (`vfo_a_bytes`). Those
+  are the 1 GHz and 1 Hz digits, which the New layout never shows.
 
 ### 7.9 New layout RF-P bar: what stock shows, and band/mode zones (design)
 
@@ -1141,6 +1402,39 @@ maintainer's mock-up (`new_layout(mem=…)`).
   state bytes 44–55 hold `R:` + ID rather than a tag. They go to the status line in the same
   8 px style, as the stock (102,0) text does.
 
+**At run time (PR 3c).** In the status hook, after the tiles, when frame byte 8 bits 3–0
+are 2 (memory):
+
+- **Channel badge** for state bytes 2–9 only (no badge, and so no tag, for 0, 1 or ≥ 10):
+  the fill in CHANNEL_FILL over x 134–168, y 31–47, then the text white, centred, baseline
+  43, in the `nl-text-11` mask font. The text is a fixed string per state (`CHANNEL_TEXTS`,
+  `CHANNEL_STRING`), plus for states 2 and 8 the channel bytes 41–43, trimmed; state 2
+  takes `P-` when the last character is `L` or `U`. Every channel text stock sends
+  (01–99, 1L–9U, 5 MHz 01–10) has its ink inside the badge (host test); the advance of the
+  widest (`5M-08`, 36 px) is 1 px over the box, but its first column is blank.
+- **Tag** when bytes 44–55 hold any non-space after `printable` (every byte outside
+  0x20–0x7E becomes a space, as the stock DG-ID routine leaves the cell empty for a byte it
+  has no image for [verified, 0x0C019292]; trailing spaces trimmed): x 169–318, y 31–49 is
+  cleared, then the tag is drawn light blue, right-aligned to x 318, baseline 45, in the
+  large `nl-tag` mask font (0x0C0CE000, `kind = "bytes"`), or in `nl-text-11` when wider
+  than the 141 px tag box (`_fitted_tag`). The model (`render`) draws the tag only with a
+  channel badge, as the hook does.
+- **Not drawn yet:** the VFO-B digits in the row when there is no tag, and the right-column
+  badges (state, mode); stock still draws its sub display there before the hook.
+
+**DG-ID text (fb2 b4) at run time (PR 3c).** The top bar 0x0C009B50 calls the stock DG-ID
+routine 0x0C013B86 instead of the VFO-A digits when fb2 bit 4 is set [verified]. Its only
+holder is the literal-pool word 0x0C009C28, read only by the `mov.l` at 0x0C009B46 and the
+`jsr/n` after it (golden census `test_the_dgid_literal_is_only_called_through`). The stock
+routine draws eight 27 × 31 images at x 45 + 29 i, y 18, and two font-4 characters at
+(278, 34) [verified by emulating the pinned image], which would land outside the New VFO-A
+box. So the word now points at the status hook's entry +4. With rule P0 and 159 = NEW it
+saves the context (read back; on failure, the stock routine), clears the VFO-A box
+x 172–318, y 4–28, and draws `dgid_text` (bytes 72–79 unless byte 72 is 0, then 80–81 unless
+byte 80 is 0, `printable`, trimmed) light blue, right-aligned to x 318, baseline 24, in the
+fitted tag font; then it restores the context. Otherwise it jumps to the stock routine with
+r4 unchanged. Emulated against `render` (`tests/test_new_layout_status.py`).
+
 **Bench items.**
 
 - Recall a memory with a 12-character tag that uses `-` and `/`; check every character is
@@ -1151,6 +1445,23 @@ maintainer's mock-up (`new_layout(mem=…)`).
 - In memory mode, without split, set VFO-B to a distinct frequency and note what the stock
   sub display shows. This settles what 0xFF23A8 is.
 - Turn on SPLIT in memory mode and confirm the sub display switches to VFO-B.
+
+**Built in PR 3d (top section, `new_layout.top_asm`).**
+
+- A memory state with a channel badge (frame byte 5 = 2–9) and a tag shows the badge and
+  the large tag, as PR 3c. **Without a tag** (bytes 44–55 all spaces or 0 after trimming)
+  the VFO-B row shows frame bytes 15–19 in grey, as stock's sub display does. What those
+  bytes hold in memory mode (0xFF23A8) is still the bench item above; the New layout shows
+  them whatever they are [inferred: same bytes as stock draws].
+- **SPLIT beats memory.** With SPLIT on (sub display 0) and a valid channel, the right
+  column shows a compressed channel badge (`channel-badge-split`, 35 × 10, CHANNEL_FILL,
+  `nl-text-9` white) in place of the VFO-B label, then the VFO-B mode badge; the VFO-B row
+  shows the VFO-B digits; the tag, truncated to 78 px, goes on the status line in the
+  DSP-badge box (x 128–205) in TAG_BLUE, replacing the AGC / NB / DNR badges.
+- Emulation: `tests/test_new_layout_status.py::test_hook_draws_the_model_right_column_and_vfo_b_row`
+  (split + memory in states 1, 2, 3, 8, 9 and 10, four tags each; receive and transmit)
+  and `tests/golden/test_new_layout_screen.py` (`memory`, `memory-no-tag`,
+  `split-memory` on the composed screen).
 
 ### 7.11 Parity: every stock state and where the New layout shows it
 
@@ -1211,7 +1522,7 @@ rows still to resolve.
 | Scan paused on a signal: MHz dot blinks | fb8 b7, cleared on the blink phase (0x2CD96–0x2CDBE: 0xFF2020 b7, b5, not b0; 0xFF200B b0) [verified] | dot 35 drawn only when b7 | the New MHz dot is drawn only when fb8 b7 is set; MAIN supplies the blink |
 | Keypad frequency entry | 0xFF2016 b6: fb10–14 = keypad buffer, nibble 0xA = blank; cursor digit blanked on the blink phase (0x2CE34) [verified] | digits blank or blink in place | New digit renderer draws nibble 0xA as blank |
 | Leading-zero / digit flags | fb8 b6 (VFO-A), b5/b4 (VFO-B) [inferred] | leading-zero rule (0x0C01378C) | copy the rule; bench |
-| DG-ID memory tag replaces the frequency every 3 s | fb2 b4 (0xFF2065 b3, toggled at 0x3BF68 in C4FM when a DG-ID memory is set); 8 chars fb72–79 + 2 digits fb80–81 [verified code + manual] | 0x0C013B86 draws text instead of the digits | **GAP → proposal:** when fb2 b4 is set, the VFO-A digit box shows the 8 characters and 2 digits in the tag font (§7.10), light blue, right-aligned to x 318 |
+| DG-ID memory tag replaces the frequency every 3 s | fb2 b4 (0xFF2065 b3, toggled at 0x3BF68 in C4FM when a DG-ID memory is set); 8 chars fb72–79 + 2 digits fb80–81 [verified code + manual] | 0x0C013B86 draws text instead of the digits | the VFO-A digit box shows the 8 characters and 2 digits in the tag font, light blue, right-aligned to x 318 (PR 3c: the DG-ID literal 0x0C009C28 hooked, §7.10) |
 | C4FM sub-mode DN / VW / AN | fb2 b7–5 [verified] | 27×7 at (260,18) | (136,48) (§7.5) |
 | WIRES-X / GM header icons | fb35 b7–4 [inferred; meanings open] | WIRES-X logo 39×32 over the state and mode labels; "X", "P", "(R)" at (45,5) | **GAP → proposal:** a `WX` / `GM` badge in place of the state badge (132,3) while fb35 is non-zero, plus the small X/P/(R) marks to its right. Meanings are to be settled with WS7. |
 | MULTI-knob function (18 codes) | fb6 [verified TFT switch] | label (0,45) | status line label (4,77) (§7.5) |
@@ -1231,7 +1542,7 @@ rows still to resolve.
 | ENC / DEC / DCS | fb37 b4–3 [inferred] | (64,74) | status line badge (228,77) (§7.5) |
 | REC (blinks) / PLAY | fb38 b7–6 [inferred] | (88,74) | status line badge (248,77) (§7.5) |
 | BUSY, LOCK | not in any frame builder (0xFF2011 b1, 0xFFB312 b5) [verified absence] | not on screen (front-panel LEDs) | nothing needed |
-| NB, DNR, DNF, NAR, CONTOUR, APF, AGC | no dedicated bits [verified] | SWAP keys and the MULTI label | unchanged soft keys and the MULTI label; AGC/NB/DNR tiles are backlog |
+| NB, DNR, DNF, NAR, CONTOUR, APF, AGC | no dedicated bits in stock [verified]; WS7 adds AGC byte 35 bits 2–0 ("AGC as applied", MAIN RAM 0xFF2044: 0 no data, 1 FAST, 2 MID, 3 SLOW, 4 OFF, 5–7 AUTO-FAST/MID/SLOW), NB byte 38 bit 5, DNR byte 38 bit 4: per WS7 rx-state-bits (pending merge); MAIN side verified by WS7 | SWAP keys and the MULTI label | **Approved as designed (maintainer, 2026-12-03):** AGC/NB/DNR badges on the status line, right-aligned in x 128–205, only when AGC ≠ 0 (AGC 0 = no data: nothing shown, as stock). In memory states (approved, maintainer, 2026-12-03) the VFO-B text keeps that space and the badges are not shown. Badge texts: AGC-F, AGC-M, AGC-S, AGC-OFF, AGC-AF, AGC-AM, AGC-AS (AUTO = "A" + the speed); the widest group, AGC-OFF + NB + DNR, is 76 px of the box's 78 (nl-text-9, 4 px gaps). One decode (`dsp_state`) feeds tiles later; no touch codes beyond 5–9 |
 | **Sub display** | | | |
 | VFO-B (split) | fb8 = 0; fb9 b3–0; fb15–19 (0xFF23A2) [verified] | (110,62)–(304,84) | grey VFO-B row, digits to x 318; mode badge (§7.5) |
 | CLAR (default sub display) | fb8 = 1; fb2 b3/b2; `±dddd` [verified] | CLAR, RX/TX, offset | badges plus offset in the VFO-B row (§7.5) |
@@ -1245,10 +1556,12 @@ rows still to resolve.
 | PO needle in RX | — | — | hidden (parked), not drawn at zero (§7.8) |
 | Stale bit fb2 b0 | never set by stock [verified] | dead "S" style | never used |
 | **Scope** | | | |
-| Spectrum/waterfall, colours, fill | 0x21 bytes 0x52, 0x61 [verified] | 59 or 29+29 rows | 40 + 71 rows, level-coloured fill (§7.5–§7.7) |
+| Spectrum/waterfall, colours, fill | 0x21 bytes 0x52, 0x61 [verified] | 59 or 29+29 rows | SPLIT: 40 + 71 rows, level-coloured fill (§7.5–§7.7); SPECTRUM ONLY: 113-row level-coloured fill (§7.13) |
+| SPECTRUM / WATER FALL mode | 0x21 byte 0 bit 6 [verified] | frame 159 + 59 rows, or frames 825–832 + 29 + 29 rows | **Approved deviation (coordinator, 2026-12-02):** the New layout ignores bit 6. Its sub-state comes from a scope tap and, at power-on, menu 158 (§7.13) |
+| Scope tap | TFT-local, the S1 catch [verified §5] | Classic: the four (five) tap states | toggles SPLIT / SPECTRUM ONLY in receive; a no-op in transmit (§7.13) |
 | Span labels | 0x21 bytes 0x53–54 [verified] | (10,187), (280,187) | status line from x 128 outside memory states (§7.5), and at the frame corners |
 | RX / TX markers and off-span arrows | 0x21 frequencies [verified / TX inferred] | R/T at y 129, lines, edge arrows | markers at y 92; the **off-span arrows are kept** at the frame edges |
-| No scope before the first 0x21 | 0x0C008A04 guard [verified] | area blank | same guard |
+| Before the first 0x21 | **no guard** [verified, corrected 2026-12-04]: 0x0C019D02(0x21) always returns 0x0C31D920, so the test at 0x0C008A96 never skips; the scope draws from the BSS-zero record (`layout_state2.md` §22) | scope drawn from a zero record | same: a power-on state must be set on receipt of the frame (§22), not at the first draw |
 | Frozen in TX / ATAS tune | 0x21 suppressed (0x2C0D2) [verified MAIN] | last trace stays | same; optional "TX" over the scope on the TX bit |
 | Scope HOLD / off | does not exist in stock [verified absence] | — | nothing needed |
 | **Soft keys and lower pages** | | | |
@@ -1260,10 +1573,11 @@ rows still to resolve.
 | Opening, version, panel test, clock set | 0x70, 0x71, 0x74, 0x75 [inferred / 0x75 verified] | full screen or header | unchanged; 0x75 feeds the clock |
 | Main-screen error / "please wait" messages | none in stock [verified by image census] | — | nothing needed |
 | **Transmit** | | | |
-| TX state | no stock bit; fb2 b1 with PR #85 [verified] | front-panel LED only | "PO TX" red, arc swap (§7.8) |
+| TX state | no stock bit; fb2 b1 with PR #85 [verified] | front-panel LED only | "PO TX" red at (4,50) and the outer scale name at (4,10), arc swap (§7.8; labels drawn by the meter hook since PR 3c) |
 | Frame 0x20 during TX | change-driven [inferred] | — | do not rely on a steady flow; bench (`tx-status-bit` 5.4) |
 | Tuner tune | TUNER blink, SWR forced [verified] | blinking icon, SWR | tile 3 blinks; arc on SWR |
 | Split TX | 0x970E copies the VFO-B record in TX [verified]; effect on fb10–14 and icons [unverified] | — | bench item; the New layout draws whatever the frame carries |
+| Extended TX enabled (safety) | fb37 b5 = (0xFFB468 == 0xA5), written both ways, per WS7 ws7-ext-tx-label (agreed; pending merge) | Classic: magenta "EXT TX" in place of the header clock | magenta `EXT TX` (nl-text-9) in place of the status-line clock, whenever the bit is set, in RX and TX (approved as designed, maintainer, 2026-12-03) |
 
 **Gaps to resolve before release.** Each has a proposal above, and the maintainer **approved all seven as written** (2026-12-02):
 
@@ -1287,6 +1601,49 @@ receive-time red PO is dropped.
 - what 0xFF23A8 holds;
 - frames 0xF0–0xF2 (not traced);
 - frame 0x73, which no MAIN sender was found for.
+
+**PR 3d: the composed screen [verified by emulation unless tagged].**
+`tests/golden/test_new_layout_screen.py` boots tft-final (the pinned stock image plus every
+tft-final set) to the display set-up and runs the real main-screen routine 0x0C008A04 with
+only the scope blit routine 0x0C01584C stubbed. Before PR 3d that run showed, on a NEW frame:
+
+- the stock header gradient (image 0x0C0F3528, 320 × 59) behind the New art in y 0–53, and
+  stock's "VFO-A" label (0,0), mode text (0,18) and "RF-P" (0,45) through the gaps;
+- the stock clock at the top right, stray marks near x 200–265, y 1–5, and the stock bar
+  line at y 53 (x ≈ 130–299), plus stock pixels in column 0 and rows 52–53 beside the arc;
+- no accent outline round the arc box (nothing drew it at run time);
+- the VFO-A box filled **white**, hiding the digits, and the tile interiors black instead
+  of #2D2D34: the fill paints a rect's interior in ctx + 60, not the pen colour, and the
+  stock MULTI bar leaves ctx + 60 white (`layout_state2.md` §21.1).
+
+Which routines draw y 0–53 [verified, call census of the pinned image]: the header
+0x0C009562 and top bar 0x0C009B50 are called only from page routines (0x0C008A04 for frame
+0x20, and 0x0C0188A6 via the literal at 0x0C0189B4, for another frame's page). Under rule
+P0 only 0x0C008A04 draws on frames 0x20 / 0x21, and there the status hook (through the sub
+display literal 0x0C008BEC) runs after both in the same pass, so its clear always follows
+them [inferred from the one-page-routine-per-frame rule; the composed run verifies the
+frame-0x20 pass].
+
+PR 3d clears y 0–53 (but for the arc art, which the meter hook blits opaquely later in the
+pass, and the VFO-A box, which the digits hook owns) in black, draws the arc box outline in
+the accent, the right-column badges and the VFO-B row, and sets the interior colour for
+every New fill. After it, **y 0–86 of the composed screen is the model's `render`, pixel
+for pixel**, for SPLIT (RX), CLAR (TX), memory with and without a tag, SPLIT + memory, C4FM
+and C4FM EMERGENCY. With Classic the whole composed screen, scope included, is stock's
+pixel for pixel. The C4FM header calls a scaled-glyph blend (0x0C049B98) that uses the FPU;
+the interpreter gained the single-precision subset it needs (`tests/sh2a_emu.py`, unit
+tests in `tests/test_sh2a_emu.py`).
+
+**C4FM station text [verified, static: TFT 0x0C00A3A0–0x0C00A4F0].** Stock draws the
+callsign (frame bytes 20–29) at (127,66). If byte 35 has bits 7 and 3 set it blits image
+869 (EMERGENCY, red text) at (254,62) and no distance. Otherwise, if byte 37 bit 6 is set,
+it draws the distance (bytes 30–34) at (254,72) and a unit image: 858 when byte 37 bit 7
+is set, else 857. 857 decodes to "km" [verified]; 858 is therefore the mile unit
+[inferred]. The New layout puts the callsign in the VFO-B row (`nl-text-11`, x 172,
+baseline 41) and the distance and unit (`nl-text-9`, right-aligned to x 318, baseline 48)
+or a filled red EMERGENCY badge (258,40)–(318,49) under it, with the same gating. The
+C4FM sub-mode (frame byte 2 bits 7–5: DN, VW, AN) is drawn in the 27 × 6 box under the
+mode badges, and the `R:` tag on the status line as for SPLIT + memory.
 
 ### 7.12 Menu 006 DISPLAY COLOR as the New layout's accent colour (design)
 
@@ -1417,6 +1774,245 @@ So the accent can never hide a state.
 **Bench.** Step through all seven colours in menu 006 on the New layout and photograph each
 one. Check the outlines are visible and the badge text is readable in daylight at the
 lowest backlight setting (menu 008 = 0).
+
+**PR 3d: EMERGENCY.** The C4FM EMERGENCY cue is a filled red badge with white text, a
+second whitelisted red role beside HI-SWR (`RED_ROLES`, never from the accent). Stock draws
+it as red text. This is a design choice that needs the maintainer's confirmation against
+the "no red outside TX and HI-SWR" rule above.
+
+### 7.13 New layout: scope tap toggles SPLIT / SPECTRUM ONLY (design, accepted)
+
+Maintainer requirement (2026-12-02). In the New layout a tap on the scope area toggles the
+waterfall:
+
+- **SPLIT** (default): spectrum 40 rows (y 90–129), divider y 130, waterfall 71 rows
+  (y 131–201).
+- **SPECTRUM ONLY:** the level-coloured fill (§7.7) takes the whole scope interior,
+  113 rows (y 90–202).
+
+**Control.**
+
+- The tap is the S1 catch (§5, touch code 0xF0, the same area). The sub-state is a **state of
+  the New-layout record** (state count 2) in the S1 state byte 0x0C001B80, so it needs no
+  new RAM. The `tft-waterfall` settings block 0x0C001800 and the trace state are untouched.
+- **In transmit the tap is a no-op.** Frame 0x21 is suppressed in TX (§4), so the scope is
+  frozen, and a toggle would blank the waterfall until receive. The meter swap (§7.8) is
+  drawn only in the arc and bar areas, outside the scope box, so it is the same in both
+  sub-states.
+- **History is cleared on every toggle.** SPECTRUM ONLY overwrites the waterfall rows, so
+  the engine clears both buffers on a toggle and the waterfall restarts on re-show (PR 3b:
+  deferred to the next sweep, below).
+- **The stock SPECTRUM / WATER FALL bit (frame 0x21 byte 0 bit 6) is ignored** in the New
+  layout: the engine blits by sub-state. Parity table §7.11: an approved deviation candidate
+  for the coordinator to confirm.
+- **Menu 158 (power-on).** When 159 = NEW, 158 = 5 starts in SPECTRUM ONLY; every other
+  value starts in SPLIT (values 2–4 are Classic-only states). There are no New-specific
+  values, so one 158 encoding (1–5, value 5 also being Classic's SPECTRUM ONLY state 5)
+  covers both looks. The single WS7 proposal for that encoding is owned by the S2b piece (c)
+  work; WS8 raises no separate WS7 issue.
+- **Built (PR 3b, engine step 1) [verified by emulation, `tests/golden/test_new_layout_engine.py`
+  and `test_scope_start_state.py`].**
+  - *Index.* The engine has seven state indices: Classic 0-4, New SPLIT 5 and New
+    SPECTRUM ONLY 6. Its map is 32 bytes: Classic RX, Classic TX, NEW RX, NEW TX. Under NEW,
+    state byte 4 maps to 6 and every other byte to 5, receiving and transmitting alike. The
+    NEW test is bit 3 of 0x0C31CFC9, the source of the frame-0x21 record [verified, §7.5 /
+    `layout_state2.md` §22: 0x0C019D02(0x21) always copies those 19 bytes to 0x0C31D920
+    and returns that copy]. It is the same bit as #222's byte 0x52 bit 3.
+  - *Tap.* S1's filter now branches to a tap step in the pad (0x0C001B90). That step jumps
+    to the word at 0x0C001BBC when it is not 0; S2 sets that word to its tap rule
+    0x0C0B20A0. Classic keeps S1's cycle, and a state byte of 5 or more now goes back to 0.
+    Under NEW a tap toggles the byte between 0 and 4, and does nothing while transmitting.
+    S1 alone never sees the New rule.
+  - *Path.* Under NEW the path routine takes SPECTRUM for byte 4 and WATER FALL for any
+    other, ignoring the mode bit.
+  - *Menu 158.* The start-state routine applies a 158 change in both styles. So under NEW,
+    158 = 1-4 powers on in SPLIT and 158 = 5 in SPECTRUM ONLY. A tap's state holds until 158
+    next changes, and a 159 change re-applies 158 in both directions. This closes the gap
+    #222 left, where NEW never wrote the state byte.
+  - *Tables (step 2) [verified by emulation, `tests/golden/test_new_scope.py`].* Indices
+    5 and 6 are records like Classic's (`NEW_STATES`), with their own painter blocks,
+    scroll rows, extra records (SPLIT through 0x0C37D2A4, SPECTRUM ONLY through
+    0x0C37D2A8) and tap area (the frame, y 89-203). They are derived from
+    `new_layout.engine_data`. The stock scope routine draws each sub-state's segments
+    where `buffer_map` puts them, through the forced path, whatever bit 6 says. The meter
+    and box calls keep state 1's entries.
+  - *Frequency marker lines.* The marker routine 0x0C01518A draws a 1 px line at the RX
+    frequency (image 152, green) and at the TX frequency (image 167, red) whenever each
+    lies on the span, in both scope modes, at stock's SPECTRUM rows (y 138, 59 rows)
+    [verified by emulation]. Under NEW the two calls (returns 0x0C01560E / 0x0C015654)
+    go through a cell map (kind 2) to lines derived at the sub-state's spectrum height,
+    as Classic states 3-5 do: SPLIT 40 rows and SPECTRUM ONLY 113 rows, both at y 90, with
+    the stock line's period-6 dash pattern continued and its lit end row. The four derived
+    images are at 0x0C0C9D00-0x0C0CA49F (`layout_state2.md` §20). Emulated against the
+    model (`new_layout.marker_x`, `marker_pixels`) in both sub-states and modes, receiving
+    and transmitting; Classic's lines are unchanged (the `markers` grid of
+    `test_scope_classic_unchanged.py`). The TX line stays red as stock's: the host model's §7.12
+    red-pixel rule gains the role `tx-marker` for it (parity, §7.11).
+  - *Frame (kind 6, a call).* The hook's new kind 6 jumps to a routine of ours in place of
+    the frame blit (0x0C015924 / 0x0C0159AE), with PR = the stock caller's return. The
+    routine 0x0C0C9A00 (SPLIT) / 0x0C0C9A04 (SPECTRUM ONLY) copies the whole 684-byte
+    drawing context to its own save area 0x0C0D5A00 and reads each word back (if one
+    does not stick it hands over to the stock blit, below), clips to the frame (2,89)-(317,203), fills it black,
+    draws the accent outline (menu 006, 0x0C31CF7A bits 3-0, 7-15 as BLUE) and, for
+    SPLIT, the divider row y 130 in 0x50505A through the stock fill, then copies the
+    context back. Pixel for pixel it is the model's frame, for both sub-states and every
+    accent value, through the real stock clip, colour and fill on a context the stock
+    start-up built. Deviation from the director's (b) wording: there is no blank frame
+    image; the routine fills the interior itself, which needs no art.
+  - *Row-colour tables.* The painter calls a sweep routine (0x0C0C9B80) at column 0 of a
+    fill-1 block, which only the New blocks have. It rebuilds that block's table in C
+    rows 56-58 on every sweep, in the painter's own call, so the column it paints next
+    already uses it and nothing can race it. The palette is the one the waterfall itself
+    uses (the stock literal 0x0C015FD8 + 4 (v − 1), else 0x0C015FF4, by menu 118). If that
+    pointer lies in `tft-waterfall`'s palettes (0x0C001400-0x0C0017FF), the table is
+    `row_colours` with its (ref, k) at 0x0C001800; otherwise it is the stock 29-step
+    mapping (`row_colours_stock`), floor not round [verified by emulating the stock
+    painter for every v and every menu 118 value]. Checked against the model for every
+    (ref, k) menus 155 and 156 allow, ref = k = 0 included, and every menu 118 value, with
+    and without `tft-waterfall`.
+  - *History clear, deferred.* A New toggle sets the flag 0x0C001B86 (`layout_state2.md`
+    §13); the next sweep clears A+B rows 0-57 and C rows 0-55 and resets it, so the clear
+    runs once per toggle, in the painter's call. Classic never sets it, and a Classic
+    painter never runs the sweep, so Classic's buffers are untouched.
+  - *Frame fallback.* If a save word does not read back, the routine draws nothing and
+    jumps to the stock blit 0x0C025A00 with the caller's r4-r7 and stack arguments (it
+    reads back into r9, a saved register), so the stock frame is drawn as before
+    [verified by emulation]. That the freed block is writable at run time stays
+    **inferred** (`layout_state2.md` §21); the routine does not rely on it.
+  - *Cost in the IRQ1 path [verified by emulation, instruction counts;
+    `test_the_sweep_costs_what_the_notes_say`].* The painters run in the IRQ1 interrupt
+    (`display_options.md` §2.1), and so does the sweep routine, inside the painter's call.
+
+    | work | when | instructions | stores |
+    |---|---|---|---|
+    | stock line painter at column 0 (its 28-row scroll), for comparison | once per sweep, stock | 33 536 | 4 711 |
+    | table rebuild, SPLIT (40 rows) | once per sweep, New | 2 256 | 48 |
+    | table rebuild, SPECTRUM ONLY (113 rows) | once per sweep, New | 4 445 | 121 |
+    | history clear (68 172 bytes) plus the rebuild | once per toggle, New | about 55 600 | 17 165 |
+
+    So the per-sweep rebuild is 7-13 % of the stock scroll that already runs in that path,
+    and the clear is about 1.7 times it, once per toggle. The TFT's CPU clock is
+    **unverified** (the loader sets it; SH7264 maximum 144 MHz, `display_options.md`
+    §5), so no time is given; the counts are instructions in our emulator, not cycles.
+    The bench (`docs/bench/scope-layout.md` 5.11 step 8) checks rapid toggles.
+
+**Buffers: only RAM that stock writes [mixed; tagged per line].** Rows are 598 bytes
+(299 pixels). This replaces §7.4's run-time buffer plan for the New layout, which placed the
+buffers in the freed frame block (only inferred writable).
+
+- **Verified writable** (`layout_state2.md` §12.2–§12.3): A+B, 58 rows (0x0C3146B8–
+  0x0C31CE34), and C, 59 rows (0x0C374888–0x0C37D25A): 117 rows. Neither can grow.
+  [verified]
+- **A row 0 is never free.** The stock line painter 0x0C015E98, which `tft-waterfall`
+  patches and the engine does not gate, writes it on every sweep point in every mode, and
+  the waterfall's base is fixed at A by its literals (`layout_state2.md` §9, §12.1).
+  [verified]
+
+| sub-state | segment | buffer rows | screen y | rows |
+|---|---|---|---|---|
+| SPLIT | spectrum | C 0–39 | 90–129 | 40 |
+| SPLIT | waterfall head (row 0 = the stock line) | A+B 0–57 | 131–188 | 58 |
+| SPLIT | waterfall tail | C 40–52 | 189–201 | 13 |
+| SPLIT | spare (colour tables) | C 53–58 | — | 6 |
+| SPECTRUM ONLY | fill, top | A+B 1–57 | 90–146 | 57 |
+| SPECTRUM ONLY | fill, bottom | C 0–55 | 147–202 | 56 |
+| SPECTRUM ONLY | spare (colour tables) | C 56–58 | — | 3 |
+
+The host model computes this map (`buffer_map` in `tools/display/new_layout.py`). Its test
+checks that every segment lies in A+B or C, that none overlap, that SPECTRUM ONLY leaves
+A row 0 alone, and that the colour tables fit in the spare rows.
+
+**The run-time part (PR 2) uses the engine's split-buffer mechanism; it does not build its
+own.** The mechanism (split painter, scroll across the join, extra blit, descriptors written
+at blit time) is one engine feature for Classic states 4 and 5 and the New layout, built in
+S2b piece (c2) / S3. Its interface is `layout_state2.md` §15–§15.2 on branch
+`ws8-scope-layout-s2c`. The New layout supplies data for it:
+
+| New sub-state (path byte) | painter block (§15.2, fill 1) | scroll record (W, k, Q) | blits |
+|---|---|---|---|
+| SPLIT, spectrum (1, force WATER FALL) | N 40, k 0, buffer C row 0, table C row 56 + 226 | — | spectrum call (kind 1): C rows 0–39 at y 90 |
+| SPLIT, waterfall | the stock line painter | 71, 58, C + 40·598 | waterfall call (kind 3): A+B 0–57 at y 131, extra C 40–52 at y 189 through 0x0C37D2A4 |
+| SPECTRUM ONLY (2, force SPECTRUM) | N 113, k 57, buffer A + 598, second C, table C row 56 | 0, 0, 0 (no scroll, below) | spectrum call (kind 3): A+B 1–57 at y 90, extra C 0–55 at y 147 through 0x0C37D2A8 (corrected, below) |
+| either | the other painters off (mode 3) | | |
+
+The host model derives this table from the buffer map (`engine_data`), and
+`tests/test_new_layout_model.py` checks it against S3a's rules (`layout_state2.md` §18).
+A scratch run of S3a's own `params_block`, `scroll_record`, `extra_record` and
+`paint_column` accepts the data, and every painted row, at all 256 levels, lands at the
+screen row the model draws. That run becomes a committed test once S3a merges. Each call
+needs only one extra blit, so the one idle cell is enough. Both row tables sit in C
+rows 56–58, which neither sub-state uses, so a toggle never rebuilds them. They depend on
+the waterfall colour settings (ref, k), so the run-time code rebuilds them (PR 3b: on
+every sweep).
+
+**SPECTRUM ONLY's scroll record is W = 0.** The stock line painter still writes A row 0
+and scrolls in every mode, so SPECTRUM ONLY needs a record that moves nothing. S3a tests
+the count before its loop, so W = 0 and W = 1 are explicit no-ops (its host model
+`scroll_moves` and tests; lands with the S3a PR).
+
+**Two additions to that interface for the New layout** (accepted by the WS8 director; the
+engine owner builds both in c2):
+
+1. **The row colour table is a painter mode, not a sprite.** §15.2's pixel is
+   `sprite[row_map[r]][colmap[level]]`. The New fill's pixel is `table[h]` (h = N − 1 − r) when h ≤ level,
+   else 0. That depends on r and the level together, which a column map cannot express
+   without an N×N sprite, and there is no verified RAM for one (§7.7). Proposal: the
+   reserved byte `row_step` (+49) becomes `fill`. 0 = sprite (as now). 1 = row table: the
+   default-sprite word points at N RGB565 words in a spare buffer row (index h = N − 1 − r,
+   0 = the floor), and the level uses N = rows (113 steps), not `source_rows`. Built in
+   S3a (§18).
+2. **The New layout picks the blit path by its sub-state, not by bit 6.** §15.1 writes the
+   descriptors at blit time because the menu can change the mode under Classic. The New
+   records need the hook to take the WATER FALL path for SPLIT and the SPECTRUM path for
+   SPECTRUM ONLY, whatever bit 6 says. Its painter blocks use modes 0 and 3 only. This
+   becomes a per-state path field: auto, force WATER FALL or force SPECTRUM. Classic
+   state 5 needs force SPECTRUM as well.
+
+The §15 table's two New rows are corrected in PR 2. SPLIT uses A+B rows 0–57, because the
+waterfall's newest line is row 0. SPECTRUM ONLY uses C rows 0–55, and rows 56–58 hold the
+colour tables.
+
+- **How PR 2 proves it.** The maintainer has approved emulating official, hash-pinned Yaesu
+  firmware in our own emulator (`tests/sh2a_emu.py`). Third-party firmware is never
+  emulated and vendor tools are never run.
+  - **Primary: differential emulation against stock.** The stock bytes come from the local
+    image, found by hash, and the test skips when it is absent. This includes the extra blit
+    through the descriptor/cell 0x0C37D2A4.
+  - Also: static checks of the stock bytes and immediates it relies on.
+  - Also: build diffs confined to the declared regions.
+
+  **Result (PR 3b) [verified, `tests/golden/test_new_layout_kind3.py`].** The test runs the
+  stock scope routine 0x0C01584C with S1, S2 and the waterfall applied, and gives one state a
+  kind-3 entry carrying the New layout's data. SPLIT (WATER FALL path) blits the tail through
+  0x0C37D2A4, then makes the main call unchanged, and every other blit is unchanged.
+  SPECTRUM ONLY may **not** use 0x0C37D2A4: on the SPECTRUM path it is the main call's own
+  cell, so the main blit would draw the extra part again (the test pins this failure). Its
+  extra part borrows the waterfall cell 0x0C37D2A8, which that path leaves idle, and passes.
+  The earlier table row naming 0x0C37D2A4 for SPECTRUM ONLY was wrong and is corrected above
+  (`new_layout.EXTRA_CELLS`).
+- **Rejected:** painting the fill per column with no stored rows. It would need writes to
+  the compose surface or the display RAM, which are not verified.
+
+**Classic SPECTRUM ONLY (state 5) and the stock path.** Stock SPECTRUM mode is the painter
+0x0C015A12 at N = 59 into C, frame 159, cell 0x0C37D2A4 [verified, `layout_state2.md` §8,
+§12.1]. The New layout reuses C, that cell and the blit routine, but not the 59-row height
+or the stock sprites: stock alone gives at most 59 rows, which would shrink the approved
+design. The extra rows come from A+B rows 1–57.
+
+**Host model.** `Screen.scope` (`split` / `spectrum`), `power_on_scope`, `after_scope_tap`
+and `buffer_map`; the preview set adds `rx-spectrum`.
+
+**Bench (with the New-layout procedure).** Tap the scope in receive: it toggles and the
+waterfall restarts empty. Tap it in transmit: nothing changes, and the meter swap works in
+both sub-states. Power on with 158 = 5 and 159 = NEW: SPECTRUM ONLY. Change the scope mode
+from MAIN: the New layout does not change.
+
+**PR 3d [verified by emulation].** The scope frame routine's interior fill now sets the
+interior colour (SET_FILL 0) as well as the pen; before, it was black only because ctx + 60
+still held its boot value when the routine ran (`layout_state2.md` §21.1). The composed
+main-screen test (§7.11) runs the frame routine inside the real 0x0C008A04 pass; it
+compares y 0–86 only, so the frame itself stays covered by
+`tests/golden/test_new_scope.py`.
 
 ## 8. Requests to other workstreams
 

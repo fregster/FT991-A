@@ -20,10 +20,10 @@ assembled code, with:
 - per-cycle checks: two instructions on one functional unit, two writes to one register in
   one cycle, two loads or stores on one data path (T1/T2), two registers read over one
   side's cross path (SPRUFE8B 2.4: one source per side per cycle, which several units may
-  share), a loop-buffer instruction that
-  reads a register over the cross path one cycle after it was written (SPRUFE8B 7.16), a
-  and anything still in flight at return. A branch that lands during a multicycle NOP ends
-  the NOP there (SPRUFE8B, NOP).
+  share), more than four reads of one register in one cycle, a loop-buffer instruction
+  that reads a register over the cross path one cycle after it was written (SPRUFE8B
+  7.16), and anything still in flight at return. A branch that lands during a multicycle
+  NOP ends the NOP there (SPRUFE8B, NOP).
 
 Values are 32-bit integers or hash-consed :class:`Node` objects from a shared
 :class:`Pool`, so two runs from the same symbolic inputs can be compared by identity:
@@ -33,9 +33,12 @@ the outputs are bit-identical under any deterministic float semantics. With
 C674x denormal handling (a denormal input or result is a signed zero), which is used to
 cross-check the model against a plain-Python reference.
 
-Integer arithmetic, addresses, branch conditions and load/store predicates must be
-concrete; anything outside the model raises :class:`ModelError`, so a gap cannot pass
-silently. Test support only: nothing here runs on a radio.
+Addresses, branch conditions, load/store predicates and most integer arithmetic must be
+concrete. ADD, SHL, CMPLT and CMPGT of a symbolic and a concrete operand, and RCPSP, INTSP,
+INTSPU and SPTRUNC of a symbolic one, give nodes (an inlined expf's exponent), and MV, OR and
+MVK under a symbolic predicate give if-then-else nodes. Anything outside the model raises
+:class:`ModelError`, so a gap cannot pass silently. Test support only: nothing here runs on a
+radio.
 """
 
 from __future__ import annotations
@@ -49,12 +52,32 @@ from typing import TYPE_CHECKING, Final
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
+# The names other test modules import (tests/golden/test_feat_nlms.py,
+# test_dnr_v2b_nlms.py and friends). Listing them also tells static analysis that the
+# register tuples are used outside this file.
+__all__ = [
+    "CALLEE_SAVED",
+    "LOAD_DELAY",
+    "MASK32",
+    "REGISTERS",
+    "Insn",
+    "Machine",
+    "ModelError",
+    "Node",
+    "Packet",
+    "Pool",
+    "Value",
+    "parse_listing",
+]
+
 MASK32: Final = 0xFFFFFFFF
 BRANCH_DELAY: Final = 5
 LOAD_DELAY: Final = 4
 FLOAT_DELAY: Final = 3
 ILC_LATENCY: Final = 4
+MAX_READS: Final = 4  # reads of one register in one cycle (SPRUFE8B)
 PROT_STALL: Final = 4
+BITR_DELAY: Final = 1
 CALLEE_SAVED: Final = tuple(f"a{n}" for n in range(10, 16)) + tuple(f"b{n}" for n in range(10, 16))
 REGISTERS: Final = tuple(f"{side}{n}" for side in "ab" for n in range(32))
 
@@ -102,6 +125,34 @@ class Pool:
     def fop(self, op: str, a: Value, b: Value) -> Value:
         if self.concrete and isinstance(a, int) and isinstance(b, int):
             return _FLOAT_OPS[op](a, b)
+        return self.node(op, a, b)
+
+    def xor(self, a: Value, b: Value) -> Value:
+        """XOR of a symbolic value and a concrete mask (a float negation is XOR with the sign
+        bit), as one node with the symbolic operand first; XOR is commutative, so the
+        operand order of the instruction does not matter."""
+        if isinstance(a, int):
+            a, b = b, a
+        if not isinstance(b, int):
+            msg = f"xor of two symbolic values: {a!r}, {b!r}"
+            raise ModelError(msg)
+        return self.node("xor", a, b)
+
+    def unary(self, op: str, a: Value) -> Value:
+        """RCPSP, INTSP, INTSPU or SPTRUNC: computed for a concrete source, else a node."""
+        return _UNARY_FLOAT_OPS[op][0](a) if isinstance(a, int) else self.node(op, a)
+
+    def integer(self, op: str, a: Value, b: Value) -> Node:
+        """A symbolic ADD, SHL, CMPLT or CMPGT, in one form per meaning: ADD with its
+        symbolic operand first (it is commutative), CMPGT as CMPLT with the operands
+        swapped. Only ``op symbolic,constant`` and ``op constant,symbolic`` are modelled."""
+        if not isinstance(a, int) and not isinstance(b, int):
+            msg = f"{op} of two symbolic values: {a!r}, {b!r}"
+            raise ModelError(msg)
+        if op == "add" and isinstance(a, int):
+            a, b = b, a
+        if op == "cmpgt":
+            op, a, b = "cmplt", b, a
         return self.node(op, a, b)
 
     def ite(self, cond: Value, then: Value, other: Value) -> Value:
@@ -167,9 +218,11 @@ def _sptrunc(bits: int) -> int:
 _UNARY_FLOAT_OPS: Final[dict[str, tuple[Callable[[int], int], int]]] = {
     "rcpsp": (_rcpsp, 0),
     "intsp": (lambda a: _to_bits(float(_signed(a))), FLOAT_DELAY),
+    "intspu": (lambda a: _to_bits(float(a & MASK32)), FLOAT_DELAY),
     "sptrunc": (_sptrunc, FLOAT_DELAY),
 }
-"""Concrete-only operations ``op src,dst`` and their delay slots (SPRUFE8B)."""
+"""Operations ``op src,dst`` and their delay slots (SPRUFE8B): computed for a concrete
+source, a node for a symbolic one."""
 
 
 # --------------------------------------------------------------------------- listing
@@ -312,6 +365,7 @@ class Machine:
     csr: int = 0  # read by MVC; bit 0 is GIE
     ier: int = 0  # read by MVC; bit n enables INTn
     idles: int = 0  # IDLE instructions executed (each taken to end at an interrupt)
+    drain: bool = False  # an interrupt at every packet boundary outside branch delay slots
     _symbolic_pred: tuple[Value | None, bool] = (None, False)
     _packet_end: int = 0  # the address after the execute packet being issued
 
@@ -363,6 +417,19 @@ class Machine:
             self.regs[write.target] = value
             self.landed_at[write.target] = write.visible
 
+    def drain_pending(self) -> None:
+        """An interrupt taken here: the CPU completes every instruction in flight before it
+        services the interrupt (SPRUFE8B), so their results all land now. Code whose
+        result depends on it reads a register's old value after an instruction that writes
+        it has issued (multiple assignment), which is not safe with interrupts enabled.
+        Interrupts are not taken in a branch's delay slots."""
+        if not self.pending:
+            return
+        targets = {w.target for w in self.pending}
+        self.land(max(w.visible for w in self.pending))  # in their own order
+        for target in targets:
+            self.landed_at[target] = self.cycle - 1  # before the interrupt returns
+
     def schedule(self, insn: Insn, target: str, value: Value, delay: int) -> None:
         """Queue a register write that becomes visible after ``delay`` delay slots."""
         if target not in self.regs and target != "ilc":
@@ -413,6 +480,8 @@ class Machine:
             if packet.insns[0].op == "sploop":
                 pc = self.sploop(packet)
                 continue
+            if self.drain and self.branch is None:
+                self.drain_pending()
             self.land(self.cycle)
             self.execute([(packet, self.cycle)], in_buffer=False)
             following = self.cycle + packet.cycles
@@ -427,9 +496,10 @@ class Machine:
         units: set[str] = set()
         paths: set[str] = set()
         crossings: dict[str, str] = {}
+        reads: dict[str, int] = {}
         for packet, _ in work:
             for insn in packet.insns:
-                _check_cross_path(insn, crossings)
+                _count_reads(insn, crossings, reads)
                 if insn.unit:
                     unit = insn.unit[:2]
                     if unit in units:
@@ -478,6 +548,10 @@ class Machine:
             self.schedule(insn, ops[-1], self.operand(ops[-2]), 0)
         elif op == "or":
             self.schedule(insn, ops[2], self.integer(ops[0]) | self.integer(ops[1]), 0)
+        elif op in {"add", "shl", "cmplt", "cmpgt"} and not all(
+            isinstance(self.operand(o), int) for o in ops[:2]
+        ):
+            self.schedule(insn, ops[2], self.pool.integer(op, *map(self.operand, ops[:2])), 0)
         elif op == "add":
             value = (self.integer(ops[0]) + self.integer(ops[1])) & MASK32
             self.schedule(insn, ops[2], value, 0)
@@ -501,8 +575,8 @@ class Machine:
             value = self.pool.fop(op, self.operand(ops[0]), self.operand(ops[1]))
             self.schedule(insn, ops[2], value, FLOAT_DELAY)
         elif op in _UNARY_FLOAT_OPS:
-            function, delay = _UNARY_FLOAT_OPS[op]
-            self.schedule(insn, ops[1], function(self.integer(ops[0])), delay)
+            delay = _UNARY_FLOAT_OPS[op][1]
+            self.schedule(insn, ops[1], self.pool.unary(op, self.operand(ops[0])), delay)
         elif op in {"cmpgtsp", "cmpltsp", "cmpeqsp"}:
             value = self.pool.fop(op, self.operand(ops[0]), self.operand(ops[1]))
             self.schedule(insn, ops[2], value, 0)
@@ -524,6 +598,10 @@ class Machine:
         elif op in {"b", "bnop"}:
             target = int(ops[0], 16) if ops[0].startswith("0x") else self.integer(ops[0])
             self.issue_branch(insn, target)
+        elif op == "xor" and not all(isinstance(self.operand(o), int) for o in ops[:2]):
+            self.schedule(
+                insn, ops[2], self.pool.xor(self.operand(ops[0]), self.operand(ops[1])), 0
+            )
         elif op in _INTEGER_OPS:
             value = _INTEGER_OPS[op](self.integer(ops[0]), self.integer(ops[1])) & MASK32
             self.schedule(insn, ops[2], value, 0)
@@ -533,16 +611,19 @@ class Machine:
             self.schedule(insn, ops[2], (self.integer(ops[0]) + sign * scaled) & MASK32, 0)
         elif op == "addk":  # ADDK cst,dst: dst += the signed constant
             self.schedule(insn, ops[1], (self.integer(ops[1]) + int(ops[0])) & MASK32, 0)
+        elif op == "bitr":  # BITR src2,dst: the 32 bits reversed; 1 delay slot (SPRUFE8B)
+            value = int(f"{self.integer(ops[0]):032b}"[::-1], 2)
+            self.schedule(insn, ops[1], value, BITR_DELAY)
         elif op == "mpy32":  # MPY32: the low 32 bits of a 32 x 32 product; 3 delay slots
             value = (self.integer(ops[0]) * self.integer(ops[1])) & MASK32
             self.schedule(insn, ops[2], value, FLOAT_DELAY)
-        elif op == "lddw":  # LDDW *addr,hi:lo: lo from addr, hi from addr + 4
-            address = self._doubleword(insn, ops[0])
+        elif op in {"lddw", "ldndw"}:  # LD(N)DW *addr,hi:lo: lo from addr, hi from addr + 4
+            address = self._doubleword(insn, ops[0], aligned=op == "lddw")
             high, pair_low = ops[1].split(":")
             self.schedule(insn, pair_low, self.load(address), LOAD_DELAY)
             self.schedule(insn, high, self.load(address + 4), LOAD_DELAY)
-        elif op == "stdw":  # STDW hi:lo,*addr
-            address = self._doubleword(insn, ops[1])
+        elif op in {"stdw", "stndw"}:  # ST(N)DW hi:lo,*addr
+            address = self._doubleword(insn, ops[1], aligned=op == "stdw")
             high, pair_low = ops[0].split(":")
             self.store(address, self.operand(pair_low))
             self.store(address + 4, self.operand(high))
@@ -606,10 +687,11 @@ class Machine:
         value = (word & ~(mask << shift)) | ((self.integer(source) & mask) << shift)
         self.store(address & ~3, value & MASK32)
 
-    def _doubleword(self, insn: Insn, text: str) -> int:
-        """A doubleword address: the hardware ignores its low 3 bits, so it must be aligned."""
+    def _doubleword(self, insn: Insn, text: str, *, aligned: bool = True) -> int:
+        """A doubleword address. LDDW/STDW ignore its low 3 bits, so it must be 8-byte
+        aligned; LDNDW/STNDW take any byte address, modelled for whole words only."""
         address = self._address(insn, text, scale=8)
-        if address % 8:
+        if address % (8 if aligned else 4):
             msg = f"0x{insn.address:08X}: doubleword access at 0x{address:08X} is not aligned"
             raise ModelError(msg)
         return address
@@ -709,19 +791,36 @@ class Machine:
         return address
 
 
-def _check_cross_path(insn: Insn, crossings: dict[str, str]) -> None:
-    """SPRUFE8B 2.4: each side reads at most one register from the other side per cycle;
-    several of its units may read that same register."""
-    if not insn.cross:
-        return
-    for text in insn.operands[:-1]:
-        for reg in re.findall(r"\b([ab]\d+)\b", text):
+def _count_reads(insn: Insn, crossings: dict[str, str], reads: dict[str, int]) -> None:
+    """Per-cycle read limits. SPRUFE8B 2.4: each side reads at most one register from the
+    other side per cycle; several of its units may read that same register. SPRUFE8B: one
+    register is read at most MAX_READS times in a cycle, not counting reads as a condition
+    (stock lms() predicates seven instructions of one packet on a0)."""
+    if insn.cross:
+        for reg in _sources(insn):
             if reg[0] != insn.side and crossings.setdefault(insn.side, reg) != reg:
                 msg = (
                     f"0x{insn.address:08X}: two cross-path reads on side {insn.side} "
                     f"({crossings[insn.side]} and {reg})"
                 )
                 raise ModelError(msg)
+    for reg in _sources(insn):
+        reads[reg] = reads.get(reg, 0) + 1
+        if reads[reg] > MAX_READS:
+            msg = f"0x{insn.address:08X}: {reg} read more than {MAX_READS} times"
+            raise ModelError(msg)
+
+
+def _sources(insn: Insn) -> list[str]:
+    """Registers an instruction reads as operands: every operand but the destination (a store
+    reads all of its operands; a register pair counts as both registers). The condition
+    register is not included."""
+    found: list[str] = []
+    whole = insn.op.startswith("st") or insn.op in {"addk", "mvkh"}
+    operands = insn.operands if whole else insn.operands[:-1]
+    for text in operands:
+        found.extend(re.findall(r"\b([ab]\d+)\b", text))
+    return found
 
 
 _INTEGER_OPS: Final[dict[str, Callable[[int, int], int]]] = {

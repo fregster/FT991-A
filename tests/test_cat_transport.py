@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 from ft991a.cat.errors import (
@@ -7,8 +9,8 @@ from ft991a.cat.errors import (
     DeniedCommandError,
     MalformedFrameError,
 )
-from ft991a.cat.sim import SimulatedRadio
-from ft991a.cat.transport import REJECTED, CatClient
+from ft991a.cat.sim import SimulatedRadio, TxSimulatedRadio
+from ft991a.cat.transport import KEY_FRAME, REJECTED, CatClient
 
 
 class Scripted:
@@ -127,3 +129,28 @@ def test_the_channel_is_not_exposed() -> None:
     client = CatClient(radio)
     public = [getattr(client, name) for name in dir(client) if not name.startswith("_")]
     assert all(value is not radio for value in public)
+
+
+def test_key_sends_tx1_only_through_its_own_method() -> None:
+    radio = TxSimulatedRadio()
+    client = CatClient(radio)
+    with pytest.raises(DeniedCommandError, match="keys the transmitter"):
+        client.set("TX1;")
+    assert radio.received == []
+    client.key()
+    assert radio.received == [b"TX1;"]
+    assert radio.tx == "1"
+    assert KEY_FRAME == "TX1;"
+
+
+@pytest.mark.parametrize(
+    ("reply", "error", "message"),
+    [
+        (b"?;", CatRejectedError, "'TX1;': the radio answered ?;"),
+        (b"TX1;", CatProtocolError, "'TX1;': unexpected answer 'TX1;' to a set"),
+    ],
+)
+def test_key_checks_for_a_rejection(reply: bytes, error: type[Exception], message: str) -> None:
+    client = CatClient(TxSimulatedRadio(faults={"TX1;": reply}))
+    with pytest.raises(error, match=re.escape(message)):
+        client.key()

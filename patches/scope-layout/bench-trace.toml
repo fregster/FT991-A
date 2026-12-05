@@ -44,9 +44,9 @@ size = 1
 evidence = "analysis/tft/display_options.md#15-settings-from-main-frame-0x21-bytes-0x620x64-tft-v02-00-verified"
 
 [[region]]
-name = "pad-scope-layout"
-start = 0x0C001B80
-size = 0x480
+name = "pad-scope-layout-filter"
+start = 0x0C001C00
+size = 0x40
 evidence = "analysis/tft/scope_layouts.md#5-s1-catch-scope-taps-inside-the-tft-verified"
 
 [[patch]]

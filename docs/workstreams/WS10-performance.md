@@ -83,8 +83,8 @@ objdump listings, which only tests may produce).
 | D10.6 | **TFT waterfall scroll as a ring buffer (T2):** replace the 28 × 598 B memmove in IRQ1 with a row index and a two-part blit. D10.0: the memmove already copies 32-bit words; the saving is ~30–45k cycles and one ~0.2–0.3 ms stretch of IRQ1 per sweep (inferred). The code that draws buffer 0x0C3146B8 to the screen is not yet located and must change too (unverified); locate it first. | identical (pixels) | Host test: rendered frames equal stock for the same sample stream (model of the stock painter, translation-validated against its disassembly). Bench: visual check per WS8's waterfall procedure; IRQ1 duration measured if a pin is available. |
 | D10.7 | ~~**TFT dirty-row DMA copies (T4)**~~ **Closed by D10.0 (2026-12-02): not needed.** The only full-frame copy routine (0x0C003204) is never referenced; every live caller of helper 0x0C00262E already copies a rectangle row by row (NOTES §6.3). | — | — |
 | D10.8 | **Faster TFT painter loops (T6):** the spectrum painters 0x0C015A12 and 0x0C015C54 spend ~38 instructions per pixel (two `mulr`, level and x reloaded from RAM, literal loads, the 0xF81F key test). Replace the column loops with stride copies held in registers or precomputed key-mapped columns; keep the painters' updates of x (0x0C31CE6C) and the level variable. The waterfall painter 0x0C015E98 writes 1–2 pixels per point and gains little. | identical (pixels) | Translation validation or exhaustive host comparison over all 256 sample values × colour tables × x positions (the input space is small enough to enumerate). Bench per WS8. |
-| D10.9 | **Wiener stage B cost (prerequisite for WS11's "BOTH" DNR mode).** Static study in NOTES §9: the frame block is about 250k cycles, FFTs 142k, per-bin 88k. GCC cannot pipeline float loops on c6x. Order: (a) **settle the target output**: the c6x build divides by RCPSP plus Newton, so it is not bit-identical to the host build `test_wnr.c` checks. **Done 2026-12-02 (NOTES §9.4):** RCPSP is not specified bit for bit (SPRUFE8B: 8-bit mantissa); a host model of the DSP's division under seven in-spec seed models, two of them adversarial, meets the rule below with ±2 ulp to spare, with no assumption about RCPSP beyond its data sheet since **(a2)** made every power-of-two result exact in the code (presence at a click, start-up averages, `irfft` scale; host bit-identical, new pins, −64 B code); an optional bench self-check (D10.5) would confirm the data sheet. (b) **spread a frame over 2–3 blocks**: **refuted as identical (NOTES §9.5)**: the 240-sample queue is the minimum for in-block processing, so spreading over 2 or 3 blocks adds 4 or 8 ms of latency (the spread mode #95 dropped); **refuted as identical; dropped by maintainer decision 2026-12-02 (latency)**, not built. (c) C-level FFT restructure as an interim: **done 2026-12-02 (NOTES §9.7)**, bit-identical, worst block 249.7k → 213.0k cycles (NORMAL) and 119.7k → 103.6k (FAST) measured in the C674x interpreter, +128 B code; (d) hand-scheduled SPLOOP FFT, then (e) window, copy and overlap-add loops, then (f) the per-bin loops. Target about 40k worst block. Edits `dsp/target/dnr_v2b` (WS6): coordinate with WS6, each step as its own PR. **Accuracy rule** (set by the WS10 director under the maintainer's delegation): output need not be bit-identical, but against the lab model on D5.4's 8 agreement signals, levels 1, 8, 15, every mode, max error ≤ 1e-4 of peak and RMS error ≤ −90 dB; the D5.3 metrics move by at most measurement noise (SNR gain and segmental SNR ±0.02 dB, LSD ±0.04 dB, kurtosis ratio ±0.02; NOTES §9.4); every non-identical change is on the bench listening list (NOTES §9.6); a bit-identical version is used where it costs the same. | rule above (all); identical preferred | (a): `lab/tests/test_lab_wnr_target.py` in the pre-commit lab session. (c–f): host bit identity; cycles and an output digest pinned by `tests/golden/test_wnr_cycles.py` (the image run in `tests/c674x_emu.py`); D10.1-style translation validation after extending `tests/c674x_emu.py` (LDDW/STDW, BITR, shifts); otherwise the rule above. Bench: TSCL or GPIO timing of `wnr_process` (a D10.5 variant), and the RCPSP self-check of NOTES §9.4. |
-| D10.10 | **Stock CW APF FIR loops, hand-scheduled (SPLOOP).** DSP stage 0x1180692C, types 1–3 (the heterodyne APF): the 291-, 189- and 101-tap high- and low-pass FIRs and the shared 91-tap low-pass, about 72–160k cycles per block in CW with APF on (WS11 D11.5a, `analysis/features/apf_stock.md`; inferred from the listing). Rewrite the FIR loops as SPLOOPs with stock's float operations in stock's order. Added 2026-12-02 at the maintainer's direction; sequenced after D10.9 (c)–(f), not started. | identical | Bit-identical to stock, proved by the D10.1 method: translation validation of stock and the rewrite against one reference in `tests/c674x_emu.py`, plus differential emulation on random data; cycles measured in the interpreter. |
+| D10.9 | **Wiener stage B cost (prerequisite for WS11's "BOTH" DNR mode).** Static study in NOTES §9: the frame block is about 250k cycles, FFTs 142k, per-bin 88k. GCC cannot pipeline float loops on c6x. Order: (a) **settle the target output**: the c6x build divides by RCPSP plus Newton, so it is not bit-identical to the host build `test_wnr.c` checks. **Done 2026-12-02 (NOTES §9.4):** RCPSP is not specified bit for bit (SPRUFE8B: 8-bit mantissa); a host model of the DSP's division under seven in-spec seed models, two of them adversarial, meets the rule below with ±2 ulp to spare, with no assumption about RCPSP beyond its data sheet since **(a2)** made every power-of-two result exact in the code (presence at a click, start-up averages, `irfft` scale; host bit-identical, new pins, −64 B code); an optional bench self-check (D10.5) would confirm the data sheet. (b) **spread a frame over 2–3 blocks**: **refuted as identical (NOTES §9.5)**: the 240-sample queue is the minimum for in-block processing, so spreading over 2 or 3 blocks adds 4 or 8 ms of latency (the spread mode #95 dropped); **refuted as identical; dropped by maintainer decision 2026-12-02 (latency)**, not built. (c) C-level FFT restructure as an interim: **done 2026-12-02 (NOTES §9.7)**, bit-identical, worst block 249.7k → 213.0k cycles (NORMAL) and 119.7k → 103.6k (FAST) measured in the C674x interpreter, +128 B code; (d) hand-scheduled SPLOOP FFT: **done 2026-12-03 (NOTES §9.7)**, bit-identical, one butterfly kernel (ii = 4) proved by translation validation, worst block 213.0k → 153.6k (NORMAL) and 103.6k → 78.6k (FAST) in the interpreter, +288 B code; (e) window, copy and overlap-add loops: **done 2026-12-03 (NOTES §9.7)**, bit-identical, two SPLOOP kernels (windowed multiply-add and word copy, ii = 2) proved by translation validation, worst block 153.6k → 137.6k (NORMAL) and 78.6k → 70.0k (FAST), blocks without a frame 1,636 → 303 cycles, +40 B code, then −48 B for the run-time `memcpy` it left without a caller; (e2) the FFT's remaining loops (bit reversal, real-transform split and merge, 1/N scale): **done 2026-12-04 (NOTES §9.7)**, bit-identical, three SPLOOP kernels proved by translation validation, worst block 137.6k → 110.1k (NORMAL) and 70.0k → 56.5k (FAST), −176 B code; then (f) the per-bin loops. Target about 40k worst block. Edits `dsp/target/dnr_v2b` (WS6): coordinate with WS6, each step as its own PR. **Accuracy rule** (set by the WS10 director under the maintainer's delegation): output need not be bit-identical, but against the lab model on D5.4's 8 agreement signals, levels 1, 8, 15, every mode, max error ≤ 1e-4 of peak and RMS error ≤ −90 dB; the D5.3 metrics move by at most measurement noise (SNR gain and segmental SNR ±0.02 dB, LSD ±0.04 dB, kurtosis ratio ±0.02; NOTES §9.4); every non-identical change is on the bench listening list (NOTES §9.6); a bit-identical version is used where it costs the same. | rule above (all); identical preferred | (a): `lab/tests/test_lab_wnr_target.py` in the pre-commit lab session. (c–f): host bit identity; cycles and an output digest pinned by `tests/golden/test_wnr_cycles.py` (the image run in `tests/c674x_emu.py`); D10.1-style translation validation after extending `tests/c674x_emu.py` (LDDW/STDW, BITR, shifts); otherwise the rule above. Bench: TSCL or GPIO timing of `wnr_process` (a D10.5 variant), and the RCPSP self-check of NOTES §9.4. |
+| D10.10 | **Stock CW APF FIR loops, hand-scheduled (SPLOOP).** DSP stage 0x1180692C, types 1–3 (the heterodyne APF): the 291-, 189- and 101-tap high- and low-pass FIRs and the shared 91-tap low-pass, about 72–160k cycles per block in CW with APF on (WS11 D11.5a, `analysis/features/apf_stock.md`; inferred from the listing). Rewrite the FIR loops as SPLOOPs with stock's float operations in stock's order. Added 2026-12-02 at the maintainer's direction; sequenced after D10.9 (c)–(f). **Light pass 2026-12-04 (NOTES §10): stopped, no patch.** The stock loops are already two `sploopd 4` loops with one ADDSP accumulator, the identical floor. Measured: 4N + 79 cycles per call; FIRs 140.6k / 101.4k / 67.6k per block (NARROW/MEDIUM/WIDE), of which 11.4k is overhead. Open for the maintainer: an in-place overhead trim (~7.8k per block), or a cross-sample three-chain kernel (~75k / 55k / 39k per block; several days; needs `sinf` shown to be pure). | identical | Bit-identical to stock, proved by the D10.1 method: translation validation of stock and the rewrite against one reference in `tests/c674x_emu.py`, plus differential emulation on random data; cycles measured in the interpreter. |
 
 ## Approach notes
 
@@ -164,3 +164,65 @@ objdump listings, which only tests may produce).
     branch delay slots.
   - Not done: the on-target shadow run (approach step 3) and the bench, both D10.5.
   - Next: D10.5 procedure; D10.2 (IDLE wrapper); D10.4.
+- 2026-12-03: **D10.9 (d) done, awaiting review** (branch `ws10-d10.9d`). One hand-scheduled
+  SPLOOP butterfly kernel, `wnr_bfly` (ii = 4, 4n + 31 cycles a run), driven per stage by
+  runs over groups or over twiddles. Bit-identical (host, 20,000 transforms; output digests
+  unchanged). The image's kernel is proved equal to its C definition by translation
+  validation in `tests/golden/test_wnr_cycles.py`. Worst block 213,028 → 153,584 cycles
+  (NORMAL) and 103,646 → 78,570 (FAST); from the (a2) baseline, −38.5 % and −34.4 %. Code
+  +288 B; region A keeps 600 B spare (canary image 56 B). Next: (e), then (f), towards the
+  40k target; the real-transform pre- and post-processing loops are the largest FFT-side
+  cost left.
+- 2026-12-03: **D10.9 (e) done, awaiting review** (branch `ws10-d10.9e`). Two hand-scheduled
+  SPLOOP kernels in `wnr.c`: `wnr_wmac` (dst = src · window + add, ii = 2) for the analysis
+  and synthesis windows, the overlap-add and the output block, and `wnr_copy` (two words
+  every 2 cycles) in place of the byte-wise `memcpy`. Bit-identical (host tests; output
+  digests unchanged); both kernels proved equal to their C definitions by translation
+  validation. Worst block 153,584 → 137,638 cycles (NORMAL) and 78,570 → 70,048 (FAST); from
+  the (a2) baseline −44.9 % and −41.5 %; blocks without a frame 1,636 → 303. Code +40 B,
+  then −48 B for the run-time `memcpy`, which (e) left without a caller (removed so that
+  WS11's NLMS image, #223, still fits); region A keeps 592 B spare (canary image 48 B,
+  NLMS image 16 B). Next: (f), the per-bin loops and `expf`
+  (about 89k of the 137.6k).
+- 2026-12-04: **D10.9 (e2) done, awaiting review** (branch `ws10-d10.9fft`):
+  the FFT's remaining loops. A per-function profile showed the bit reversal (about 8.9k
+  per transform), not the real-transform loops (about 4.2k each), as the largest part.
+  Three hand-scheduled SPLOOPs in `wnr_fft.c`: `wnr_bitrev` (BITR, ii = 2), and
+  `wnr_rpost` / `wnr_ipre`, the split and merge steps of the real transform (ii = 4,
+  schedules found by a constraint search over the interpreter's rules); the inverse's
+  1/N scale now runs in (e)'s `wnr_wmac`. Bit-identical (host tests incl. 20,000
+  transforms; output digests unchanged); every kernel proved by translation validation.
+  Folding the scale into a neighbouring multiply is not bit-identical (denormal flush;
+  NOTES §9.7) and was not done. Worst block 137,638 → 110,072 cycles (NORMAL) and
+  70,048 → 56,488 (FAST); from the (a2) baseline −55.9 % and −52.8 %. Code −176 B in every
+  image: region A keeps 768 B spare (canary image 224 B, NLMS image 192 B); stack chain
+  304 → 312 B (inferred). Next: (f), the per-bin loops and `expf` (about 89k of the 110k).
+- 2026-12-04: **D10.9 (f) done, awaiting review** (branch `ws10-d10.9f`): the per-bin
+  loops and `expf`. One hand-scheduled software-pipelined loop, `wnr_bins` in `wnr.c`
+  (ii = 46), does the noise tracker, the gain and an inlined copy of the runtime `expf`
+  with the same float operations in the same order, so it is bit-identical (host tests incl.
+  20,000 transforms; output digests unchanged) and needs no accuracy-rule decision. Proved
+  by translation validation over 25 shapes, also with every in-flight result landed early
+  as an interrupt would: the main loop runs with interrupts on, so the kernel is
+  single-assignment code. A first ii = 36 schedule was 2.5k cycles faster but not
+  interrupt-safe, and was dropped. Worst block 110,072 → 33,327 cycles (NORMAL) and
+  56,488 → 18,143 (FAST); from the (a2) baseline −86.7 % and −84.8 %. Code −280 B in every
+  image (`expf` no longer linked): region A keeps 1,048 B spare (canary image 504 B,
+  NLMS image 472 B); stack chain 312 → 288 B (inferred). What is left in the NORMAL worst
+  block: `wnr_bins` 12.2k, the butterflies and their driver 13.5k, the rest 7.6k.
+- 2026-12-04: **D10.10 light pass: stopped before writing code** (NOTES §10, branch
+  `ws10-d10.10`). The stock APF FIR inner loops (run routine 0x11814970) are already
+  `sploopd 4` loops with one ADDSP accumulator. That is the floor for an identical rewrite,
+  so a loop-level rewrite has nothing to gain.
+  - Measured in the interpreter on concrete data, bit-checked against a plain float sum:
+    4N + 79 cycles per call. FIRs per block: 140,592 (NARROW), 101,424 (MEDIUM), 67,632
+    (WIDE), of which 11,376 is call overhead. The remainder is a hand-counted stub.
+  - Options left: (1) an in-place overhead trim, about 7.8k per block; (2) a
+    cross-sample kernel running A(n + 1), B(n) and C(n − 1) as three chains, about
+    75k / 55k / 39k per block. (2) takes several days, rewrites the per-sample routine,
+    and needs `sinf` shown to be pure. Neither has been started; it is the maintainer's
+    choice.
+  - Four interpreter gaps found running stock (SPLOOPD, protected loads in an SPLOOP
+    body, post-loop code inside the epilog, and cross-path reads of load results that
+    SPRUFE8B 7.15.2 says do not stall). They are modelled only in the lab script
+    `analysis/perf/scripts/apf_fir_cost.py`.

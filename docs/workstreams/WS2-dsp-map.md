@@ -38,6 +38,7 @@ Nothing for D2.1–D2.4. D2.5 needs WS1 D1.4.
 | D2.3 | **Cycle budget.** Estimate cycles per 48-sample block for the audio chain (static analysis of the hot loops) against the C674x clock to give spare MIPS. | The method and assumptions are written down, with an error bar. |
 | D2.4 | **Audio-chain function map.** Using FTDX10 function matching, locate and describe: AGC, noise blanker, auto-notch, manual notch, contour, APF, the IF filter selection, the scope FFT feed, and the purpose of each FIR/IIR table set. | Each function: address, role, inputs and outputs, parameter-block fields; tagged. |
 | D2.5 | **Hook specifications for WS4/WS6/WS8.** For DNR (and later AGC/DNF): the exact call site, the C6000 EABI register and stack conventions there, buffers, how the parameter block reaches it (`0x11832096` DNR level, and others), and a safe branch-out/return pattern. | Written spec plus symbols with drift tests (D1.4). The hook disassembly is reproduced in NOTES (a few lines). |
+| D2.6 | **CW decoder DSP facts** (plan `docs/plans/swr-and-cw-decode.md`) F0.8: the meaning of 0x11832050 (zero-in result) and of the ID 0x42 high byte; space left in the dead stock DNF code after NLMS. Allocate DSP IDs `C`/`Q`/`A` for the decoder. | Notes merged, tagged verified; IDs registered. |
 
 ## Approach notes
 

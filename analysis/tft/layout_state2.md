@@ -45,8 +45,9 @@ our own disassembly and against our derivation from §6.
   descriptor fields. The difference is in their prose, not their code. [verified: counted in
   their script]
 - **Every state-2 value derived from the §6 geometry equals Patch C's published value.**
-  `tests/test_layouts_model.py::test_state_2_gives_patch_c_published_values` asserts this for
-  all 46 record-driven sites, and `test_meter_row_maps_give_the_overlay_and_bar_sites` asserts
+  `tests/test_layouts_model.py::test_state_2_gives_patch_c_published_values_outside_spectrum_mode`
+  asserts this for all 46 record-driven sites (since c2, the 12 SPECTRUM-mode sites take
+  option (b)'s stock 59 rows at y 142 instead, §13.1, §17), and `test_meter_row_maps_give_the_overlay_and_bar_sites` asserts
   it for the 8 meter-art sites.
 
 ## 2. The record-driven sites (46)
@@ -157,7 +158,7 @@ record. `tools/display/layouts.py::meter_style_sites` derives them from the two 
 | 0x0C014F50 | `mov` r12 | 36 | 35 | overlay 131 w | 35 | verified stock, role |
 | 0x0C014F5C | `mov` r7 | 110 | 106 | overlay 131 y (x 7) | 106 | verified stock, role |
 | 0x0C015144 | `mov` r6 | 106 | 103 | bar-zone clear, top y (rectangle built by 0x0C03740C) | 103 | verified stock, role |
-| 0x0C01513C | `mov` r12 | 112 | 107 | bar-zone clear, bottom y (exclusive) | 107 | verified stock, role |
+| 0x0C01513C | `mov` r12 | 112 | 107 | bar-zone clear, bottom y (inclusive, §18) | 107 | verified stock, role, edge |
 
 - Overlay 144 is drawn from source rows 4–17 of the meter, and overlay 131 from rows 20–33.
   Each loses one row to the label-column map, so h = 13. The new y is 90 + the row's index after
@@ -165,7 +166,9 @@ record. `tools/display/layouts.py::meter_style_sites` derives them from the two 
 - The overlays are cropped to 35 px. Column 35 is blank in both images [verified with our
   decoder, `ft991a.tft_images`].
 - The bar zone is meter rows 16–21. The scale map drops rows 17 and 20, so 4 rows remain, at
-  indices 13–16: y 103 up to 107.
+  indices 13–16: y 103 up to 107. Both far edges of the clear are inclusive (§18: verified
+  by emulation), so stock clears y 106–112 (meter rows 16–22) and state 2 clears y 103–107:
+  each one row past its bar zone, as stock does and as Patch C's 107 does.
 
 ### 3.2 Sites on other screens (4)
 
@@ -860,6 +863,31 @@ all are zero in stock and in the S1 + S2 build) [verified]:
       and nothing loads either word as a literal.
     - 0x0C16F850 (`0c001973`) lies inside the pixel data 0x0C16F220-0x0C170030.
 
+- **Pad map beside the state byte after PR 3b** [verified, `tests/test_scope_pad_map.py`].
+  Every record a TFT release set writes in the pad (`[[patch]]`, `[[section]]`,
+  `[[reserve]]`) is checked against every other, and none overlap. The engine's records
+  after the state byte all lie in the census range 0x0C001B81-0x0C001BFF above, below S1's
+  filter at 0x0C001C00:
+
+  | range | record | set |
+  |---|---|---|
+  | 0x0C001B80 | state byte (run time) | S1 |
+  | 0x0C001B81-0x0C001B85 | wrap table (5 bytes) | S1 |
+  | 0x0C001B86 | history-clear flag (run time; zero in the image) | S2, PR 3b |
+  | 0x0C001B88-0x0C001B8C | path table (5 bytes) | S2 |
+  | 0x0C001B90-0x0C001BB1 | tap step (`advance_asm`, 34 bytes) | S1, PR 3b |
+  | 0x0C001BBC-0x0C001BBF | tap-rule word (0x0C0B20A0; 0 with S1 alone) | S2, PR 3b |
+  | 0x0C001BC0-0x0C001BEB | path routine (`path_asm`, 44 bytes) | S2 (3b: NEW term) |
+  | 0x0C001C00-0x0C001C3B | tap filter (`filter_asm`, 60 bytes) | S1 |
+
+  0x0C001B87, 0x0C001B8D-0x0C001B8F, 0x0C001BB2-0x0C001BBB and 0x0C001BEC-0x0C001BFF
+  (34 bytes) stay free. The clear flag is a run-time byte, not a record: only the tap rule
+  sets it and only the sweep routine reads and resets it. That the pad is writable is
+  **inferred**, as for the state byte (§7); if it is not, the flag stays 0 and the only
+  loss is the history clear. With S1 alone the tap-rule word is 0, so S1's
+  own step runs and its taps match the S1 of before PR 3b
+  (`tests/golden/test_scope_classic_unchanged.py`).
+
 ### 13.1 Decisions for (c2) (WS8 director, provisional pending the coordinator)
 
 - **SPECTRUM mode: option (b).**
@@ -880,7 +908,7 @@ all are zero in stock and in the S1 + S2 build) [verified]:
 - **Meter hook (rule P0).** The state counts as 1 unless the frame ID at 0x0C37D30C is
   0x20 or 0x21.
 
-## 14. State 5, SPECTRUM ONLY: analysis (design, not built) [mixed; tagged per line]
+## 14. State 5, SPECTRUM ONLY: analysis (5-lite built, §16; 5-full with S3) [mixed; tagged per line]
 
 A maintainer requirement, received through the WS8 director. Classic's tap cycle becomes
 five states:
@@ -1047,12 +1075,12 @@ Both Classic and the New layout extend it.
 |---|---|---|---|---|
 | Classic 1, WATER FALL | A 0-28 waterfall, B 29-57 spectrum | 0-58 (painted, not shown) | stock | stock |
 | Classic 1, SPECTRUM | 0-57 (painted, not shown) | 0-58 spectrum | stock | stock |
-| Classic 2, WATER FALL | 0-49 waterfall | 0-19 spectrum | B → C cell | c2 (§12.2) |
-| Classic 2, SPECTRUM | 0-49 waterfall (not shown) | 0-58 spectrum at y 142 | stock C | c2, option (b) |
-| Classic 3, WATER FALL | 0-51 waterfall | 0-50 spectrum | B → C cell | S3, fits (§14.3) |
-| Classic 4, WATER FALL | 0-57 waterfall (top of a split) | 0-28 spectrum; 29-44 waterfall tail | spectrum, top, tail (cell 0x0C37D2A4) | S3, split (§15.2) |
-| Classic 3/4/5-full, SPECTRUM | 1-45 spectrum top (45 rows), scroll off | 0-58 spectrum bottom (59 rows) | top, bottom | S3, split (§15.2) |
-| Classic 5-lite | not shown | 0-58 spectrum (stock path, forced) | stock SPECTRUM path | after c2 |
+| Classic 2, WATER FALL | 0-49 waterfall | 0-19 spectrum | B → C cell | built (§17) |
+| Classic 2, SPECTRUM | 0-49 waterfall (not shown) | 0-58 spectrum at y 142 | stock C | built (§17), option (b) |
+| Classic 3, WATER FALL | 0-51 waterfall (A, y 149) | 0-50 spectrum (y 97) | stock cells, buffers swapped | built (§19) |
+| Classic 4, WATER FALL | 0-57 waterfall (top of a split, y 127) | 0-28 spectrum (y 97); 29-44 waterfall tail (y 185) | spectrum, top, tail (cell 0x0C37D2A4) | built (§19) |
+| Classic 3/4/5-full, SPECTRUM | 1-45 spectrum top (45 rows, y 97), scroll off | 0-58 spectrum bottom (59 rows, y 142) | top (cell 0x0C37D2A8), bottom | built (§19) |
+| Classic 5-lite | not shown (stock painters, state 1 blocks) | 0-58 spectrum (stock path, forced) | stock SPECTRUM path | built (§16) |
 | New, SPECTRUM ONLY | the New-layout agent's rows | the New-layout agent's rows | force SPECTRUM | the New-layout agent corrects these rows in its PR 2 |
 | New, SPLIT | the New-layout agent's rows | the New-layout agent's rows | force WATER FALL | the New-layout agent corrects these rows in its PR 2 |
 
@@ -1194,3 +1222,457 @@ address.
 - the waterfall's top part starts at A.
 
 The host model checks these, as it does the layout invariants.
+
+## 16. 5-lite: what it adds [verified]
+
+5-lite is the interim Classic state 5, SPECTRUM ONLY, decided by the coordinator (§14.2).
+It is stock SPECTRUM mode in state 1 geometry, with the meter kept: 59 rows filling the
+61-row frame. That holds whatever the stock SPECTRUM / WATER FALL menu says.
+
+All facts below come from static reading of stock TFT V02-00. The proofs are in
+`tests/golden/test_scope_path.py`.
+
+- **The tap cycle is a table** (S1).
+  - The filter's `and #3,r0` becomes `mov.b @(r0,r1),r0`. r1 holds the state byte's
+    address and r0 the state byte + 1, so the filter reads the next state from 0x0C001B81
+    + state byte.
+  - The table is `wrap_table((0, 4))` = 04 00 00 00 00, so taps go 1 ↔ 5. States 2-4 are
+    not reachable until c2 and S3 widen the table, which is a data change.
+  - The filter stays 64 bytes.
+  - `bench-trace.toml` keeps `and #3`, because its counter is the tft-waterfall trace
+    mode, 0-3.
+- **Every state has a scope path** (S2, the `path` byte of §15.2).
+  - The 14 bytes at 0x0C015850-0x0C01585D held the stock mode test: from `mov.b @r4,r6` to
+    `bra 0x0C01597A; nop`. They become a call to the path routine, then `bt 0x0C01585E`
+    (the stock WATER FALL path) or `bra 0x0C01597A` (the stock SPECTRUM path).
+  - The call's address comes from the pool word 0x0C015AB0. b1 points that word at the
+    blit hook 0x0C001C40, and `add #-128` gives 0x0C001BC0. So no new literal is needed.
+  - Registers:
+    - The routine 0x0C01584C saves PR with `movmu.l` and restores it on exit, so the
+      `jsr/n` is safe.
+    - r0, r2, r3 and r6 are set again on both paths before any use.
+    - r4, the record, is kept.
+  - **The path routine** (22 bytes at 0x0C001BC0; 44 since PR 3b, §13) reads the path byte of the current state
+    from 0x0C001B88 + state byte:
+    - 0 (auto) returns record byte 0 bit 6 in T, exactly the stock test (`bld #6`);
+    - 1 forces WATER FALL;
+    - 2 forces SPECTRUM.
+  - The table is `path_table((0, 0, 0, 0, 2))`: states 1-4 auto, state 5 SPECTRUM.
+- **Nothing else changes.**
+  - The engine's other hooks treat a state byte at or above their state count (1) as
+    state 1. So state 5 gets state 1's geometry, painter blocks (mode 0: both spectrum
+    painters paint, as stock), scroll and meter.
+  - The SPECTRUM path is stock code drawing stock buffer C, which stock writes.
+- **Pad.** 0x0C001B81-0x0C001B85 (the wrap table, S1), 0x0C001B88-0x0C001B8C (the path
+  table) and 0x0C001BC0-0x0C001BD5 (the routine). That is 32 bytes in the pad, plus the 14
+  bytes replaced in place. 187 pad bytes are left.
+- **In transmit,** state 5 keeps the meter (state 1 geometry), so it needs no special case.
+- **Menu 158 value 5** comes from WS7 (#159). Until it lands, state 5 is reachable only by
+  tap.
+
+## 17. Piece (c2): what it adds [verified]
+
+State 2 (Compact) is selectable. A tap cycles state 1 → state 2 → state 5 → state 1
+(`wrap_table(CYCLE)` = 01 04 00 00 00 at 0x0C001B81). Every fact below is from static
+reading of stock TFT V02-00, and every behaviour is proven by differential emulation
+against the hash-pinned stock image (`tests/golden/test_scope_state2.py`,
+`test_scope_painters.py`, `test_scope_scroll.py`, `test_scope_path.py`).
+
+- **The record.** State 2's SPECTRUM fields become y 142, N 59 (option (b), §13.1). The
+  model's invariants are N ≤ H − 2 and SPECTRUM y + N = frame y + H − 1. The 71-row centre
+  lines leave the S2 set; SPECTRUM mode draws the stock lines at y 142.
+- **State count 2.** The blit hook, the painter and the scroll hook count two states. A
+  state byte of 2 or more (state 5 included) is state 1 to them; only state 5's path byte
+  differs (§16).
+- **The blit hook** is rewritten in place (144 bytes at 0x0C001C40) and its table moves to
+  the freed tail. An entry is the return address, then per state y, w, h, a kind and a word
+  (28 bytes for two states).
+  - **Rule P0.** The hook uses state 1 unless the screen frame ID (the byte at 0x0C37D30C,
+    read by 0x0C01A66C) is 0x20 or 0x21, the two IDs for which the 0x1234 redraw calls
+    0x0C008A04 (§6). So other screens that share the meter and box routines stay stock.
+  - **Kind 1, buffer calls** (returns 0x0C01594C, 0x0C015974, 0x0C0159D8). The hook writes
+    the word (the buffer) at +16 and the h it passes at +4 of the descriptor that r5's cell
+    points at. State 1's words are the descriptors' stock buffers (B, A, C) and its h the
+    stock 29, 29 and 59, which is what the ROM `.data` image holds. The size word at +12 is
+    not written: stock holds 0x89D2 (59 × 598) in all three descriptors, also for h = 29,
+    so the blit works with a size larger than h × 598 [verified: ROM image]. No literal in
+    stock code points into the descriptors, only at the three cells, from the scope blit
+    routine's pool [verified: literal census]; computed writes are inferred absent. So
+    state 1's writes leave the descriptors as stock has them.
+  - **Kind 2, image calls** (the two frame blits, the meter background, box 124, the two
+    meter-bar blits and the two overlays). In state 2 the hook looks r5 up in the cell map
+    (24 pairs: `&table[index]` → derived cell) and replaces it when listed. Every one of
+    these calls gets r5 from the lookup 0x0C037354, which returns `&table[index]`
+    [verified, `images.md` §1, and the calls at 0x0C0158F8, 0x0C015982, 0x0C00AC8E,
+    0x0C00AD7A, 0x0C014EF0, 0x0C014FC2, 0x0C0150CE]. r5 is an argument register the
+    caller does not keep past the call (SH calling convention) [inferred]; in the
+    emulation of both routines every later call is still the host model's.
+  - The hook uses r1-r3, r5 (kind 2 only) and the two stacked words, as b1 did, and never
+    moves r15.
+- **The bar-zone clear** (§3.1, item 8 of §10). The rectangle routine 0x0C03740C takes
+  r4 = the rectangle, r5 = x0, r6 = top, r7 = x1, @r15 = bottom, and writes r1 and r2
+  before reading them [verified]. Its literal-pool word 0x0C015348 is loaded twice, both
+  times followed by `jsr/n` (0x0C015148, 0x0C0151AE) [verified]. The word now points at an
+  80-byte hook in the freed tail. For PR = 0x0C01514C in state 2 (rule P0 applies) it
+  writes top 103 and bottom 107 (`meter_style_sites`); every call then goes to 0x0C03740C.
+- **The painters.** The parameter block grows to 60 bytes with §15.2's split, fill,
+  source rows, second and row-map fields; c2 builds split 0 and fill 0 only, so the
+  painter code is unchanged apart from the block size. Mode 3 (never) is allowed in the
+  model.
+  - State 2, SPECTRUM painter: the stock constants with mode 2 (SPECTRUM mode only).
+  - State 2, WATER FALL painter: mode 1 (WATER FALL mode only), 20 rows into C, stride 29,
+    the derived 20 × 29 sprites (data = cell + 4, checked on the built image) and the
+    column map.
+  - So C holds the 20-row spectrum in WATER FALL mode and the 59-row one in SPECTRUM mode,
+    never both (§12.2). In the other mode the block writes nothing.
+- **The scroll hook** reads 29 or 50 rows from the tail and scrolls rows 0-48 in state 2.
+  The waterfall stays in A rows 0-49 (§15).
+- **The freed tail.** `[[section]]` records (#151) at 0x0C0B2000 (the bar-zone hook) and
+  0x0C0B2060-0x0C0B2468 (hook table, cell map, painter blocks, column map, scroll rows,
+  bar-zone rows). They are read only. Every buffer the engine writes is stock-written RAM
+  (A and C).
+- **The pad.** The b1 table (0x0C001C90), the scroll rows (0x0C001F80) and the c1 painter
+  blocks (0x0C001F84) are gone; the pad keeps the state byte, the two 5-byte tables, the
+  path routine, the filter, the hook, the painter and the scroll hook.
+- **Proofs.**
+  - The scope blit routine 0x0C01584C and the meter routine 0x0C014EBE, emulated with
+    recording stubs for the blit and the rectangle routine, make exactly the stock calls
+    (cell, x, y, w, h, flag, descriptor) in state 1, in state bytes 2, 3 and 255, and in
+    state 2 on another screen. In state 2 they make the host model's calls.
+  - The hook swaps every mapped cell for image calls only, and keeps r0, r4, r6, MACH,
+    MACL, PR and the flag word.
+  - The painters paint state 2 as the host model says, and nothing in the other mode.
+  - The scroll hook moves rows 0-48 once, bottom-up, in state 2.
+  - The whole main-screen routine 0x0C00AC28 (box 124, the meter, the scope frame, labels
+    and R/T markers), emulated with only the blit stubbed, now that the interpreter models
+    the SH-2A `@(disp12,Rn)` moves and `divu`/`divs`: in state 1, with state byte 255, and
+    with state 2's byte on another screen (rule P0), our image makes exactly stock's 11
+    blits and changes exactly the RAM stock changes, and returns with r8-r15 as stock
+    (`test_the_whole_main_screen_in_state_1_is_stock`). The input is one frame-0x21 record
+    with a 100 kHz span; other spans and records are not covered [verified for that input].
+- **Not yet checked.**
+  - How state 2 looks on the panel, and the switch delay [bench: `docs/bench/scope-layout.md`
+    5.6, 5.7].
+  - Box 145 (other screens) stays stock; where the main screen draws it is still
+    unverified (§10 item 2).
+
+## 18. S3a: the split-buffer painter [verified]
+
+The painter part of §15.2. No state uses it yet; S3b's states 3, 4 and full-screen 5 will.
+Proofs: `tests/golden/test_scope_painters.py` (differential emulation against stock for
+states 1 and 2, and against the host model `paint_column` for the new fields).
+
+- **The painter moves to the freed tail** (0x0C0B3000, 416 bytes, read only). It no longer
+  fits the pad's 288 bytes, and 0x0C001EB0 onwards is taken by the ext-TX label. The two
+  stock painter entries load the new address. The pad 0x0C001D90-0x0C001EAF is free again.
+- **The fast path is c2's loop.** When the block's split and fill bytes (+48, +49) and its
+  row map (+56) are all 0, the column subroutine runs the c2 loop unchanged, so states 1
+  and 2 paint exactly as before (the c2 tests pass unchanged).
+- **The general column** otherwise, for logical row r = 0..N − 1 (0 = top):
+  - the destination is buffer + 598 r + 2X below k, and second + 598 (r − k) + 2X from k
+    (k = 0: no split);
+  - fill 0: the pixel is the sprite at row `row_map[r]` (r without a map) and the level's
+    column (through the column map, as c1), the key 0xF81F written as 0;
+  - fill 1: with h = N − 1 − r, the pixel is table[h] when h ≤ L, else 0; the table is the
+    block's default-sprite word, and L is the level the painter just stored (the stock
+    floor arithmetic over N).
+  - It uses r0-r7 only, inside the subroutine the painter already calls; the callee-saved
+    registers stay as the c2 tests check.
+- **Block rules** (`params_block`): 0 ≤ k < N, with a second part exactly when k > 0; fill
+  0 or 1, and no row map with fill 1; a row map exactly when the sprite's rows differ from
+  N (fill 0). `source_rows` is informational for the painter.
+- **Scroll across the join** (`scroll_record`, `scroll_asm`). Each state's scroll record
+  is W (u16), k (u16) and Q (u32). On the line painter's first copy call the hook moves
+  logical rows W − 2 down to 0 one row down, bottom-up, row j being A + 598 j below k and
+  Q + 598 (j − k) from k. So the tail moves first, A + B row k − 1 goes to Q row 0, and
+  A + B moves as stock; the line painter then writes row 0. The stock height with no split
+  still passes every copy through; the model refuses a split at the stock height, k > 58,
+  or a tail without a split. Proof: a 74-row waterfall split at 58 in
+  `test_scope_scroll.py` (every row once, in that order, nothing lost). The hook is 192
+  bytes at 0x0C001EF0 (region 0xC0), clear of the ext-TX label's 0x0C001FE4. It tests the
+  count before the loop: W = 0 and W = 1 move nothing and write nothing outside the buffer
+  (emulated, with the host model `scroll_moves`). The first version ran the loop body once
+  first, so W = 1 copied the 598 bytes below A onto row 0 (found by the New-layout agent).
+- **The extra blit** (hook kind 3, `extra_asm`, `extra_record`). The entry's word points
+  at a record: main buffer (u32), extra cell (u32), extra y and h (u16), extra buffer
+  (u32). The hook writes the main descriptor as kind 1 does, then saves PR, r0 and r4-r7,
+  pushes the flag, the extra h and w (the blit reads its arguments at @r15, @(4,r15),
+  @(8,r15), §7), points the extra cell's descriptor at the extra buffer and h, and calls
+  the blit with r5 = the extra cell and r7 = the extra y. It then pops everything and
+  jumps to the main blit as before, so the main call is unchanged. Proof:
+  `test_scope_state2.py`, a test-only kind-3 entry on the waterfall call: one more call
+  through the idle SPECTRUM cell (0x0C37D2A4) with the record's y, h and buffer and the
+  main call's x, w and flag, then the main call exactly as without it, and r15 as on entry.
+  That the panel shows the two parts as one picture is for the bench [inferred].
+- **The fill rectangle's far edges are inclusive [verified by emulation].** The bar-zone
+  clear's stock chain, run in our interpreter once it models the SH-2A 32-bit
+  `@(disp12,Rn)` moves (`tests/test_sh2a_emu.py`): the rectangle routine 0x0C03740C stores
+  (x0, top, x1, bottom) as given; the fill 0x0C025B1C clips it to the context and calls
+  0x0C053AC8, which passes the target's draw callback w = x1 − x0 + 1 and
+  h = bottom − top + 1 (`test_the_stock_fill_includes_the_far_edges`). The fill's other
+  path, 0x0C05380C, computes the width the same way (`sub`, `add #1`) [verified static].
+  So the stock clear (106, 112) covers 7 rows, y 106–112, and a rectangle
+  (top, bottom) = (t, t) clears exactly row t. The earlier notes called the bottom
+  exclusive; that was wrong.
+- **No state uses any of it yet.** S3b's states 3, 4 and full-screen 5 do (§19).
+
+## 19. S3b: states 3, 4 and 5-full [verified]
+
+S3b adds the full-screen states and the transmit fallback on top of S3a, using only the
+stock buffers (§15) and the freed image block. A scope tap now cycles 1 → 2 → 3 → 4 → 5 → 1
+(the S1 wrap table is `0102030400`). Proofs, all differential emulation against the
+pinned stock image or against host models: `test_scope_state2.py` (blits, meters,
+rectangle, transmit), `test_scope_painters.py`, `test_scope_scroll.py`,
+`test_scope_path.py` (the five-state cycle) and `test_layouts_model.py`.
+
+- **Geometry.** States 3, 4 and 5 hide the meter: the scope runs from y 97 to 201 (104
+  rows), with the 106-row frames derived from stock frames 825-832 (`frame-82x-106-s3`,
+  `-s4`), frame 159 at 106 rows and the centre lines 152 and 167 at 104 rows: 19 derived
+  images at 0x0C0B3800-0x0C0C8B9C in the freed block. State 5 is state 3's layout with
+  SPECTRUM forced through the stock path table (as 5-lite).
+- **Buffers** (§15 table): SPECTRUM mode splits the 104-row spectrum into a top part, A + B
+  rows 1-45 (A + 598, clear of A row 0, which the line painter writes on every point),
+  and C rows 0-58 below it. State 3 WATER FALL puts the 51-row spectrum in C and the
+  52-row waterfall in A. State 4 WATER FALL puts the 29-row spectrum in C rows 0-28 and a
+  74-row waterfall in A + B rows 0-57 plus a tail in C rows 29-44 (C + 29 × 598).
+- **Extra blits** (kind 3, §18): the SPECTRUM top goes through the idle waterfall cell
+  0x0C37D2A8 at y 97, h 45; state 4's waterfall tail through the idle SPECTRUM cell
+  0x0C37D2A4 at y 185, h 16. The main blits are unchanged.
+- **Hidden meters** (hook kind 4): the hook returns with `rts/n` before the blit for the
+  meter calls (0x0C00ADA0, 0x0C014FEC, 0x0C0150F8, 0x0C014F14, 0x0C014F68). No caller
+  reads r0 after those blits [verified, disassembly]. The bar-zone clear still runs, so
+  the rectangle hook sets it to row 205 alone, (205, 205): both far edges are inclusive
+  (§18), and row 205 is cleared by 0x0C00AC28 on every redraw anyway [inferred safe].
+  Row 206, the soft-key bar's top row, is not touched.
+- **Painters.** Full SPECTRUM: N = 104, split 45, from the 59-row sprites through row map
+  `sprite_rows(59, 104)` and column map `column_map(104, 59)`; painted in SPECTRUM mode
+  only (always in state 5). WATER FALL spectrum: state 3 N = 51 into C through
+  `column_map(51, 29)` and `sprite_rows(29, 51)`; state 4 N = 29 into C, no maps; state 5
+  never. The tables live in the tail (0x0C0B2A34-0x0C0B2B80).
+- **Scroll** (S3b record: W u16, k u8, gate u8, Q u32). The hook moves to the freed tail at
+  0x0C0B3200 (260 bytes; the copy literal 0x0C016004 points there) and frees its pad
+  region. A gated record (states 3 and 4) scrolls only while frame 0x21 byte 0 bit 6
+  shows WATER FALL mode (the hook calls 0x0C019D02(33), then masks FPSCR as stock does),
+  so the split spectrum and the waterfall never share A + B rows in one mode. W = 0
+  (state 5) never scrolls; W ≤ 1 moves nothing (§18).
+- **Transmit fallback.** Frame byte 2 bit 1 (0x0C31CF79 bit 1, the TFT copy of MAIN's
+  TX status) selects the second half of a 16-byte state map: RX `0 1 2 3 4 0 0 0`, TX
+  `0 1 0 1 0 0 0 0`. So in TX states 3 and 4 draw as states 1 and 2 (the meter comes
+  back), and state 5 draws with state 1's geometry but keeps SPECTRUM forced (the path
+  table is still indexed by the state byte). Every routine uses the same index
+  (`index_asm`): the hook and the rectangle hook apply rule P0 (frame 0x20/0x21) after
+  it; the painter and the scroll hook do not.
+  **This needs MAIN's `tx-status-bit` patch (#85).** On stock MAIN the bit is always 0, so
+  states 3, 4 and 5 keep the meter hidden during TX [inferred: the TFT side reads only
+  that bit, verified; that stock MAIN leaves it 0 is from #85's analysis]. The bench procedure lists #85 under "Needs first".
+- **Tap areas (maintainer decision 2026-12-03).** States 1 and 2 keep stock's area, S1's
+  entry (2, 137, 315, 60), y 137-197; the full-screen states 3-5 take their whole frame,
+  y 96-201 (the hit test is inclusive, so h = 105); in transmit every state takes stock's,
+  the area of the layout drawn. The stock hit test 0x0C01D9F0 points r6 at the screen's
+  table at 0x0C01DA20 before it scans the entries [verified, disassembly]; S2 replaces
+  those 20 bytes with a call to our routine at 0x0C0B2B80 (140 bytes, the freed tail),
+  which, when table 0 has S1's five entries, writes entry 4's y and h (0x0C258E84,
+  0x0C258E88) from the area table at 0x0C0B2C10 for the engine's state index (transmit
+  included) on the scope screens (frame ID 0x20/0x21, rule P0), else stock's, and then sets
+  r0-r2 and r5-r7 as the stock instructions did. So the entry is right before every scan,
+  for every touch event, whatever changed the state (a tap, the start state, transmit).
+  Proof: `test_scope_touch.py`, the whole hit test with S1's filter, emulated, against the
+  build without S2: states 1 and 2 (and state byte 255), transmit in every state, and other
+  screens are identical for every y 0-239, seven x values and both touch events (registers,
+  filter outputs, state byte and all RAM, table 0 included); in states 3-5 a touch-down on
+  x 2-317, y 96-201 advances the state, a held finger does not, and every other touch gives
+  the same result as before (only the stock scratch copy of the last scanned entry,
+  0x0C31FC10-0x0C31FC17, differs) [verified]. That table 0 (in the loaded image) is
+  writable at run time is **inferred**, like the pad's state byte (§7); the bench
+  writability gate checks both. If it were not, states 3-5 would keep stock's area: a safe
+  failure. S1 alone keeps stock's area in every state.
+- **Known cosmetic effects [inferred, for the bench]:** after a mode switch in states 3
+  and 4, stale rows stay until they scroll out or are repainted; during TX the sweep
+  probably stops, so frozen buffers show in state 1/2 geometry.
+
+## 20. Freed-block allocation (one table for Classic and the New layout)
+
+The engine (`scope-layout-s2.toml`) owns its tables for every state index, Classic's 0-4 and
+the New layout's 5-6 (PR 3b, option E). Outside the freed block it also uses the pad: S1's
+tap step at 0x0C001B90-0x0C001BB1 (`advance_asm`, 34 bytes, `scope-layout.toml`), S2's
+tap-rule word at 0x0C001BBC and its path routine at 0x0C001BC0-0x0C001BEB (`path_asm`, 44
+bytes).
+
+The repack of frames 825-832 frees 0x0C098A20-0x0C0E3F80 (`images.md` §5). Classic (the
+engine and its art, `scope-layout-s2.toml`) grows **up** from the bottom; the New layout
+(`new-layout.toml`) grows **down** from the top. Each owner stays inside its range; a new
+`[[section]]` or `[[image]]` is added to this table in the same PR.
+
+| range | what | owner |
+|---|---|---|
+| 0x0C098A20-0x0C09E9DB | frames 825-832, row-RLE (the repack itself) | both (same record) |
+| 0x0C09E9DC-0x0C0B1FFF | state-2 art and WATER FALL sprites (32 images, up to 0x0C0B0EEC + its size) | Classic c1/c2 |
+| 0x0C0B2000-0x0C0B207F | bar-zone clear hook (`rect_asm`, 128 bytes) | engine (Classic c2, 3b) |
+| 0x0C0B20A0-0x0C0B20E7 | tap rule (`tap_asm`, 72 bytes; sets the clear flag on a New toggle) | engine PR 3b |
+| 0x0C0B20E8-0x0C0B20FF | free | engine |
+| 0x0C0B2100-0x0C0B216F | tile routine (`tiles_asm`, 112 bytes; table 0's New entries 5-8) | engine PR 3c |
+| 0x0C0B2170-0x0C0B217F | free | engine |
+| 0x0C0B2180-0x0C0B21A7 | tile entries (`tile_entries`, 40 bytes, kind "bytes") | engine PR 3c |
+| 0x0C0B21A8-0x0C0B2B7F | free | engine |
+| 0x0C0B2B80-0x0C0B2C2B | tap-area routine (`touch_asm`, 172 bytes; calls the tile routine) | engine (Classic S3b, 3b, 3c) |
+| 0x0C0B2C40-0x0C0B2C87 | start-state routine (`start_asm`, 72 bytes, §22) | engine (Classic, 3b) |
+| 0x0C0B3000-0x0C0B31E3 | painter (`paint_asm`, 484 bytes; calls the sweep routine at column 0 of a fill-1 block) | engine (Classic S3a, 3b) |
+| 0x0C0B3200-0x0C0B3317 | scroll hook (`scroll_asm`, 280 bytes) | engine (Classic S3b, 3b) |
+| 0x0C0B3800-0x0C0C8B9B | full-screen art (19 images) | Classic S3b |
+| 0x0C0C8B9C-0x0C0C9887 | engine tables, seven states (`engine_tail`, 3308 bytes): hook table, state map (32 bytes), cell maps (Classic and New), painter blocks, extra records (Classic and New), scroll rows, bar rows | engine PR 3b |
+| 0x0C0C9888-0x0C0C99D3 | engine byte tables (`byte_tables`, 332 bytes, kind "bytes") | engine PR 3b |
+| 0x0C0C99D4-0x0C0C99EF | tap areas (`touch_areas`, 28 bytes) | engine PR 3b |
+| 0x0C0C9A00-0x0C0C9C93 | New scope code (`new_code`, 660 bytes): frame routine 0x0C0C9A00 (`frame_asm`), sweep routine 0x0C0C9B80 (`sweep_asm`) | engine PR 3b |
+| 0x0C0C9C94-0x0C0C9CFF | free, reserved for the engine | engine |
+| 0x0C0C9D00-0x0C0CA49F | New frequency marker lines (`centre-line-152-40`, `-167-40`, `-152-113`, `-167-113`, 4 images) | engine PR 3b |
+| 0x0C0CA4A0-0x0C0CBFFF | free, reserved for the engine | engine |
+| 0x0C0CC000-0x0C0CCD1F | VFO-A glyphs (`nl-a-*`, 11 images) | New layout PR 2 |
+| 0x0C0CCD20-0x0C0CCFFF | free, reserved for the New layout | New layout |
+| 0x0C0CD000-0x0C0CDFFF | tile and channel-badge mask font (`mask_font` of `nl-text-11`, 2325 bytes, kind "bytes"; 0x1000 reserved) | New layout PR 3c |
+| 0x0C0CE000-0x0C0CEFFF | tag and DG-ID mask font (`mask_font` of `nl-tag`, 3433 bytes, kind "bytes"; 0x1000 reserved) | New layout PR 3c |
+| 0x0C0CF000-0x0C0CFFFF | top section (`top_asm`, 1804 bytes; 0x1000 reserved): y 0-53 cleared, the arc box outline, the right-column badges, the VFO-B row and the status-line tag | New layout PR 3d |
+| 0x0C0D0000-0x0C0D07FF | VFO-B digit mask font (`mask_font` of `nl-digits-b`, partial, 917 bytes, kind "bytes"; 0x800 reserved) | New layout PR 3d |
+| 0x0C0D0800-0x0C0D59FF | free, reserved for the New layout | New layout |
+| 0x0C0D5A00-0x0C0D5CAB | frame routine's drawing-context save area (684 zero bytes, written at run time, §21) | engine PR 3b |
+| 0x0C0D5D00-0x0C0D5FAB | drawing-context save area (`ctx_save_asm`, 684 zero bytes, written at run time, §21) | New layout PR 3a |
+| 0x0C0D6000-0x0C0D7BFF | status-line mask font (`mask_font`, 1994 bytes; 0x1C00 reserved) | New layout PR 3a |
+| 0x0C0D7C00-0x0C0D89FF | status-line hook and its text tables (`status_asm`, 3516 bytes; 0xE00 reserved): entries +0 status line and tiles, +4 DG-ID text, +8 / +12 the meter hook's context save and labels, then the helper `bra` table at +16 that the top section calls through | New layout PR 3a, 3c, 3d |
+| 0x0C0D8A00-0x0C0D8DFF | status-line colours and bar tables (`status_tables`, 736 bytes, kind "bytes": colours, accent outline, label, fill and badge-text colours, bar tables; 0x400 reserved) | New layout PR 3c, 3d |
+| 0x0C0D8E00-0x0C0DBADB | digits hook, meter hook, needle routine and span blocks | New layout PR 2 |
+| 0x0C0DBADC-0x0C0E3F7F | generated images (13, packed down from the top) | New layout |
+
+## 21. The stock drawing context and the fill [verified]
+
+The New-layout status hook (PR 3a) draws over the stock sub display with the stock calls
+SET_CLIP 0x0C0287BC, SET_COLOUR 0x0C0288B0 and the fill 0x0C025B1C, on the context whose
+pointer is at 0x0C31CEA0. An earlier note said the fill writes nothing in the context
+[inferred]. That was wrong.
+
+- **Size: 684 bytes [verified, static and emulation].** 0x0C0557C2 allocates the context
+  with 0x0C02F280(1, 0, 684) and clears 684 bytes with 0x0C01E22C before it fills in the
+  fields. Stock reads ctx + 36 with `mov.l`, so the context is 4-aligned.
+- **The fill writes the context [verified, static and emulation].** Whenever ctx + 36
+  (the pen colour that SET_COLOUR sets) is not -1, the fill ends with the outline step
+  0x0C053644. That step ends with `mov.w r1,@(50,r12)` at 0x0C0537EA, where r12 is the
+  context (copied from r4 at 0x0C05364E and not changed in between): ctx + 50 = 0. The
+  line routine it calls writes the same word (0x0C067840). With a pen wider than 1
+  (ctx + 40 / + 42 > 1 and ctx + 46 not 0), the outline also goes through 0x0C061770,
+  0x0C064ECC, 0x0C064B48 and 0x0C06C9B0, which use ctx + 452 to + 604 as scratch (stores
+  at + 452 to + 476, + 504 / + 506 and + 508 to + 604) [verified static]. All of these
+  words lie inside the 684 bytes.
+- **Emulation.** `tests/golden/test_stock_fill_ctx.py` runs the pinned stock image from
+  reset in our interpreter: `_INITSCT`, then start-up to just after the first full-screen
+  blit of 0x0C007604, which creates the context. Only the pin and clock set-up
+  (0x0C01BE90, 0x0C01BFE4, peripheral writes) is skipped. Stock builds the context at
+  0x0C2A3544 there, with its target 0x0C323B4C set up by 0x0C0496E0: the span-fill
+  callback at target + 80 is 0x0C0498D4, a plain frame-buffer span fill that does not
+  touch the context, and target + 92 is 0. The REAL SET_CLIP, SET_COLOUR and fill then
+  run with no stubs. Every byte the fill writes is on its stack, in the frame buffer, or
+  the u16 at ctx + 50, written at 0x0C0537EA. The test checks this for the hook's band
+  fill, a glyph rect, a rect clipped at the edges and one wholly outside the clip. The
+  emulated start-up reads 0 from every peripheral register, so it shows the
+  configuration that stock builds without hardware input. It is not a census of every
+  configuration; the static facts above cover the rest.
+- **Consequence for the hook [verified].** After the stock call, the hook copies all 684
+  bytes of the context to a save area at 0x0C0D5D00 (§20). It reads each word back, and
+  if one did not stick (an image that is not writable at run time) it returns at once, so
+  the stock sub display stays. After the overdraw it copies the 684 bytes back. The
+  context therefore ends exactly as the stock routine left it, whatever the fill or a
+  wide pen writes inside it. `tests/test_new_layout_status.py` has the fill stub
+  scribble over all 684 bytes on every call, and checks that every byte comes back.
+  - That the loaded image is writable at run time is **inferred**, as for the scope state
+    byte (§7). Bench `scope-layout` 5.6 step 3 (the writability gate) covers it.
+  - Writes outside the context: none in the emulated configuration (ctx + 46 = 0, so no
+    wide pen). The wide-pen path's context stores are all inside the 684 bytes, but its
+    callees (0x0C06528E and others) also store through other pointers, and where those
+    point is **unverified**. The hook never sets a pen width, so it only meets that path
+    if stock left a wide pen set.
+
+### 21.1 The fill's interior colour (PR 3d) [verified]
+
+An earlier reading had the fill paint the whole rect in the pen colour. That was wrong, and
+it only looked right because of the colour the context holds at boot.
+
+- **Edge and interior [verified, emulation].** The fill 0x0C025B1C paints the rect's 1 px
+  edge in the pen colour (ctx + 36, set by SET_COLOUR 0x0C0288B0) and everything inside it
+  in the RGB565 word at ctx + 60. A rect 2 px wide or high is all edge.
+  `tests/golden/test_stock_fill_ctx.py` runs the real SET_CLIP, SET_COLOUR, 0x0C055950 and
+  the fill on the booted context and checks every pixel of four rects.
+- **Setting it [verified, static and emulation].** 0x0C055950(ctx, colour) stores the
+  colour as given at ctx + 648 and its RGB565 form at ctx + 60 (through 0x0C055A54 when
+  ctx + 660 = 1). 0x0C055B38 sets ctx + 56 and + 644, and 0x0C02886C(ctx, a, b) calls
+  both. Stock sets the pen and the interior before each fill it makes. At boot ctx + 60 is
+  0 (black).
+- **Where stock leaves it [verified, emulation].** On the main screen the stock MULTI bar
+  routine (its fill at 0x0C013EBE) leaves ctx + 60 = white. A hook that only calls
+  SET_COLOUR before a fill therefore drew white interiors on the composed screen: the
+  VFO-A box hid the digits, and the tiles and the scope frame were black only where
+  ctx + 60 still held the boot value.
+- **Consequence [verified].** Every New-layout fill now calls `SET_FILL` (0x0C055950)
+  with the same colour as SET_COLOUR: the status hook's colour helper (which the top
+  section uses too), the needle routine (which the digits hook's box clear also goes
+  through; it puts ctx + 60 and + 648 back as it found them, since the meter and digits
+  hooks do not save the whole context) and the scope frame routine. The status hook and
+  the frame routine restore the whole 684-byte context afterwards anyway (§21).
+  `tests/golden/test_new_layout_screen.py` runs the whole stock main-screen routine on
+  tft-final and checks y 0-86 against the model pixel for pixel.
+
+## 22. Start state from menu 158 [verified]
+
+> **PR 3b:** the routine no longer excludes NEW. A 158 change applies in both styles (under
+> NEW, byte 4 shows SPECTRUM ONLY and any other byte SPLIT, `scope_layouts.md` §7.13), so a
+> 159 change also re-applies 158 both ways. The NEW-exclusion text below describes #222 as
+> it merged.
+
+Item 158 (`patches/menu-display/`, WS7 #164) chooses the Classic layout state at power-on;
+C-M 5.4 asks that the TFT also change layout at once when the item changes, keep it over
+a power cycle, and still cycle on taps.
+
+**What MAIN sends** [verified, `patches/menu-display/README.md` "How it works", golden test
+for all 256 setting values]: frame 0x21 (and the full refresh 'p', 0x70) byte 0x52 carries
+layout − 1 of item 158 in bits 1-2 (its bits 0-1) and bit 4 (its bit 2), item 159 in bit 3
+(1 = NEW), the extended-TX indicator in bit 0 and menu 115 in bit 6. The frame is
+change-driven.
+
+**Where the TFT receives it** [verified, disassembly of the stock image]:
+
+- The receive routine 0x0C01A00A dispatches on the frame ID. Frame 0x21 (0x0C01A150)
+  copies frame bytes 1-81 to 0x0C31CF78 and bytes 82-100, the 19 scope bytes, to
+  **0x0C31CFC9**: `mov.l @(pool 0x0C01A294),r4` at 0x0C01A16C, `mov #19,r6`, `mov r2,r5`,
+  `mov.l @(pool 0x0C01A258),r3` (the copy routine 0x0C01DEFC) at 0x0C01A17A,
+  `jsr/n @r3` at 0x0C01A17C, then `bra` to the epilogue 0x0C01A516.
+- Frame 'p' (0x0C01A37C, reached from the ID compare at 0x0C01A07C) copies the same 19
+  bytes to 0x0C31CFC9 the same way: `mov.l @(pool 0x0C01A53C),r4` at 0x0C01A396, the copy
+  routine through `mov.l @(pool 0x0C01A524),r3` at 0x0C01A3A2 and `jsr/n @r3` at
+  0x0C01A3A4. Its next instructions set r1, r5, r7, r4, r2, r6 and r3 before reading them.
+- Each destination pool word, 0x0C01A294 and 0x0C01A53C, is read by that one `mov.l` and
+  nothing else (a census of every `mov.l @(disp,pc)` in the image;
+  `tests/golden/test_scope_start_state.py`).
+- 0x0C31CFC9 is in BSS 0x0C2A0010-0x0C3747E0, which the start-up routine 0x0C01DD4C
+  (`_INITSCT`, table 0x0C26090C) fills with zeros, so byte 0x52 reads 0 before the first
+  frame.
+
+**No guard before the first frame 0x21.** The accessor 0x0C019D02(0x21) copies the 19
+bytes from 0x0C31CFC9 to 0x0C31D920 and always returns 0x0C31D920 (the return is `rtv/n
+r5`; the same holds for 0x20 and 0x0C31D661), so the `tst` of the returned pointer at
+0x0C008A96 never skips the scope. Until the first frame 0x21 the main screen therefore
+draws from a zero record. A start state read at the first scope draw could read that zero,
+so the state is set on **receipt** instead. (The earlier "no scope before the first 0x21"
+row in `scope_layouts.md` §12 is corrected there.)
+
+**The hook.** At each of the two sites the destination load becomes `mov.l @(same
+pool),r3`, the load of the copy routine becomes `nop`, and the pool word holds
+`start_asm` (0x0C0B2C40). The stock `jsr/n @r3` then calls our routine with r5 = the
+source and r6 = 19, exactly as before. The routine:
+
+1. reads the old byte 0x52 at 0x0C31CFC9;
+2. calls 0x0C01DEFC with r4 = 0x0C31CFC9, so the copy is stock's;
+3. if bits 1-4 changed and bit 3 is clear (Classic), writes layout − 1 to the state byte
+   0x0C001B80 (values 5-7, never sent, give 0);
+4. returns with r8-r15 and the copy routine's r0.
+
+So the first frame after power-on (old byte 0) sets the menu's state; a changed menu value
+is applied at once; a frame with the same value leaves a tap's state; with item 159 =
+NEW the state byte is never written. Bit 3 is one of the compared bits, so switching
+back from NEW to CLASSIC counts as a change and applies the current item-158 value. Proven by differential emulation in
+`tests/golden/test_scope_start_state.py`.

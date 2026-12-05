@@ -1,19 +1,20 @@
-"""Golden test for WS8's scope-layout stage S2: the state-2 images and the engine's hook.
+"""Golden test for WS8's scope-layout stage S2: the state-2 images and the engine.
 
 ``scope-layout-s2.toml`` repacks the WATER FALL frame images 825-832 as row-RLE and places
-27 state-2 images and seven 20-row WATER FALL fill sprites (piece c1), all derived from
-stock (row maps, ``analysis/tft/layout_state2.md`` §4-§5, §13), in the freed space. It
-builds on stock TFT V02-00 into a pinned image, alone, with the S1 set and with
-``tft-waterfall`` (no overlap, order-independent). The image differs from stock only
-inside the declared regions, every repacked image keeps its stock pixels and every derived
-image decodes to its row map of the stock image. No code uses the images yet; the blit
-hook (piece b1) has state 1 only and is checked by ``tests/test_layouts_model.py``. The
-pins are in the README.
+25 state-2 images and seven 20-row WATER FALL fill sprites (piece c1), all derived from
+stock (row maps, ``analysis/tft/layout_state2.md`` §4-§5, §13), in the freed space, then
+the engine's tables and bar-zone hook after them (piece c2, §17). It builds on stock TFT
+V02-00 into a pinned image, alone, with the S1 set and with ``tft-waterfall`` (no overlap,
+order-independent). The image differs from stock only inside the declared regions, every
+repacked image keeps its stock pixels and every derived image decodes to its row map of
+the stock image. The engine itself is checked by ``tests/golden/test_scope_state2.py`` and
+``tests/test_layouts_model.py``. The pins are in the README.
 """
 
 from collections.abc import Callable
 from pathlib import Path
 
+import combined_pins
 import pytest
 
 from ft991a import evidence, known_files
@@ -30,12 +31,8 @@ S1 = REPO_ROOT / "patches" / "scope-layout" / "scope-layout.toml"
 S2 = REPO_ROOT / "patches" / "scope-layout" / "scope-layout-s2.toml"
 WATERFALL = REPO_ROOT / "patches" / "tft-waterfall" / "tft-waterfall.toml"
 
-#: patch-set files built together -> output SHA-256
-PINS = {
-    (S2,): "f0c3e076052d6b53c56f54858486605806cba227b293b271ecd81ff5319f2faa",
-    (S1, S2): "618c304c525e6a5f8c5160b1fa1be36957e15958ceb1e16b2b446b814beffc2b",
-    (S1, S2, WATERFALL): "9bb698c6764dd817a75f3a182040be89ab8b3b2a0cf5daac5aa22b7850047c3a",
-}
+#: patch-set files built together -> output SHA-256 (tests/golden/combined_pins.toml)
+PINS = combined_pins.section("scope-layout-s2")
 
 
 def _sets(paths: tuple[Path, ...]) -> list[PatchSet]:
@@ -76,7 +73,8 @@ def test_images_keep_or_derive_their_pixels(firmware_file: Loader) -> None:
     assert repack.images == tuple(range(825, 833))
     for index in repack.images:
         assert t.stock_image(image, index).pixmap() == t.stock_image(stock, index).pixmap()
-    assert len(s2.images) == 34
+    # S2's art, S3b's 106- and 104-row images, then PR 3b's four New marker lines
+    assert len(s2.images) == 32 + 19 + 4
     for item in s2.images:
         header = int.from_bytes(image[item.address - t.LOAD_ADDRESS :][:4], "big")
         built = t.read_image(image, header)
@@ -96,9 +94,13 @@ def test_images_keep_or_derive_their_pixels(firmware_file: Loader) -> None:
     assert {heights[n] for n in heights if n.startswith(("meter-", "overlay-"))} <= {30, 13}
     assert heights["box-124-118"] == 118
     assert heights["box-145-36"] == 36
-    assert {heights[n] for n in heights if n.startswith("frame-")} == {73}
-    assert {heights[n] for n in heights if n.startswith("centre-line-")} == {71}
+    assert {heights[n] for n in heights if n.startswith("frame-")} == {73, 106}  # S2, S3b
+    # state 2 keeps the stock centre lines (§13.1); the full-screen states get 104-row ones,
+    # the New layout 40-row (SPLIT) and 113-row (SPECTRUM ONLY) ones (PR 3b)
+    assert {heights[n] for n in heights if n.startswith("centre-line-")} == {40, 104, 113}
     assert {heights[n] for n in heights if n.startswith("wf-sprite-")} == {20}
+    for item in s2.images:  # the painter blocks take a sprite's data as its cell + 4
+        assert t.read_image(image, _cell(image, item.address)).header.data == item.address + 4
 
 
 def _cell(image: bytes, address: int) -> int:

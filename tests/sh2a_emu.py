@@ -17,6 +17,7 @@ caches, FPU instructions other than ``sts``/``lds`` of FPSCR.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -57,6 +58,11 @@ class Cpu:
     mach: int = 0
     macl: int = 0
     fpscr: int = 0x00040001
+    fr: list[int] = field(default_factory=lambda: [0] * 16)  # FR0-FR15, IEEE single bits
+    fpul: int = 0
+    sr: int = 0
+    gbr: int = 0
+    vbr: int = 0
     stubs: dict[int, Callable[[Cpu], None]] = field(default_factory=dict)
     steps: int = 0
 
@@ -206,6 +212,10 @@ class Cpu:
             if low == 0xB:  # or Rm,Rn
                 r[n] |= r[m]
                 return None
+            if low == 0xC:  # cmp/str Rm,Rn: T = 1 when any byte of the two is equal
+                both = r[n] ^ r[m]
+                self.t = int(any((both >> s) & 0xFF == 0 for s in (0, 8, 16, 24)))
+                return None
             if low == 0xD:  # xtrct Rm,Rn
                 r[n] = ((r[m] << 16) | (r[n] >> 16)) & MASK
                 return None
@@ -215,10 +225,14 @@ class Cpu:
             if low == 0xF:  # muls.w Rm,Rn
                 self.macl = (_s16(r[n] & 0xFFFF) * _s16(r[m] & 0xFFFF)) & MASK
                 return None
-        if top == 3 and low == 1:  # mov.x with a 12-bit displacement (4 bytes)
-            self._disp12(pc, n, m)
-            return None
         if top == 3:
+            if low == 1:  # the 32-bit @(disp12,Rn) moves
+                if in_slot:
+                    msg = f"32-bit instruction in a delay slot at 0x{pc:08X}"
+                    raise ModelError(msg)
+                self._disp12(n, m, self.read(pc + 2, 2), pc)
+                self.pc = pc + 4
+                return None
             a, b = _s32(r[n]), _s32(r[m])
             if low == 0:  # cmp/eq
                 self.t = int(r[n] == r[m])
@@ -350,6 +364,17 @@ class Cpu:
             if sub == 0x80:  # mulr r0,Rn
                 r[n] = (r[0] * r[n]) & MASK
                 return None
+            if sub in {0x84, 0x94}:  # divu / divs r0,Rn (SH-2A): Rn = Rn / r0, toward 0
+                if r[0] == 0:
+                    msg = f"division by zero at 0x{pc:08X}"
+                    raise ModelError(msg)
+                if sub == 0x84:
+                    r[n] = r[n] // r[0]
+                else:
+                    a_, b_ = _s32(r[n]), _s32(r[0])
+                    q = abs(a_) // abs(b_)
+                    r[n] = (-q if (a_ < 0) != (b_ < 0) else q) & MASK
+                return None
             if low in (0xC, 0xD):  # shad / shld Rm,Rn
                 shift = _s32(r[m])
                 if shift >= 0:
@@ -460,24 +485,221 @@ class Cpu:
         if top == 0xE:  # mov #imm,Rn
             r[n] = _s8(op & 0xFF) & MASK
             return None
+        if self._system(op, pc, in_slot=in_slot) or self._fpu(op):
+            return None
         msg = f"0x{op:04X} at 0x{pc:08X} is outside the model"
         raise ModelError(msg)
 
-    def _disp12(self, pc: int, n: int, m: int) -> None:
-        """``mov.{b,w,l}`` to or from ``@(disp12,Rn)``: the 32-bit SH-2A forms."""
-        second = self.read(pc + 2, 2)
-        kind, disp = second >> 12, second & 0xFFF
-        self.pc = pc + 4
-        sizes = {0: 1, 1: 2, 2: 4, 4: 1, 5: 2, 6: 4}
-        if kind not in sizes:
-            msg = f"0x3{n:X}{m:X}1 0x{second:04X} at 0x{pc:08X} is outside the model"
+    def _fpu(self, op: int) -> bool:  # noqa: C901, PLR0911, PLR0912, PLR0915 - one decoder table
+        """The single-precision FPU forms stock drawing code uses (the alpha blend of the
+        scaled glyph routine 0x0C049B98): FPSCR.PR = SZ = 0 only. Results are rounded as
+        FPSCR.RM says (0 nearest, 1 towards zero), and with FPSCR.DN set a denormal reads
+        and is written as zero, as the SH-2A manual describes. Return whether ``op`` was one."""
+        r, fr = self.r, self.fr
+        top, n, m, low = op >> 12, (op >> 8) & 15, (op >> 4) & 15, op & 15
+        sub = op & 0xFF
+        if top == 4 and sub == 0x5A:  # lds Rm,fpul
+            self.fpul = r[n]
+            return True
+        if top == 0 and sub == 0x5A:  # sts fpul,Rn
+            r[n] = self.fpul
+            return True
+        if top == 4 and sub == 0x52:  # sts.l fpul,@-Rn
+            r[n] = (r[n] - 4) & MASK
+            self.write(r[n], self.fpul, 4)
+            return True
+        if top == 4 and sub == 0x56:  # lds.l @Rm+,fpul
+            self.fpul = self.read(r[n], 4)
+            r[n] = (r[n] + 4) & MASK
+            return True
+        if top != 0xF:
+            return False
+        if self.fpscr & 0x00180000:
+            msg = f"FPSCR 0x{self.fpscr:08X}: only single precision, 32-bit fmov, is modelled"
             raise ModelError(msg)
-        size = sizes[kind]
-        if kind < 4:  # mov.x Rm,@(disp12,Rn)
-            self.write((self.r[n] + size * disp) & MASK, self.r[m], size)
-        else:  # mov.x @(disp12,Rm),Rn
-            address = (self.r[m] + size * disp) & MASK
-            self.r[n] = self._extend(self.read(address, size), size)
+        if low == 0xC:  # fmov FRm,FRn
+            fr[n] = fr[m]
+        elif low == 8:  # fmov.s @Rm,FRn
+            fr[n] = self.read(r[m], 4)
+        elif low == 9:  # fmov.s @Rm+,FRn
+            fr[n] = self.read(r[m], 4)
+            r[m] = (r[m] + 4) & MASK
+        elif low == 0xA:  # fmov.s FRm,@Rn
+            self.write(r[n], fr[m], 4)
+        elif low == 0xB:  # fmov.s FRm,@-Rn
+            r[n] = (r[n] - 4) & MASK
+            self.write(r[n], fr[m], 4)
+        elif low in {0, 1, 2, 3}:  # fadd, fsub, fmul, fdiv FRm,FRn
+            a, b = self._f(fr[n]), self._f(fr[m])
+            if low == 3 and b == 0:
+                msg = "fdiv by zero"
+                raise ModelError(msg)
+            fr[n] = self._round((a + b, a - b, a * b, a / b if b else a)[low])
+        elif low == 0xE:  # fmac FR0,FRm,FRn: FR0 x FRm + FRn, rounded once
+            fr[n] = self._round(self._f(fr[0]) * self._f(fr[m]) + self._f(fr[n]))
+        elif low == 4:  # fcmp/eq FRm,FRn
+            self.t = int(self._f(fr[n]) == self._f(fr[m]))
+        elif low == 5:  # fcmp/gt FRm,FRn
+            self.t = int(self._f(fr[n]) > self._f(fr[m]))
+        elif sub == 0x2D:  # float fpul,FRn
+            fr[n] = self._round(Fraction(_s32(self.fpul)))
+        elif sub == 0x3D:  # ftrc FRm,fpul: towards zero, saturated
+            value = int(self._f(fr[n]))
+            self.fpul = max(-0x80000000, min(0x7FFFFFFF, value)) & MASK
+        elif sub == 0x4D:  # fneg FRn
+            fr[n] ^= 0x80000000
+        elif sub == 0x5D:  # fabs FRn
+            fr[n] &= 0x7FFFFFFF
+        elif sub in {0x8D, 0x9D}:  # fldi0 / fldi1 FRn
+            fr[n] = 0 if sub == 0x8D else 0x3F800000
+        elif sub == 0x1D:  # flds FRm,fpul
+            self.fpul = fr[n]
+        elif sub == 0x0D:  # fsts fpul,FRn
+            fr[n] = self.fpul
+        else:
+            return False
+        return True
+
+    @staticmethod
+    def _f(bits: int) -> Fraction:
+        """The exact value of an IEEE single (a denormal is zero; NaN and infinity refused)."""
+        exponent, mantissa = (bits >> 23) & 0xFF, bits & 0x7FFFFF
+        if exponent == 0xFF:
+            msg = f"FPU operand 0x{bits:08X} is not finite"
+            raise ModelError(msg)
+        if exponent == 0:
+            return Fraction(0)
+        value = Fraction(0x800000 | mantissa) * Fraction(2) ** (exponent - 150)
+        return -value if bits >> 31 else value
+
+    def _round(self, value: Fraction) -> int:
+        """``value`` as an IEEE single, rounded as FPSCR.RM says (a denormal result is 0)."""
+        sign = 0x80000000 if value < 0 else 0
+        size = abs(value)
+        if size == 0:
+            return 0
+        exponent = size.numerator.bit_length() - size.denominator.bit_length()
+        if Fraction(2) ** exponent > size:
+            exponent -= 1
+        if exponent < -126:
+            return sign
+        scaled = size / Fraction(2) ** (exponent - 23)
+        whole = int(scaled)
+        rest = scaled - whole
+        if self.fpscr & 3 == 0 and (
+            rest > Fraction(1, 2) or (rest == Fraction(1, 2) and whole & 1)
+        ):
+            whole += 1
+        if whole == 0x1000000:
+            whole, exponent = 0x800000, exponent + 1
+        if exponent > 127:
+            return sign | (0x7F7FFFFF if self.fpscr & 3 else 0x7F800000)
+        return sign | (exponent + 127) << 23 | (whole & 0x7FFFFF)
+
+    def _system(self, op: int, pc: int, *, in_slot: bool) -> bool:  # noqa: C901, PLR0911, PLR0912, PLR0915
+        """The forms stock start-up code uses (reset to the drawing context, §21 of
+        ``layout_state2.md``): system registers, GBR-relative moves, bit operations,
+        ``movi20s`` and the carry arithmetic. Return whether ``op`` was one of them."""
+        r = self.r
+        top, n, m, low = op >> 12, (op >> 8) & 15, (op >> 4) & 15, op & 15
+        sub = op & 0xFF
+        if (top, low) in {(0, 1), (3, 9)}:  # movi20s; the @(disp12,Rn) bit operations
+            if in_slot:
+                msg = f"32-bit instruction in a delay slot at 0x{pc:08X}"
+                raise ModelError(msg)
+            second = self.read(pc + 2, 2)
+            self.pc = pc + 4
+            if top == 0:  # movi20s #imm20,Rn: the sign-extended imm20, shifted left 8
+                value = (m << 16) | second
+                r[n] = ((value - 0x100000 if value & 0x80000 else value) << 8) & MASK
+                return True
+            return self._bit_disp12(n, m & 7, second, pc)
+        system = {0x02: "sr", 0x12: "gbr", 0x22: "vbr"}
+        if top == 0 and sub in system:  # stc sr/gbr/vbr,Rn
+            r[n] = getattr(self, system[sub])
+            return True
+        if top == 4 and sub - 0x0C in system:  # ldc Rm,sr/gbr/vbr
+            setattr(self, system[sub - 0x0C], r[n])
+            return True
+        if top == 4 and sub == 0x13:  # stc.l gbr,@-Rn
+            r[n] = (r[n] - 4) & MASK
+            self.write(r[n], self.gbr, 4)
+            return True
+        if top == 4 and sub == 0x17:  # ldc.l @Rm+,gbr
+            self.gbr = self.read(r[n], 4)
+            r[n] = (r[n] + 4) & MASK
+            return True
+        if top == 3 and low in {0xA, 0xE}:  # subc / addc Rm,Rn: T is the borrow / carry
+            total = r[n] - r[m] - self.t if low == 0xA else r[n] + r[m] + self.t
+            self.t = int(not 0 <= total <= MASK)
+            r[n] = total & MASK
+            return True
+        if top == 6 and low == 0xA:  # negc Rm,Rn
+            total = -r[m] - self.t
+            self.t = int(total < 0)
+            r[n] = total & MASK
+            return True
+        if top == 8 and (n == 6 or (n == 7 and not low & 8)):  # bclr/bset/bst #imm3,Rn
+            bit = 1 << (low & 7)
+            if n == 7:
+                r[m] = (r[m] & ~bit) | (bit if self.t else 0)
+            else:
+                r[m] = r[m] | bit if low & 8 else r[m] & ~bit
+            return True
+        if top == 0xC and n in {0, 1, 2, 4, 5, 6}:  # mov.x r0,@(disp,gbr) and back
+            size = 1 << (n & 3)
+            address = (self.gbr + size * (op & 0xFF)) & MASK
+            if n < 4:
+                self.write(address, r[0], size)
+            else:
+                r[0] = self._extend(self.read(address, size), size)
+            return True
+        if top == 0xC and n >= 0xC:  # tst.b / and.b / xor.b / or.b #imm,@(r0,gbr)
+            address, imm = (self.gbr + r[0]) & MASK, op & 0xFF
+            byte = self.read(address, 1)
+            if n == 0xC:
+                self.t = int(byte & imm == 0)
+            else:
+                self.write(address, {0xD: byte & imm, 0xE: byte ^ imm, 0xF: byte | imm}[n], 1)
+            return True
+        return False
+
+    def _bit_disp12(self, n: int, imm: int, second: int, pc: int) -> bool:
+        """SH-2A ``0011nnnn0iii1001 kkkkdddddddddddd``: k = 0 ``bclr.b``, 1 ``bset.b``,
+        2 ``bst.b``, 3 ``bld.b`` of bit iii of the byte at Rn + disp (unscaled)."""
+        kind, address = second >> 12, (self.r[n] + (second & 0xFFF)) & MASK
+        byte, bit = self.read(address, 1), 1 << imm
+        if kind == 3:
+            self.t = int(bool(byte & bit))
+        elif kind in {0, 1, 2}:
+            on = kind == 1 or (kind == 2 and self.t)
+            self.write(address, byte | bit if on else byte & ~bit, 1)
+        else:
+            first = 0x3009 | n << 8 | imm << 4
+            msg = f"0x{first:04X} {second:04X} at 0x{pc:08X} is outside the model"
+            raise ModelError(msg)
+        return True
+
+    def _disp12(self, n: int, m: int, second: int, pc: int) -> None:
+        """SH-2A ``0011nnnnmmmm0001 kkkkdddddddddddd``: k = 0-2 ``mov.b/w/l Rm,@(disp,Rn)``,
+        4-6 ``mov.b/w/l @(disp,Rm),Rn`` (sign-extended), 8-9 ``movu.b/w @(disp,Rm),Rn``
+        (zero-extended); the 12-bit disp is unsigned and scaled by the size."""
+        kind, disp = second >> 12, second & 0xFFF
+        r = self.r
+        if kind in {0, 1, 2}:
+            size = 1 << kind
+            self.write((r[n] + disp * size) & MASK, r[m], size)
+        elif kind in {4, 5, 6}:
+            size = 1 << (kind - 4)
+            r[n] = self._extend(self.read((r[m] + disp * size) & MASK, size), size)
+        elif kind in {8, 9}:
+            size = 1 << (kind - 8)
+            r[n] = self.read((r[m] + disp * size) & MASK, size)
+        else:
+            msg = (
+                f"0x{0x3001 | n << 8 | m << 4:04X} {second:04X} at 0x{pc:08X} is outside the model"
+            )
+            raise ModelError(msg)
 
     @staticmethod
     def _extend(value: int, size: int) -> int:

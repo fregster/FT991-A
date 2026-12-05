@@ -7,8 +7,12 @@
 2. **Stable 13.8 V supply, no interruptions.** Never interrupt a firmware write.
 3. **FT-991A only.** Do not flash these images onto the original FT-991.
 4. **Flash one processor at a time** (MAIN or DSP), and test it before changing the other.
-5. Run `ft991a verify` on every image before flashing. A build that has not passed the
-   golden tests and the bench checklist in [docs/PROGRAM.md](docs/PROGRAM.md) is not a release.
+5. Run `ft991a verify` on every image before flashing. For MAIN and DSP it checks the
+   file's checksum and that it re-encodes byte for byte. The TFT image has no checksum, so
+   for the TFT `verify` checks only its size, its reset vectors and whether it is a pinned
+   stock file; run `ft991a preflight` on a built TFT image as well. A build that has not
+   passed the golden tests and the bench checklist in [docs/PROGRAM.md](docs/PROGRAM.md) is
+   not a release.
 
 ## Stop and roll back if
 

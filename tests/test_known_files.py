@@ -80,8 +80,8 @@ def test_verified_stock_also_requires_verified_provenance() -> None:
 
 def test_other_radios_are_pinned_for_analysis_only() -> None:
     other = [k for k in KNOWN_FILES if k.model is not Model.FT991A]
-    assert {k.model for k in other} == {Model.FTDX10, Model.FTX1, Model.SPA1}
-    assert len(other) == 10
+    assert {k.model for k in other} == {Model.FTDX10, Model.FTDX101, Model.FTX1, Model.SPA1}
+    assert len(other) == 15
     assert all(k.origin is Origin.YAESU and not k.provenance_verified for k in other)
     assert all(k.name.startswith(f"{k.model}_") and k.name.endswith(".SFL") for k in other)
     assert all("analysis only" in k.note for k in other)

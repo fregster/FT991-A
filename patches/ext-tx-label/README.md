@@ -33,7 +33,9 @@ Evidence: [`analysis/tft/ext_tx_label.md`](../../analysis/tft/ext_tx_label.md).
   six 9-pixel cells end at x 318, right of the longest memory tag (x 257) and above the GPS
   icon (y 10) and the digits (y 18).
 - **Why instead of the clock:** the header has no free 50 × 9 area, and the label belongs at
-  the top of every page. The clock comes back as soon as the bit clears.
+  the top of every page. The clock comes back as soon as the bit clears. Approved as
+  designed (magenta `EXT TX` in place of the clock while ext-TX is on): maintainer,
+  2026-12-03.
 - **Why magenta:** red is reserved for TX and HI-SWR (`scope_layouts.md` §7.12). The text
   routine's channel order is not verified, and 0xFF00FF is the same colour either way.
 
@@ -45,11 +47,8 @@ Evidence: [`analysis/tft/ext_tx_label.md`](../../analysis/tft/ext_tx_label.md).
 | 0x0C001FE4–0x0C001FF5 | literals: 0x0C014192, 0x0C018F08, 0x00FF00FF, and `EXT TX` (18 bytes) |
 
 0x0C001EE0–0x0C001EEF and 0x0C001FF6–0x0C001FFF stay free. Both ranges are free in the
-pad map of scope-layout S2 piece (c1), PR #168 (`layout_state2.md` §13 there). **Until #168
-merges, `integration`'s S2 set keeps its parameter blocks at 0x0C001E90–0x0C001EEF**, so
-this set cannot be built together with that older S2; with #168's S2 it builds with no
-overlap (checked locally, output `0d6c5fe5…9b75e` with S1 + S2 + `tft-waterfall`). The pin
-for that combination is added once #168 is on `integration`.
+pad map of scope-layout S2 since piece (c1), PR #168 (`layout_state2.md` §13), so this set
+builds together with S1 + S2 + `tft-waterfall` (pinned below).
 
 ## The New layout
 
@@ -64,8 +63,9 @@ bit, as a badge on the status line next to HI-SWR, from the `nl-text-9` strip
 |---|---|
 | `ext-tx-label.toml` | `1ce7b965bd796b6b51027ce510a9bebbb8804ea6ca8ae7c210c2c15cb2ed4310` |
 | `ext-tx-label.toml` + `../tft-waterfall/tft-waterfall.toml` | `9515ad5d937db43c5ef270ae3aef960dac849b7a791b9de5993a31bbaf85ecad` |
-| `ext-tx-label.toml` + `../scope-layout/scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `6c6005da226b845187d82d99e9104eacd236bead0a0af0438fc0d44a6cbbc10d` |
-| `ext-tx-label.toml` + `../scope-layout/new-layout.toml` | `9fd7e8a5fa45c3203752a243c737c1ae301e9a5c3cb423baa0185fb396e5182e` |
+| `ext-tx-label.toml` + `../scope-layout/scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `3648af0a00ffa440a0b760b6337b6f73e1e43f2c475d8a8f203eb72ae763b25d` |
+| `ext-tx-label.toml` + `../scope-layout/new-layout.toml` | `343da675b3b7c9e00bcf2a25fe3d978cc0afd1290cebf3cc87ab4d4650ef70c1` |
+| `ext-tx-label.toml` + `../scope-layout/scope-layout.toml` + `../scope-layout/scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `241b732411d28aa5e5bd4dfe9503e91f96284d24437c0dd0e21c11fe0f7f1ae8` |
 
 `tests/golden/test_ext_tx_label.py` checks the pins in both orders, that only the declared
 bytes change, that the label corner is black in all seven header colours, and, by

@@ -46,7 +46,7 @@ from ft991a.display_fw import DisplayFirmware
 from ft991a.dsp_fw import L2_END, L2_START, DspFirmware
 from ft991a.errors import FormatError, PatchError, PatchSetError
 from ft991a.main_fw import MainFirmware
-from ft991a.patchset import find_overlap
+from ft991a.patchset import distinct_repacks, find_overlap
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -292,9 +292,8 @@ def _tft_plan(
     base: bytes, patch_sets: Sequence[PatchSet], fonts: Mapping[str, glyphs.Font]
 ) -> _TftPlan:
     repacks = [
-        (repack, p.name, _repacked(base, repack, p.name))
-        for p in patch_sets
-        for repack in p.repacks
+        (repack, name, _repacked(base, repack, name))
+        for repack, name in distinct_repacks(patch_sets)
     ]
     derived = [
         (image, p, _derived(base, image, p.name, fonts)) for p in patch_sets for image in p.images
@@ -331,8 +330,7 @@ def layout(
     """
     free = [
         (result.free_start, result.end)
-        for p in patch_sets
-        for result in (_repacked(base, r, p.name) for r in p.repacks)
+        for result in (_repacked(base, r, name) for r, name in distinct_repacks(patch_sets))
     ]
     images = [image for p in patch_sets for image in p.images]
     encoded = [derive(base, image, fonts or {}) for image in images]

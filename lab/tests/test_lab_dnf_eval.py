@@ -1,6 +1,8 @@
 import math
+from dataclasses import replace
 from pathlib import Path
 
+import lab_quick
 import numpy as np
 import pytest
 
@@ -42,11 +44,11 @@ def test_with_step_and_formatting() -> None:
     assert e._fmt(1.25, " s") == "1.2 s"  # noqa: SLF001
 
 
-# End-to-end report run: about 15 s locally, over 60 s on shared CI runners.
-@pytest.mark.timeout(300)
-def test_main_writes_report(tmp_path: Path) -> None:
+def test_main_writes_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    quick = lab_quick.settle(monkeypatch)
     out = tmp_path / "r.md"
-    assert e.main(["--out", str(out), "--workers", "1"], base=TINY) == 0
+    cfg = replace(TINY, duration_s=quick)
+    assert e.main(["--out", str(out), "--workers", "1"], base=cfg) == 0
     text = out.read_text(encoding="utf-8")
     assert text.startswith("# D5.5 DNF")
     for heading in ("## Notch", "## Voice", "## Step size", "## Full scale", "## Cost"):
