@@ -10,8 +10,10 @@ image. It has no host side effects: memory is the only I/O.
 Only the instruction forms the modelled routines use are implemented. Any other halfword
 raises :class:`ModelError`, so a gap cannot pass silently. Calls to addresses in
 :attr:`Cpu.stubs` run a Python function instead (it sees the CPU and sets r0), which keeps
-a test to the routine under study. Not modelled: exceptions, interrupts, the S bit,
-caches, FPU instructions other than ``sts``/``lds`` of FPSCR.
+a test to the routine under study. A PC-relative load (``mov.w``/``mov.l @(disp,PC)``,
+``mova``) in a delay slot raises :class:`ModelError` too: the real CPU does not compute it
+from the slot's address (``analysis/tft/layout_state2.md`` §23). Not modelled: exceptions,
+interrupts, the S bit, caches, FPU instructions other than ``sts``/``lds`` of FPSCR.
 """
 
 from __future__ import annotations
@@ -137,6 +139,11 @@ class Cpu:
         nxt = pc + 2
         if not in_slot:
             self.pc = nxt
+        elif top in (9, 0xD) or op & 0xFF00 == 0xC700:
+            # The real CPU does not run a PC-relative load in a delay slot as the slot's
+            # own address would give (layout_state2.md §23): refuse it, never model it.
+            msg = f"PC-relative load in a delay slot at 0x{pc:08X}"
+            raise ModelError(msg)
         if op == 0x0009:  # nop
             return None
         if op == 0x000B:  # rts

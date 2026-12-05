@@ -317,15 +317,42 @@ Design and evidence: `analysis/tft/scope_layouts.md` §7.13; allocation:
   step read past the wrap table for some such bytes (for example 0x7F gave 0xD1, and 0xFF
   stayed 0xFF), and with S2 for more of them.
 
+## What the delay-slot fix changes (round-C lock-up)
+
+The round-C image locked the display on the radio: at once on a scope tap, and at once
+under menu 159 = NEW. Three places in our code had a PC-relative load (`mov.l label,rN`)
+in the delay slot of a branch, which the TFT CPU does not run the way our interpreter did
+(`analysis/tft/layout_state2.md` §23):
+
+- **S1's filter** (0x0C001C28, every scope tap in both styles): `bra` to the tap step with
+  `mov.l` of the state byte's address in its slot. The load now comes before the `bra`,
+  whose slot is a `nop`; the literal pool stays at 0x0C001C30.
+- **The New frame routine** (0x0C0C9A00, every New scope draw): five `bsr` calls to its
+  call helper loaded the routine's address into r11 in the slot. r11 is now loaded first,
+  and the slot sets r4 = the context, which the helper did before.
+- **The New sweep routine** (menu 118 outside 1-7): `bra` with the default palette's load in
+  its slot, now a `bt` past the indexed load.
+
+`tests/sh2a_emu.py` now refuses a PC-relative load in a delay slot, so every emulated test
+would have caught these, and `tests/test_sh2a_delay_slots.py` reads every `sh2a` source in
+every patch set for the form. The previous pins were:
+
+- `scope-layout.toml`: `11e805f1ef14fa152eb7178999e6873a83b948d5ee098c800041120c99adc46f`;
+- with `tft-waterfall`: `652f8b9f358bbe449ec2e3dbd302895b24b324b748289ca936fb4a6a90e30dd0`;
+- `scope-layout-s2.toml`: `94fb773e6db3ea8dbe44d1b4b815b2f83e90c7a8bc6970594a9ec9f51dc58cbb`;
+- S1 + S2: `6693858a54acd26a4a6d9deaed98c821c654670cb3f6a8fbd1a7f6f7dcfe61e8`;
+- S1 + S2 + `tft-waterfall`: `6d5bf44e868c564bb4884736caaba5f4c27f24a9c96fc26078a278c11871b598`;
+- tft-final (TF): `040aee77b6cf21bf4fcacf333981bbe762bd7e01463fae2a6fdda27ea5fc6cc5`.
+
 ## Pins (TFT V02-00)
 
 | build | SHA-256 |
 |---|---|
-| `scope-layout.toml` | `11e805f1ef14fa152eb7178999e6873a83b948d5ee098c800041120c99adc46f` |
-| `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `652f8b9f358bbe449ec2e3dbd302895b24b324b748289ca936fb4a6a90e30dd0` |
-| `scope-layout-s2.toml` | `94fb773e6db3ea8dbe44d1b4b815b2f83e90c7a8bc6970594a9ec9f51dc58cbb` |
-| `scope-layout.toml` + `scope-layout-s2.toml` | `6693858a54acd26a4a6d9deaed98c821c654670cb3f6a8fbd1a7f6f7dcfe61e8` |
-| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `6d5bf44e868c564bb4884736caaba5f4c27f24a9c96fc26078a278c11871b598` |
+| `scope-layout.toml` | `97ebdca2e353d83a3eac0723397d28d7206a32f1a9473ec9051757545c5c91a8` |
+| `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `c12db07e991b6c937ffa0bcbb82f8b37d863b51d7dc87c7119afb30430d937c3` |
+| `scope-layout-s2.toml` | `eca8c82236607f1b0ee8a2c12b5af65bb4c3991b22b144e64f5d26f5a819ae76` |
+| `scope-layout.toml` + `scope-layout-s2.toml` | `6e72263a7121eb43758e05443948eccea8c782ad058e8c443dfa5e61b34785b6` |
+| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `cfade90733c0091affdb0dd49e1dfaec3c326dae62cf3c0ea346df744264eed3` |
 | `bench-trace.toml` + `../tft-waterfall/tft-waterfall.toml` (bench only) | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
 
 The golden test `tests/golden/test_scope_layout.py` checks these pins, and checks the

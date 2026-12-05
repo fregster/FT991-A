@@ -325,3 +325,28 @@ def test_fpu_refusals(ops: tuple[int, ...], fr: int, fpscr: int, match: str) -> 
     cpu.fr[2], cpu.fpscr = fr, fpscr
     with pytest.raises(ModelError, match=match):
         cpu.call(LOAD)
+
+
+@pytest.mark.parametrize(
+    ("branch", "slot"),
+    [
+        (0xA000, 0xD101),  # bra .+4; mov.l @(4,pc),r1
+        (0xB000, 0x9101),  # bsr .+4; mov.w @(2,pc),r1
+        (0x000B, 0xC701),  # rts; mova @(4,pc),r0
+        (0x8D00, 0xD101),  # bt/s .+4 (taken or not, the slot runs); mov.l @(4,pc),r1
+    ],
+)
+def test_a_pc_relative_load_in_a_delay_slot_is_refused(branch: int, slot: int) -> None:
+    """``layout_state2.md`` §23: the real CPU does not compute it from the slot's address,
+    so the interpreter must not run it as if it did."""
+    for t in (0, 1):
+        code = b"".join(h.to_bytes(2, "big") for h in (branch, slot, 0x006B, 0x0009, 0, 0))
+        cpu = Cpu(code)
+        cpu.t = t
+        with pytest.raises(ModelError, match="PC-relative load in a delay slot at 0x0C000002"):
+            cpu.call(LOAD)
+
+
+def test_a_pc_relative_load_outside_a_slot_still_runs() -> None:
+    cpu = run(0xD101, 0x0009, 0x0009, 0x006B, 0x1234, 0x5678)  # mov.l @(4,pc),r1
+    assert cpu.r[1] == 0x12345678

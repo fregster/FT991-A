@@ -121,9 +121,9 @@ our code is written from scratch ([scope-layout](../../patches/scope-layout/READ
 | feature | status |
 |---|---|
 | Classic state 1 and the tap catcher | Final: built (draws exactly as stock) |
-| Classic state 5 SPECTRUM ONLY by tap, menu 158 value 5 | Final: built (menu merged; display side in review) |
-| Classic states 2, 3 and 4 | Final: in development (engine built; drawing still to land) |
-| New layout | Final: in development (artwork and its model are built; the drawing code is still to land) |
+| Classic state 5 SPECTRUM ONLY by tap, menu 158 value 5 | Final: built, not yet bench-confirmed |
+| Classic states 2, 3 and 4 | Final: built (drawn by the layout engine), not yet bench-confirmed |
+| New layout | Final: built (meter, digits, status line, tiles, top rows, scope), not yet bench-confirmed |
 | New-layout tiles (MAIN side) | Final: built |
 | AGC, NB and DNR status sent to the display (MAIN side) | Final: built |
 | PO sent to the display during transmit (MAIN side) | Final: built |
