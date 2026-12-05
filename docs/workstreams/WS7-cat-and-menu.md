@@ -39,6 +39,12 @@ radio automatically.
 | D7.3 | **DNR v2 CAT controls**, wired to the WS4/WS6 parameters. | WS9 conformance suite (new commands plus the stock regression set). |
 | D7.4 | **Menu items** for DNR v2 mode and any tuning exposed to users. | Values persist across a power cycle (bench). The default equals stock behaviour. |
 | D7.5 | **Extended TX (opt-in)**: patches the stock selection to "region allows wide limits **or** menu flag set". Off by default and stored in EEPROM, with a confirmation step, an on-screen indicator and CAT read-back. | Golden test: flag off gives limits identical to stock. Bench: off is identical to stock; on gives the documented ranges. |
+| D7.6 | **SWR PROTECT curve and host model** (plan `docs/plans/swr-and-cw-decode.md`) P1 (ADR 0013): table generator in `src/ft991a/`, dynamics model. | 100 % branch and mutation gates; property tests (monotone, continuous at 4:1, 5–100 W); envelope model tests. |
+| D7.7 | **SWR PROTECT MAIN patch set** (plan `docs/plans/swr-and-cw-decode.md`) P2–P3: `patches/swr-protect/`, menu item (default ON), `YS` read, `SAFETY.md` section. | OFF identical to stock (golden); interpreter tests against D7.6; needs WS3 D3.7. |
+| D7.8 | **`YW` sweep command design** (plan `docs/plans/swr-and-cw-decode.md`) W2 (ADR 0012): prepare/start token, paging, dead man (500 ms), stop forms; registry **transmits** column. | Registry PR; conformance cases written. |
+| D7.9 | **MAIN SWR sweep** (plan `docs/plans/swr-and-cw-decode.md`) W3: `patches/swr-sweep/` meeting all twelve ADR 0012 controls and the D7.7 cap. | No `YW` gives stock (golden); interpreter test per control. |
+| D7.10 | **CW decoder MAIN text path** (plan `docs/plans/swr-and-cw-decode.md`) C4: query/reply hooks, poller, ring, `YC` read, menu items CW DECODE and CW DEC BW. | Off is stock; poll/ack tests against a model DSP; no 0x15 first byte possible. |
+| D7.11 | **CW header ticker** (plan `docs/plans/swr-and-cw-decode.md`) C5: decoded text in the 12-character header field, VFO mode (WS8 reviews against the layouts). | Interpreter test of frame bytes; TFT draw path unchanged. |
 
 ## Approach notes
 

@@ -59,6 +59,24 @@ from typing import TYPE_CHECKING, Final
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
+# The names other test modules import (tests/golden/test_feat_nlms.py,
+# test_dnr_v2b_nlms.py and friends). Listing them also tells static analysis that the
+# register tuples are used outside this file.
+__all__ = [
+    "CALLEE_SAVED",
+    "LOAD_DELAY",
+    "MASK32",
+    "REGISTERS",
+    "Insn",
+    "Machine",
+    "ModelError",
+    "Node",
+    "Packet",
+    "Pool",
+    "Value",
+    "parse_listing",
+]
+
 MASK32: Final = 0xFFFFFFFF
 BRANCH_DELAY: Final = 5
 LOAD_DELAY: Final = 4
