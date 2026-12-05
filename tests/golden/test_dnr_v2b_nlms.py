@@ -779,6 +779,9 @@ def test_nlms_power_is_zeroed_where_the_model_resets_it() -> None:
 
 
 @needs_tic6x
+# 48 emulated chain blocks: about 60 s on an idle PC once the write-port check (SPRUFE8B
+# 3.8.12) runs on every instruction, so the default 60 s limit failed it under load.
+@pytest.mark.timeout(240)
 def test_explicit_wiener_and_lms_equal_stage_b() -> None:
     """With ID 0x7B at WIENER or LMS, any switching, level or class: stage B bit for bit."""
     rng = random.Random(11)  # noqa: S311 - test data
