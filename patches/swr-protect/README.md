@@ -32,9 +32,10 @@ disassembly by the D7.7 director; where it confirms or corrects a WS3 note, that
 | Indicator | 0x30B68 → `hiswr` | stock HI-SWR bit cleared as before, then set while the cap bites |
 | Menu | `menu-ext` slot 9 | item 163 TX GNRL / SWR PROTECT, ON (default) or OFF |
 | CAT | `cat-ext` slot 2 | `YS;` read only |
+| Curve | 0x40900 `swr_curve` | the curve and cap as a routine that ignores the menu bit (ADR 0015) |
 | Table | code row | 101 bytes, `ft991a.swr_protect.TABLE` (ADR 0013 curve) |
 
-Code: 0x40900–0x40D69 (1,130 bytes) in the row 0x40900–0x40FFF. Each helper returns the
+Code: 0x40900–0x40D8D (1,166 bytes) in the row 0x40900–0x40FFF. Each helper returns the
 registers and flags its site needs exactly as the stock instruction it replaces (below).
 
 ### The stage
@@ -60,23 +61,45 @@ stage runs one step of `ft991a.swr_protect.step` in integer arithmetic:
 With the feature OFF the stage clears its own state (it keeps only the trip history for
 `YS`) and calls nothing.
 
-RAM, `0xFFB650`–`0xFFB65F` (zeroed at start-up by 0x98A):
+RAM, `0xFFB700`–`0xFFB70F` (zeroed at start-up by 0x98A). 0xFFB500–0xFFB6FF is left whole for the
+sweep's 512 B (ADR 0015):
 
 | Byte | Use |
 |---|---|
-| 0xFFB650 | cap in W; 0 = no cap |
-| 0xFFB651 | bit 0 trip latch, bit 1 unkey pending, bit 2 indicator, bit 3 tripped since power-on |
-| 0xFFB652 | settle count |
-| 0xFFB653 | consecutive samples at ρ ≥ 80 % (saturates at 255) |
-| 0xFFB654 | valid samples in the window (0–5) |
-| 0xFFB655 | ring index (0–4) |
-| 0xFFB656–0xFFB65A | ρ ring |
-| 0xFFB65B | effective watts seen by the cap hook (after every stock limit) |
-| 0xFFB65C | ρ of the last trip |
-| 0xFFB65D–0xFFB65F | spare |
+| 0xFFB700 | cap in W; 0 = no cap |
+| 0xFFB701 | bit 0 trip latch, bit 1 unkey pending, bit 2 indicator, bit 3 tripped since power-on |
+| 0xFFB702 | settle count |
+| 0xFFB703 | consecutive samples at ρ ≥ 80 % (saturates at 255) |
+| 0xFFB704 | valid samples in the window (0–5) |
+| 0xFFB705 | ring index (0–4) |
+| 0xFFB706–0xFFB70A | ρ ring |
+| 0xFFB70B | effective watts seen by the cap hook (after every stock limit) |
+| 0xFFB70C | ρ of the last trip |
+| 0xFFB70D–0xFFB70F | spare |
 
 Corrupt values cannot index outside the ring or the table: the index wraps to 0 at 5 and
 the average is clamped to 100 before the lookup.
+
+### The curve routine `swr_curve` (ADR 0015)
+
+The SWR sweep (D7.9, later) applies the curve to its own power **even with menu 163 OFF**
+(ADR 0015 §2). So the curve lookup and the cap are one routine whose result never depends
+on the menu bit; the menu bit gates only its use in normal transmit (the stage and the cap
+hook). The stage calls it for every lookup.
+
+- **Entry: 0x40900**, the first instruction of the code row. It stays there in every
+  revision of this set; a caller in another patch set uses the absolute address
+  (`jsr @0x40900:24`) and builds together with `swr-protect`.
+- **In:** r0l = ρ in whole percent (any byte; above 100 counts as 100); r0h = the power
+  to cap, in watts.
+- **Out:** r0h = the curve cap `ft991a.swr_protect.cap_watts(min(ρ, 100))`; r0l =
+  min(r0h in, curve cap); bits 16–31 of er0 are 0.
+- **Preserves** er1–er7 and every RAM byte; uses 8 bytes of stack; the flags are
+  undefined. Reads no RAM (only the table), so it does not depend on menu 163, on the
+  stage's state or on whether the radio is transmitting.
+- `tests/golden/test_swr_protect_patch.py::test_curve_routine_is_the_cap_for_every_input`
+  runs it for every ρ byte and a spread of powers, with menu 163 ON and OFF, against
+  `cap_watts`.
 
 ### Differences from the host model, by design
 
@@ -139,7 +162,7 @@ the average is clamped to 100 before the lookup.
 - Every reader of the indicator reads **bit 4**: CAT `RI` (0x239D4), AI change copies
   (0x1EFE2, 0x1F5A4) and the TFT frame (0x2D010).
 - `hiswr` does the stock `bclr`, then sets bit 4 again while the feature is ON and the
-  indicator bit (0xFFB651 bit 2) is set. Stock can still set bit 4 later in the same
+  indicator bit (0xFFB701 bit 2) is set. Stock can still set bit 4 later in the same
   pass; nothing clears it. The next instruction (`bclr` at 0x30B70) and the `btst` after it
   do not read the flags `hiswr` leaves.
 
@@ -160,7 +183,7 @@ the average is clamped to 100 before the lookup.
 - **Setting:** 0xFFB445 bit 0, stored inverted (1 = OFF). Stock writes bits 0–6 only by
   whole-byte copies and every reset writes 0 (WS3 D3.7 F0.1, verified), so every stock
   path gives ON. The ROM default byte (0x74DB) is 0 and is not changed.
-- **RAM 0xFFB650–0xFFB65F:** no absolute, `@aa:16` or immediate reference to
+- **RAM 0xFFB700–0xFFB70F:** no absolute, `@aa:16` or immediate reference to
   0xFFB500–0xFFB7FF anywhere in the stock disassembly (search repeated for D7.7), and
   0x98A zeroes 0xFF2002–0xFFBFDF at start-up (loop read at 0x98A–0x99C).
 

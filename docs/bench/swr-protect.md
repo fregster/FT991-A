@@ -78,7 +78,7 @@ official `AH067_V0207.SFL`.
 | label | what | how to get it | expected SHA-256 |
 |---|---|---|---|
 | **S** | stock MAIN V02-07 | official download | `17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd` |
-| **P** | menu-ext + cat-ext + main-loop-ext + swr-protect | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/cat-ext/cat-ext.toml patches/main-loop-ext/main-loop-ext.toml patches/swr-protect/swr-protect.toml -o build-P` | `831ef1a390c1a1cb338c94ff08efb22b2b0941de7998104db86a902e286ee7f6` |
+| **P** | menu-ext + cat-ext + main-loop-ext + swr-protect | `uv run ft991a build <stock> patches/menu-ext/menu-ext.toml patches/cat-ext/cat-ext.toml patches/main-loop-ext/main-loop-ext.toml patches/swr-protect/swr-protect.toml -o build-P` | `44d88008d82577e344adb6e5537217c1c9d5f9e7aa9d7a007dfb9cd6a67cfefa` |
 
 Updater: the official `YFSW024.exe`, SHA-256
 `039f6b51e2ea71465a0e6be5346b867fa057450fed440a85110bc4b1075bbb24`, on your own Windows PC.

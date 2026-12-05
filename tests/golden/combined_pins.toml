@@ -41,8 +41,8 @@
 "scope-layout/scope-layout-s2" = "94fb773e6db3ea8dbe44d1b4b815b2f83e90c7a8bc6970594a9ec9f51dc58cbb"
 
 [swr-protect]
-"menu-ext/menu-ext + cat-ext/cat-ext + main-loop-ext/main-loop-ext + swr-protect/swr-protect" = "831ef1a390c1a1cb338c94ff08efb22b2b0941de7998104db86a902e286ee7f6"
-"menu-ext/menu-ext + scope-spans/scope-spans + cat-build-id/cat-build-id + menu-dsp/menu-dsp + scope-frame/scope-frame + menu-display/menu-display + ext-tx/ext-tx-core + ext-tx/ext-tx-menu + tx-status-bit/tx-status-bit + tile-keys/tile-keys + po-in-tx/po-in-tx + menu-waterfall/menu-waterfall + rx-state-bits/rx-state-bits + cat-ext/cat-ext + cat-dnr/cat-dnr + main-loop-ext/main-loop-ext + swr-protect/swr-protect" = "e58e0730a74ad227a956a99d2003f72f9b482607bbadb871b4e63cecc16d7a0b"
+"menu-ext/menu-ext + cat-ext/cat-ext + main-loop-ext/main-loop-ext + swr-protect/swr-protect" = "44d88008d82577e344adb6e5537217c1c9d5f9e7aa9d7a007dfb9cd6a67cfefa"
+"menu-ext/menu-ext + scope-spans/scope-spans + cat-build-id/cat-build-id + menu-dsp/menu-dsp + scope-frame/scope-frame + menu-display/menu-display + ext-tx/ext-tx-core + ext-tx/ext-tx-menu + tx-status-bit/tx-status-bit + tile-keys/tile-keys + po-in-tx/po-in-tx + menu-waterfall/menu-waterfall + rx-state-bits/rx-state-bits + cat-ext/cat-ext + cat-dnr/cat-dnr + main-loop-ext/main-loop-ext + swr-protect/swr-protect" = "0cfe25dc1db4865e783eea10ae916b8f714eddcf9b6a60822418296f8f709c00"
 
 [tft-waterfall]
 "tft-waterfall/tft-waterfall" = "363789e987ddcd6997ac68ff9a61712b1f096a4f726a1b79e4fc7ca5ff734c06"

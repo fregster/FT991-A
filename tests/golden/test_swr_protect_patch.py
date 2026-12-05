@@ -62,9 +62,9 @@ PTT_BITS = ((0xFF2012, 7), (0xFF2012, 6), (0xFF2012, 5), (0xFF2012, 4), (0xFF201
 CAT_TX, CONFLICT, METER, PERMIT = 0xFF202E, 0xFF2052, 0xFF200D, 0xFF2011
 # our RAM
 CAP, FLAGS, SETTLE, OVER, COUNT, IDX, WIN, EFF, LAST = (
-    0xFFB650, 0xFFB651, 0xFFB652, 0xFFB653, 0xFFB654, 0xFFB655, 0xFFB656, 0xFFB65B, 0xFFB65C,
+    0xFFB700, 0xFFB701, 0xFFB702, 0xFFB703, 0xFFB704, 0xFFB705, 0xFFB706, 0xFFB70B, 0xFFB70C,
 )  # fmt: skip
-OURS = range(0xFFB650, 0xFFB660)
+OURS = range(0xFFB700, 0xFFB710)
 LATCH, UNKEY, HI, TRIPPED = 1, 2, 4, 8
 # menu and CAT
 INC, DEC, IS_DEFAULT, SET_DEFAULT = 0x16A06, 0x175F8, 0x1817E, 0x18C32
@@ -641,7 +641,7 @@ def _menu(image: bytes, site: int, setting: int, param: int = 0) -> Cpu:
 
 
 def test_menu_item(image: bytes) -> None:
-    assert _long(image, MENU_SLOT) == 0x40900
+    assert 0x40900 < _long(image, MENU_SLOT) < 0x41000
     cpu = Cpu(image, 0x2E300, er=[ITEM, ITEM * 0x28, 0, 0, 0, 0, 0, STACK])
     cpu.run_until({0x2E306})
     name = bytes(cpu.read8(cpu.er[1] + i) for i in range(40))
@@ -670,6 +670,26 @@ def test_zero_eeprom_byte_is_on(image: bytes) -> None:
     for tick in _keyed([(200, 50)] * 20)[:-2]:
         radio.step(tick)
     assert radio.read(CAP) == sp.TABLE[50]
+
+
+# ------------------------------------------------------- the curve routine (ADR 0015)
+
+CURVE = 0x40900  # fixed entry point: the first instruction of the code row
+
+
+def test_curve_routine_is_the_cap_for_every_input(image: bytes) -> None:
+    """swr_curve: r0l = rho %, r0h = watts in; r0h = curve, r0l = min(watts, curve) out."""
+    for setting in (0x00, 0x01):  # the menu bit never matters
+        for rho in range(256):
+            curve = sp.cap_watts(min(rho, 100))
+            for watts in (0, 1, 4, 5, 6, 33, 48, 99, 100, 101, 255, rho):
+                ram = {SETTING: setting} | dict.fromkeys(OURS, 0xA5)
+                cpu = _cpu(image, CURVE, ram, [rho | watts << 8, *REGS[1:]])
+                cpu = _run_to(cpu, {CALLER})
+                assert cpu.er[0] == (curve << 8) | min(watts, curve), (rho, watts)
+                assert cpu.er[1:] == [*REGS[1:], STACK]
+                stack = {a: v for a, v in cpu.ram.items() if STACK - 16 <= a < STACK}
+                assert cpu.ram == ram | stack
 
 
 # --------------------------------------------------------------------------- YS

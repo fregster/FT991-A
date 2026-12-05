@@ -81,7 +81,7 @@ graph LR
 | resource | SWR PROTECT | SWR sweep | CW decoder |
 |---|---|---|---|
 | MAIN flash row | 0x40900–0x40FFF | 0x41000–0x417FF (≤ 2 KB) | 0x41900–0x41CFF |
-| MAIN RAM | 0xFFB650–0xFFB65F (16 B, D7.7) | about 250 B | 64 B ring |
+| MAIN RAM | 0xFFB700–0xFFB70F (16 B, D7.7) | 0xFFB500–0xFFB6FF (512 B, ADR 0015) | 0xFFB710–0xFFB75F (64 B ring and state) |
 | settings bits | 0xFFB445 bit 0, inverted (1 = OFF), subject to F0.1 | none (RAM-only, ADR 0012) | 0xFFB46D bits 5–7 (ON, BW ×4) |
 | menu items | 163 SWR PROTECT (D7.7) | none | CW DECODE, CW DEC BW (164/165) |
 | CAT codes (proposed; WS7 registers) | `YS` read-only status | `YW` sweep (marked **transmits**) | `YC` read decoded text |
@@ -89,12 +89,14 @@ graph LR
 | shared | main-loop stage slots: `main-loop-ext` table at flash row 0x41800 (D3.7 F0.4 design; WS7 registers) | | |
 
 The flash rows follow the allocations on the current worktrees, which go up to 0x408FF.
-**WS7 D7.7 moved them:** SWR PROTECT needs 1,130 bytes, more than 0x40900–0x40BFF holds, so
+**WS7 D7.7 moved them:** SWR PROTECT needs 1,166 bytes, more than 0x40900–0x40BFF holds, so
 its row is 0x40900–0x40FFF; the sweep keeps its 2 KB at 0x41000–0x417FF; `main-loop-ext`
 takes 0x41800–0x418FF; the CW decoder keeps its 1 KB at 0x41900–0x41CFF. All of it is in
 the free flash 0x3E000–0x5FFFF (`analysis/main/code_placement.md` §1). Menu item 163 went
-to SWR PROTECT, so the CW items are 164 and 165. The registry is `analysis/main/menu.md`
-§7.3.
+to SWR PROTECT, so the CW items are 164 and 165. RAM: the sweep's 512 B (ADR 0015) take
+0xFFB500–0xFFB6FF whole, so SWR PROTECT moved from the F0.5 proposal 0xFFB650 to 0xFFB700
+and the CW ring to 0xFFB710. The sweep caps its power with SWR PROTECT's `swr_curve`
+(entry 0x40900, independent of menu 163). The registry is `analysis/main/menu.md` §7.3.
 
 **RAM (WS3 D3.7):** 0xFF3800–0xFF8FF3 is **not** free; it is the CAT port-1 clone and
 service buffer [verified]. The proposed project RAM area is **0xFFB500–0xFFB7FF** (no
