@@ -22,6 +22,9 @@ Later WS3 findings live in their own files next to this one:
   for the opt-in extended-TX menu flag (D3.5).
 - [`eeprom.md`](eeprom.md): the SPI settings memory (very probably FRAM), driver, partial block
   map, write triggers and where new settings should live (D3.4, partial).
+- [`f0_facts.md`](f0_facts.md): SWR and CW static facts F0.1–F0.7: 0xFFB445 and resets,
+  PTT sources and the TX sequencer, the serial DAC, main-loop stage chaining, the RAM audit,
+  `FT3`/`FB` while keyed, and the DSP reply ISR (D3.7).
 
 ## TL;DR
 

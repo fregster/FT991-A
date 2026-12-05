@@ -1,0 +1,56 @@
+# WS10 D10.8: the two scope column painters' pixel loops, rewritten (identical pixels).
+#
+# The SPECTRUM painter 0x0C015A12 and the WATER FALL painter 0x0C015C54 are unoptimised
+# compiled C: each pixel of a column reloads the level and x variables from RAM, multiplies
+# row x 59 (or 29) and row x 598 with two mulr, and loads three literals, about 38
+# instructions (analysis/perf/NOTES.md section 6.2). We replace only their column loops (from
+# the instruction after the level clamp up to the shared epilogue) with our own code: the
+# sprite column pointer and the buffer pointer step by their strides in registers, the colour
+# key 0xF81F is still written as 0, x (0x0C31CE6C / 0x0C31CE74) ends with the stock value
+# (x + 1, or x + 2 on an odd point index) and the level variable is untouched after the
+# stock clamp has stored it. On an odd point the two equal columns x and x + 1 are written in
+# one pass. 8 instructions per pixel on one column, 9 per pixel pair on two (one more when
+# the pixel is the key), against about 38 and 76.
+#
+# The entries, the sprite selection, the x reset and the level clamp stay stock, so the
+# scope-layout-s2 entry stubs (0x0C015A12, 0x0C015C54) and every tft-waterfall byte are
+# untouched. With scope-layout-s2 the stock painters are not reached (its entry stubs jump
+# to WS8's painter), so this set changes nothing there; it speeds up images without S2.
+#
+# Proof: tests/golden/test_perf_tft_paint.py (differential emulation in tests/sh2a_emu.py
+# against stock: every level byte x every sprite selection x every x position x point
+# parity, same written bytes, same callee-saved state). Our own code (CLAUDE.md rule 5);
+# expected_sha256 is the hash of the stock bytes replaced (rule 1). Bench:
+# docs/bench/perf-tft-paint.md.
+
+format = 1
+name = "perf-tft-paint"
+description = "Scope painter speed-up (WS10 D10.8): the spectrum and waterfall-spectrum column loops step in registers, about 4.5x fewer instructions per pixel, with identical pixels."
+target = "display"
+base = "7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4"  # TFT_AH067M_V02-00.bin
+
+[[region]]
+name = "spectrum-columns"
+start = 0x0C015B44  # SPECTRUM painter 0x0C015A12: the column loops, up to its epilogue 0x0C015C4A
+size = 0x106
+evidence = "analysis/perf/NOTES.md#64-d108-result-the-column-loops-patchesperf-tft-paint-verified"
+
+[[region]]
+name = "waterfall-columns"
+start = 0x0C015D88  # WATER FALL painter 0x0C015C54: the column loops, up to its epilogue 0x0C015E8E
+size = 0x106
+evidence = "analysis/perf/NOTES.md#64-d108-result-the-column-loops-patchesperf-tft-paint-verified"
+
+[[patch]]
+address = 0x0C015B44
+expected_sha256 = "16af9649bc7154cdfbfca06c00c3fae78b5ad37d0d16db9087cf7f69f2d6a8b5"  # SHA-256 of the 108 stock bytes this replaces
+replacement = { arch = "sh2a", asm = "\tmov.l 91f,r7\n\tmov.l @r7,r0\n\tadd r0,r0\n\tadd r0,r1\n\tmov.l 92f,r6\n\tmov.l @r6,r2\n\tmov.l 93f,r5\n\tmovi20 #-2017,r4\n\tmovi20 #598,r12\n\tmov #118,r14\n\tmov r2,r3\n\tadd #1,r3\n\tadd r2,r2\n\tadd r5,r2\n\tmov #59,r7\n\tmovi20 #299,r5\n\tcmp/ge r5,r3\n\tbt 1f\n\tbld #0,r13\n\tbt 3f\n1:\tmov.w @r1,r0\n\tadd r14,r1\n\tcmp/eq r4,r0\n\tbf 2f\n\tmov #0,r0\n2:\tmov.w r0,@r2\n\tdt r7\n\tbf/s 1b\n\tadd r12,r2\n\tbra .+0xC6\n\tmov.l r3,@r6\n3:\tmov.w @r1,r0\n\tadd r14,r1\n\tcmp/eq r4,r0\n\tbf 4f\n\tmov #0,r0\n4:\tmov.w r0,@r2\n\tmov.w r0,@(2,r2)\n\tdt r7\n\tbf/s 3b\n\tadd r12,r2\n\tadd #1,r3\n\tbra .+0xAC\n\tmov.l r3,@r6\n\t.align 2\n91:\t.long 0x0C31CE68\n92:\t.long 0x0C31CE6C\n93:\t.long 0x0C374888\n", bytes = "d7176072300c310cd6166262d51604f0f81f0c000256ee7663237301322c325ce73b0500012b3353890187d8890a601131ec30408b00e000220147108ff732cca0612632601131ec30408b00e0002201812147108ff632cc7301a054263200090c31ce680c31ce6c0c374888", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "SPECTRUM painter: stock per-pixel column loops (about 38 instructions a pixel) -> our register-stride loops, same pixels, same final x"
+evidence = "analysis/perf/NOTES.md#64-d108-result-the-column-loops-patchesperf-tft-paint-verified"
+
+[[patch]]
+address = 0x0C015D88
+expected_sha256 = "1d1d8a81fe5bcfe680af31cadc9d15009eb9d22a3f502dac6a19f8a7445950fe"  # SHA-256 of the 108 stock bytes this replaces
+replacement = { arch = "sh2a", asm = "\tmov.l 91f,r7\n\tmov.l @r7,r0\n\tadd r0,r0\n\tadd r0,r1\n\tmov.l 92f,r6\n\tmov.l @r6,r2\n\tmov.l 93f,r5\n\tmovi20 #-2017,r4\n\tmovi20 #598,r12\n\tmov #58,r14\n\tmov r2,r3\n\tadd #1,r3\n\tadd r2,r2\n\tadd r5,r2\n\tmov #29,r7\n\tmovi20 #299,r5\n\tcmp/ge r5,r3\n\tbt 1f\n\tbld #0,r13\n\tbt 3f\n1:\tmov.w @r1,r0\n\tadd r14,r1\n\tcmp/eq r4,r0\n\tbf 2f\n\tmov #0,r0\n2:\tmov.w r0,@r2\n\tdt r7\n\tbf/s 1b\n\tadd r12,r2\n\tbra .+0xC6\n\tmov.l r3,@r6\n3:\tmov.w @r1,r0\n\tadd r14,r1\n\tcmp/eq r4,r0\n\tbf 4f\n\tmov #0,r0\n4:\tmov.w r0,@r2\n\tmov.w r0,@(2,r2)\n\tdt r7\n\tbf/s 3b\n\tadd r12,r2\n\tadd #1,r3\n\tbra .+0xAC\n\tmov.l r3,@r6\n\t.align 2\n91:\t.long 0x0C31CE70\n92:\t.long 0x0C31CE74\n93:\t.long 0x0C318A76\n", bytes = "d7176072300c310cd6166262d51604f0f81f0c000256ee3a63237301322c325ce71d0500012b3353890187d8890a601131ec30408b00e000220147108ff732cca0612632601131ec30408b00e0002201812147108ff632cc7301a054263200090c31ce700c31ce740c318a76", assembler = "GNU assembler (GNU Binutils) 2.43.1" }
+reason = "WATER FALL painter: stock per-pixel column loops (about 38 instructions a pixel) -> our register-stride loops, same pixels, same final x"
+evidence = "analysis/perf/NOTES.md#64-d108-result-the-column-loops-patchesperf-tft-paint-verified"

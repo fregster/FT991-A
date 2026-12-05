@@ -6,7 +6,7 @@ as GNU objdump prints it; the words are not decoded, so they are zero here.
 
 import pytest
 
-from c674x_emu import MASK32, REGISTERS, Machine, ModelError, Pool, parse_listing
+from c674x_emu import MASK32, REGISTERS, Machine, ModelError, Pool, Value, parse_listing
 
 BASE = 0x1000
 DATA = 0x2000
@@ -108,3 +108,63 @@ def test_xor_of_a_symbolic_value_and_a_mask_is_one_node() -> None:
     assert pool.xor(0x8000_0000, x) is pool.xor(x, 0x8000_0000)
     with pytest.raises(ModelError, match="xor of two symbolic values"):
         pool.xor(x, pool.symbol("a4", 1))
+
+
+def test_intspu_converts_an_unsigned_word() -> None:
+    machine = run("intspu .L1 a1,a2", "nop 3", "mv .L1 a2,a3", regs={"a1": 0xFFFF_FFFF})
+    assert machine.regs["a3"] == 0x4F80_0000  # 2^32, rounded to single precision
+
+
+def test_symbolic_integer_operations_have_one_form_per_meaning() -> None:
+    pool = Pool(concrete=False)
+    k = pool.symbol("k")
+    assert pool.integer("add", 127, k) is pool.integer("add", k, 127)
+    assert pool.integer("cmpgt", k, 127) is pool.integer("cmplt", 127, k)
+    assert pool.unary("rcpsp", k) is pool.node("rcpsp", k)
+    assert pool.unary("intsp", 3) == 0x4040_0000  # a concrete source is computed
+    with pytest.raises(ModelError, match="shl of two symbolic values"):
+        pool.integer("shl", k, pool.symbol("n"))
+
+
+def test_an_inlined_exponent_runs_on_symbolic_values() -> None:
+    """expf's exponent path: SPTRUNC, INTSP, ADD, SHL, CMPLT and CMPGT of a symbolic value
+    give nodes, and a MV under the compare a select."""
+    pool = Pool(concrete=False)
+    x = pool.symbol("x")
+    start: dict[str, Value] = dict.fromkeys(REGISTERS, 0)
+    start.update(a1=x, a5=127, b5=127, a7=7)
+    text = listing(
+        "sptrunc .L1 a1,a2",
+        "nop 3",
+        "intsp .L1 a2,a9 | add .S1 a2,a5,a3 | cmpgt .L2X b5,a2,b0",
+        "shl .S1 a3,23,a4 | cmplt .L1 a2,a5,a0",
+        "[a0] mv .L1 a7,a8 | [!b0] mv .S1 a7,a6",
+        "nop 3",
+    )
+    machine = Machine(parse_listing(text), pool, start, lambda _: 0, lambda _: False)
+    machine.call(BASE, BASE + 4 * 10)
+    k = pool.node("sptrunc", x)
+    assert machine.regs["a9"] is pool.node("intsp", k)
+    assert machine.regs["a4"] is pool.node("shl", pool.node("add", k, 127), 23)
+    assert machine.regs["a8"] is pool.ite(pool.node("cmplt", k, 127), 7, 0)
+    # CMPGT 127,k is CMPLT k,127: the same node as a0's
+    assert machine.regs["a6"] is pool.ite(pool.node("cmplt", k, 127), 0, 7)
+
+
+def test_an_interrupt_lands_every_result_in_flight() -> None:
+    """drain: a packet boundary outside a branch's delay slots completes everything in
+    flight, so code that reads a register's old value after issuing a write to it (multiple
+    assignment) sees the new value, and single-assignment code is unchanged."""
+    packets = ("ldw .D1T1 *a4,a1", "mv .L1 a1,a2", "nop 3", "mv .L1 a1,a3")
+    data = {"a4": DATA, "a1": 5}
+    plain = run(*packets, regs=data)
+    assert (plain.regs["a2"], plain.regs["a3"]) == (5, (DATA * 3) & MASK32)
+    text = listing(*packets)
+    start: dict[str, Value] = dict.fromkeys(REGISTERS, 0)
+    start.update(data)
+    machine = Machine(
+        parse_listing(text), Pool(concrete=True), start, lambda a: (a * 3) & MASK32, lambda _: False
+    )
+    machine.drain = True
+    machine.call(BASE, BASE + 4 * len(packets))
+    assert machine.regs["a2"] == machine.regs["a3"] == (DATA * 3) & MASK32

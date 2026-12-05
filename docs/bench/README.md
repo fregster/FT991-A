@@ -59,7 +59,9 @@ blocks from `TEMPLATE.md` and each image's build command and pin from
 | [`tile-keys`](tile-keys.md) | WS8 D8.3 | Whether touch codes 5–9 toggle ATT, IPO, TUNER, SPLIT and VOX on a tap, and a hold on the TUNER tile never tunes (waits for a TFT that sends the codes) |
 | [`menu-dsp`](menu-dsp.md) | WS9, for WS7 #84 | Whether WS7's MAIN image M (menu items 160–162) is safe with the stock DSP: the MAIN half of DNR v2b phase 2 |
 | [`perf-dsp`](perf-dsp.md) | WS10 D10.5 | Whether the DSP performance sets (perf-lms, perf-idle, perf-lms-dnroff) sound like stock, lose no link bytes, and lower supply current |
+| [`perf-tft-paint`](perf-tft-paint.md) | WS10 D10.8 | Whether the faster scope painters (perf-tft-paint) draw exactly as stock and as tft-waterfall, without lowering the sweep rate |
 | [`perf-main-pass-time`](perf-main-pass-time.md) | WS10 D10.5 | How long a MAIN super-loop pass takes (passive link timing, no flash, no CAT), and whether MAIN or TFT pass-time work is worth doing |
+| [`swr-scale`](swr-scale.md) | WS9 D9.5 (SWR plan B0) | On a stock radio: what `RM6` means in true SWR, PO at 5 W, meter settling, the `swr-scan` tool's interlocks, and `FT3` + `FB` while keyed (nothing flashed; outside the round until round D exists) |
 
 ## How a bench session runs
 

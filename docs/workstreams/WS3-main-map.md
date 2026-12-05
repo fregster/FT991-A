@@ -40,6 +40,7 @@ Nothing for D3.1–D3.6. Symbols need WS1 D1.4.
 | D3.4 | **Settings storage.** EEPROM layout, write paths, free space and wear considerations. | Layout table; free bytes identified with evidence. |
 | D3.5 | **Transmit-limit logic.** Where the region byte (0xFF2005) comes from, every limit table, and how the selection works. Enough for WS7 to implement "wide limits allowed **or** menu flag set". | Verified. The golden test pins today's stock selection behaviour. |
 | D3.6 | **Code placement.** Confirm that 0x3D808–0x5FFFF is unused and safe for new code: not read, and not scanned by any boot or self-test outside the header checksum. Document the compiler's calling convention, the interrupt context and any watchdog constraints. | Evidence written down; WS7 can place a test routine with confidence. |
+| D3.7 | **SWR and CW static facts** (plan `docs/plans/swr-and-cw-decode.md`) F0.1–F0.7: accesses to 0xFFB445 and what reset/clone write there; PTT-source bits and key-up timing; DAC channel roles; the main-loop stage-hook chaining convention; one RAM audit of 0xFF3800+ sized for the sweep and the CW ring; `FT3` + `FB` while keyed and filter/relay switching; the MAIN reply ISR 0x69EC for a new DSP query type. | Notes merged; every fact a patch relies on tagged verified. |
 
 ## Approach notes
 

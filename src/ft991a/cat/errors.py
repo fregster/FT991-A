@@ -37,3 +37,11 @@ class CatProtocolError(CatError):
 
 class SuiteAbortedError(CatError):
     """A safety precondition failed, or a set could not be undone: the suite stopped."""
+
+
+class ScanRefusedError(CatError):
+    """The SWR scan refused to start: a setting or a precondition failed. Nothing was keyed."""
+
+
+class ScanAbortedError(CatError):
+    """The SWR scan stopped part way: an unexpected answer, a state change or a time limit."""
