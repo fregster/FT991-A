@@ -2072,6 +2072,35 @@ the three lines MAIN sends; six rows need MAIN to send six (stage 2, below).
 came. 0x1A4 bytes is longer than any frame stock sends (the largest is 0x16C), so the MAIN
 compare buffer after 0xFF28FB and the TFT receive path must be checked first [unverified].
 
+### 7.15 The clock frame 0x75 and the Classic header flash
+
+Bench report (maintainer, 2026-12-05): with the New layout, roughly once a minute the top
+bar flashes Classic for under half a second.
+
+- **Cause** [verified, static; reproduced in `tests/golden/test_new_layout_screen.py`].
+  - MAIN sends frame 0x75 (the clock). The receive path (0x0C01ACF2) stores its id in the
+    screen frame id 0x0C37D30C. The dispatcher (0x0C0077EA) branches to 0x0C007DB4.
+  - That branch calls 0x0C009294, then restores the screen id to the frame dispatched
+    before (0x0C37D2B4, through 0x0C01A568 at 0x0C007DC4).
+  - 0x0C009294 sets the clock (0x0C018E5E). When the display state 0x0C374874 is 2
+    (0x0C00873C returns 0, as before every page draw), it then looks up the frame-0x20
+    record (0x0C00935A, through the literal 0x0C00946C) and calls the stock header
+    0x0C009562 directly (`bsr` at 0x0C009370).
+  - No New hook is on that path, so the Classic header (gradient, labels, clock) is
+    painted over the New top. It stays until the next frame 0x20 redraws the New top.
+- **Fix** [built]. The literal 0x0C00946C now calls the MENU section's entry +8
+  (`c_record`) in place of the record lookup 0x0C019D02. Its ten readers (0x0C0091FC to
+  0x0C00944C) are all `mov.l` + `jsr/n`, with no `mova` and no `mov.w`.
+  - For every call, `c_record` tail-jumps to the stock lookup with r4 and pr unchanged.
+  - The one exception is the call that returns to 0x0C00935E with r4 = 0x20, made while
+    the previous screen was New-drawn (0x20, 0x21 or 0x40) and menu 159 = NEW. That call
+    gets no record, so 0x0C009294 skips the header redraw.
+  - The clock is still set. The New status-line clock shows it at the next frame 0x20.
+  - Classic, and the pages that stay Classic (the F menu and the others under rule P0),
+    get the stock redraw pixel for pixel.
+- **Bench** [unverified]. With NEW, watch the top bar for two minutes: no flash. Check
+  that the status-line clock still advances each minute.
+
 ## 8. Requests to other workstreams
 
 - **WS7 (menu and frame bits, issue #81):** menu item 158, "SCOPE LAYOUT", values 1–4, default 1. It

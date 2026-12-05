@@ -108,7 +108,7 @@ def _record(*, new: bool) -> bytes:
     return record + bytes(19 - len(record))
 
 
-def _main_screen(  # noqa: PLR0913 - the screen's inputs, all keyword but the first two
+def _main_screen(
     built: tuple[bytes, dict[int, int]],
     frame: bytes,
     *,
@@ -222,4 +222,62 @@ def test_the_classic_menu_page_is_stock_pixel_for_pixel(booted: Booted, name: st
     frame = FRAMES["rx-split"]
     _, stock = _main_screen(booted["stock"], frame, new=False, scope=True, menu=MENUS[name])
     _, final = _main_screen(booted["final"], frame, new=False, scope=True, menu=MENUS[name])
+    assert final == stock
+
+
+CLOCK_ROUTINE = 0x0C009294  # frame 0x75: set the clock, then redraw the stock header
+#: The display state 0x0C00873C tests before every page draw: 2 = drawing (set by 0x0C008734)
+DISPLAY_STATE, DRAWING = 0x0C374874, 2
+
+
+def _clock_frame(
+    built: tuple[bytes, dict[int, int]], *, new: bool, previous: int
+) -> tuple[Cpu, list[list[int]]]:
+    """Run the stock frame-0x75 routine as the dispatcher does, over an untouched screen."""
+    image, ram = built
+    cpu = Cpu(image, ram=dict(ram))
+    for i, byte in enumerate(FRAMES["rx-split"][1:]):
+        cpu.write(COMMON + i, byte, 1)
+        cpu.write(COMMON_COPY + i, byte, 1)
+    for k, byte in enumerate(_record(new=new)):
+        cpu.write(RECORD_21 + k, byte, 1)
+    cpu.write(FRAME_ID, 0x75, 1)  # the receive path sets it before the dispatch
+    cpu.write(nl.PREV_FRAME_ADDRESS, previous, 1)
+    cpu.write(DISPLAY_STATE, DRAWING, 4)
+    for address in range(FRAME_BUFFER, FRAME_BUFFER + 2 * SCREEN_W * SCREEN_H, 4):
+        cpu.write(address, BEFORE, 4)
+    cpu.r[15] = STACK
+    cpu.call(CLOCK_ROUTINE, limit=50_000_000)
+    assert cpu.r[15] == STACK
+    pixels = [
+        [cpu.read(FRAME_BUFFER + 2 * (SCREEN_W * y + x), 2) for x in range(SCREEN_W)]
+        for y in range(SCREEN_H)
+    ]
+    return cpu, pixels
+
+
+def _drawn(pixels: list[list[int]]) -> int:
+    return sum(1 for row in pixels for p in row if p != BEFORE & 0xFFFF)
+
+
+@pytest.mark.parametrize("previous", [0x20, 0x21, 0x40])
+def test_the_clock_frame_leaves_the_new_top_alone(booted: Booted, previous: int) -> None:
+    """§7.15 [verified by this test]: stock redraws its header on every frame 0x75 (the
+    clock); with NEW on a New-drawn page tft-final draws nothing, where stock paints the
+    Classic header over the New top until the next frame 0x20."""
+    _, stock = _clock_frame(booted["stock"], new=True, previous=previous)
+    assert _drawn(stock) > 1000  # the stock header: the Classic flash
+    _, final = _clock_frame(booted["final"], new=True, previous=previous)
+    assert _drawn(final) == 0
+
+
+@pytest.mark.parametrize(("new", "previous"), [(False, 0x20), (False, 0x40), (True, 0x30)])
+def test_the_clock_frame_is_stock_in_classic_and_on_classic_pages(
+    booted: Booted, *, new: bool, previous: int
+) -> None:
+    """With Classic, or on a page that stays Classic (the F menu, 0x30), tft-final redraws
+    the header on frame 0x75 as stock does, pixel for pixel."""
+    _, stock = _clock_frame(booted["stock"], new=new, previous=previous)
+    _, final = _clock_frame(booted["final"], new=new, previous=previous)
+    assert _drawn(stock) > 1000
     assert final == stock

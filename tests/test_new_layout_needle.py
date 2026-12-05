@@ -409,7 +409,7 @@ def test_patch_set_places_the_model_meter_hook() -> None:
     assert len(bytes.fromhex(section["data"]["bytes"])) <= nl.METER_CODE_MAX
     assert nl.NEW_TAIL_FLOOR <= nl.METER_AT
     assert nl.METER_AT + nl.METER_CODE_MAX <= nl.NEEDLE_AT
-    others = (nl.DIGITS_LITERAL, nl.SUB_LITERAL, nl.DGID_LITERAL, nl.MENU_LITERAL)
+    others = (nl.DIGITS_LITERAL, nl.SUB_LITERAL, nl.DGID_LITERAL, nl.MENU_LITERAL, nl.CLOCK_LITERAL)
     patches = {p["address"]: p for p in raw["patch"] if p["address"] not in others}
     assert sorted(patches) == list(nl.METER_LITERALS)
     for patch in patches.values():

@@ -13,8 +13,8 @@
 
 [ext-tx-label]
 "ext-tx-label/ext-tx-label" = "1ce7b965bd796b6b51027ce510a9bebbb8804ea6ca8ae7c210c2c15cb2ed4310"
-"ext-tx-label/ext-tx-label + scope-layout/new-layout" = "857a1295417dee9e583bab5cb991b69205b7004a670c3b05617254387bc8a4aa"
-"ext-tx-label/ext-tx-label + scope-layout/new-layout + scope-layout/scope-layout + scope-layout/scope-layout-s2 + tft-waterfall/tft-waterfall" = "ea2ff000e6c44f7b5fcc118a025d187750a92020a4b4b7fcc3b55e5b254ca859"
+"ext-tx-label/ext-tx-label + scope-layout/new-layout" = "e8f6f275b6cf3579d63ad78d2a51291646ef5b24a6031711bd6b4f14694d3263"
+"ext-tx-label/ext-tx-label + scope-layout/new-layout + scope-layout/scope-layout + scope-layout/scope-layout-s2 + tft-waterfall/tft-waterfall" = "b368117e379ce6a4fc42deeeddb882cb69c13075158a0c9ce7ee1ae9a62da637"
 "ext-tx-label/ext-tx-label + scope-layout/scope-layout + scope-layout/scope-layout-s2 + tft-waterfall/tft-waterfall" = "72aeb006c9e92ceb2daff5c59a3cce1e7bfa9b579c68a78539aa15335067642f"
 "ext-tx-label/ext-tx-label + scope-layout/scope-layout + tft-waterfall/tft-waterfall" = "233935905427da46bdc820a674432ad5c2867a818da97bbddd35772278ddff24"
 "ext-tx-label/ext-tx-label + tft-waterfall/tft-waterfall" = "5ebc25c8a6aa30163736e623fc5612e0253528eb2598a276729063293a4f9f74"
@@ -23,11 +23,11 @@
 "main-loop-ext/main-loop-ext" = "e859f764006651619878fb5c53523899bce178ace7de39cc9f04835b31645590"
 
 [new-layout]
-"scope-layout/new-layout" = "c6a7b83bb787af5ebfb64d9a960c9d234962237762f7bd4c9bda2bb9f4dd5477"
-"scope-layout/new-layout + tft-waterfall/tft-waterfall" = "4f1a83c28d2ae19a26dc69c63065c7111229177ad4aaf722b7bff8b6879c0e30"
+"scope-layout/new-layout" = "96d2046f0a0d9c1883ab90923efd8b48a2825f24fc3e6cacc413b1ca82a7dc67"
+"scope-layout/new-layout + tft-waterfall/tft-waterfall" = "9eef9979cfcaf46ad4dd2c4b8b10fadb489b6ea2670bc50fb04eb58adc1f5678"
 
 [perf-tft-paint]
-"ext-tx-label/ext-tx-label + scope-layout/new-layout + scope-layout/scope-layout + scope-layout/scope-layout-s2 + tft-waterfall/tft-waterfall + perf-tft-paint/perf-tft-paint" = "fa70c523fc6be45ddb7622f3d28eed4c4cf0f3555e292775ac698a807fb9cd81"
+"ext-tx-label/ext-tx-label + scope-layout/new-layout + scope-layout/scope-layout + scope-layout/scope-layout-s2 + tft-waterfall/tft-waterfall + perf-tft-paint/perf-tft-paint" = "940135cce614e703294d54f11b16d66b6dca22386be099183df9f7b9d9ec2608"
 "tft-waterfall/tft-waterfall + perf-tft-paint/perf-tft-paint" = "2478bf0fe19ae279de537abeb99bc6464ca398f787aa22e8a86bba07a1979a8f"
 
 [scope-frame]

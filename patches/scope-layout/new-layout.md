@@ -167,6 +167,12 @@ From the maintainer's first look at the New layout on the radio:
   0x0C00B300 first (its touch table and soft keys stay) and then, on frame 0x40 with
   NEW, draws y 87–205 through the status hook's menu entry. Rule P0 now admits frame
   0x40 in the meter, digits and status hooks. Six lines need a MAIN change (stage 2).
+- **No Classic header flash on the clock frame** (`scope_layouts.md` §7.15). Frame 0x75,
+  which MAIN sends about once a minute to set the clock, made the stock code redraw the
+  Classic header over the New top until the next frame 0x20. The literal 0x0C00946C (the
+  record lookup for ten page routines) now calls entry +8 of the MENU hook section. That
+  entry answers no record only to the frame-0x75 routine's header lookup on a New-drawn
+  page with 159 = NEW, and leaves every other call to the stock lookup.
 - **Waterfall** (in `tft-waterfall`): new 64-step ramps (`ramps.json` v2), and the
   level-coloured spectrum fill's colour below the window is dark grey, RGB565 (4, 8, 4),
   not the stock floor's bright violet.
@@ -210,8 +216,8 @@ C4FM and C4FM EMERGENCY, each in all seven accent colours. The soft keys show as
 
 | build | SHA-256 |
 |---|---|
-| `new-layout.toml` | `c6a7b83bb787af5ebfb64d9a960c9d234962237762f7bd4c9bda2bb9f4dd5477` |
-| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `4f1a83c28d2ae19a26dc69c63065c7111229177ad4aaf722b7bff8b6879c0e30` |
+| `new-layout.toml` | `96d2046f0a0d9c1883ab90923efd8b48a2825f24fc3e6cacc413b1ca82a7dc67` |
+| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `9eef9979cfcaf46ad4dd2c4b8b10fadb489b6ea2670bc50fb04eb58adc1f5678` |
 
 Preflight T6 warns on about 20 `mov.l`-shaped halfwords inside the generated pixel data
 (T6 skips the pixel data of images in the table, and these images have no table slot).

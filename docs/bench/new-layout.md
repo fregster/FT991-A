@@ -55,7 +55,7 @@ TFT only. Build locally and check the SHA-256 before flashing. Never commit imag
 | label | what | how to get it | expected SHA-256 |
 |---|---|---|---|
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
-| **N** | New-layout art, needle routine, meter, digits and status-line hooks | `uv run ft991a build <stock> patches/scope-layout/new-layout.toml -o build-N` | `c6a7b83bb787af5ebfb64d9a960c9d234962237762f7bd4c9bda2bb9f4dd5477` |
+| **N** | New-layout art, needle routine, meter, digits and status-line hooks | `uv run ft991a build <stock> patches/scope-layout/new-layout.toml -o build-N` | `96d2046f0a0d9c1883ab90923efd8b48a2825f24fc3e6cacc413b1ca82a7dc67` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a`.
@@ -194,6 +194,10 @@ also a writability gate.
     Open the F menu. **Expect:** it is entirely Classic (rule P0). Close each. **Expect:**
     the New screen is back within one second. **Record:** a photo of the MENU page with a
     value being changed, and any flicker seen.
+12. In NEW on the main screen, watch the top bar for two minutes. **Expect:** no flash of
+    the Classic header (gradient, `MT`, mode box) at the minute, and the status-line clock
+    still advancing each minute. Repeat on the MENU page. In CLASSIC, the header clock
+    advances as on **S**. **Record:** pass/fail and any flash seen.
 11. In NEW, look at the meter and the mode badge. **Expect:** a red needle, 2 px wide, and
     the mode (for example `USB`, `CW-U`) in larger white text; `DATA-U` and `RTTY-L` in the
     smaller text. **Record:** a photo.
@@ -239,7 +243,7 @@ Copy into `docs/bench/logs/new-layout-<YYYY-MM-DD>.md`.
 | 5.3 NEW: S needle in RX; TX scale swap; needle vs stock bar end; PO needle (N2, #172) | |
 | 5.4 back to CLASSIC: bar and peak hold correct within 1 s? (inferred redraw) | |
 | 5.5 VFO-A digits: CLASSIC stock; NEW Saira digits, leading blanks, keypad, TX, back to stock | |
-| 5.6 status line: CLASSIC stock; NEW rule, bar zones, AGC/NB/DNR, memory VFO-B, badges, HI-SWR at the meter's top right, 30 s flicker watch, EXT TX beside the meter with the clock kept, back to stock, New MENU page (3 large lines, no flicker), F menu all Classic, red needle and large mode text | |
+| 5.6 status line: CLASSIC stock; NEW rule, bar zones, AGC/NB/DNR, memory VFO-B, badges, HI-SWR at the meter's top right, 30 s flicker watch, EXT TX beside the meter with the clock kept, back to stock, New MENU page (3 large lines, no flicker), F menu all Classic, no Classic header flash at the minute, red needle and large mode text | |
 | stop conditions hit | |
 | rollback done and checked | |
 | notes | |

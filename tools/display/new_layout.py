@@ -1248,8 +1248,10 @@ def needle_layout(art: Art) -> tuple[tuple[str, int, str], ...]:
 
 
 def frame_gate(ctx_literal: str, stock: str) -> tuple[str, ...]:
-    """Rule P0 for a hook: branch to ``stock`` unless the screen frame is 0x20, 0x21 or the
-    MENU page 0x40 (whose New version keeps the New top, :func:`menu_asm`).
+    """Rule P0 for a hook: branch to ``stock`` unless the screen frame is a New-drawn one.
+
+    New-drawn frames are 0x20, 0x21 and the MENU page 0x40 (whose New version keeps the New
+    top, :func:`menu_asm`).
 
     ``ctx_literal`` is the hook's pool label holding :data:`CTX_CELL`; the frame-ID byte is
     read at a 20-bit offset from it, so the pool gains no 0x0C37Dxxx literal (its 0xD30C
@@ -3664,6 +3666,15 @@ MENU_DRAW_AT: Final = MENU_AT + 4
 MENU_MAX: Final = 0x800
 MENU_LITERAL: Final = 0x0C008C10
 STOCK_MENU: Final = 0x0C00B300
+#: The clock-frame hook (MENU section entry +8, scope_layouts.md §7.15) in place of the
+#: record lookup 0x0C019D02 behind the literal 0x0C00946C: the frame-0x75 routine
+#: 0x0C009294 calls it at 0x0C00935C (return address CLOCK_SITE) for the frame-0x20 record
+#: of its stock header redraw, and nine other routines call it for their own records.
+CLOCK_AT: Final = MENU_AT + 8
+CLOCK_LITERAL: Final = 0x0C00946C
+CLOCK_SITE: Final = 0x0C00935E
+#: The screen frame dispatched last (written by the frame dispatcher at 0x0C007DD8).
+PREV_FRAME_ADDRESS: Final = 0x0C37D2B4
 #: The status hook's entry that saves the context, calls MENU_DRAW_AT with the status
 #: hook's frame (r9) and pool (r13), and puts the context back: after the helper table.
 MENU_ENTRY_AT: Final = STATUS_AT + HELPER_BASE + 4 * len(HELPERS)
@@ -3673,7 +3684,7 @@ MENU_REC, MENU_LINE_SLOT, MENU_TOP_SLOT, MENU_BUF_SLOT, MENU_END_SLOT = 52, 56, 
 MENU_BUFFER: Final = 24  # on the stack: the longest field (18) and its terminator
 
 
-def menu_asm() -> str:  # noqa: PLR0915 - one routine, written out in order
+def menu_asm() -> str:
     """SH-2A source of the MENU page hook (our code), linked at :data:`MENU_AT`.
 
     - +0, in place of the stock page routine 0x0C00B300 (r4 = the frame-0x40 record): it
@@ -3682,6 +3693,9 @@ def menu_asm() -> str:  # noqa: PLR0915 - one routine, written out in order
       record's byte 0 bit 3). Then it calls the status hook's menu entry with r4.
     - +4, from that entry (context saved, r9 / r13 the status hook's): as ``_menu`` in the
       model, y 87-205 cleared black, the accent frame and the three lines.
+    - +8, in place of the record lookup 0x0C019D02 behind the literal 0x0C00946C: no
+      record for the frame-0x75 routine's header redraw on a New-drawn page with NEW
+      (scope_layouts.md §7.15), else the stock lookup with r4 and pr unchanged.
     """
     colour_at = {name: 4 * i for i, name in enumerate(status_colours())}
     accents_at = STATUS_TABLES_AT + 4 * len(colour_at)
@@ -3706,7 +3720,8 @@ def menu_asm() -> str:  # noqa: PLR0915 - one routine, written out in order
         offset, count = MENU_FIELDS[name]
         return (f"\tmov.l @({MENU_LINE_SLOT},r9),r4", f"\tmov #{MENU_LINE_BYTES},r0",
                 "\tmulr r0,r4", f"\tmov.l @({MENU_REC},r9),r1", "\tadd r1,r4",
-                f"\tadd #{2 + offset},r4", f"\tmov #{count},r5", "\tbsr m_get", "\tnop")  # fmt: skip
+                f"\tadd #{2 + offset},r4", f"\tmov #{count},r5",
+                "\tbsr m_get", "\tnop")  # fmt: skip
 
     def baseline() -> tuple[str, ...]:
         return (f"\tmov.l @({MENU_TOP_SLOT},r9),r6", f"\tadd #{MENU_BASELINE},r6")
@@ -3715,7 +3730,8 @@ def menu_asm() -> str:  # noqa: PLR0915 - one routine, written out in order
         """Fill ``box`` (y relative to the line's top row)."""
         x0, y0, x1, y1 = box
         return (f"\tmovi20 #{x0},r4", f"\tmov.l @({MENU_TOP_SLOT},r9),r5", "\tmov r5,r7",
-                f"\tadd #{y0},r5", f"\tadd #{y1},r7", f"\tmovi20 #{x1},r6", *h("s_fill"))  # fmt: skip
+                f"\tadd #{y0},r5", f"\tadd #{y1},r7", f"\tmovi20 #{x1},r6",
+                *h("s_fill"))  # fmt: skip
 
     row = (MENU_ROW_X[0], 0, MENU_ROW_X[1], MENU_ROW_H - 1)
     x0, y0, x1, y1 = MENU_CLEAR
@@ -3723,6 +3739,8 @@ def menu_asm() -> str:  # noqa: PLR0915 - one routine, written out in order
         "\tbra m_hook",
         "\tnop",
         "\tbra m_draw",
+        "\tnop",
+        "\tbra c_record",
         "\tnop",
         # ---- m_hook: in place of the stock page routine, r4 = the frame-0x40 record
         "m_hook:\tsts.l pr,@-r15",
@@ -3858,6 +3876,47 @@ def menu_asm() -> str:  # noqa: PLR0915 - one routine, written out in order
         f"99:\tadd #{MENU_BUFFER},r15",
         "\tlds.l @r15+,pr",
         "\trts/n",
+        # ---- c_record: in place of the record lookup (r4 = a frame id). For the frame-0x75
+        # routine's header redraw only (pr = CLOCK_SITE, r4 = 0x20), on a New-drawn page
+        # (previous screen 0x20, 0x21 or 0x40) with 159 = NEW, it answers no record, so
+        # the stock Classic header is not painted over the New top. Otherwise the stock
+        # lookup runs as if called directly.
+        # (both addresses built from pool words already there, so the pool gains no
+        # 0x0C00935E or 0x0C37D2B4 word: their low halfwords decode as PC-relative loads)
+        "c_record:\tsts pr,r0",
+        "\tmov.l p_stock,r1",
+        f"\tmovi20 #{CLOCK_SITE - STOCK_MENU},r2",
+        "\tadd r2,r1",
+        "\tcmp/eq r0,r1",
+        "\tbf c_stock",
+        "\tmov r4,r0",
+        f"\tcmp/eq #{FRAME_IDS[0]},r0",
+        "\tbf c_stock",
+        "\tmov.l p_ctx,r1",
+        f"\tmovi20 #{PREV_FRAME_ADDRESS - CTX_CELL},r0",
+        "\tmov.b @(r0,r1),r0",
+        f"\tcmp/eq #{MENU_FRAME_ID},r0",
+        "\tbt 1f",
+        "\tand #0xFE,r0",
+        f"\tcmp/eq #{FRAME_IDS[0]},r0",
+        "\tbf c_stock",
+        "1:\tsts.l pr,@-r15",
+        f"\tmov #{FRAME_21},r4",
+        "\tmov.l p_record,r3",
+        "\tjsr/n @r3",
+        *fix,
+        "\tlds.l @r15+,pr",
+        f"\tmov #{FRAME_IDS[0]},r4",
+        "\ttst r0,r0",
+        "\tbt c_stock",
+        "\tmov.b @r0,r0",
+        f"\ttst #{STYLE_NEW_BIT},r0",
+        "\tbt c_stock",
+        "\trts",
+        "\tmov #0,r0",
+        "c_stock:\tmov.l p_record,r3",
+        "\tjmp @r3",
+        "\tnop",
         # ---- m_get: r5 bytes from r4 to the buffer (printable), trailing spaces dropped
         "m_get:\tsts.l pr,@-r15",
         f"\tmov.l @({MENU_BUF_SLOT},r9),r10",
@@ -3889,8 +3948,10 @@ def menu_asm() -> str:  # noqa: PLR0915 - one routine, written out in order
         f"p_fonttag:\t.long 0x{FONT_TAG_AT:08X}",
         "p_frame:\t.long d_frame",
         "p_clip:\t.long d_clip",
-        *(f"p_{name}:\t.long 0x{STATUS_AT + HELPER_BASE + 4 * HELPERS.index(name):08X}"
-          for name in used),  # fmt: skip
+        *(
+            f"p_{name}:\t.long 0x{STATUS_AT + HELPER_BASE + 4 * HELPERS.index(name):08X}"
+            for name in used
+        ),
         *_rects_record("d_frame", _edges(BOXES["scope-frame"])),
         f"d_clip:\t.word {x0}, {y0}, {x1}, {y1}",
         "",
@@ -4416,9 +4477,9 @@ def menu_text(record: bytes, line: int, field: str) -> str:
     offset, count = MENU_FIELDS[field]
     start = 2 + MENU_LINE_BYTES * line + offset
     raw = record[start : start + count]
-    return "".join(chr(b) if FONT_FIRST <= b < FONT_FIRST + FONT_GLYPHS else " " for b in raw).rstrip(
-        " "
-    )
+    return "".join(
+        chr(b) if FONT_FIRST <= b < FONT_FIRST + FONT_GLYPHS else " " for b in raw
+    ).rstrip(" ")
 
 
 def menu_value_ink(record: bytes, line: int) -> int:
@@ -4452,8 +4513,11 @@ def _menu(canvas: Canvas, art: Art, record: bytes, colours: Accent) -> None:
 
 
 def render(screen: Screen, art: Art | None = None) -> Canvas:
-    """Compose the New-layout main screen for ``screen`` (frame 0x20 and the scope), or the
-    MENU page when ``screen.menu`` holds a frame-0x40 record."""
+    """Compose the New-layout screen for ``screen``.
+
+    That is the main screen (frame 0x20 and the scope), or the MENU page when
+    ``screen.menu`` holds a frame-0x40 record.
+    """
     art = art or load_art()
     frame = screen.frame
     colours = accent(frame[3] & 0xF)

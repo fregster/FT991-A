@@ -823,12 +823,18 @@ MENUS = {
     "first": nl.make_menu(MENU_LINES),
     "middle-default": nl.make_menu(MENU_LINES, cursor=1, defaults=0b101),
     "last-edit": nl.make_menu(MENU_LINES, cursor=2, edit=True, defaults=0b111),
-    "wide": nl.make_menu([
-        ("116", "SCP SPAN FREQ", "1000kHz"),
-        ("154", "WWWWWWWWWWWWWWWWWW", "WWWWWWWWWWW"),
-        ("031", "CAT RATE", "38400bps"),
-    ], cursor=1, edit=True),
-    "odd-bytes": bytes([0x0A, 0xFF]) + bytes(range(0x80, 0x80 + 56)) + bytes(56)
+    "wide": nl.make_menu(
+        [
+            ("116", "SCP SPAN FREQ", "1000kHz"),
+            ("154", "WWWWWWWWWWWWWWWWWW", "WWWWWWWWWWW"),
+            ("031", "CAT RATE", "38400bps"),
+        ],
+        cursor=1,
+        edit=True,
+    ),
+    "odd-bytes": bytes([0x0A, 0xFF])
+    + bytes(range(0x80, 0x80 + 56))
+    + bytes(56)
     + b"159 DISPLAY     DISPLAY STYLE           NEW             ",
 }
 
@@ -959,7 +965,79 @@ def test_patch_set_places_the_menu_hook() -> None:
     assert patch["replacement"] == {"u32_be": nl.MENU_AT}
     source = nl.status_asm(ART)
     assert source.count("bra e_menu") == 1
-    assert nl.MENU_ENTRY_AT == nl.STATUS_AT + nl.HELPER_BASE + 4 * len(nl.HELPERS)
+    assert nl.STATUS_AT + nl.HELPER_BASE + 4 * len(nl.HELPERS) == nl.MENU_ENTRY_AT
+
+
+# --------------------------------------------------------------------------- clock frame
+
+
+def _clock_lookup(
+    *, site: int, frame: int, previous: int, style: int | None
+) -> tuple[int, list[tuple[int, int]]]:
+    """Call the clock-frame hook as the record lookup, from return address ``site``."""
+    cpu = Cpu(_cached_image())
+    cpu.write(nl.PREV_FRAME_ADDRESS, previous, 1)
+    if style is not None:
+        cpu.write(RECORD_AT, style, 1)
+    calls: list[tuple[int, int]] = []
+
+    def lookup(c: Cpu) -> None:
+        calls.append((c.r[4], c.pr))
+        which = c.r[4]
+        for n in range(8):
+            c.r[n] = JUNK
+        c.fpscr |= 0x00180000
+        c.r[0] = RECORD_AT if which == nl.FRAME_21 and style is not None else COMMON
+
+    cpu.stubs = {nl.RECORD: lookup}
+    for n in SAVED:
+        cpu.r[n] = 0x1000 + n
+    cpu.r[4] = frame
+    cpu.pc, cpu.pr = nl.CLOCK_AT, site
+    while cpu.pc != site:
+        cpu.step()
+        assert cpu.steps < 10_000
+    assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
+    assert cpu.r[15] == Cpu(b"").r[15]
+    return cpu.r[0], calls
+
+
+@needs_sh2a
+@pytest.mark.parametrize("previous", [0x20, 0x21, 0x40])
+def test_clock_hook_answers_no_header_record_on_new_pages(previous: int) -> None:
+    """§7.15: the frame-0x75 routine's header lookup gets no record with 159 = NEW."""
+    r0, calls = _clock_lookup(
+        site=nl.CLOCK_SITE, frame=nl.FRAME_IDS[0], previous=previous, style=0x08
+    )
+    assert r0 == 0
+    assert [c[0] for c in calls] == [nl.FRAME_21]
+
+
+@needs_sh2a
+@pytest.mark.parametrize(("site", "frame", "previous", "style"), [
+    (nl.CLOCK_SITE, 0x20, 0x20, 0x00),  # Classic
+    (nl.CLOCK_SITE, 0x20, 0x20, None),  # no style record
+    (nl.CLOCK_SITE, 0x20, 0x20, 0xF7),  # every bit but NEW
+    (nl.CLOCK_SITE, 0x20, 0x30, 0x08),  # the F menu stays Classic
+    (nl.CLOCK_SITE, 0x20, 0x41, 0x08),
+    (nl.CLOCK_SITE, 0x75, 0x20, 0x08),  # the routine's own clock record
+    (nl.CLOCK_SITE + 2, 0x20, 0x20, 0x08),  # any other caller
+    (0x0C009220, 0x20, 0x20, 0x08),
+])  # fmt: skip
+def test_clock_hook_is_the_stock_lookup_everywhere_else(
+    site: int, frame: int, previous: int, style: int | None
+) -> None:
+    r0, calls = _clock_lookup(site=site, frame=frame, previous=previous, style=style)
+    assert calls[-1] == (frame, site)  # the stock lookup, as called directly
+    assert r0 in (COMMON, RECORD_AT)
+
+
+def test_patch_set_places_the_clock_hook() -> None:
+    raw = tomllib.loads(NEW_LAYOUT_TOML.read_text(encoding="utf-8"))
+    (patch,) = [p for p in raw["patch"] if p["address"] == nl.CLOCK_LITERAL]
+    assert patch["expected"] == f"{nl.RECORD:08x}"
+    assert patch["replacement"] == {"u32_be": nl.CLOCK_AT}
+    assert nl.menu_asm().split("\n")[4] == "\tbra c_record"
 
 
 # --------------------------------------------------------------------------- PR 3d

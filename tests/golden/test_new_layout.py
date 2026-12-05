@@ -81,6 +81,7 @@ HOOKED = {
     0x0C008BEC: (0x0C00A082, 0x0C0D7C00),
     0x0C009C28: (0x0C013B86, 0x0C0D7C04),
     0x0C008C10: (0x0C00B300, 0x0C0D0800),
+    0x0C00946C: (0x0C019D02, 0x0C0D0808),
 }
 
 
@@ -147,6 +148,34 @@ def test_the_menu_page_literal_is_only_called_through(stock: bytes) -> None:
     for offset in range(0, len(stock) - 1, 2):
         op = int.from_bytes(stock[offset : offset + 2], "big")
         if op >> 12 == 0x9 and BASE + offset + 4 + 2 * (op & 0xFF) in (0x0C008C10, 0x0C008C12):
+            words.append(BASE + offset)
+    assert words == []
+
+
+#: The ten readers of 0x0C00946C (scope_layouts.md §7.15), each a mov.l + jsr/n call of the
+#: record lookup; the one at 0x0C00935A returns to 0x0C00935E in the frame-0x75 routine.
+CLOCK_READERS = [0x0C0091FC, 0x0C009222, 0x0C00924C, 0x0C009272, 0x0C00929C, 0x0C00935A,
+                 0x0C009382, 0x0C0093D4, 0x0C0093FA, 0x0C00944C]  # fmt: skip
+
+
+def test_the_clock_literal_is_only_called_through(stock: bytes) -> None:
+    """0x0C00946C holds the record lookup 0x0C019D02 and is read only by ``mov.l`` +
+    ``jsr/n`` (no ``mova``, no PC-relative ``mov.w``); the frame-0x75 routine's header
+    lookup is the call that returns to 0x0C00935E, and its header call follows."""
+    word = 0x0C00946C
+    assert stock[word - BASE : word - BASE + 4] == (0x0C019D02).to_bytes(4, "big")
+    assert _pc_loads(stock, word) == CLOCK_READERS
+    for site in CLOCK_READERS:
+        at = site - BASE
+        op = int.from_bytes(stock[at : at + 2], "big")
+        register = (op >> 8) & 0xF
+        assert int.from_bytes(stock[at + 2 : at + 4], "big") == 0x404B | register << 8
+    assert CLOCK_READERS[5] + 4 == 0x0C00935E
+    assert stock[0x0C009370 - BASE : 0x0C009372 - BASE] == bytes.fromhex("b0f7")  # bsr header
+    words = []
+    for offset in range(0, len(stock) - 1, 2):
+        op = int.from_bytes(stock[offset : offset + 2], "big")
+        if op >> 12 == 0x9 and BASE + offset + 4 + 2 * (op & 0xFF) in (word, word + 2):
             words.append(BASE + offset)
     assert words == []
 
