@@ -12,7 +12,7 @@ buffer is D11.3's (with WS6, #126).
   with the reciprocal as the one opaque operation, and checked concretely against the
   model (`ps` bit for bit; `y`, `e`, `w` within 2e-5 of each block's peak). It has never
   run on a radio.
-- **Speed (cycle model):** 11,764 cycles per 48-sample block, against a gate of 40k and
+- **Speed (cycle model):** 11,767 cycles per 48-sample block, against a gate of 40k and
   WS10's estimate of about 11.6k for the best case. Stock `lms()` takes about 180k and WS10
   D10.1's rewrite about 26.8k.
 - **Size:** 1,600 bytes of code (50 fetch packets) and 2,728 bytes of scratch.
@@ -64,11 +64,11 @@ specification (commit 1); "after" is the optimisation pass (commit 2).
 |---|---|---|---|---|
 | S | set-up; load `K` | — | 7 | 7 |
 | M | `(m[i], q[i+4])` pairs: `m = mu·x`, `q = x·x` | SPLOOP ii=4, 4 pairs per iteration | 148 | 193 |
-| E | `b = beta·K`; energy lanes of windows 0–3 only | SPLOOP ii=4, one pass | 1,758 (48 windows) | 152 |
+| E | `b = beta·K`; energy lanes of windows 0–3 only | SPLOOP ii=4, one pass | 1,758 (48 windows) | 155 |
 | R0 | windows 0–3: `p`, `t2 = b·p`, `q = p·cinv` | SPLOOP ii=3 | 172 (48 windows) | 40 |
 | R1 | windows 0–3: `ps`, `pe`, `r`; each window's record | SPLOOP ii=8 | 437 (48 windows) | 84 |
 | T | per sample: the tap loop, which also sums window n+4's energy; the tail, which also advances three windows' `s[n]` by one stage each | SPLOOP ii=6, 4 taps per iteration | 11,287 | 11,288 |
-| | **total** | | **13,809** | **11,764** |
+| | **total** | | **13,809** | **11,767** |
 
 All figures are for 128 × 48. The gate is 40k; WS10's target for the best case was about
 11.6k, which the pass misses by 164 cycles (1.4 %): the M pass now also writes `q`
@@ -108,8 +108,10 @@ sample, so it is never the bound. `max(ps, q)` is `pe = ps; if q > ps: pe = q`
 **Tap loop (T).** Each tap needs three multiplies (`g1·m`, `leak·t`, `w'·x`), so two
 `.M` units bound it at 1.5 cycles per tap. The loop does 4 taps per 6 cycles: taps 4k
 and 4k+1 on the A side (`.D1`, `.M1`, `.L1`, `.S1`), 4k+2 and 4k+3 on the B side, with
-`LDDW` for the `(m, q)` pairs and `LDNDW`/`STNDW` for `x` and `w` (the line is read at odd
-sample offsets). Every `.M` slot is used. Each tap's product goes to its own lane (`i mod
+`LDDW` for the `(m, q)` pairs, `LDDW`/`STDW` for `w` (8-byte aligned) and `LDNDW` for `x`
+(the line is read at odd sample offsets). Each `LDNDW` is alone in its cycle: x of taps
+4k+2, 4k+3 at c11 and of taps 4k, 4k+1 at c14 (the B-side `w` therefore lands in
+`B23:B22`, free in those cycles); see "Nonaligned accesses" below. Every `.M` slot is used. Each tap's product goes to its own lane (`i mod
 4`), so no accumulator chain binds. The loop's dynamic length is 25 cycles; 32 iterations
 take 192 + 19 cycles.
 
@@ -135,13 +137,40 @@ latency; verified, SPRUFE8B §7.9.7). The TI assembler's diagnostic against an `
 in parallel with or in the 3 execute packets before SPLOOP is an assembler rule, not a
 hardware one; the emulator checks the cycle rule. FADCR = FMCR = 0 (round to nearest).
 New here: ADDSP/SUBSP on `.S` units (C67x+; binutils accepts them for `-march=c674x`),
-`LDNDW`/`STNDW` on either `.D` unit, one register per side per cycle over the cross path,
+`LDNDW` on either `.D` unit, alone in its cycle (below), one register per side per cycle
+over the cross path,
 at most four reads of one register per cycle, no cross-path read of a register in the
 cycle its value lands (outside the loop buffer it would stall). **Unverified:** the
 SPLOOP limit on dynamic length (the longest loop here, R1, has 47 cycles; the source keeps
 every loop at 48 or below in case the limit is 48), and cycle costs from memory bank
 conflicts, which the model does not include (the tail's loads and stores now hit
 scratch, the line and `d` in the same cycles).
+
+**Nonaligned accesses (WS10 DF mute fix).** SPRUFE8B (the .D units and data paths): "No
+other memory access may be used in parallel with a nonaligned memory access" [verified,
+the guide's text]. The first version issued `LDNDW || LDNDW` (M pass, tap loop) and
+`STNDW || STNDW` (tap loop), which the interpreter accepted. On the radio, NLMS diverged
+within about 1.5 s and the DNR guard then had to zero every block (bench, DG image). The
+M pass now uses `LDDW` (xl is 8-byte aligned: stock passes 0x1182FDD8), `w` uses
+`LDDW`/`STDW` (0x1182F7D8), and the two x reads are in different cycles. The interpreter now
+refuses a nonaligned access that shares its cycle with any other access
+(`tests/c674x_emu.py`, `_check_nonaligned`).
+
+**Write-port hazards (WS10 DF mute fix).** SPRUFE8B 3.8.12: "A read or write hazard exists
+when two instructions on the same functional unit attempt to read or write, respectively,
+to the register file on the same cycle"; for a 4-cycle instruction issued on cycle I, a
+"single-cycle instruction cannot be scheduled on that functional unit on cycle I + 3"
+[verified, the guide's text]. The result is undefined on the DSP; the interpreter used to
+let the later write win. The kernel broke the rule in three parts [verified, interpreter]:
+the E pass's lane zeroing and b0 decrement against the epilog's ADDSPs (so a lane could be
+stored corrupt), one MV in R1, and eleven single-cycle instructions in the T tail (zeros,
+MVs, a CMPGTSP and an ADDK). The fix [verified, interpreter and proof]: E waits 3 cycles
+after its epilog (the dead b0 decrement pays for the word), R1's MV runs on .D2, and the
+tail's single-cycle work moves to free units (.D for the zeros and MVs, .S1 for two MVs, the
+constant builds re-ordered on .S1, the `1 - P*r1` SUBSP to .L1). The interpreter now refuses
+any such pair (`_check_write_port`). That a hazard caused the bench divergence is
+[inferred]: it is the only rule break left in the kernel, and the bench signature (louder,
+then silent) fits corrupted energy lanes and step sizes.
 
 ## Verification (`tests/golden/test_feat_nlms.py`)
 
@@ -157,7 +186,7 @@ addresses.
 | 2b. Reference = model | `reference()` with IEEE `1/x` equals `NlmsDnr(NLMS_REFINED)._lms` bit for bit on random data, `ps` included. | passes |
 | 2c. Kernel vs model | Ten blocks (quiet, typical, loud, zeros, impulse, ±10 full scale, clip hits, a 55 dB jump with `ps` low, a decay with `ps` high, denormal input): `ps` bit for bit; `y`, `e`, `w` within 2e-5 of the block's peak value. | passes |
 | 2d. Across blocks | Six consecutive blocks (quiet, loud, quiet), the kernel and the model each carrying its own `w`, `e_prev` and `ps`: `ps` equal bit for bit after every block; outputs within the same tolerance. | passes |
-| 3. Cycles | 11,764 per block (table above); the test bounds it at 11,800. | passes |
+| 3. Cycles | 11,767 per block (table above); the test bounds it at 11,800. | passes |
 | 4. Size | 1,600 bytes of code, pinned in `feat_nlms.pin`; scratch 2,728 bytes. | passes |
 
 How the proof treats the reciprocal and the clip selection (`NlmsPool`):
@@ -229,7 +258,7 @@ dsp/target/feat_nlms/build.sh 0x11818000 0x1182A000  # any other placement (not 
 ```
 
 Output goes to `build/dsp-target/feat_nlms/` (git-ignored). The pin, in `feat_nlms.pin`,
-is SHA-256 `4ce170fb69c3e4bc89f979c66ef9d8396676cb34e1bcff9a760c7f3cb2d08105`, 1,600
+is SHA-256 `f4f125ba59fc660922832cb452912e4076cca17e9f0c4bdcfbc74ca97bbf5180`, 1,600
 bytes, code at 0x11840000 and `nlms_scratch` at 0x11841000 (test addresses only). It is not
 named `feat_nlms.sha256` because `tools/toolchain/check_sections.py` reads
 `<image>/<image>.sha256` files as `dsp/target/build.sh` images, which this kernel becomes

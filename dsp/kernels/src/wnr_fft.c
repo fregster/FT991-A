@@ -277,7 +277,11 @@ void wnr_rpost(float *lo, float *hi, size_t count, const float *tw, size_t tstep
  * ei, so that no value has to live longer than 4 cycles. The schedule (cycle, unit, cross
  * path) comes from a constraint search over the rules tests/c674x_emu.py checks: each
  * unit, T path and cross path once per cycle modulo 4; every value read within 4 cycles
- * of landing, and never over a cross path in its landing cycle (SPRUFE8B 7.16). */
+ * of landing, and never over a cross path in its landing cycle (SPRUFE8B 7.16). The search
+ * missed one rule, SPRUFE8B 3.8.12: no single-cycle instruction on a unit 3 cycles (mod 4)
+ * after a 4-cycle one there. The negation of ei - ti was an XOR on .L2 at that distance from
+ * the ADDSP .L2X, so it now runs on .D2 one cycle after ei - ti lands, and the c store moves
+ * to .D1 (pointer A2) to free .D2 in that cycle (WS10 DF Wiener dropouts). */
 /* clang-format off */
 __asm__(
     "\t.pushsection .text\n"
@@ -286,11 +290,11 @@ __asm__(
     "\tmvc .s2x a6,ilc\n"
     "\t|| mv .l1x b4,a30\n"
     "\t|| zero .l2 b5\n"
-    "\t|| mv .d2 b4,b2\n"
     "\tmvkh .s2 0x3f000000,b5\n"
     "\t|| mv .s1x b6,a31\n"
     "\t|| zero .l2 b9\n"
     "\t|| mv .d2x a4,b0\n"
+    "\t|| mv .d1 a30,a2\n"
     "\tmvkh .s2 0x80000000,b9\n"
     "\t|| mv .l2x a4,b1\n"
     "\txor .l2 b5,b9,b7\n"
@@ -324,11 +328,11 @@ __asm__(
     "\tnop 2\n"
     "\taddsp .l2x b25,a29,b26\n"
     "\t|| subsp .s2x b25,a29,b28\n"
+    "\txor .d2 b9,b30,b29\n"
     "\tnop 2\n"
-    "\txor .l2 b9,b30,b29\n"
     "\tstdw .d2t2 b27:b26,*b1++[1]\n"
     "\tspkernel 7,3\n"
-    "\t|| stdw .d2t2 b29:b28,*b2--[1]\n"
+    "\t|| stdw .d1t2 b29:b28,*a2--[1]\n"
     "\tbnop .s2 b3,5\n"
     "\t.popsection\n");
 /* clang-format on */
@@ -396,9 +400,11 @@ __asm__(
     "\tnop 2\n"
     "\tmpysp .m2 b25,b18,b27\n"
     "\tmpysp .m2 b26,b19,b28\n"
-    "\txor .l2 b7,b23,b29\n"
-    "\t|| mpysp .m2 b25,b19,b30\n"
-    "\taddsp .s2 b21,b29,b0\n"
+    /* ai - ci, not ai + (-ci) with an XOR on .L2: that XOR wrote the register file in the
+     * same cycle as an earlier iteration's ADDSP .L2 issued 3 cycles before it (SPRUFE8B
+     * 3.8.12: undefined results). IEEE 754 defines x - y as x + (-y): same bits. */
+    "\tmpysp .m2 b25,b19,b30\n"
+    "\tsubsp .s2 b21,b23,b0\n"
     "\t|| mpysp .m2 b26,b18,b31\n"
     "\taddsp .s2 b20,b22,b1\n"
     "\tsubsp .l2 b27,b28,b2\n"
@@ -414,7 +420,9 @@ __asm__(
     "\t|| addsp .s1 a19,a20,a24\n"
     "\taddsp .s1 a18,a21,a23\n"
     "\t|| subsp .l1 a21,a18,a25\n"
-    "\tnop 3\n"
+    "\tnop 1\n"
+    /* nop 1 + nop 2, not nop 3: same cycles, same size as before the XOR went */
+    "\tnop 2\n"
     "\tstdw .d1t1 a23:a22,*a4++[1]\n"
     "\tspkernel 7,0\n"
     "\t|| stdw .d1t1 a25:a24,*a29--[1]\n"

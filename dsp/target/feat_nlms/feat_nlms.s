@@ -15,7 +15,11 @@
 ;   q = x*x   +1416 energy lanes of windows 0-3, then their (t2, q) pairs   +1480 one
 ;   24-byte record per window (52): PE, R, R1, P, PS (pe, r, the first Newton step, P,
 ;   ps).
-; Preconditions: 0 < taps <= 128 and taps % 4 == 0; samples <= 48. The M pass and the
+; Preconditions: 0 < taps <= 128 and taps % 4 == 0; samples <= 48; xl and w 8-byte
+; aligned (stock passes xl = 0x1182FDD8 and w = 0x1182F7D8). SPRUFE8B: "No other memory
+; access may be used in parallel with a nonaligned memory access", so every LDNDW (the x
+; reads at odd sample offsets) is alone in its cycle and every other access is aligned
+; (WS10 DF mute fix; the first version paired LDNDW/STNDW and diverged on the radio). The M pass and the
 ; last samples' energy lanes read up to 7 floats past xl[taps + samples - 1]; those
 ; values only reach windows >= samples, which nothing uses.
 ; Uses scratch registers only (A0-A9, A16-A31, B0-B2, B4-B9, B16-B31); reads A10, A12,
@@ -61,11 +65,11 @@ nlms_lms:
         nop     2                               ; S5, S6 (ILC: 4 cycles before SPLOOP)
 ; ---------------------------------------------------------------- M: (m[i], q[i+4])
         sploop  4                               ; pairs 4j..4j+3 (i = 4j)
-        ldndw   .d1t1   *a16++(16),a23:a22      ;  c0 x[i], x[i+1]
-||      ldndw   .d2t2   *b18++(16),b25:b24      ;     x[i+6], x[i+7]
+        lddw    .d1t1   *a16++(16),a23:a22      ;  c0 x[i], x[i+1] (xl is 8-aligned)
+||      lddw    .d2t2   *b18++(16),b25:b24      ;     x[i+6], x[i+7]
         nop     1
-        ldndw   .d1t2   *-a16(8),b23:b22        ;  c2 x[i+2], x[i+3]
-||      ldndw   .d2t1   *-b18(24),a25:a24       ;     x[i+4], x[i+5]
+        lddw    .d1t2   *-a16(8),b23:b22        ;  c2 x[i+2], x[i+3]
+||      lddw    .d2t1   *-b18(24),a25:a24       ;     x[i+4], x[i+5]
         nop     2
         mpysp   .m1     a20,a22,a26             ;  c5 m[i] = mu*x[i]
 ||      mpysp   .m2     b24,b24,b27             ;     q[i+6]
@@ -144,11 +148,16 @@ egroup:
         spkernel 2,3                            ; c14
 ||      addsp   .l2     b31,b29,b31             ;     w3 l3 += q6
 ||      addsp   .s2x    b16,a28,b16             ;     w2 l0 += q2
+; SPRUFE8B 3.8.12: no single-cycle instruction on a unit 3 cycles after a 4-cycle one on
+; it (both would write the register file in one cycle; the result is undefined). The
+; epilog issues ADDSPs on .L1, .S1, .L2 and .S2 until c14, so P0 waits until every one has
+; written (WS10 DF fix: the zeros and the b0 decrement collided with c12-c14, which
+; corrupted the lanes being stored). b0 is 0, so the decrement was dead and is gone.
+        nop     3
         stdw    .d1t1   a17:a16,*a7             ; P0 store lanes, zero them
-||      [b0]    b       .s1     egroup
+||      [b0]    b       .s1     egroup          ;    never taken: b0 = 0 (one group)
 ||      mvc     .s2     b9,ilc
 ||      mvk     .l1     0,a16
-||      sub     .l2     b0,1,b0
         stdw    .d1t1   a21:a20,*+a7[2]         ; P1
 ||      stdw    .d2t2   b21:b20,*+b7[6]
 ||      mvk     .l1     0,a17
@@ -239,7 +248,7 @@ egroup:
         nop     3
         rcpsp   .s1     a20,a21                 ; c15 r0
         mpysp   .m1     a20,a21,a22             ; c16 P*r0
-||      mv      .l2x    a20,b23                 ;     keep P
+||      mv      .d2x    a20,b23                 ;     keep P (not .L2: c21's SUBSP, 3.8.12)
         mv      .s2x    a21,b24                 ; c17 keep r0
         nop     3
         subsp   .l2x    b20,a22,b25             ; c21 2 - P*r0
@@ -300,8 +309,8 @@ tsample:
         lddw    .d1t1   *-a16[3],a7:a6          ;  c1 tap 4k+1
 ||      lddw    .d2t2   *-b16[3],b7:b6          ;     tap 4k+3
         nop     2
-        ldndw   .d1t1   *a17++[2],a25:a24       ;  c4 w
-||      ldndw   .d2t2   *b17++[2],b25:b24
+        lddw    .d1t1   *a17++[2],a25:a24       ;  c4 w (8-aligned; B side in b23:b22)
+||      lddw    .d2t2   *b17++[2],b23:b22
         mpysp   .m1     a20,a22,a28             ;  c5 g1*m
 ||      mpysp   .m2     b20,b22,b28
 ||      addsp   .s1     a0,a23,a0               ;     energy lane 0 of window n+4 (A)
@@ -312,12 +321,12 @@ tsample:
 ||      addsp   .s2     b1,b7,b1                ;     lane 3
         nop     2
         addsp   .l1     a24,a28,a30             ;  c9 t = w + g1*m
-||      addsp   .l2     b24,b28,b30
+||      addsp   .l2     b22,b28,b30
         addsp   .l1     a25,a29,a31             ; c10
-||      addsp   .l2     b25,b29,b31
-        nop     3
-        ldndw   .d1t1   *a18++[2],a25:a24       ; c14 x[n+4k], x[n+4k+1]
-||      ldndw   .d2t2   *b18++[2],b25:b24
+||      addsp   .l2     b23,b29,b31
+        ldndw   .d2t2   *b18++[2],b25:b24       ; c11 x[n+4k+2], x[n+4k+3]: alone (nonaligned)
+        nop     2
+        ldndw   .d1t1   *a18++[2],a25:a24       ; c14 x[n+4k], x[n+4k+1]: alone (nonaligned)
         mpysp   .m1     a21,a30,a26             ; c15 w' = leak*t
 ||      mpysp   .m2     b21,b30,b26
         mpysp   .m1     a21,a31,a27             ; c16
@@ -327,8 +336,8 @@ tsample:
 ||      mpysp   .m2     b26,b24,b28
         mpysp   .m1     a27,a25,a29             ; c20
 ||      mpysp   .m2     b27,b25,b29
-        stndw   .d1t1   a27:a26,*a19++[2]       ; c21 store w'
-||      stndw   .d2t2   b27:b26,*b19++[2]
+        stdw    .d1t1   a27:a26,*a19++[2]       ; c21 store w' (8-aligned)
+||      stdw    .d2t2   b27:b26,*b19++[2]
         nop     1
         addsp   .l1     a2,a28,a2               ; c23 y lane 0 (A), lane 2 (B)
 ||      addsp   .l2     b8,b28,b8
@@ -337,6 +346,8 @@ tsample:
 ||      addsp   .l2     b9,b29,b9
 ; tail: stages A (window n+4) and C (window n+2) on the A side, B (window n+3) on the B
 ; side; y lanes land at P2 (lanes 0, 2) and P3 (lanes 1, 3), energy lanes before P0.
+; Units avoid SPRUFE8B 3.8.12 (no single-cycle instruction on a unit 3 cycles after a
+; 4-cycle one there), counting the epilog's ADDSPs at c23 and c24 (WS10 DF fix).
         lddw    .d1t1   *+a5[7],a23:a22         ; P0 C: R1, P of window n+2
 ||      ldw     .d2t2   *+b2(72),b26            ;    B: PE[n+3]
 ||      addsp   .l1     a0,a1,a6                ;    A: uE = e0 + e1
@@ -344,52 +355,52 @@ tsample:
 ||      mvkl    .s1     0x3f7ff514,a27          ;    a = float32(exp(-1/6000))
         ldw     .d1t1   *a4++,a25               ; P1 d[n] (A)
 ||      ldw     .d2t2   *+b2(28),b29            ;    R[n+1]
-||      zero    .l1     a30
-||      zero    .l2     b1                      ;    energy lane 3 = +0.0
 ||      mvkh    .s1     0x3f7ff514,a27
 ||      mvkl    .s2     0x3756bf95,b7           ;    FLOOR
         ldw     .d1t2   *-a4[1],b22             ; P2 d[n] (B)
-||      zero    .l1     a1                      ;    (cinv)
-||      mvkh    .s1     0x41200000,a30          ;    a30 = +10.0f
+||      mvk     .d2     0,b1                    ;    energy lane 3 = +0.0
+||      mvkl    .s1     0x41200000,a30
 ||      mvkh    .s2     0x3756bf95,b7
         ldw     .d1t1   *+a5(88),a26            ; P3 A: PS[n+3]
 ||      addsp   .l1     a2,a3,a20               ;    u = l0 + l1
 ||      addsp   .l2     b8,b9,b25               ;    v = l2 + l3
-||      set     .s1     a30,31,31,a31           ;    a31 = -10.0f
+||      mvkh    .s1     0x41200000,a30          ;    a30 = +10.0f
 ||      subaw   .d2     b17,b10,b17             ;    pwB -= 4*taps
         zero    .l1     a3                      ; P4 (ONE)
 ||      zero    .l2     b8                      ;    y lane 2 = +0.0
-||      mvkl    .s1     0x392ec000,a28          ;    b = float32(1 - a)
+||      set     .s1     a30,31,31,a31           ;    a31 = -10.0f
+||      mvk     .d1     0,a1                    ;    (cinv)
 ||      subaw   .d2     b19,b10,b19             ;    psB
         addsp   .l1x    a6,b4,a7                ; P5 A: p = uE + vE
 ||      addsp   .l2     b26,b7,b31              ;    B: P = pe + FLOOR
 ||      mpysp   .m1     a23,a22,a24             ;    C: P*r1
-||      mvkh    .s1     0x3f800000,a3           ;    a3 = 1.0f
+||      mvkl    .s1     0x392ec000,a28          ;    b = float32(1 - a)
 ||      subaw   .d2     b18,b10,b18             ;    pxB
         subsp   .l1     a25,a30,a29             ; P6 d - 10
 ||      mpysp   .m2     b5,b29,b28              ;    s[n+1] = b*R[n+1]
-||      zero    .l2     b9                      ;    y lane 3 = +0.0
-||      mvkh    .s1     0x392ec000,a28
+||      mvkh    .s1     0x3f800000,a3           ;    a3 = 1.0f
 ||      zero    .s2     b7                      ;    (TWO)
 ||      subaw   .d2     b16,b10,b16             ;    pmB -= 8*taps
         subsp   .l1     a25,a31,a23             ; P7 d + 10
 ||      subsp   .l2x    b22,a30,b23             ;    (B copies)
-||      mvkh    .s1     0x3e800000,a1           ;    a1 = cinv = 0.25f
+||      mvkh    .s1     0x392ec000,a28
 ||      mvkh    .s2     0x40000000,b7           ;    b7 = 2.0f
 ||      subaw   .d2     b16,b10,b16
         addsp   .l1x    a20,b25,a26             ; P8 y = u + v
 ||      subsp   .l2x    b22,a31,b24
 ||      mpysp   .m1     a27,a26,a6              ;    A: t1 = a*ps
+||      mvkh    .s1     0x3e800000,a1           ;    a1 = cinv = 0.25f
 ||      shru    .s2     b10,2,b29               ;    taps/4
+||      mvk     .d2     0,b9                    ;    y lane 3 = +0.0
         mpysp   .m1     a28,a7,a0               ; P9 A: t2 = b*p
-||      subsp   .s1     a3,a24,a24              ;    C: 1 - P*r1
+||      subsp   .l1     a3,a24,a24              ;    C: 1 - P*r1
 ||      rcpsp   .s2     b31,b26                 ;    B: r0
 ||      zero    .l2     b4                      ;    energy lane 2 = +0.0
         mpysp   .m1     a7,a1,a7                ; P10 A: q = p*cinv
 ||      mpysp   .m2     b31,b26,b6              ;    B: P*r0
-||      mv      .l1x    b10,a20                 ;    taps (A)
+||      mv      .s1x    b10,a20                 ;    taps (A)
 ||      mvc     .s2     b29,ilc                 ;    ILC = taps/4
-        mv      .l1x    b28,a28                 ; P11 s[n+1] (A)
+        mv      .s1x    b28,a28                 ; P11 s[n+1] (A)
 ||      subaw   .d1     a17,a20,a17             ;    pwA -= 4*taps
 ||      addk    .s2     4,b18                   ;    pxB: next sample
         cmpgtsp .s1     a26,a30,a1              ; P12 clip y (stock order)
@@ -405,14 +416,12 @@ tsample:
 ||      subsp   .l2     b7,b6,b6                ;     B: 2 - P*r0
 ||      zero    .l1     a3                      ;     y lane 1 = +0.0
 ||      subaw   .d1     a16,a20,a16             ;     pmA -= 8*taps
-        [a2]    mv      .l1     a31,a26         ; P15
-||      subaw   .d1     a16,a20,a16
+        [a2]    mv      .d1     a31,a26         ; P15
 ||      addk    .s1     4,a18                   ;     pxA: next sample
         stw     .d1t1   a26,*a8++               ; P16 y[n]
 ||      [a1]    mv      .l1     a29,a27         ;     e = d - clip(y): select
-||      addk    .s1     8,a16                   ;     pmA: next sample
         [a2]    mv      .d1     a23,a27         ; P17
-||      [a1]    mv      .l2     b23,b27
+||      [a1]    mv      .d2     b23,b27
 ||      addsp   .l1     a22,a24,a24             ;     C: r = r1 + r1*(1 - P*r1)
 ||      cmpgtsp .s1     a7,a6,a0                ;     A: q > ps
 ||      [b0]    b       .s2     tsample
@@ -422,11 +431,13 @@ tsample:
 ||      stw     .d2t1   a6,*+b2(112)            ;     A: PS[n+4]
 ||      mpysp   .m2     b26,b6,b30              ;     B: r1 = r0*(2 - P*r0)
 ||      sub     .s2     b0,1,b0
+||      add     .l1     8,a16,a16               ;     pmA: next sample
         [a1]    mv      .l1     a30,a27         ; P19
 ||      [a1]    mv      .l2x    a30,b27
 ||      [a0]    mv      .s1     a7,a26          ;     A: pe = max(ps, q)
+||      subaw   .d1     a16,a20,a16
         cmpltsp .s1     a27,a31,a2              ; P20
-||      zero    .l1     a1                      ;     energy lane 1 = +0.0
+||      mvk     .d1     0,a1                    ;     energy lane 1 = +0.0
 ||      stw     .d2t1   a26,*+b2(96)            ;     A: PE[n+4]
         [a2]    mv      .l1     a31,a27         ; P21
 ||      [a2]    mv      .l2x    a31,b27

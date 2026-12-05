@@ -440,7 +440,7 @@ header.
 |---|---|
 | `patches/dnr-v2a/` | WS4 |
 | `patches/dnr-v2b/`, `patches/dsp-*/` | WS6 |
-| `patches/dnr-guard/` (diagnostic, not for release) | WS10 |
+| `patches/dnr-guard/` | WS10 |
 | `patches/cat-*/`, `patches/menu-*/`, `patches/ext-tx/` | WS7 |
 | `patches/scope-*/`, `patches/tft-*/` | WS8 |
 | `patches/README.md`, `patches/schema/` | WS1 |

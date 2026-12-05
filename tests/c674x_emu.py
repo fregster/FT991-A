@@ -378,6 +378,12 @@ class Machine:
     memory: Callable[[int], Value]  # initial contents by address
     writable: Callable[[int], bool]
     stores: dict[int, Value] = field(default_factory=dict)
+    #: (unit, cycle) -> the instruction that writes the register file through it then
+    port_writes: dict[tuple[str, int], tuple[int, str, int]] = field(default_factory=dict)
+    #: addresses of instructions whose write hazard is a known, open fault: recorded in
+    #: ``tolerated_seen`` instead of raised (a test pins the set, so no new one hides)
+    tolerated: frozenset[int] = frozenset()
+    tolerated_seen: set[int] = field(default_factory=set)
     pending: list[_Write] = field(default_factory=list)
     landed_at: dict[str, int] = field(default_factory=dict)
     cycle: int = 0
@@ -462,9 +468,34 @@ class Machine:
             msg = f"0x{insn.address:08X}: unknown register {target}"
             raise ModelError(msg)
         cond, negated = self._symbolic_pred
+        self._check_write_port(insn, self.cycle + delay)
         self.pending.append(
             _Write(self.cycle + 1 + delay, target, value, cond, negated, self.cycle)
         )
+
+    def _check_write_port(self, insn: Insn, cycle: int) -> None:
+        """SPRUFE8B 3.8.12: "A read or write hazard exists when two instructions on the same
+        functional unit attempt to read or write, respectively, to the register file on the
+        same cycle"; for a 4-cycle instruction (ADDSP, SUBSP, MPYSP, SPINT, SPTRUNC, INTSP)
+        issued on cycle I, "a single-cycle instruction cannot be scheduled on that
+        functional unit on cycle I + 3". So no .L, .S or .M unit may write the register file
+        for two instructions in one cycle. (.D writes are address updates and load results
+        arrive over the load paths, which the data-path check covers.)"""
+        if not insn.unit or insn.unit[0] not in "LSM" or insn.op.startswith(("ld", "st", "mvc")):
+            return  # MVC writes a control register, not the register file
+        key = (insn.unit[:2], cycle)
+        other = self.port_writes.get(key)
+        if other is not None and other[0] != insn.address:
+            if insn.address in self.tolerated:
+                self.tolerated_seen.add(insn.address)
+                return
+            msg = (
+                f"0x{insn.address:08X} {insn.op} (issued in cycle {self.cycle}) and "
+                f"0x{other[0]:08X} {other[1]} (issued in cycle {other[2]}) write the register "
+                f"file through .{key[0]} in cycle {cycle} (SPRUFE8B 3.8.12 write hazard)"
+            )
+            raise ModelError(msg)
+        self.port_writes[key] = (insn.address, insn.op, self.cycle)
 
     # ------------------------------------------------------------- operands
     def operand(self, text: str) -> Value:
@@ -523,6 +554,7 @@ class Machine:
         paths: set[str] = set()
         crossings: dict[str, str] = {}
         reads: dict[str, int] = {}
+        _check_nonaligned([insn for packet, _ in work for insn in packet.insns])
         for packet, _ in work:
             for insn in packet.insns:
                 _count_reads(insn, crossings, reads)
@@ -860,6 +892,20 @@ class Machine:
             self.cycle = cycle
             self.land(cycle)
             self.execute([(part, cycle) for part in timeline[cycle]], in_buffer=True)
+
+
+_NONALIGNED: Final = frozenset({"ldnw", "ldndw", "stnw", "stndw"})
+
+
+def _check_nonaligned(insns: list[Insn]) -> None:
+    """SPRUFE8B (the .D units and data paths): "No other memory access may be used in
+    parallel with a nonaligned memory access." A nonaligned load or store must be the only
+    memory access issued in its cycle, whether or not any of them is predicated off."""
+    memory = [i for i in insns if i.op.startswith(("ld", "st"))]
+    if len(memory) > 1 and any(i.op in _NONALIGNED for i in memory):
+        where = ", ".join(f"0x{i.address:08X} {i.op}" for i in memory)
+        msg = f"a nonaligned access with another memory access in one cycle: {where}"
+        raise ModelError(msg)
 
 
 def _count_reads(insn: Insn, crossings: dict[str, str], reads: dict[str, int]) -> None:

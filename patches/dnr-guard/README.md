@@ -1,10 +1,13 @@
-# dnr-guard: DNR output guard (diagnostic, not for release)
+# dnr-guard: DNR output guard
 
-**Diagnostic, not for release.** This patch set exists only to tell apart the remaining
-explanations of the DF mute (`dsp-final`, 4df62e93…6d549). In that fault the audio goes to
-exact digital zero 0.5–11 s after DNR is switched on with NLMS, WIENER or AUTO. It stays
-silent through DNR off and through WIDTH, CONTOUR and APF changes, while the S-meter keeps
-moving. It is not in `release/products.toml`, and the `dsp-final` pin is unchanged.
+Part of `dsp-final` since the DF fix (WS10). It was built as a diagnostic for the DF mute
+(audio at |x| <= 2 for tens of seconds after DNR was switched on with NLMS, WIENER or AUTO,
+through DNR off and WIDTH, CONTOUR and APF changes, while the S-meter kept moving). On the
+bench (image 0ebfeeab…) the latch was gone: Wiener gave 18-35 ms dropouts every 3-5 s and
+NLMS went silent for tens of seconds while the guard zeroed every block. So a bad DNR
+sample is what latched the later stages, and the guard stays: any bad sample that remains
+costs a short dropout, not a mute. The causes found are in `patches/dnr-v2b/README.md`
+("WS10 DF fix").
 
 Patch set: `dnr-guard.toml`. Code: `dsp/target/dnr_guard/dnr_guard.s`. Proof:
 `tests/golden/test_dnr_guard.py`. Our own code (CLAUDE.md rule 5).
@@ -88,15 +91,17 @@ of the 4e2f52d lesson: the TI compiler keeps some scratch registers live across 
 Memory writes are the block itself, the frame, and, only on a guard event, the five state
 words.
 
-## The image (diagnostic, not for release)
+## The image (`dsp-final`)
 
 Stock DSP V01.12 + `dnr-v2b/dnr-v2b-nlms.toml` + `dnr-v2a/dnr-v2a-params.toml` +
 `perf-idle/perf-idle.toml` + `perf-lms/perf-lms.toml` + `dnr-guard/dnr-guard.toml` gives:
 
-`AH067_V0112.dat` SHA-256 `0ebfeeaba1a02fd6f582dd7b5d85a83a70f2ae7f0ec75f5ade6f9e1b431dfa09` (diagnostic, not for release).
+`AH067_V0112.dat` SHA-256 `6f85894c66360f26e9d32bc4d89489aa114b6998da8f0d1edcd326291222d636`
+(`release/products.toml`, `dsp-final`).
 
-It differs from DF (4df62e93…6d549) only in the four call-site bytes and the 256 guard
-bytes (and the container checksums those change).
+It differs from the same four sets without the guard only in the four call-site bytes and
+the 256 guard bytes (and the container checksums those change). The diagnostic image the
+bench ran was `0ebfeeab…`, before the WS10 kernel fixes.
 
 ## How to read the bench result
 

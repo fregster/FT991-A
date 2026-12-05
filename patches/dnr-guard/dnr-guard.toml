@@ -1,4 +1,4 @@
-# DNR output guard: DIAGNOSTIC, NOT FOR RELEASE (WS10, DF mute investigation). README.md.
+# DNR output guard (WS10): part of dsp-final, kept after the DF mute investigation. README.md.
 #
 # Checks every block the DNR hands to the rest of the audio chain. A sample that is a NaN,
 # an infinity or |x| >= 4.0 is replaced by +0.0; if any was, dnr_v2b's state is reset
@@ -16,8 +16,8 @@
 # tests/golden/test_dnr_guard.py. Our own code (CLAUDE.md rule 5).
 
 format = 1
-name = "dnr-guard-diagnostic-not-for-release"
-description = "Diagnostic only, not for release: zero any non-finite or huge DNR output sample and reset the DNR state when that happens (DF mute investigation)"
+name = "dnr-guard"
+description = "Zero any non-finite or huge DNR output sample and reset the DNR state when that happens, so a bad sample costs a short dropout instead of a latched mute"
 target = "dsp"
 base = "56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5"  # AH067_V0112.dat V01.12
 

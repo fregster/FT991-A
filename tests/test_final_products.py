@@ -43,10 +43,6 @@ EXCLUDED: dict[str, tuple[Why, str]] = {
         "the borrow layout of dnr-v2b; the final uses the no-borrow layout of dnr-v2b-nlms",
     ),
     "patches/dnr-v2b/dnr-v2b-canary.toml": (Why.BENCH, "dnr-v2b bench session 2 canary"),
-    "patches/dnr-guard/dnr-guard.toml": (
-        Why.BENCH,
-        "diagnostic DNR output guard for the DF mute investigation; never released",
-    ),
     "patches/main-loop-ext/main-loop-ext.toml": (
         Why.PENDING,
         "only swr-protect fills a slot so far; joins main-final with it (bench session SP)",

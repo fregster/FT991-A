@@ -1,15 +1,16 @@
-"""Golden tests for the DNR output guard (``patches/dnr-guard``): DIAGNOSTIC, NOT FOR RELEASE.
+"""Golden tests for the DNR output guard (``patches/dnr-guard``), part of ``dsp-final``.
 
 The guard sits at the audio chain's contour call (0x1180929C), right after the DNR call. It
 zeroes any NaN, infinity or ``|x| >= 4.0`` in the block. If it zeroed anything, it resets
 dnr_v2b's Wiener, LMS/NLMS and DNF state and counts the event. Then it branches to contour
 with every register as at the call.
 
-- **CI, without tools or firmware:** the set is marked diagnostic and is not in any release
-  product; the call site decodes from contour to the guard with the parallel bit kept; the
-  code lies in the stock DNF's code after dnr-v2b-nlms's placement, which that set makes
-  dead; the state addresses are dnr_v2b_nlms's; and the asm record is ``dnr_guard.s``
-  verbatim, linked with those addresses.
+- **CI, without tools or firmware:** the set is in ``dsp-final`` after the four DF sets,
+  and that product pins the image proved here; the call site decodes from contour to the
+  guard with the parallel bit kept; the code lies in the stock DNF's code after
+  dnr-v2b-nlms's placement, which that set makes dead; the state addresses are
+  dnr_v2b_nlms's; and the asm record is ``dnr_guard.s`` verbatim, linked with those
+  addresses.
 - **With tic6x binutils:** the bytes re-assemble from the source. In the C674x interpreter
   (with and without an interrupt at every packet boundary):
 
@@ -18,8 +19,8 @@ with every register as at the call.
   - a realistic run of Wiener output (``ft991a_lab.wiener``) and every edge value below 4.0
     pass bit for bit with no state write;
   - every register reaches contour as it was at the call.
-- **With firmware:** with the DF sets the build gives the pinned diagnostic image, which
-  differs from DF only in the guard's bytes.
+- **With firmware:** with the DF sets the build gives the pinned ``dsp-final`` image, which
+  differs from the DF sets alone only in the guard's bytes.
 """
 
 import struct
@@ -57,9 +58,10 @@ MAGIC = 0x47554152
 BLOCK = 48
 LIMIT_BITS = 0x40800000  # 4.0f
 
-DF_IMAGE = "4df62e933c2a8c7e9b2066eaa944932e40e2982c3ad67f67732319777736d549"
-#: Diagnostic, not for release: stock V01.12 + the four DF sets + dnr-guard.
-GUARD_IMAGE = ("0ebfeeaba1a02fd6f582dd7b5d85a83a70f2ae7f0ec75f5ade6f9e1b431dfa09", 135_876)
+#: The four DF sets without the guard (no product since WS10 kept the guard).
+DF_IMAGE = "c7812beede1156f5db2d5dd75047331bf431704105754d7a0a881d9ab0f3ffd2"
+#: dsp-final: stock V01.12 + the four DF sets + dnr-guard.
+GUARD_IMAGE = ("6f85894c66360f26e9d32bc4d89489aa114b6998da8f0d1edcd326291222d636", 135_876)
 
 
 def patch_set(path: Path = SET) -> PatchSet:
@@ -85,12 +87,16 @@ def state_symbols() -> dict[str, int]:
 
 
 # --------------------------------------------------------------------------- the set
-def test_the_set_is_diagnostic_and_in_no_release_product() -> None:
+def test_the_set_is_in_dsp_final_with_the_df_sets() -> None:
+    """Kept after the DF bench (WS10): dsp-final is the DF sets plus the guard, and its pin
+    is the image this file proves."""
     guard = patch_set()
-    assert "not-for-release" in guard.name
-    products = (REPO_ROOT / "release" / "products.toml").read_text(encoding="utf-8")
-    assert "dnr-guard" not in products
-    assert GUARD_IMAGE[0] not in products
+    assert guard.name == "dnr-guard"
+    products = tomllib.loads((REPO_ROOT / "release" / "products.toml").read_text("utf-8"))
+    (final,) = [p for p in products["product"] if p["name"] == "dsp-final"]
+    sets = [REPO_ROOT / s for s in final["patch_sets"]]
+    assert sets == [*DF_SETS, SET]
+    assert final["output_sha256"] == GUARD_IMAGE[0]
 
 
 def test_the_call_site_goes_from_contour_to_the_guard() -> None:
@@ -145,7 +151,7 @@ def test_evidence_resolves() -> None:
 def test_the_readme_records_the_image() -> None:
     readme = (SET.parent / "README.md").read_text(encoding="utf-8")
     assert GUARD_IMAGE[0] in readme
-    assert "not for release" in readme.lower()
+    assert "dsp-final" in readme  # kept for release since the WS10 DF fix
     assert tomllib.loads(SET.read_text(encoding="utf-8"))["target"] == "dsp"
 
 
@@ -299,7 +305,7 @@ def test_a_realistic_wiener_run_passes_bit_for_bit() -> None:
 
 # --------------------------------------------------------------------------- firmware
 @pytest.mark.firmware
-def test_builds_with_the_df_sets_to_the_pinned_diagnostic_image(
+def test_builds_with_the_df_sets_to_the_pinned_final_image(
     firmware_file: nlms_set.Loader,
 ) -> None:
     stock_raw = firmware_file("AH067_V0112.dat", "V01.12")

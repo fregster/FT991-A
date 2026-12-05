@@ -322,12 +322,12 @@ the earlier `nlms-ftdx10`. It uses the FTDX10 step and leak tables, so it needs
 
 | What | Pin | Checked by |
 |---|---|---|
-| Kernel alone (1,600 B, linked at 0x11840000) | `feat_nlms.pin`: `4ce170fb69c3e4bc89f979c66ef9d8396676cb34e1bcff9a760c7f3cb2d08105` | `tests/golden/test_feat_nlms.py` |
+| Kernel alone (1,600 B, linked at 0x11840000) | `feat_nlms.pin`: `f4f125ba59fc660922832cb452912e4076cca17e9f0c4bdcfbc74ca97bbf5180` | `tests/golden/test_feat_nlms.py` |
 | Kernel at its placement | assembled bytes equal `feat_nlms.s` at 0x11806BE0 with scratch at `wnr` | `tests/golden/test_dnr_v2b_nlms.py` |
 | Stock bytes replaced (1,824 B at 0x11806B00) | `expected_sha256` `3e0206b4998dc81411925e241f4bc088addf5d96e232796e4ce80e1cd24453ad` | the patch engine, at build |
 | K table | `NLMS_REFINED.scale(0..15)` | `tests/golden/test_dnr_v2b_nlms.py` |
 | Leak and step tables under `dnr-v2a-params.toml` | `FTDX10_TABLES_UNSCALED`, all 17 levels, patched or already stock | `tests/golden/test_dnr_v2b_nlms.py` |
-| Stage-B C with the flag (11,684 B) | `dsp/target/dnr_v2b_nlms/dnr_v2b_nlms.sha256`: `934386d642c07ab88bfcf2ad9ba2b0560dad32441037f547957024a3e0626d31` | `rebuild committed code` (CI) |
+| Stage-B C with the flag (11,684 B) | `dsp/target/dnr_v2b_nlms/dnr_v2b_nlms.sha256`: `9aaaf92911cc27985e478033d6c33543ad3c76aded447a7330213eeb73a838c0` | `rebuild committed code` (CI) |
 | DSP images | the `dnr-v2b-nlms` rows under "Image pins" below | `tests/golden/test_dnr_v2b_nlms.py` |
 
 The set keeps `not-for-release` in its name until bench round C (#193) passes, as the
@@ -371,12 +371,53 @@ pins).
 **Not verified:**
 - The stock `dnr_process` around the call is not run in the interpreter: the double
   stands in for it, with stock's buffers and arguments.
-- Cycles with the double: an NLMS block is 16,147 (16,128 before lms_entry saved the registers dnr_process keeps) and a stage-A block (D10.1 `lms()`)
+- Cycles with the double: an NLMS block is 16,150 (16,147 before the WS10 DF fix made the E pass wait for its epilog; 16,128 before lms_entry saved the registers dnr_process keeps) and a stage-A block (D10.1 `lms()`)
   30,827. With #212's FFT, the worst Wiener frame block in the same harness is 105,834
   (NORMAL) and 78,628 (FAST); the first Wiener block after NLMS (re-initialisation) is
   9,169 and has no frame, and the blocks after it equal a fresh start cycle for cycle. Stock
   `dnr_process`'s own cost is not included.
 - Audio quality and the strong-signal behaviour go to the bench (#193).
+
+## WS10 DF fix: hand-scheduled code broke two C674x rules
+
+Bench, DG image (DF + `dnr-guard`, 0ebfeeab…): WIENER in LSB dropped out for 18-35 ms every
+3-5 s, with a 6-19.5 s level drop of about 11 dB; WIENER and AUTO on AM dropped out for
+10-33 ms; NLMS on AM got about 15 dB louder after 1.5 s, then silent from 4.5 s to 31.8 s.
+LMS (stock code) was fine. Two rules of SPRUFE8B that the interpreter did not check
+[verified, the guide's text]:
+
+- 3.8.5: "No other memory access may be used in parallel with a nonaligned memory access."
+- 3.8.12: no single-cycle instruction on a `.L`, `.S` or `.M` unit 3 cycles after a 4-cycle
+  one (ADDSP, SUBSP, MPYSP, INTSP, SPTRUNC) on that unit: both write the register file in
+  one cycle and the result is undefined.
+
+`tests/c674x_emu.py` now refuses both, so every proof fails on the DF code [verified]:
+
+| code | breaks | fix |
+|---|---|---|
+| NLMS kernel (`feat_nlms.s`) | 3.8.5: `LDNDW` and `STNDW` in pairs (M pass, tap loop); 3.8.12: the E pass after its epilog, R1, and 11 places in the T tail | aligned `LDDW`/`STDW` where the address is 8-aligned, one `LDNDW` per cycle; units moved, E waits 3 cycles (`dsp/target/feat_nlms/README.md`) |
+| `wnr_rpost` (`wnr_fft.c`) | 3.8.12: the XOR that negates `ei - ti` on `.L2`, 3 cycles after an ADDSP there | XOR on `.D2` one cycle after `ei - ti` lands; the `c` store moves to `.D1` |
+| `wnr_ipre` (`wnr_fft.c`) | 3.8.12: the XOR that negates `ci` on `.L2`, against an earlier iteration's ADDSP | `ai - ci` in place of `ai + (-ci)`: the same bits (IEEE 754 defines x - y as x + (-y)) |
+| `wnr_bins` (`wnr.c`) | 3.8.12: 8 places | 5 fixed by moving units; **3 still open** (below) |
+
+That these hazards are the bench faults is [inferred]: they are the only rule breaks the
+interpreter finds in our DSP code, the stock LMS path has none and was fine, and undefined
+register writes in the per-bin gain loop and the real-FFT split fit short, data-dependent
+dropouts, as corrupted NLMS energy lanes fit the step size running away.
+
+**Still open [verified, interpreter]:** three single-cycle instructions in `wnr_bins` collide
+with an ADDSP 3 cycles earlier: `.L2` at wnr_bins+0x268 (ADD b8,b23,b23), `.S1` at +0x370
+(CMPLTSP a17,a6,a2) and `.L1` at +0x38C ([A2] MV a21,a19). No unit swap removes them; the
+loop needs a new schedule from the constraint search with this rule added.
+`tests/golden/test_wnr_cycles.py` (`OPEN_BINS_HAZARDS`) pins exactly these three. Until then
+Wiener can still drop out briefly; the guard keeps any bad sample to a dropout.
+
+The C images were not rebuilt with GCC (the pinned GCC 16.2.0 is not installed here). The
+asm blocks kept their sizes, so the new bytes were spliced in at the layout's addresses:
+the old asm text assembles to exactly the committed bytes there, and the new text replaces
+them. `tools/toolchain/rebuild-check.sh` (CI `rebuild`) re-derives every image from source
+and will confirm this; `dsp/target/placement/placement.sha256` could not be updated (no
+committed bytes to splice) and needs `dsp/target/build.sh --update placement`.
 
 ## Image pins
 
@@ -384,11 +425,11 @@ Built on stock DSP V01.12 (`tests/golden/test_dnr_v2b.py` pins all six):
 
 | Set | Alone | With `dnr-v2a-params.toml` | Bytes |
 |---|---|---|---:|
-| `dnr-v2b-noborrow` | `8a9209a15fe36bc2859dd24415b877aabb22f7cbfaa17a8d0cf5bcf81068b332` | `6aae622dea707026dd095318356b605dedecb788c38e1a7121fb209f7195970a` | 135,300 |
-| `dnr-v2b` | `1e354eb71532da4fcc0f1af0d94c1a9da4ad96c0bab36dd6f6ff8ed14d74d605` | `07867444905719f91398e4162e129b4218a689eb6445740dac8d997affd87df5` | 135,300 |
-| `dnr-v2b-canary` | `cad2a2240d7613cd61d2108ae724a8abfadb54bfae648fd77a40aa81ead359d5` | `966ac734613769548c1bca95740fbde8aca50801c464a732857e4d6f73dc0aca` | 135,844 |
-| `dnr-v2b-nlms` | `bcecb79b52c862376c055184e9b0f3d0688d86703a8152183ef4e72e4f661fe8` | `2ee6912d310d572e3b944dc7d192a92354f250a1d20ec31c848248d82256e8df` | 135,876 |
+| `dnr-v2b-noborrow` | `ebf1670473b7abb506bb49a58c72216f3a7b58cdc9c219763ebbf15c5c6c9f73` | `be39775da0a5ea9d6cc1514d12be2a197ec6c3db34dd5f4d18a1684a9fd49110` | 135,300 |
+| `dnr-v2b` | `b7182e4977ecd0f048f4b6597a4d765b294d753d9a192a9e09b43b7720723929` | `806bce9da64bccc9a96f97f5157f013f1f7ad2331e25092dec4572c3d9871c92` | 135,300 |
+| `dnr-v2b-canary` | `64e734a7656af20643819d2bed6e14e24bf324a4a3b2eecbf7de84e7f7a9943a` | `0ca9237acce5b92f0e09431be51e20d37afd35f20da0d37845d4c2eade03859a` | 135,844 |
+| `dnr-v2b-nlms` | `2d2fbb5bb166ab34e9d41a0061a265679745d33171a54601c4a9c7ec16da5a9a` | `702b56e59e8ec9d9bdf4e33fda4264b9aeecd76b24119f833cac6fb9440e91ce` | 135,876 |
 
-`dnr-v2b-nlms` with `perf-lms.toml`: `8e51b7e9cf9712e90fed68c10da75b949493d21b750cfe73b357a83b24bdf12f`;
-with `perf-lms-dnroff.toml`: `fb89ed3d2e889d3df1877980112b7a32fd3744ad3fdcc68361e97bf3b27b7000`
+`dnr-v2b-nlms` with `perf-lms.toml`: `d1bf30f1082a07dbca6a282a4e04756625121e42f0582c315ebb0c6fe7b3c573`;
+with `perf-lms-dnroff.toml`: `088ad6f3f36ca1d6ea83a3551dba63ee996a37c958d20035a5c62c93bbb44e04`
 (`tests/golden/test_dnr_v2b_nlms.py`).

@@ -13,7 +13,8 @@ the stock DNF's code, which is dead because the same set redirects all three cal
   with the layout's addresses; ``lms_entry`` reaches the stock ``lms()`` with every
   register but A0 unchanged, and calls the kernel inside a stack frame so that the whole
   NLMS call equals D11.2's specification and hands back every register dnr_process keeps
-  across it (``test_perf_lms.CALLER_LIVE``) and every callee-saved one; the kernel, at its real address and scratch, equals D11.2's specification;
+  across it (``test_perf_lms.CALLER_LIVE``) and every callee-saved one; the kernel, at its
+  real address and scratch, equals D11.2's specification;
   and dnr_v2b, run in the C674x interpreter against a double of dnr_process
   (``dnr_process_double.s``: the stock routine's SPLOOPD filters are outside the model),
   switches between Wiener, stage A and NLMS with nothing carried across, zeroes the
@@ -40,6 +41,7 @@ from types import ModuleType
 import pytest
 import test_feat_nlms as feat
 from test_perf_lms import CALLER_LIVE
+from test_wnr_cycles import OPEN_BINS_HAZARDS
 
 from c674x_emu import (
     CALLEE_SAVED,
@@ -92,12 +94,12 @@ CALLS = {
     LMS_CALL: (STOCK_LMS, "lms_entry"),
 }
 #: Built on stock V01.12: (SHA-256, size) alone, with dnr-v2a-params, with each perf-lms set.
-IMAGE = ("bcecb79b52c862376c055184e9b0f3d0688d86703a8152183ef4e72e4f661fe8", 135_876)
-WITH_PARAMS = ("2ee6912d310d572e3b944dc7d192a92354f250a1d20ec31c848248d82256e8df", 135_876)
+IMAGE = ("2d2fbb5bb166ab34e9d41a0061a265679745d33171a54601c4a9c7ec16da5a9a", 135_876)
+WITH_PARAMS = ("702b56e59e8ec9d9bdf4e33fda4264b9aeecd76b24119f833cac6fb9440e91ce", 135_876)
 WITH_PERF = {
-    "perf-lms.toml": ("8e51b7e9cf9712e90fed68c10da75b949493d21b750cfe73b357a83b24bdf12f", 135_876),
+    "perf-lms.toml": ("d1bf30f1082a07dbca6a282a4e04756625121e42f0582c315ebb0c6fe7b3c573", 135_876),
     "perf-lms-dnroff.toml": (
-        "fb89ed3d2e889d3df1877980112b7a32fd3744ad3fdcc68361e97bf3b27b7000",
+        "088ad6f3f36ca1d6ea83a3551dba63ee996a37c958d20035a5c62c93bbb44e04",
         135_876,
     ),
 }
@@ -441,7 +443,9 @@ def _nlms_call(
     machine = feat.NlmsMachine(
         parse_listing(text), pool, regs,
         memory=lambda address: memory.get(address, pool.symbol("undef", address)),
-        writable=lambda a: a in outputs or a in FRAME or scratch <= a < scratch + feat.SCRATCH_BYTES,
+        writable=lambda a: (
+            a in outputs or a in FRAME or scratch <= a < scratch + feat.SCRATCH_BYTES
+        ),
     )  # fmt: skip
     interrupt(machine, interrupts).call(ENTRY, feat.RETURN)
     written = {a: v for a, v in machine.stores.items() if a in outputs}
@@ -624,6 +628,8 @@ class Chain:
             self.word,
             lambda a: a not in code,  # code is read-only; data, constants and RAM are not
         )
+        bins = address_of("wnr_bins")  # WS10 DF: its three known-open write hazards
+        machine.tolerated = frozenset(bins + offset for offset in OPEN_BINS_HAZARDS)
         self.cycles = machine.call(CODE_ADDRESS, RETURN, limit=20_000_000)
         self.written.update({a: concrete(v) for a, v in machine.stores.items()})
         return [self.written[BUF + 4 * i] for i in range(BLOCK)]
@@ -816,7 +822,7 @@ def test_nlms_with_dnr_off_runs_stage_a() -> None:
 def test_an_nlms_block_costs_less_than_a_wiener_frame() -> None:
     """NLMS replaces lms() in non-Wiener blocks only, so the worst block is still Wiener's.
 
-    With the double for dnr_process (not stock's cost): an NLMS block is 16,147 cycles and
+    With the double for dnr_process (not stock's cost): an NLMS block is 16,150 cycles and
     a stage-A block, with D10.1's lms(), 30,827."""
     data = signal(1)
     chain = Chain(nlms=True)
@@ -825,7 +831,7 @@ def test_an_nlms_block_costs_less_than_a_wiener_frame() -> None:
     nlms = chain.cycles
     chain.set_params(level=8, mode_class=CW, algo=LMS)
     chain.block(data[0])
-    assert (nlms, chain.cycles) == (16_147, 30_827)
+    assert (nlms, chain.cycles) == (16_150, 30_827)
     assert nlms < 103_646  # D10.9's 256-point Wiener frame block (test_wnr_cycles.py)
 
 

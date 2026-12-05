@@ -79,9 +79,11 @@ def test_at_most_four_reads_of_one_register() -> None:
 
 def test_doubleword_loads_and_stores() -> None:
     machine = run(
-        "lddw .D1T1 *a4++[a5],a1:a0 | ldndw .D2T2 *+b4(4),b1:b0",
+        "lddw .D1T1 *a4++[a5],a1:a0",
+        "ldndw .D2T2 *+b4(4),b1:b0",  # a nonaligned access is alone in its cycle
         "nop 4",
-        "stdw .D1T1 a1:a0,*a6 | stndw .D2T2 b1:b0,*+b6(4)",
+        "stdw .D1T1 a1:a0,*a6",
+        "stndw .D2T2 b1:b0,*+b6(4)",
         regs={"a4": DATA, "a5": 2, "b4": DATA, "a6": DATA + 0x10, "b6": DATA + 0x20},
     )
     assert machine.regs["a4"] == DATA + 16  # post-increment by a5 doublewords
@@ -168,3 +170,43 @@ def test_an_interrupt_lands_every_result_in_flight() -> None:
     machine.drain = True
     machine.call(BASE, BASE + 4 * len(packets))
     assert machine.regs["a2"] == machine.regs["a3"] == (DATA * 3) & MASK32
+
+
+def test_no_single_cycle_write_through_a_unit_three_cycles_after_a_four_cycle_one() -> None:
+    """SPRUFE8B 3.8.12 (WS10 DF): an ADDSP issued on cycle I writes through its unit on
+    cycle I + 3, so a single-cycle instruction there on that unit is a write hazard."""
+    addsp = "addsp .L1 a1,a2,a3"
+    run(addsp, "nop 1", "nop 1", "mv .S1 a4,a5", "nop 4")  # another unit
+    run(addsp, "nop 1", "nop 1", "nop 1", "mv .L1 a4,a5", "nop 4")  # one cycle later
+    run(addsp, "nop 1", "nop 1", "addsp .L1 a4,a5,a6", "nop 4")  # two 4-cycle writes 3 cycles apart
+    run(addsp, "nop 1", "nop 1", "mvc .S2 b1,ilc | mv .L2 b4,b5", "nop 4")  # MVC: control register
+    with pytest.raises(ModelError, match=r"write the register file through \.L1 in cycle 3"):
+        run(addsp, "nop 1", "nop 1", "mv .L1 a4,a5")
+    with pytest.raises(ModelError, match=r"through \.S2 in cycle 3 \(SPRUFE8B 3.8.12"):
+        run("subsp .S2 b1,b2,b3", "nop 2", "mvk .S2 0,b4", "nop 4")
+
+
+def test_a_tolerated_write_hazard_is_recorded_not_raised() -> None:
+    text = listing("addsp .L1 a1,a2,a3", "nop 2", "mv .L1 a4,a5", "nop 4")
+    end = BASE + 16
+    machine = Machine(
+        parse_listing(text),
+        Pool(concrete=True),
+        dict.fromkeys(REGISTERS, 0),
+        lambda _: 0,
+        lambda _: False,
+    )
+    machine.tolerated = frozenset({BASE + 8})
+    machine.call(BASE, end)
+    assert machine.tolerated_seen == {BASE + 8}
+
+
+def test_a_nonaligned_access_is_alone_in_its_cycle() -> None:
+    """SPRUFE8B 3.8.5: "No other memory access may be used in parallel with a nonaligned
+    memory access" (WS10 DF: the NLMS tap loop paired LDNDW and STNDW)."""
+    run("ldndw .D1T1 *a8,a1:a0", "nop 4", regs={"a8": DATA})
+    run("lddw .D1T1 *a8,a1:a0 | lddw .D2T2 *b8,b1:b0", "nop 4", regs={"a8": DATA, "b8": DATA + 8})
+    with pytest.raises(ModelError, match="nonaligned"):
+        run("ldndw .D1T1 *a8,a1:a0 | ldw .D2T2 *b8,b1", regs={"a8": DATA, "b8": DATA})
+    with pytest.raises(ModelError, match="nonaligned"):
+        run("ldndw .D1T1 *a8,a1:a0 | stndw .D2T2 b1:b0,*b8", regs={"a8": DATA, "b8": DATA + 16})
