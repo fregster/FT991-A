@@ -23,8 +23,9 @@ hold two key transitions, because the debounce is at least 5 ms.
 
 The model replays its cold-start buffer (up to :data:`ft991a_lab.cwdec.MAX_EVENTS`
 events, graded once and then decoded) in one go. A C version replays
-:data:`REPLAY_PER_BLOCK` events per block instead, so the buffer is done within 12 blocks
-(48 ms); the text is the same and only its emission is up to 48 ms later.
+:data:`REPLAY_PER_BLOCK` events per block instead (twice: once to grade, once to
+decode), so the buffer is done within 24 blocks (96 ms); the text is the same and only its
+emission is up to 96 ms later.
 
 The budget is WS2's: 1,474,560 cycles per block (``analysis/dsp/NOTES.md`` §11).
 """
@@ -43,7 +44,7 @@ SERIAL: Final = {"mac": 4, "flop": 7, "sqrt": 30, "div": 30, "butterfly": 8, "ca
 BLOCK_BUDGET: Final = 1_474_560
 FLOAT_BYTES: Final = 4
 OUTPUTS_PER_BLOCK: Final = BLOCK_SIZE // d.DECIMATION
-REPLAY_PER_BLOCK: Final = 8
+REPLAY_PER_BLOCK: Final = 4
 """Cold-start events a C version replays per block (each is graded, then decoded)."""
 GRADE_FLOPS: Final = 8
 """Quality grade of one mark or gap: two bounds, two compares, one smoothing step."""
@@ -85,12 +86,16 @@ def stages() -> tuple[Stage, ...]:
     n = OUTPUTS_PER_BLOCK
     fft_points = d.AFC_FFT
     return (
-        Stage("input copy into the 33-sample history", flop=2 * BLOCK_SIZE, calls=1),
+        Stage(
+            "keep the block's last 33 samples as the next block's history",
+            flop=2 * (d.TAPS - 1),
+            calls=1,
+        ),
         Stage("decimating band-pass (34 complex taps, 4 outputs)", mac=n * 2 * d.TAPS, calls=1),
         Stage("rotation to 0 Hz and AFC rotation (phasors)", flop=n * 2 * 6 + 8),
         Stage("channel filter (2 biquads on I and Q)", mac=n * 2 * 2 * 5),
-        Stage("envelope |z|, moving average", flop=n * 6, sqrt=n),
-        Stage("trackers, squelch, threshold, debounce", flop=n * 24),
+        Stage("coherent one-pole on I and Q, envelope |z|, moving average", flop=n * 12, sqrt=n),
+        Stage("trackers, gated noise, onset threshold and dating, squelch, debounce", flop=n * 32),
         Stage(
             "AFC frame (every 8th block): window, 32-point FFT, power, equalise, average",
             flop=fft_points * 2 + fft_points * 6 + fft_points * 2,
@@ -99,9 +104,10 @@ def stages() -> tuple[Stage, ...]:
         ),
         Stage("AFC peak search, parabola, squelch decision", flop=2 * d.AFC_FFT + 40, div=2),
         Stage(
-            "key transition: history update, two-means (or median) re-cluster",
-            flop=_two_means_flops() + d.HISTORY * d.HISTORY // 4 + GRADE_FLOPS,
-            div=6,
+            "key transition: onset dating, history update, two-means (or median) re-cluster,"
+            " coherent coefficient",
+            flop=_two_means_flops() + d.HISTORY * d.HISTORY // 4 + GRADE_FLOPS + 8,
+            div=8,
             sqrt=2,
             calls=2,
         ),
@@ -111,7 +117,7 @@ def stages() -> tuple[Stage, ...]:
             calls=1,
         ),
         Stage(
-            "cold-start replay slice (8 events: grade, then classify and decode)",
+            "cold-start replay slice (4 events: grade, then classify and decode)",
             flop=REPLAY_PER_BLOCK * (GRADE_FLOPS + 4),
             calls=1,
         ),
@@ -165,6 +171,9 @@ def state_layout() -> tuple[Item, ...]:
         Item("character: element gaps (15 x uint16)", (d.MAX_ELEMENTS - 1) * 2),
         Item("cold-start event buffer (48 x int16)", d.MAX_EVENTS * 2),
         Item("decode quality", f),
+        Item("coherent one-pole state (complex) and its coefficient", 3 * f),
+        Item("onset level, usual threshold, smoothed value, average length", 4 * f),
+        Item("onset and noise-guard counters, onset crossing, held gap", 4 * f),
         Item("decoded text ring and its indices (plan C3)", TEXT_RING + 4),
         Item("settings: pitch, bandwidth, AFC, squelch", 4 * f),
     )

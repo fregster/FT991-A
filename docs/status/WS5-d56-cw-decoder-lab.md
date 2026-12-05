@@ -1,25 +1,32 @@
-- Done: D5.6 CW decoder lab (plan C1) in `lab/`.
-  - ITU-R M.1677-1 Morse table, a seeded signal generator (development and held-out
-    sets) and metrics.
-  - Gates G1–G16 were proposed, then set by the maintainer on 2026-12-04, with G15 at
-    ≤ 10,000 serial-basis cycles.
-  - Reference model `cwdec.py`, cost model and evaluation.
-  - Tuning was on the development set only.
-    - The 25 Hz timing collapse is fixed.
-    - Hand-sent decoding improved: an undefined run is split once, and overlong marks
-      are clipped.
-    - The speed estimate is now free of threshold bias.
-    - A decode-quality gate silences weak noise.
-  - The development set meets 15 of the 16 gates.
-  - **The held-out verdict (run once) meets 13 of the 16 gates:** G1 (4.1 %), G4
-    (8.8 %) and G5 (QSB, 40.8 %) fail.
-  - Cost is 9,753 serial cycles in the worst block, and state is 1,394 B.
-  - Reports: `lab/reports/cwdec-dev.md`, `cwdec-dev-results.md` and
-    `cwdec-heldout1-results.md`.
-- Next: the maintainer decides how to handle the three failing gates. The options are:
-  - accept the model for C2 with the misses on record; or
-  - fund a new detector for QSB and +3 dB, which would then need a new held-out seed
-    range.
-
-  After that, C2 (the C kernel).
+- Done: D5.6 CW decoder lab (plan C1) in `lab/`, rounds 1 and 2.
+  - ITU-R M.1677-1 Morse table, a seeded signal generator, metrics, and gates G1–G16.
+    The maintainer set the gates on 2026-12-04, with G15 at ≤ 10,000 serial-basis
+    cycles. The gates have not been changed since.
+  - **Round 1** held-out verdict (seeds 70,000 onward): 13 of 16 gates met; G1, G4 and
+    G5 failed. The maintainer declined the model and chose one more round.
+  - **Round 2** (the record is the commit order):
+    - a fresh held-out range, seeds 130,000 onward (merged with PR #250, before any model change);
+    - the old held-out set joined the development set (726 runs);
+    - a new detector built for fading: a coherent one-pole, a gated noise tracker, an
+      onset threshold near the noise, and edge re-dating (branch `ws5-d56b-cw-fading`).
+  - Round-2 development results: 15 of 16 gates met.
+    - G1 is 1.1 %, G4 6.5 % and G5 20.9 %.
+    - For comparison, the round-1 model on the same set gave G1 3.4 %, G4 8.3 % and
+      G5 39.3 %.
+  - **Round-2 held-out verdict (run once, after the model commit): 13 of 16 gates met.**
+    - G4 now passes (5.9 %).
+    - G1 fails at 2.02 % (one error over the limit).
+    - G3 fails at 5.3 %.
+    - G5 fails at 19.6 %.
+    - The G1 and G3 failures are single runs that went wrong at acquisition.
+  - Cost is 9,715 serial cycles in the worst block, and state is 1,438 B.
+  - Reports: `lab/reports/cwdec-dev.md`, `cwdec-dev-results.md`,
+    `cwdec-heldout2-results.md` and `cwdec-heldout1-results.md`.
+- **Decision (maintainer, 2026-12-05): accept the round-2 model for C2.**
+  - The G1, G3 and G5 misses stay on record against the gates as set.
+  - G5 is **not** redefined.
+- Next:
+  - C2 (WS5 D5.7, the C kernel against this model), once this PR merges;
+  - then a small follow-up round (D5.6c): the cold-start fix for the word threshold and
+    acquisition, aimed at G1 and G3, with a third held-out range.
 - Blocked: nothing.
