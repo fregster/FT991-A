@@ -121,7 +121,12 @@ def test_status_labels_follow_the_model_boxes() -> None:
     assert text == "HI-SWR"
     assert x == (box[0] + box[2] + 1 - STRIP.width(text)) // 2
     assert baseline == box[1] + nl.BADGE_BASELINE_OFFSET
-    assert labels["ext-tx"][1] + STRIP.width("EXT TX") == nl.BOXES["clock"][2]
+    text, x, baseline = labels["ext-tx"]  # beside the meter since 2026-12-05, not the clock
+    assert (text, x + STRIP.width(text), baseline) == (
+        "EXT TX",
+        nl.EXT_TX_RIGHT,
+        nl.METER_INNER_BASELINE,
+    )
 
 
 def test_status_source_names_the_stock_calls() -> None:
@@ -698,7 +703,8 @@ def test_dgid_entry_falls_back_to_stock_when_the_save_area_does_not_keep_a_word(
 # --------------------------------------------------------------------------- meter entries
 
 
-def _run_meter_text(outer: int, tx: int) -> tuple[Cpu, _Screen]:
+def _run_meter_text(outer: int, tx: int, frame: bytes | None = None) -> tuple[Cpu, _Screen]:
+    """Run e_mtext; ``frame`` (byte i at r14 + i - 1) goes where the meter hook's r14 points."""
     cpu = Cpu(_cached_image())
     cpu.write(nl.CTX_CELL, CTX, 4)
     for k in range(0, nl.CTX_BYTES, 4):
@@ -708,6 +714,8 @@ def _run_meter_text(outer: int, tx: int) -> tuple[Cpu, _Screen]:
                  nl.SET_FILL: screen.set_fill, nl.FILL_RECT: screen.fill}  # fmt: skip
     for n in SAVED:
         cpu.r[n] = 0x1000 + n
+    for i, byte in enumerate(frame[1:] if frame is not None else b""):
+        cpu.write(cpu.r[14] + i, byte, 1)
     cpu.call(nl.METER_BEGIN_AT)
     assert cpu.r[0] == 1
     assert not screen.calls
@@ -739,6 +747,25 @@ def test_meter_text_draws_the_model_labels(mode: str, selector: int) -> None:
         for x, role in enumerate(row)
         if role.startswith(("scale-name", "tx-cue"))
     }
+    assert screen.pixels == want
+
+
+@needs_sh2a
+@pytest.mark.parametrize("selector", [0, 2])
+@pytest.mark.parametrize(("c", "d"), [(0x80, 0x00), (0x80, 0x20), (0x00, 0x20), (0x81, 0x18)])
+def test_meter_text_draws_the_hi_swr_and_ext_tx_cues(c: int, d: int, selector: int) -> None:
+    """HI-SWR (top right) and EXT TX (bottom right) in the meter box, pixel for pixel."""
+    frame = nl.make_frame({2: 2, 3: selector << 4, 36: c, 37: d})
+    _, screen = _run_meter_text(selector + 1, 2, frame)
+    canvas = nl.render(nl.Screen(frame), ART)
+    want = {
+        (x, y): canvas.pixels[y][x]
+        for y, row in enumerate(canvas.roles)
+        for x, role in enumerate(row)
+        if role.startswith(("scale-name", "tx-cue", "hi-swr", "ext-tx"))
+    }
+    hi = nl.BOXES["hi-swr"]
+    assert any(x >= hi[0] and y <= hi[3] for x, y in want) == bool(c & 0x80)
     assert screen.pixels == want
 
 

@@ -68,7 +68,8 @@ layout engine (PR #141) has merged.
       tiles as `_tiles`, in memory states the channel badge and tag (§7.10), and the
       status line as `_status_line` in the model: the accent rule, RF/MLT and the
       32-segment bar with its zones and ticks; the AGC/NB/DNR badges, or the VFO-B text in
-      memory states; HI-SWR or tone/REC; VOX; GPS; and the clock, or magenta `EXT TX`.
+      memory states; tone/REC; VOX; GPS; and the clock (always, since
+      2026-12-05).
       Around the overdraw it copies the whole 684-byte drawing context to a save area at
       0x0C0D5D00 and back, so the context ends as the
       stock routine left it. If the save area does not keep a word, it leaves the stock
@@ -134,6 +135,32 @@ layout engine (PR #141) has merged.
   has only the stock ALC-zone end tick. The inner PO band labels only 0 and 100, so its
   labels do not overlap.
 
+## Display polish (2026-12-05)
+
+From the maintainer's first look at the New layout on the radio:
+
+- **Mode text.** The VFO-A mode badge is 12 rows (y 14–25) with a darker fill (#24242C)
+  and white `nl-text-11` text; a mode wider than 35 px (RTTY-x, DATA-x) falls back to
+  `nl-text-9`. The status hook's `b_badge` picks the font and baseline offset when the
+  record is the mode badge's.
+- **Needle.** Red (#FF2020) and 2 px wide: each needle row span is one pixel wider to
+  the right, so the band blocks keep their size and addresses. The needle joins the
+  roles that may be red (`RED_ROLES`).
+- **Clock and `EXT TX`.** The status line always shows the clock. `EXT TX` (magenta, the
+  safety indicator) is drawn by the meter labels (entry +12) at the bottom right of the arc
+  art, on the inner band's baseline, while frame byte 37 bit 5 is set. Classic keeps
+  `ext-tx-label`'s header label in place of the clock.
+- **HI-SWR.** The red badge moved from the status line to the top right of the arc art,
+  (91,2)–(126,11), drawn by the meter labels after the needles, so the tone and REC/PLAY
+  badges keep their place. No needle position reaches it; on the PO, COMP and VDD scales
+  it covers the top-right scale numbers while it is lit.
+- **Rule P0 in the meter and digits hooks.** Both now leave the stock routine alone
+  unless the screen frame is 0x20 or 0x21 (`frame_gate`). Before, the MENU page showed the
+  New arcs and VFO-A digits on top of the stock header and bar meter.
+- **Waterfall** (in `tft-waterfall`): new 64-step ramps (`ramps.json` v2), and the
+  level-coloured spectrum fill's colour below the window is dark grey, RGB565 (4, 8, 4),
+  not the stock floor's bright violet.
+
 ## Host model and previews
 
 `tools/display/new_layout.py` is the reference that PR 2's SH-2A code is written and tested
@@ -173,8 +200,8 @@ C4FM and C4FM EMERGENCY, each in all seven accent colours. The soft keys show as
 
 | build | SHA-256 |
 |---|---|
-| `new-layout.toml` | `e406a39f99d033a4156393a1530ba9830bfcf180d2c84286bc26a385ba822bf9` |
-| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `172107b21ee92f2343d813af93aa2b37ccf07f71769b5fe2132e874189e0a6ff` |
+| `new-layout.toml` | `40881bc9b5fda1685067aec83480cd5f71b1142c68a3dd04732ab371bf398da9` |
+| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `25ce203a7405d06774dd20e08c499121f7e144c26da63be51ea52504a351f1ae` |
 
 Preflight T6 warns on about 20 `mov.l`-shaped halfwords inside the generated pixel data
 (T6 skips the pixel data of images in the table, and these images have no table slot).

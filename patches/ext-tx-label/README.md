@@ -62,10 +62,10 @@ bit, as a badge on the status line next to HI-SWR, from the `nl-text-9` strip
 | build | SHA-256 |
 |---|---|
 | `ext-tx-label.toml` | `1ce7b965bd796b6b51027ce510a9bebbb8804ea6ca8ae7c210c2c15cb2ed4310` |
-| `ext-tx-label.toml` + `../tft-waterfall/tft-waterfall.toml` | `9515ad5d937db43c5ef270ae3aef960dac849b7a791b9de5993a31bbaf85ecad` |
-| `ext-tx-label.toml` + `../scope-layout/scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `3648af0a00ffa440a0b760b6337b6f73e1e43f2c475d8a8f203eb72ae763b25d` |
-| `ext-tx-label.toml` + `../scope-layout/new-layout.toml` | `343da675b3b7c9e00bcf2a25fe3d978cc0afd1290cebf3cc87ab4d4650ef70c1` |
-| `ext-tx-label.toml` + `../scope-layout/scope-layout.toml` + `../scope-layout/scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `241b732411d28aa5e5bd4dfe9503e91f96284d24437c0dd0e21c11fe0f7f1ae8` |
+| `ext-tx-label.toml` + `../tft-waterfall/tft-waterfall.toml` | `b36c2dc54a942be19cf8782e80db93ece931a40e61ae4259c17825ca8787a2cf` |
+| `ext-tx-label.toml` + `../scope-layout/scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `d501cbbfcf1065aca0aea1482cd502dd5393969267762ec9ac76435d00c4166f` |
+| `ext-tx-label.toml` + `../scope-layout/new-layout.toml` | `b9b47b4e6d0162d312a902be364e484bde5fca29e8e6432d30adffe8c1dfc073` |
+| `ext-tx-label.toml` + `../scope-layout/scope-layout.toml` + `../scope-layout/scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `84099dc08d81c98b0afbeb64189d6d196a5491ff76a5d362ef631cfffd043592` |
 
 `tests/golden/test_ext_tx_label.py` checks the pins in both orders, that only the declared
 bytes change, that the label corner is black in all seven header colours, and, by

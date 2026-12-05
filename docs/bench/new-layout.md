@@ -55,7 +55,7 @@ TFT only. Build locally and check the SHA-256 before flashing. Never commit imag
 | label | what | how to get it | expected SHA-256 |
 |---|---|---|---|
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
-| **N** | New-layout art, needle routine, meter, digits and status-line hooks | `uv run ft991a build <stock> patches/scope-layout/new-layout.toml -o build-N` | `e406a39f99d033a4156393a1530ba9830bfcf180d2c84286bc26a385ba822bf9` |
+| **N** | New-layout art, needle routine, meter, digits and status-line hooks | `uv run ft991a build <stock> patches/scope-layout/new-layout.toml -o build-N` | `40881bc9b5fda1685067aec83480cd5f71b1142c68a3dd04732ab371bf398da9` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a`.
@@ -175,13 +175,22 @@ also a writability gate.
    shift on and VOX on, `VOX` shows between them and the clock.
 6. Transmit into the dummy load at full power with a mismatched load only if the bench
    has one for the HI-SWR check (otherwise skip and log it). **Expect:** the red `HI-SWR`
-   badge in place of the tone and REC badges.
+   badge at the top right of the meter box, over the scale's top-right corner; any tone
+   or REC badge stays on the status line.
 7. Watch the status line for 30 s while you switch RX and TX (5 s transmissions into the
    dummy load), change AGC, NB and DNR, and turn the MULTI knob. **Expect:** no flicker and
    no black flash on the rule, bar, badges or clock. **Record:** a 30 s video.
-8. With extended TX enabled (menu 154, WS7), in NEW. **Expect:** magenta `EXT TX` in place
-   of the status-line clock, in RX and TX. The Classic header label of `ext-tx-label` is
-   unchanged in CLASSIC. **Record:** a photo of each.
+8. With extended TX enabled (menu 154, WS7), in NEW. **Expect:** magenta `EXT TX` at the
+   bottom right of the meter box, in RX and TX, and the status-line clock still shown. The
+   Classic header label of `ext-tx-label` (in place of the clock) is unchanged in CLASSIC.
+   **Record:** a photo of each.
+10. Set menu 159 = NEW again and open MENU, then the F menu. **Expect:** each page is entirely Classic: no New
+    arcs or New VFO-A digits over the stock header and meter (rule P0 in the meter and
+    digits hooks). Close it. **Expect:** the New screen is back within one second.
+    **Record:** a photo of the MENU page.
+11. In NEW, look at the meter and the mode badge. **Expect:** a red needle, 2 px wide, and
+    the mode (for example `USB`, `CW-U`) in larger white text; `DATA-U` and `RTTY-L` in the
+    smaller text. **Record:** a photo.
 9. Set menu 159 = CLASSIC. **Expect:** the stock sub display and icon row are back within
    one second.
 
@@ -224,7 +233,7 @@ Copy into `docs/bench/logs/new-layout-<YYYY-MM-DD>.md`.
 | 5.3 NEW: S needle in RX; TX scale swap; needle vs stock bar end; PO needle (N2, #172) | |
 | 5.4 back to CLASSIC: bar and peak hold correct within 1 s? (inferred redraw) | |
 | 5.5 VFO-A digits: CLASSIC stock; NEW Saira digits, leading blanks, keypad, TX, back to stock | |
-| 5.6 status line: CLASSIC stock; NEW rule, bar zones, AGC/NB/DNR, memory VFO-B, badges, HI-SWR, 30 s flicker watch, EXT TX, back to stock | |
+| 5.6 status line: CLASSIC stock; NEW rule, bar zones, AGC/NB/DNR, memory VFO-B, badges, HI-SWR at the meter's top right, 30 s flicker watch, EXT TX beside the meter with the clock kept, back to stock, MENU / F menu all Classic, red needle and large mode text | |
 | stop conditions hit | |
 | rollback done and checked | |
 | notes | |

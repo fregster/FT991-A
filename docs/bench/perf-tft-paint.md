@@ -59,8 +59,8 @@ TFT only. Build locally and check the SHA-256 before flashing. Never commit imag
 |---|---|---|---|
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
 | **P** | stock with the faster painters | `uv run ft991a build <stock> patches/perf-tft-paint/perf-tft-paint.toml -o build-P` | `9b172b4c356cf9d1b9b086afef645b6daf5d3d22940b363a881bc37299972366` |
-| **W** | `tft-waterfall` alone (the tft-bundle image) | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml -o build-W` | `363789e987ddcd6997ac68ff9a61712b1f096a4f726a1b79e4fc7ca5ff734c06` |
-| **PW** | W with the faster painters | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/perf-tft-paint/perf-tft-paint.toml -o build-PW` | `7d6d5e8b83a31a8f32a59c37197c08511adf9ae4cec3b5465e7a18597c3601dd` |
+| **W** | `tft-waterfall` alone (the tft-bundle image) | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml -o build-W` | `e796086c978025caf82a6eee0d79edf799333241e190eb9f308cbbfe7965f068` |
+| **PW** | W with the faster painters | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/perf-tft-paint/perf-tft-paint.toml -o build-PW` | `34d8e7b3217bad829497cf0f50be83387b2b601018f42660590ac65902f72200` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a`.

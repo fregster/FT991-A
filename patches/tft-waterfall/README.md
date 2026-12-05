@@ -10,7 +10,7 @@ first patch set for the display image, and it needs `target = "display"` support
 | `tft-waterfall.toml` | 64-step waterfall palettes for all eight menu 118 colours, a reference-level/range window on the waterfall using full 10-bit samples, and an averaged or peak-hold spectrum trace. Window and trace follow MAIN's frame 0x21 bytes 0x62–0x64; a stock MAIN sends zeros, which gives the full range and the raw (stock) trace. |
 | `bench-averaged.toml` | an overlay for the bench: full range and the averaged trace, locked against MAIN. Build it together with `tft-waterfall.toml`. |
 | `bench-window.toml` | an overlay for the bench: window 32–159 counts (k = 16) and a peak-hold trace, locked against MAIN. Build it together with `tft-waterfall.toml`. |
-| `ramps.json` | our own colour ramps (control points), the data the palettes are made from |
+| `ramps.json` | our own colour ramps (control points), the data the palettes are made from. Version 2 (2026-12-05) puts the brightness and hue change between about 0.25 and 0.75 of the range, where the noise floor and signals sit at full range; version 1 kept most of it near the top, so the waterfall looked like one shade of blue on the radio. |
 
 The design and every patched address are in `analysis/tft/display_options.md` §2.5–2.7,
 §13, §14 and §15 (verified).
@@ -84,9 +84,9 @@ The design and every patched address are in `analysis/tft/display_options.md` §
 
 | files | output SHA-256 | size |
 |---|---|---|
-| `tft-waterfall.toml` | `363789e987ddcd6997ac68ff9a61712b1f096a4f726a1b79e4fc7ca5ff734c06` | 2 752 528 |
-| `tft-waterfall.toml` + `bench-averaged.toml` | `2d3c1b656bd15353a49abd10ab2a15f617dd2043d4bb8961263c59e301b315b6` | 2 752 528 |
-| `tft-waterfall.toml` + `bench-window.toml` | `18531014755de3e0361e88a3c3d478fec0d8b51e25b78ec196f4b04dec438573` | 2 752 528 |
+| `tft-waterfall.toml` | `e796086c978025caf82a6eee0d79edf799333241e190eb9f308cbbfe7965f068` | 2 752 528 |
+| `tft-waterfall.toml` + `bench-averaged.toml` | `e37f8b45c41ca80a8a13e76637eb115175154bdf2021225c182ad8b29599d207` | 2 752 528 |
+| `tft-waterfall.toml` + `bench-window.toml` | `07ba05d71bf89994d5d285eb422d910d224d168d86c5e9fa4d894b6ce37b7317` | 2 752 528 |
 
 `tests/golden/test_tft_waterfall.py` checks the following:
 
