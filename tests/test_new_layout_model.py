@@ -238,7 +238,7 @@ def test_every_element_is_inside_its_box(sample: str) -> None:
 def test_status_line_items_sit_in_rows_77_to_86() -> None:
     for sample in nl.SAMPLES:
         for role, box in rendered(sample, 0).ink.items():
-            kinds = ("rfp", "rfp-red", "hi-swr", "gps", "clock", "status-text", "dsp-badge")
+            kinds = ("rfp", "rfp-red", "gps", "clock", "status-text", "dsp-badge")
             if nl.kind(role) in kinds:
                 assert box[1] >= 77, role
                 assert box[3] <= 86, role
@@ -326,6 +326,37 @@ def test_ext_tx_sits_in_the_meter_box_and_the_clock_stays() -> None:
                         assert pixmap.rows[y - ay][x - ax] == 0, (sample, x, y)
         plain = nl.render(screen, ART)
         assert "ext-tx" not in plain.ink
+
+
+def test_hi_swr_sits_top_right_in_the_meter_box_and_frees_the_status_line() -> None:
+    """HI-SWR (maintainer, 2026-12-05): top right of the arc art, clear of every needle.
+
+    The tone and REC / PLAY badges no longer give way to it.
+    """
+    box = nl.BOXES["hi-swr"]
+    art_box = nl.BOXES["arc-art"]
+    assert inside(box, art_box)
+    assert box[2] == art_box[2] - 1
+    assert box[1] == art_box[1]
+    for at, image in [(nl.ARC_OUTER_AT, a) for a in nl.ARC_IMAGES.values()] + [
+        (nl.ARC_INNER_AT, "nl-arc-po-inner")
+    ]:
+        for step in range(nl.NEEDLE_STEPS):
+            for row, first, last in nl.needle_spans(nl.needle(ART.specs[image], step)):
+                y = row + at[1]
+                assert not (box[1] <= y <= box[3] and first + at[0] <= box[2]
+                            and last + at[0] >= box[0]), (image, step)  # fmt: skip
+    frame = bytearray(nl.SAMPLES["tx"].frame)
+    frame[36] |= 0x80
+    frame[37] |= 2 << 3  # DEC
+    frame[38] |= 0x80  # REC
+    canvas = nl.render(replace(nl.SAMPLES["tx"], frame=bytes(frame)), ART)
+    assert inside(canvas.ink["hi-swr"], box)
+    assert strictly_inside(canvas.ink["hi-swr:text"], box)
+    assert "badge-text:tone-badge" in canvas.ink
+    assert "badge-text:rec-badge" in canvas.ink
+    frame[36] &= ~0x80
+    assert "hi-swr" not in nl.render(replace(nl.SAMPLES["tx"], frame=bytes(frame)), ART).ink
 
 
 def test_dsp_badges_fit_and_give_way_to_vfo_b_in_memory_states() -> None:

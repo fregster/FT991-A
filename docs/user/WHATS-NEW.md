@@ -109,6 +109,7 @@ our code is written from scratch ([scope-layout](../../patches/scope-layout/READ
 
 - an **arc meter with red needles**: S-meter in receive; in transmit, PO on its own inner
   needle alongside the meter you have selected (ALC, SWR, COMP, ID or VDD);
+- a red **HI-SWR** warning at the top right of the meter, leaving the status line free;
 - the operating mode in larger text beside the digits;
 - larger, clearer VFO digits in an open font (Saira, SIL Open Font Licence);
 - four **tiles** under the digits: ATT, IPO, TUNER, and SPLIT or VOX. They show state at a

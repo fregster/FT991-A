@@ -150,7 +150,10 @@ BOXES: Final[dict[str, Box]] = {
     "vox-badge": (208, 77, 225, 86),
     #: AGC/NB/DNR (#99): right-aligned here outside memory states (maintainer, 2026-12-03).
     "dsp-badges": (128, 77, 205, 86),
-    "hi-swr": (228, 77, 265, 86),
+    #: HI-SWR: the meter box's top right (maintainer, 2026-12-05), not the status line. Clear
+    #: of every needle and of the S, ALC, SWR and ID scales; on PO, COMP and VDD the red badge
+    #: covers the top-right scale numbers while the alarm is lit.
+    "hi-swr": (91, 2, 126, 11),
     "tone-badge": (228, 77, 245, 86),
     "rec-badge": (248, 77, 270, 86),  # widened from 18 px for PLAY (coordinator)
     "gps": (272, 77, 281, 86),
@@ -2323,18 +2326,8 @@ def status_asm(art: Art) -> str:
         "\tmov.l a_agc,r1",
         "\tmov.l @(r0,r1),r4",
         *call("s_step"),
-        # HI-SWR, else the tone and REC / PLAY badges
-        "9:\tmov.b @(35,r14),r0",
-        "\ttst #0x80,r0",
-        "\tbt 1f",
-        *colour("hiswr"),
-        "\tmov.l a_hiswr,r4",
-        *call("s_rects"),
-        *colour("white"),
-        *label("hi_swr"),
-        "\tbra 3f",
-        "\tnop",
-        "1:\tmov.b @(36,r14),r0",
+        # the tone and REC / PLAY badges (HI-SWR is the meter's, e_mtext)
+        "9:\tmov.b @(36,r14),r0",
         "\tshlr2 r0",
         "\tshlr r0",
         "\tand #3,r0",
@@ -2608,7 +2601,16 @@ def status_asm(art: Art) -> str:
         "\tbt 3f",
         *colour("ext"),
         *label("ext_tx"),
-        "3:\tmov.l @(8,r9),r1",
+        # HI-SWR (safety): the red badge, top right of the arc art, over the scale
+        "3:\tmov.b @(35,r14),r0",
+        "\ttst #0x80,r0",
+        "\tbt 4f",
+        *colour("hiswr"),
+        "\tmov.l a_hiswr,r4",
+        *call("s_rects"),
+        *colour("white"),
+        *label("hi_swr"),
+        "4:\tmov.l @(8,r9),r1",
         *call("s_restore"),
         f"\tadd #{SCRATCH},r15",
         "\tmovmu.l @r15+,r8",
@@ -3828,6 +3830,8 @@ def _meter(canvas: Canvas, art: Art, screen: Screen) -> None:
         canvas.text_right(
             strip, "EXT TX", (EXT_TX_RIGHT, METER_INNER_BASELINE), EXT_TX_RGB, "ext-tx"
         )
+    if frame[36] & 0x80:  # the HI-SWR cue: a filled red shape, top right of the meter
+        _alarm(canvas, art, "hi-swr", "HI-SWR")
 
 
 def _right_column(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> None:
@@ -4006,13 +4010,10 @@ def _status_line(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> Non
             x -= strip.width(text) + 4
     c, d, e = frame[36], frame[37], frame[38]
     secondary = (-1, MODE_B_TEXT, None)
-    if c & 0x80:  # the HI-SWR cue: a filled red shape is allowed here
-        _alarm(canvas, art, "hi-swr", "HI-SWR")
-    else:
-        if (d >> 3) & 3:
-            _badge(canvas, art, "tone-badge", ("", "ENC", "DEC", "DCS")[(d >> 3) & 3], secondary)
-        if e & 0xC0:
-            _badge(canvas, art, "rec-badge", "REC" if e & 0x80 else "PLAY", secondary)
+    if (d >> 3) & 3:  # HI-SWR is the meter's (_meter) since 2026-12-05
+        _badge(canvas, art, "tone-badge", ("", "ENC", "DEC", "DCS")[(d >> 3) & 3], secondary)
+    if e & 0xC0:
+        _badge(canvas, art, "rec-badge", "REC" if e & 0x80 else "PLAY", secondary)
     if (d & 7) and (c & 3):  # VOX while tile 4 shows SPLIT/RPT (gap 4)
         _badge(canvas, art, "vox-badge", "VOX", secondary)
     if e & 0x08:  # placeholder GPS mark until its 10 x 10 glyph is drawn

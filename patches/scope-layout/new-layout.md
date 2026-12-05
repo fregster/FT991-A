@@ -68,7 +68,7 @@ layout engine (PR #141) has merged.
       tiles as `_tiles`, in memory states the channel badge and tag (§7.10), and the
       status line as `_status_line` in the model: the accent rule, RF/MLT and the
       32-segment bar with its zones and ticks; the AGC/NB/DNR badges, or the VFO-B text in
-      memory states; HI-SWR or tone/REC; VOX; GPS; and the clock (always, since
+      memory states; tone/REC; VOX; GPS; and the clock (always, since
       2026-12-05).
       Around the overdraw it copies the whole 684-byte drawing context to a save area at
       0x0C0D5D00 and back, so the context ends as the
@@ -150,6 +150,10 @@ From the maintainer's first look at the New layout on the radio:
   safety indicator) is drawn by the meter labels (entry +12) at the bottom right of the arc
   art, on the inner band's baseline, while frame byte 37 bit 5 is set. Classic keeps
   `ext-tx-label`'s header label in place of the clock.
+- **HI-SWR.** The red badge moved from the status line to the top right of the arc art,
+  (91,2)–(126,11), drawn by the meter labels after the needles, so the tone and REC/PLAY
+  badges keep their place. No needle position reaches it; on the PO, COMP and VDD scales
+  it covers the top-right scale numbers while it is lit.
 - **Rule P0 in the meter and digits hooks.** Both now leave the stock routine alone
   unless the screen frame is 0x20 or 0x21 (`frame_gate`). Before, the MENU page showed the
   New arcs and VFO-A digits on top of the stock header and bar meter.
@@ -196,8 +200,8 @@ C4FM and C4FM EMERGENCY, each in all seven accent colours. The soft keys show as
 
 | build | SHA-256 |
 |---|---|
-| `new-layout.toml` | `da187cb637a7b15f8100cc8068e079b5cf95f7054edccdae8d0d42c2d44dc13c` |
-| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `68115c1e4548fffa936c8592fef40c708784de9e2f3cfc228625e808b36d0854` |
+| `new-layout.toml` | `40881bc9b5fda1685067aec83480cd5f71b1142c68a3dd04732ab371bf398da9` |
+| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `25ce203a7405d06774dd20e08c499121f7e144c26da63be51ea52504a351f1ae` |
 
 Preflight T6 warns on about 20 `mov.l`-shaped halfwords inside the generated pixel data
 (T6 skips the pixel data of images in the table, and these images have no table slot).

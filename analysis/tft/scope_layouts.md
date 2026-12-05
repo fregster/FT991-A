@@ -625,11 +625,15 @@ inclusive pixel ranges on the 320×240 screen.
     - the 32-segment bar, with the §7.9 zones from five 8-byte entries and two lit-segment
       tables;
     - the VFO-B text in memory states, else the AGC/NB/DNR badges;
-    - HI-SWR, or else the tone and REC/PLAY badges;
+    - the tone and REC/PLAY badges (HI-SWR moved to the meter box on 2026-12-05, below);
     - VOX, and the GPS mark;
     - the clock. Until 2026-12-05 `EXT TX` (magenta) replaced it; the maintainer asked to
       keep the clock, so `EXT TX` is now drawn by the meter labels (entry +12), bottom right
       of the arc art on the inner band's baseline.
+    - Since 2026-12-05 the meter labels also draw HI-SWR: the red badge at (91,2)–(126,11),
+      top right of the arc art, so the tone and REC/PLAY badges no longer give way to it
+      (maintainer). It is clear of every needle position and of the S, ALC, SWR and ID
+      scales; on PO, COMP and VDD it covers the top-right scale numbers while it is lit.
 
     A clock nibble over 9 draws blank, in the model and the hook alike.
   - **Data encoding (PR 3c).** The colour words and the bar tables are plain values, so
@@ -813,7 +817,7 @@ inferred].
 | C4FM sub-mode icon (260,18) | (136,48) 27×5, below the right column, above the tiles (y 55) | byte 2 bits 7–5 |
 | MULTI-knob label and bar (0,45), (45,53) | status line left: label at (4,77), bar x 28–123; shows RF-P when idle | bytes 6–7 |
 | memory channel and tag (41,0), (102,0) | superseded by §7.10: blue channel badge at x 134–168, y 31–47; tag large, light blue, right-aligned to x 318 in the VFO-B row; VFO-B moves to the status line | bytes 5, 41–55 |
-| HI-SWR (0,33) | status line, red badge (228,77) 38×10, in place of the tone/REC badges while set | byte 36 bit 7 |
+| HI-SWR (0,33) | meter box top right, red badge (91,2) 36×10, while set (status line (228,77) until 2026-12-05) | byte 36 bit 7 |
 | ENC / DEC / DCS, REC / PLAY (64,74), (88,74) | status line, 18×10 badges at (228,77) and (248,77) | byte 37 bits 4–3; byte 38 bits 7–6 |
 | GPS icon (302,10) 18×18 | status line, our own 10×10 glyph at (269,77) | byte 38 bit 3 |
 | clock (270–312, y 1) | status line right, x 282–318, y 77 | bytes 39–40; byte 38 bits 2–0 |
@@ -1532,7 +1536,7 @@ rows still to resolve.
 | MULTI-knob function (18 codes) | fb6 [verified TFT switch] | label (0,45) | status line label (4,77) (§7.5) |
 | MULTI level, three bar styles | fb7 [verified] | level bar (1,2,9,16,19,23,30,32,34,39); centre-style for NOTCH/CONT/APF (0x0C013EC2); SHIFT/WIDTH style (0x0C014038); no bar for CH-D, MCH, GRP | level style: 32-segment bar (§7.5, §7.9). **GAP → proposal:** a centre-marker variant of the segment bar for NOTCH/CONT/APF and SHIFT/WIDTH, using the stock arithmetic, and no bar for CH-D/MCH/GRP |
 | RF-P setting | fb6 = 1, fb7 = watts [verified] | fixed 100 W bar | band/mode zones (§7.9) |
-| HI-SWR (steady) | fb36 b7 [verified] | 39×10 at (0,33) | red badge on the status line (228,77) (§7.5); stays visible in TX |
+| HI-SWR (steady) | fb36 b7 [verified] | 39×10 at (0,33) | red badge at the meter box's top right (91,2) (2026-12-05; was the status line (228,77), §7.5); stays visible in TX |
 | Clock and suffix | fb39–40, fb38 b2–0; clock set by frame 0x75 [inferred] | x 270–318, y 1 | status line right, x 282–318 (§7.5); copy the suffix rule (bench) |
 | GPS fix | fb38 b3 [inferred] | 18×18 at (302,10) | 10×10 glyph (269,77) (§7.5) |
 | Header colour (menu 006) | fb3 b3–0 → image 12/13/14/15/16/17/11 (0x0C009568–0x0C00960E) [verified TFT] | header gradient | **Honoured as an accent colour** (maintainer sign-off): badges and outlines are tinted, §7.12 |
