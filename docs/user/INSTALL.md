@@ -243,18 +243,20 @@ maintainer uses, and are worth reading before you start:
 
 ### Before every flash
 
-1. **Save your memories and settings.** A MAIN update ends with a reset that **clears
+1. **Restart the radio.** Switch it off and on again before you start, so the update
+   begins from a clean start.
+2. **Save your memories and settings.** A MAIN update ends with a reset that **clears
    every memory and setting**. Save them with your usual programming software, or write
-   them down.
-2. **Check the updater** against the SHA-256 in the flash procedure for its chip.
-3. **Use a short local folder** that is not synced to a cloud service (OneDrive, Dropbox
+   them down. DSP and TFT updates keep them.
+3. **Check the updater** against the SHA-256 in the flash procedure for its chip.
+4. **Use a short local folder** that is not synced to a cloud service (OneDrive, Dropbox
    and similar), for example `C:\ft991a\custom-tft`, and put the updater in it together
    with the image. Yaesu's guide asks for the updater and the file to be in the same
    folder.
-4. **Check the file you browse to**, every time: right folder, right SHA-256.
-5. Disconnect every cable from the radio except DC and USB. Put a 50 Ω termination on
+5. **Check the file you browse to**, every time: right folder, right SHA-256.
+6. Disconnect every cable from the radio except DC and USB. Put a 50 Ω termination on
    the antenna socket, or leave it empty.
-6. Close any PC program that can key the radio (logging, digital modes, CAT tools).
+7. Close any PC program that can key the radio (logging, digital modes, CAT tools).
 
 ### The order
 
@@ -365,7 +367,8 @@ dummy load on the bench, and you should do the same before going on air.
 **Will my settings survive?**
 - **MAIN update or rollback:** no. The reset after a MAIN update clears all memories and
   settings. Save them first and restore them afterwards.
-- **DSP or TFT update:** the procedures include no reset, but save your settings anyway.
+- **DSP or TFT update:** yes. They do not reset the radio, and your memories and settings
+  are kept. Restart the radio before you flash.
 - **New menu items** (154 and up) start at their defaults, which behave like stock:
   extended TX OFF, ORIGINAL scope layout, CLASSIC display style, AUTO noise reduction.
 
