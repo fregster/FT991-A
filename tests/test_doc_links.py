@@ -123,6 +123,7 @@ def _link(
 
 
 def _tracked() -> list[str]:
+    listing = b""  # pytest.skip below raises; this keeps static analysis from flagging it
     try:
         listing = subprocess.run(  # noqa: S603 - fixed argv, read-only
             ["git", "-C", str(REPO_ROOT), "ls-files", "-z"],  # noqa: S607 - git on PATH
