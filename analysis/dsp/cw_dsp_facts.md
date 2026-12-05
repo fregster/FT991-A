@@ -63,11 +63,11 @@ is ours.
   (0x1180928C, 0x11804118, 0x11814FE8): every `dnr-v2b*` set does. In a stock-DNF image
   there is no free code here. Unlike regions A and B, it is inside a record the loader
   already loads, so code placed here needs no loader change.
-- `dnr-v2b-nlms.toml` puts `lms_entry` (96 B), `nlms_ktable` (64 B) and the NLMS kernel
-  (1,600 B) at 0x11806B00–0x118071DF: **1,760 B** (`PLACED = 0x6E0` in
-  `tests/golden/test_dnr_v2b_nlms.py`; the stock bytes are pinned by SHA-256 over 1,760 B)
-  [verified]. The `ftdx101` and `ws7-menu-nlms` branches carry the same placement.
-- **Left after NLMS: 0x118071E0–0x1180779F, 1,472 B** (46 fetch packets; the start is
+- `dnr-v2b-nlms.toml` puts `lms_entry` (160 B since the 2026-12-05 register fix, 96 B
+  before), `nlms_ktable` (64 B) and the NLMS kernel (1,600 B) at 0x11806B00–0x1180721F:
+  **1,824 B** (`PLACED = 0x720` in `tests/golden/test_dnr_v2b_nlms.py`; the stock bytes
+  are pinned by SHA-256 over 1,824 B) [verified]. The `ftdx101` and `ws7-menu-nlms` branches carry the same placement.
+- **Left after NLMS: 0x11807220–0x1180779F, 1,408 B** (44 fetch packets; the start is
   32-byte aligned) [verified arithmetic]. The stock DNF init 0x11807240 and DNF 0x118072C0
   bodies lie in it; both are dead in v2b.
 - The family's own switch table 0x1181EB14–0x1181EB23 points into this range (NOTES §7.4

@@ -70,11 +70,11 @@ PADS = ((PAD1 + 4, PAD1 + 0x20), (PAD2 + 4, PAD2 + 0x20))
 IMAGES = {
     "perf-idle": ("43fc4efb3f7a6d00d64343e189c21fa0d14315d8b2514d2490ac08644a34329c", 123_972),
     "perf-idle+perf-lms": (
-        "edb978d280c6f66d80b9f8f96386612d49d728595201dbb4059824ee89f364a9",
+        "e5d7a36d04b57ba0fa39b9f595b29a0d11b658f7b788b26907edf79b055aef17",
         123_972,
     ),
     "perf-idle+perf-lms-dnroff": (
-        "3e8ab4ef6cb229a01c39118d39dc2cb140f6060a4e88c274a9c4edebcdc1b5e8",
+        "b3e2a431da566d44b410c791f86363e6c6f13fc6d70a320d445a25362f680049",
         123_972,
     ),
 }

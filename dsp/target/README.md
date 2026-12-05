@@ -108,7 +108,7 @@ DNF RAM is reserved for the canary.
 0x118219A8 and 472 B spare in A (24 B before D10.9 (e), which added 40 B of code and
 removed the 48-B `memcpy` it made dead, then 16 B until D10.9 (e2) made the FFT 176 B
 smaller, then 192 B until D10.9 (f) made the per-bin code 280 B smaller). In B, `lms_last`, `nlms_power` and `lms_select` follow
-`wnr`, leaving 780 B spare. The NLMS kernel's 1,472 B of scratch is the start of `wnr`. The kernel and
+`wnr`, leaving 780 B spare. The NLMS kernel's 2,728 B of scratch is the start of `wnr`. The kernel and
 `lms_entry.s` sit in the stock DNF's dead code at 0x11806B00, outside these regions
 (`patches/dnr-v2b/README.md`, "NLMS").
 
