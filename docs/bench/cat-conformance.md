@@ -89,7 +89,7 @@ the flash procedure that installed it; copy that hash into the log.
    TFT V02.00.
 2. Run `uv run python -m ft991a.cat run --port <Enhanced port> --record stock.json --label S`.
    **Expect:** exit status 0. The summary line shows `fail 0`; `denied 2` (menu 039 and
-   087, refused by the client, never sent); `skipped 4` (`YI;`, `YL;`, `YN;` and `YX;`: a stock radio
+   087, refused by the client, never sent); `skipped 5` (`YI;`, `YL;`, `YN;`, `YS;` and `YX;`: a stock radio
    answers `?;`, which means "not in this build"); `empty` only for memory channels you
    have not stored.
    **Record:** the summary line, the SHA-256 of `stock.json`, and every `fail` line.
@@ -105,7 +105,7 @@ the flash procedure that installed it; copy that hash into the log.
    `uv run python -m ft991a.cat run --port <Enhanced port> --record <label>.json --label <label>`.
    **Expect:** exit status 0, `fail 0`. For each vendor read the image has, a `pass` line
    with `--verbose`: `YI;` answers `YI` + two digits + eight characters + `;` (for example
-   `YI01CATID001;`); `YX;` answers `YX0;` (extended TX off) or `YX1;`.
+   `YI01CATID001;`); `YX;` answers `YX0;` (extended TX off) or `YX1;`; `YS;` answers `YS1100000;` (SWR PROTECT on, no cap, never tripped).
    **Record:** the summary line and the SHA-256 of `<label>.json`.
 
 ### 5.3 Diff against stock

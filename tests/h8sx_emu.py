@@ -118,6 +118,19 @@ class Cpu:
         self.set_r8(n, result)
         self._flags(zero=result == 0, carry=carry, neg=bool(result & 0x80))
 
+    def _divxu(self, rs: int, rd: int) -> None:
+        """divxu.b: 16-bit rd by 8-bit rs; N = divisor bit 7, Z = divisor zero."""
+        divisor = self.r8(rs)
+        if not divisor:
+            msg = f"0x{self.pc:X}: divxu.b by zero"
+            raise ModelError(msg)
+        quotient, remainder = divmod(self.r16(rd), divisor)
+        if quotient > 0xFF:
+            msg = f"0x{self.pc:X}: divxu.b quotient {quotient} overflows a byte"
+            raise ModelError(msg)
+        self.set_r16(rd, remainder << 8 | quotient)
+        self._flags(zero=False, neg=bool(divisor & 0x80))
+
     def _taken(self, mnemonic: str) -> bool:
         return {
             "bra": True,
@@ -201,6 +214,15 @@ class Cpu:
             self.ccr &= b1
         elif op == 0x08:  # add.b rs,rd
             self.set_r8(lo, self._add(self.r8(lo), self.r8(hi), 8))
+        elif op == 0x09:  # add.w rs,rd
+            self.set_r16(lo, self._add(self.r16(lo), self.r16(hi), 16))
+        elif op == 0x50:  # mulxu.b rs,rd: rd = low byte of rd times rs (flags unchanged)
+            self.set_r16(lo, (self.r16(lo) & 0xFF) * self.r8(hi))
+        elif op == 0x51:  # divxu.b rs,rd: quotient to the low byte, remainder to the high
+            self._divxu(hi, lo)
+        elif op == 0x7A and hi == 2:  # cmp.l #imm,erd
+            self._sub(self.er[lo & 7], self.read(pc + 2, 4), 32)
+            size = 6
         elif op == 0x0A and hi & 8:  # add.l ers,erd
             self.er[lo & 7] = self._add(self.er[lo & 7], self.er[hi & 7], 32)
         elif op == 0x0B and hi == 7:  # inc.l #1,erd
@@ -404,9 +426,12 @@ class Cpu:
         if b2 == 0x6D and b3 & 0xF0 == 0xF0:  # mov.l ers,@-er7
             self.push(self.er[b3 & 7])
             return 4
-        if b2 == 0x6D and b3 & 0xF0 == 0x70:  # mov.l @er7+,erd
-            self.er[b3 & 7] = self.pop()
-            self._flags(zero=self.er[b3 & 7] == 0)
+        if b2 == 0x6D and b3 & 0x80 == 0:  # mov.l @ers+,erd (pop when s is er7)
+            source = b3 >> 4 & 7
+            value = self.read(self.er[source] & 0xFFFFFF, 4)
+            self.er[source] = (self.er[source] + 4) & 0xFFFFFFFF
+            self.er[b3 & 7] = value
+            self._flags(zero=value == 0, neg=bool(value >> 31))
             return 4
         if b2 == 0x69 and b3 & 0x80 == 0:  # mov.l @ers,erd
             self.er[b3 & 7] = self.read(self.er[b3 >> 4 & 7] & 0xFFFFFF, 4)

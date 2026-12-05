@@ -48,6 +48,35 @@ always-on "TX unlock" in these ways:
 - The radio's filters and power amplifier are optimised for the amateur bands. Check
   spurious emissions on any frequency outside them before transmitting there.
 
+## SWR PROTECT (menu item 163, default on)
+
+MAIN builds that include `patches/swr-protect/` reduce transmit power into a bad match and
+stop transmitting into a gross one ([ADR 0013](docs/adr/0013-swr-protect.md)).
+
+- **It is a backstop, not the radio's protection.** It works from the same forward and
+  reflected readings the stock SWR meter uses, about every 10 ms. It cannot see a fault
+  faster than that, a fault the detector does not measure, or anything while the readings
+  are invalid (very low output, about the first 30 ms after key-down, and while the internal
+  tuner or ATAS tunes). A good match, the tuner and the radio's own hardware protection
+  remain the protection; do not rely on SWR PROTECT to make a bad antenna safe.
+- **What it does.** From about 2:1 it limits power so that about 12 W at most is
+  reflected (about 48 W at 3:1), falling to 5 W from about 6:1; the HI-SWR indicator
+  lights while it limits. Power returns to your setting at the next key-up. Above about
+  9:1 for about 0.2 s it ends the transmission, clears a CAT `TX` request, and refuses to
+  transmit until every transmit request (PTT inputs, MOX, CAT `TX`) is released.
+- **What it never does.** It never raises power above your setting or any stock limit,
+  never changes the stored power setting, and acts on no reading the stock code treats as
+  invalid.
+- **The thresholds are provisional** until the bench has confirmed the SWR scale (bench
+  `swr-scale`, then `swr-protect`). No release carries it before its bench log passes.
+- **Default on.** Every reset (menu reset, full reset, the reset after a firmware update)
+  turns it on. **To turn it off** (for example to adjust an external tuner into a
+  mismatch, at low power), set menu 163 to OFF; the radio then behaves exactly as stock.
+  CAT can read the state (`YS;`) but cannot turn it off.
+- **Settings clones carry it.** Copying settings from a radio with it OFF turns it OFF on
+  the receiving radio. After cloning, check menu 163.
+- With extended TX on (above), SWR PROTECT still applies and caps the same way.
+
 ## Scope: what this project will not do
 
 - **No always-on transmit unlock.** Extended ranges only ever come from the opt-in menu

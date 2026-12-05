@@ -56,6 +56,7 @@ blocks from `TEMPLATE.md` and each image's build command and pin from
 | [`ext-tx`](ext-tx.md) | WS7 D7.5 | Whether the MAIN side of opt-in extended TX (menu item 154) behaves as `SAFETY.md` requires |
 | [`ext-tx-label`](ext-tx-label.md) | WS8, issue #53 | Whether the TFT's `EXT TX` label shows on every page while item 154 is ON (extended TX is released only with it) |
 | [`new-layout`](new-layout.md) | WS8 New layout §7.8 (PR 2, #215) | Whether the New-layout meter hook keeps CLASSIC stock, draws the arcs and split needles with 159 = NEW, and hands back to the stock meter cleanly |
+| [`swr-protect`](swr-protect.md) | WS7 D7.7 | Whether SWR PROTECT (menu 163, ADR 0013) can go into `main-final`: OFF is stock, the cap follows the curve, a gross mismatch trips, a tuner tune is ignored, default ON from every reset (outside the round, session SP) |
 | [`tile-keys`](tile-keys.md) | WS8 D8.3 | Whether touch codes 5–9 toggle ATT, IPO, TUNER, SPLIT and VOX on a tap, and a hold on the TUNER tile never tunes (waits for a TFT that sends the codes) |
 | [`menu-dsp`](menu-dsp.md) | WS9, for WS7 #84 | Whether WS7's MAIN image M (menu items 160–162) is safe with the stock DSP: the MAIN half of DNR v2b phase 2 |
 | [`perf-dsp`](perf-dsp.md) | WS10 D10.5 | Whether the DSP performance sets (perf-lms, perf-idle, perf-lms-dnroff) sound like stock, lose no link bytes, and lower supply current |

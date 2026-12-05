@@ -49,7 +49,8 @@ region named `cat-ext-slot-<n>`. It builds together with this set.
 |---|---|---|---|
 | 0 | 0x407C0 | `YN` | `patches/cat-dnr/` |
 | 1 | 0x407C8 | `YL` | `patches/cat-dnr/` |
-| 2–7 | 0x407D0–0x407FF | free | |
+| 2 | 0x407D0 | `YS` | `patches/swr-protect/` |
+| 3–7 | 0x407D8–0x407FF | free | |
 
 `YI` and `YX` stay in their stub slots (BG and FK). KC stays a stub.
 

@@ -21,7 +21,7 @@ from ft991a.cat.suite import (
 from ft991a.cat.transport import CatClient
 
 ALL_READS = [f for c in CATALOGUE.values() for f in read_frames(c)]
-VENDOR = ["YI;", "YL;", "YN;", "YX;"]
+VENDOR = ["YI;", "YL;", "YN;", "YS;", "YX;"]
 
 
 def _sent(radio: SimulatedRadio) -> list[str]:
@@ -292,7 +292,13 @@ def test_report() -> None:
 
 
 def test_vendor_reads_on_a_project_build() -> None:
-    answers = {"YI;": "YI01CATID001;", "YL;": "YL08;", "YN;": "YN0;", "YX;": "YX1;"}
+    answers = {
+        "YI;": "YI01CATID001;",
+        "YL;": "YL08;",
+        "YN;": "YN0;",
+        "YS;": "YS1048142;",
+        "YX;": "YX1;",
+    }
     report = run(CatClient(SimulatedRadio(answers=answers)))
     assert report.ok
     assert report.results[-len(VENDOR) :] == [
@@ -306,6 +312,7 @@ def test_each_vendor_read_is_probed_on_its_own() -> None:
         CheckResult("YI;", Status.SKIPPED, "?;", "not in this build"),
         CheckResult("YL;", Status.SKIPPED, "?;", "not in this build"),
         CheckResult("YN;", Status.SKIPPED, "?;", "not in this build"),
+        CheckResult("YS;", Status.SKIPPED, "?;", "not in this build"),
         CheckResult("YX;", Status.PASS, "YX0;"),
     ]
 
