@@ -89,8 +89,10 @@ def _toolchain() -> ModuleType:  # pragma: no cover - needs the built SH binutil
 
 # ------------------------------------------------------------------------- rule P0 (§7.11)
 
-#: The New layout draws only for these screen-frame IDs; every other page stays Classic.
+#: The New layout's main-screen frames; with the MENU page 0x40 (since 2026-12-05,
+#: :func:`menu_asm`) the frames its hooks draw on. Every other page stays Classic.
 FRAME_IDS: Final = (0x20, 0x21)
+NEW_FRAMES: Final = (*FRAME_IDS, 0x40)
 #: Where the TFT keeps the last screen-frame ID; every New-layout hook tests it first.
 FRAME_ID_ADDRESS: Final = 0x0C37D30C
 
@@ -164,6 +166,30 @@ BOXES: Final[dict[str, Box]] = {
     "spectrum-only": (10, 90, 10 + SCOPE_W - 1, 90 + SPECTRUM_ONLY_ROWS - 1),
     "soft-keys": (0, 206, 319, 239),
 }
+#: The New MENU page (stage 1, maintainer 2026-12-05): on frame 0x40 the New top (y 0-86)
+#: stays and the menu lines take the scope's place. The stock page routine 0x0C00B300 reads
+#: the frame-0x40 record [verified, disassembly 0x0C00B300-0x0C00BA76]: byte 0 bits 0-2 the
+#: selected line, bit 3 the value being changed (MAIN 0xFF201D bit 5); byte 1 bit i the
+#: value colour of line i (0x6464FF when set, else white; MAIN sets it when the value is
+#: the default, ``analysis/main/menu.md`` §4); then three 56-byte lines, of which it draws
+#: the number (3 characters at +0), the name (18 at +16) and the value (11 at +40), each
+#: without its trailing spaces. MAIN sends exactly three lines (0x2E292); six rows are
+#: stage 2, a MAIN patch.
+MENU_FRAME_ID: Final = 0x40
+MENU_LINES: Final = 3
+MENU_LINE_BYTES: Final = 56
+MENU_RECORD_SIZE: Final = 2 + MENU_LINES * MENU_LINE_BYTES
+MENU_CURSOR_MASK, MENU_EDIT_BIT = 0x07, 0x08
+MENU_FIELDS: Final = {"number": (0, 3), "name": (16, 18), "value": (40, 11)}
+#: What the page clears (y 87-205: the stock meter strip, title and lines; the stock soft
+#: keys below stay), the accent frame (the scope frame's box), and the rows: 37 px apart
+#: from y 91, the selected one a 36-row tile-coloured box with the accent outline.
+MENU_CLEAR: Final[Box] = (0, 87, SCREEN_W - 1, 205)
+MENU_TOP, MENU_PITCH, MENU_ROW_H, MENU_BASELINE = 91, 37, 36, 24
+MENU_ROW_X: Final = (4, 315)
+#: Pens: number (grey) and name (white) in nl-text-11, the value right-aligned in nl-tag,
+#: or in nl-text-11 when the large value would come within MENU_GAP of the name.
+MENU_NUMBER_X, MENU_NAME_X, MENU_VALUE_RIGHT, MENU_GAP = 10, 40, 309, 8
 #: The rectangles the status hook clears black above the band (PR 3d), so no stock header,
 #: top-bar or meter-strip pixel shows through: y 0-53, except the arc art (the meter hook
 #: blits it, opaque, later in the same pass) and the VFO-A box (the digits hook drew it
@@ -330,11 +356,17 @@ class Screen:
     table: tuple[int, ...] = ()
     #: The frequency marker lines on the scope: (RX or TX, screen x), as :func:`marker_x`.
     markers: tuple[tuple[str, int], ...] = ()
+    #: The frame-0x40 record while the MENU page shows (:data:`MENU_RECORD_SIZE` bytes),
+    #: else empty: the main screen.
+    menu: bytes = b""
 
     def __post_init__(self) -> None:
-        """Refuse a frame of the wrong size or an unknown scope sub-state."""
+        """Refuse a frame or menu record of the wrong size or an unknown scope sub-state."""
         if len(self.frame) != FRAME_SIZE:
             msg = f"frame 0x20 has {FRAME_SIZE} bytes, not {len(self.frame)}"
+            raise ValueError(msg)
+        if self.menu and len(self.menu) != MENU_RECORD_SIZE:
+            msg = f"the menu record has {MENU_RECORD_SIZE} bytes, not {len(self.menu)}"
             raise ValueError(msg)
         if self.scope not in (SPLIT, SPECTRUM_ONLY):
             msg = f"unknown scope sub-state {self.scope!r}"
@@ -1216,7 +1248,8 @@ def needle_layout(art: Art) -> tuple[tuple[str, int, str], ...]:
 
 
 def frame_gate(ctx_literal: str, stock: str) -> tuple[str, ...]:
-    """Rule P0 for a hook: branch to ``stock`` unless the screen frame is 0x20 or 0x21.
+    """Rule P0 for a hook: branch to ``stock`` unless the screen frame is 0x20, 0x21 or the
+    MENU page 0x40 (whose New version keeps the New top, :func:`menu_asm`).
 
     ``ctx_literal`` is the hook's pool label holding :data:`CTX_CELL`; the frame-ID byte is
     read at a 20-bit offset from it, so the pool gains no 0x0C37Dxxx literal (its 0xD30C
@@ -1228,9 +1261,12 @@ def frame_gate(ctx_literal: str, stock: str) -> tuple[str, ...]:
         f"\tmov.l {ctx_literal},r1",
         f"\tmovi20 #{FRAME_ID_ADDRESS - CTX_CELL},r0",
         "\tmov.b @(r0,r1),r0",
+        f"\tcmp/eq #{MENU_FRAME_ID},r0",
+        "\tbt p0_ok",
         "\tand #0xFE,r0",
         f"\tcmp/eq #{FRAME_IDS[0]},r0",
         f"\tbf {stock}",
+        "p0_ok:",
     )
 
 
@@ -2124,6 +2160,9 @@ def status_asm(art: Art) -> str:
         "\tnop",
         # the helpers the top section (top_asm) calls, one bra each at STATUS_AT + 16 + 4 i
         *(line for name in HELPERS for line in (f"\tbra {name}", "\tnop")),
+        # the MENU page's entry (MENU_ENTRY_AT): context saved around menu_asm's +4
+        "\tbra e_menu",
+        "\tnop",
         "e_status:\tmovmu.l r8,@-r15",
         "\tmov r4,r14",
         *_asm_pool(),
@@ -2615,15 +2654,33 @@ def status_asm(art: Art) -> str:
         f"\tadd #{SCRATCH},r15",
         "\tmovmu.l @r15+,r8",
         "\trts/n",
-        # ---- s_new: r0 = non-zero on frames 0x20 / 0x21 (rule P0) with 159 = NEW
+        # ---- e_menu: r4 = the frame-0x40 record; the menu page drawn with the context saved
+        "e_menu:\tmovmu.l r8,@-r15",
+        *_asm_pool(),
+        *_asm_frame(),
+        "\tmov.l @(8,r9),r1",
+        *call("s_save"),
+        "\ttst r0,r0",
+        "\tbt 1f",
+        "\tmov.l a_menu,r3",
+        "\tjsr/n @r3",
+        "\tmov.l @(8,r9),r1",
+        *call("s_restore"),
+        f"1:\tadd #{SCRATCH},r15",
+        "\tmovmu.l @r15+,r8",
+        "\trts/n",
+        # ---- s_new: r0 = non-zero on frames 0x20 / 0x21 and the MENU page 0x40 (rule P0)
+        # with 159 = NEW
         "s_new:\tsts.l pr,@-r15",
         "\tmov.l a_frame_id,r1",
         "\tmov.b @r1,r0",
         "\textu.b r0,r0",
+        f"\tcmp/eq #{MENU_FRAME_ID},r0",
+        "\tbt 3f",
         "\tand #0xFE,r0",
         f"\tcmp/eq #{FRAME_IDS[0]},r0",
         "\tbf 1f",
-        f"\tmov #{FRAME_21},r4",
+        f"3:\tmov #{FRAME_21},r4",
         "\tmov.l a_record,r3",
         "\tjsr/n @r3",
         *fix,
@@ -3084,6 +3141,7 @@ def status_asm(art: Art) -> str:
         f"a_fill:\t.long 0x{FILL_RECT:08X}",
         f"a_set_fill:\t.long 0x{SET_FILL:08X}",
         f"a_top:\t.long 0x{TOP_AT:08X}",
+        f"a_menu:\t.long 0x{MENU_DRAW_AT:08X}",
         f"a_stag:\t.long 0x{TOP_STAG_AT:08X}",
         f"a_fpscr:\t.long 0x{FPSCR_MASK:08X}",
         f"a_font9:\t.long 0x{FONT9_AT:08X}",
@@ -3597,6 +3655,249 @@ def top_asm() -> str:  # noqa: C901 - one routine, written out in order
     return "\n".join(lines)
 
 
+#: The MENU page hook (stage 1), in the New layout's free range (layout_state2.md §20): the
+#: one literal-pool word 0x0C008C10, read by the MENU frame routine 0x0C008B58's
+#: ``mov.l`` + ``jsr/n`` at 0x0C008BC6 with r4 = the frame-0x40 record [verified], points
+#: at the hook (+0); the status hook's menu entry calls the drawing routine (+4).
+MENU_AT: Final = 0x0C0D0800
+MENU_DRAW_AT: Final = MENU_AT + 4
+MENU_MAX: Final = 0x800
+MENU_LITERAL: Final = 0x0C008C10
+STOCK_MENU: Final = 0x0C00B300
+#: The status hook's entry that saves the context, calls MENU_DRAW_AT with the status
+#: hook's frame (r9) and pool (r13), and puts the context back: after the helper table.
+MENU_ENTRY_AT: Final = STATUS_AT + HELPER_BASE + 4 * len(HELPERS)
+#: Scratch words the drawing routine keeps (``SCRATCH`` layout): the record, the line, the
+#: line's top row, its text buffer's address, and the name's end x.
+MENU_REC, MENU_LINE_SLOT, MENU_TOP_SLOT, MENU_BUF_SLOT, MENU_END_SLOT = 52, 56, 60, 32, 24
+MENU_BUFFER: Final = 24  # on the stack: the longest field (18) and its terminator
+
+
+def menu_asm() -> str:  # noqa: PLR0915 - one routine, written out in order
+    """SH-2A source of the MENU page hook (our code), linked at :data:`MENU_AT`.
+
+    - +0, in place of the stock page routine 0x0C00B300 (r4 = the frame-0x40 record): it
+      calls the stock routine first, so its side effects (touch table 13, the soft keys)
+      stay, and returns unless the screen frame is 0x40 and menu 159 = NEW (the frame-0x21
+      record's byte 0 bit 3). Then it calls the status hook's menu entry with r4.
+    - +4, from that entry (context saved, r9 / r13 the status hook's): as ``_menu`` in the
+      model, y 87-205 cleared black, the accent frame and the three lines.
+    """
+    colour_at = {name: 4 * i for i, name in enumerate(status_colours())}
+    accents_at = STATUS_TABLES_AT + 4 * len(colour_at)
+    used = ("s_clip", "s_colour", "s_fill", "s_rects", "s_text", "s_right", "s_width",
+            "s_copy", "s_acc")  # fmt: skip
+    fix = ("\tsts fpscr,r2", "\tmov.l p_fpscr,r1", "\tand r1,r2", "\tlds r2,fpscr")
+
+    def h(name: str) -> tuple[str, ...]:
+        return (f"\tmov.l p_{name},r3", "\tjsr/n @r3")
+
+    def colour(name: str) -> tuple[str, ...]:
+        return ("\tmov.l p_colours,r4", f"\tmov.l @({colour_at[name]},r4),r4", *h("s_colour"))
+
+    def accent_colour() -> tuple[str, ...]:
+        return (*h("s_acc"), "\tmov.l p_acc_out,r1", "\tmov.l @(r0,r1),r4", *h("s_colour"))
+
+    def font(pointer: str) -> tuple[str, ...]:
+        return (f"\tmov.l {pointer},r0", f"\tmov.l r0,@({FONT_SLOT},r9)")
+
+    def field(name: str) -> tuple[str, ...]:
+        """The field of the current line in the buffer, without trailing spaces; r4 = it."""
+        offset, count = MENU_FIELDS[name]
+        return (f"\tmov.l @({MENU_LINE_SLOT},r9),r4", f"\tmov #{MENU_LINE_BYTES},r0",
+                "\tmulr r0,r4", f"\tmov.l @({MENU_REC},r9),r1", "\tadd r1,r4",
+                f"\tadd #{2 + offset},r4", f"\tmov #{count},r5", "\tbsr m_get", "\tnop")  # fmt: skip
+
+    def baseline() -> tuple[str, ...]:
+        return (f"\tmov.l @({MENU_TOP_SLOT},r9),r6", f"\tadd #{MENU_BASELINE},r6")
+
+    def row_fill(box: Box) -> tuple[str, ...]:
+        """Fill ``box`` (y relative to the line's top row)."""
+        x0, y0, x1, y1 = box
+        return (f"\tmovi20 #{x0},r4", f"\tmov.l @({MENU_TOP_SLOT},r9),r5", "\tmov r5,r7",
+                f"\tadd #{y0},r5", f"\tadd #{y1},r7", f"\tmovi20 #{x1},r6", *h("s_fill"))  # fmt: skip
+
+    row = (MENU_ROW_X[0], 0, MENU_ROW_X[1], MENU_ROW_H - 1)
+    x0, y0, x1, y1 = MENU_CLEAR
+    lines = (
+        "\tbra m_hook",
+        "\tnop",
+        "\tbra m_draw",
+        "\tnop",
+        # ---- m_hook: in place of the stock page routine, r4 = the frame-0x40 record
+        "m_hook:\tsts.l pr,@-r15",
+        "\tmov.l r4,@-r15",
+        "\tmov.l p_stock,r3",
+        "\tjsr/n @r3",
+        *fix,
+        "\tmov.l p_ctx,r1",
+        f"\tmovi20 #{FRAME_ID_ADDRESS - CTX_CELL},r0",
+        "\tmov.b @(r0,r1),r0",
+        f"\tcmp/eq #{MENU_FRAME_ID},r0",
+        "\tbf 9f",
+        f"\tmov #{FRAME_21},r4",
+        "\tmov.l p_record,r3",
+        "\tjsr/n @r3",
+        *fix,
+        "\ttst r0,r0",
+        "\tbt 9f",
+        "\tmov.b @r0,r0",
+        f"\ttst #{STYLE_NEW_BIT},r0",
+        "\tbt 9f",
+        "\tmov.l @r15,r4",
+        "\tmov.l p_entry,r3",
+        "\tjsr/n @r3",
+        "9:\tadd #4,r15",
+        "\tlds.l @r15+,pr",
+        "\trts/n",
+        # ---- m_draw: r4 = the record; r9 / r13 the status hook's frame and pool
+        "m_draw:\tsts.l pr,@-r15",
+        f"\tadd #-{MENU_BUFFER},r15",
+        f"\tmov.l r15,@({MENU_BUF_SLOT},r9)",
+        f"\tmov.l r4,@({MENU_REC},r9)",
+        f"\tmov #{FRAME_IDS[0]},r4",
+        "\tmov.l p_record,r3",
+        "\tjsr/n @r3",
+        *fix,
+        "\ttst r0,r0",
+        "\tbf 1f",
+        "\tbra 99f",
+        "\tnop",
+        "1:\tmov r0,r14",
+        "\tmov.l p_clip,r4",
+        *h("s_clip"),
+        *colour("black"),
+        f"\tmov #{x0},r4",
+        f"\tmovi20 #{y0},r5",
+        f"\tmovi20 #{x1},r6",
+        f"\tmovi20 #{y1},r7",
+        *h("s_fill"),
+        *accent_colour(),
+        "\tmov.l p_frame,r4",
+        *h("s_rects"),
+        "\tmov #0,r0",
+        f"\tmov.l r0,@({MENU_LINE_SLOT},r9)",
+        # one line: its top row, the selected box, number, name and value
+        f"10:\tmov.l @({MENU_LINE_SLOT},r9),r2",
+        f"\tmov #{MENU_PITCH},r0",
+        "\tmulr r0,r2",
+        f"\tadd #{MENU_TOP},r2",
+        f"\tmov.l r2,@({MENU_TOP_SLOT},r9)",
+        f"\tmov.l @({MENU_REC},r9),r1",
+        "\tmov.b @r1,r0",
+        f"\tand #{MENU_CURSOR_MASK},r0",
+        f"\tmov.l @({MENU_LINE_SLOT},r9),r1",
+        "\tcmp/eq r1,r0",
+        "\tbt 11f",
+        "\tbra 20f",
+        "\tnop",
+        "11:",
+        *colour("tile"),
+        *row_fill(row),
+        *accent_colour(),
+        *(line for edge in _edges(row) for line in row_fill(edge)),
+        "20:",
+        *colour("value-off"),
+        *font("p_font11"),
+        *field("number"),
+        f"\tmov #{MENU_NUMBER_X},r5",
+        *baseline(),
+        *h("s_text"),
+        *colour("white"),
+        *field("name"),
+        f"\tmov #{MENU_NAME_X},r5",
+        *baseline(),
+        *h("s_text"),
+        f"\tmov.l r10,@({MENU_END_SLOT},r9)",
+        # the value's colour: yellow while changed, light blue at its default, else white
+        f"\tmov.l @({MENU_REC},r9),r1",
+        "\tmov.b @r1,r0",
+        "\tmov r0,r2",
+        f"\tand #{MENU_CURSOR_MASK},r0",
+        f"\tmov.l @({MENU_LINE_SLOT},r9),r3",
+        "\tcmp/eq r3,r0",
+        "\tbf 4f",
+        "\tmov r2,r0",
+        f"\ttst #{MENU_EDIT_BIT},r0",
+        "\tbt 4f",
+        *colour("yellow"),
+        "\tbra 6f",
+        "\tnop",
+        "4:\tmov.b @(1,r1),r0",
+        "\tmov #1,r2",
+        "\tshld r3,r2",
+        "\ttst r2,r0",
+        "\tbt 5f",
+        *colour("tag"),
+        "\tbra 6f",
+        "\tnop",
+        "5:",
+        *colour("white"),
+        "6:",
+        *field("value"),
+        *font("p_fonttag"),
+        *h("s_width"),
+        f"\tmovi20 #{MENU_VALUE_RIGHT},r1",
+        "\tsub r0,r1",
+        f"\tmov.l @({MENU_END_SLOT},r9),r2",
+        f"\tadd #{MENU_GAP},r2",
+        "\tcmp/ge r2,r1",
+        "\tbt 7f",
+        *font("p_font11"),
+        f"7:\tmov.l @({MENU_BUF_SLOT},r9),r4",
+        f"\tmovi20 #{MENU_VALUE_RIGHT},r5",
+        *baseline(),
+        *h("s_right"),
+        f"\tmov.l @({MENU_LINE_SLOT},r9),r0",
+        "\tadd #1,r0",
+        f"\tmov.l r0,@({MENU_LINE_SLOT},r9)",
+        f"\tcmp/eq #{MENU_LINES},r0",
+        "\tbt 99f",
+        "\tbra 10b",
+        "\tnop",
+        f"99:\tadd #{MENU_BUFFER},r15",
+        "\tlds.l @r15+,pr",
+        "\trts/n",
+        # ---- m_get: r5 bytes from r4 to the buffer (printable), trailing spaces dropped
+        "m_get:\tsts.l pr,@-r15",
+        f"\tmov.l @({MENU_BUF_SLOT},r9),r10",
+        *h("s_copy"),
+        f"\tmov.l @({MENU_BUF_SLOT},r9),r1",
+        "1:\tcmp/hi r1,r10",
+        "\tbf 2f",
+        "\tmov r10,r2",
+        "\tadd #-1,r2",
+        "\tmov.b @r2,r0",
+        "\tcmp/eq #32,r0",
+        "\tbf 2f",
+        "\tbra 1b",
+        "\tadd #-1,r10",
+        "2:\tmov #0,r0",
+        "\tmov.b r0,@r10",
+        "\tmov r1,r4",
+        "\tlds.l @r15+,pr",
+        "\trts/n",
+        "\t.align 2",
+        f"p_stock:\t.long 0x{STOCK_MENU:08X}",
+        f"p_ctx:\t.long 0x{CTX_CELL:08X}",
+        f"p_record:\t.long 0x{RECORD:08X}",
+        f"p_entry:\t.long 0x{MENU_ENTRY_AT:08X}",
+        f"p_fpscr:\t.long 0x{FPSCR_MASK:08X}",
+        f"p_colours:\t.long 0x{STATUS_TABLES_AT:08X}",
+        f"p_acc_out:\t.long 0x{accents_at:08X}",
+        f"p_font11:\t.long 0x{FONT11_AT:08X}",
+        f"p_fonttag:\t.long 0x{FONT_TAG_AT:08X}",
+        "p_frame:\t.long d_frame",
+        "p_clip:\t.long d_clip",
+        *(f"p_{name}:\t.long 0x{STATUS_AT + HELPER_BASE + 4 * HELPERS.index(name):08X}"
+          for name in used),  # fmt: skip
+        *_rects_record("d_frame", _edges(BOXES["scope-frame"])),
+        f"d_clip:\t.word {x0}, {y0}, {x1}, {y1}",
+        "",
+    )
+    return "\n".join(lines)
+
+
 def status_sections(art: Art) -> dict[int, tuple[str, str | None]]:
     """The status line's sections in ``new-layout.toml``, by address: (asm source, kind).
 
@@ -3610,6 +3911,7 @@ def status_sections(art: Art) -> dict[int, tuple[str, str | None]]:
         FONT_TAG_AT: (table_words(mask_font(art.strips["nl-tag"])), "bytes"),
         STATUS_AT: (status_asm(art), None),
         TOP_AT: (top_asm(), None),
+        MENU_AT: (menu_asm(), None),
         FONTB_AT: (table_words(mask_font(art.strips["nl-digits-b"], partial=True)), "bytes"),
         STATUS_TABLES_AT: (table_words(status_tables()), "bytes"),
     }
@@ -4109,8 +4411,49 @@ def marker_pixels(which: str, rows: int) -> tuple[int | None, ...]:
     return tuple(marker.colour if on else None for on in pattern)
 
 
+def menu_text(record: bytes, line: int, field: str) -> str:
+    """A field of a menu line as the page draws it: printable ASCII, no trailing spaces."""
+    offset, count = MENU_FIELDS[field]
+    start = 2 + MENU_LINE_BYTES * line + offset
+    raw = record[start : start + count]
+    return "".join(chr(b) if FONT_FIRST <= b < FONT_FIRST + FONT_GLYPHS else " " for b in raw).rstrip(
+        " "
+    )
+
+
+def menu_value_ink(record: bytes, line: int) -> int:
+    """The value's colour: yellow while it is being changed, light blue at its default."""
+    selected = record[0] & MENU_CURSOR_MASK == line
+    if selected and record[0] & MENU_EDIT_BIT:
+        return BAR_YELLOW
+    return TAG_BLUE if record[1] >> line & 1 else WHITE
+
+
+def _menu(canvas: Canvas, art: Art, record: bytes, colours: Accent) -> None:
+    """The MENU page's lines in the scope's place (stage 1: the three MAIN sends)."""
+    small, large = art.strips["nl-text-11"], art.strips["nl-tag"]
+    canvas.outline(BOXES["scope-frame"], colours.outline, "accent-outline")
+    for line in range(MENU_LINES):
+        top = MENU_TOP + MENU_PITCH * line
+        baseline = top + MENU_BASELINE
+        if record[0] & MENU_CURSOR_MASK == line:
+            box = (MENU_ROW_X[0], top, MENU_ROW_X[1], top + MENU_ROW_H - 1)
+            canvas.fill(box, TILE_FILL, f"menu-row:{line}")
+            canvas.outline(box, colours.outline, "accent-outline")
+        number = menu_text(record, line, "number")
+        canvas.text(small, number, (MENU_NUMBER_X, baseline), VALUE_OFF, f"menu-number:{line}")
+        name = menu_text(record, line, "name")
+        canvas.text(small, name, (MENU_NAME_X, baseline), WHITE, f"menu-name:{line}")
+        value = menu_text(record, line, "value")
+        end = MENU_NAME_X + small.width(name)
+        strip = large if MENU_VALUE_RIGHT - large.width(value) >= end + MENU_GAP else small
+        canvas.text_right(strip, value, (MENU_VALUE_RIGHT, baseline),
+                          menu_value_ink(record, line), f"menu-value:{line}")  # fmt: skip
+
+
 def render(screen: Screen, art: Art | None = None) -> Canvas:
-    """Compose the New-layout main screen for ``screen`` (frame 0x20 and the scope)."""
+    """Compose the New-layout main screen for ``screen`` (frame 0x20 and the scope), or the
+    MENU page when ``screen.menu`` holds a frame-0x40 record."""
     art = art or load_art()
     frame = screen.frame
     colours = accent(frame[3] & 0xF)
@@ -4121,11 +4464,26 @@ def render(screen: Screen, art: Art | None = None) -> Canvas:
     _digits(canvas, art, frame)
     _tiles(canvas, art, frame, colours)
     _status_line(canvas, art, frame, colours)
+    if screen.menu:
+        _menu(canvas, art, screen.menu, colours)
+        canvas.fill(BOXES["soft-keys"], STOCK_PLACEHOLDER, "stock")  # the stock MENU keys
+        return canvas
     _scope(canvas, screen, colours)
     for key in SOFT_KEYS:  # stock: the stock routine draws them
         box = (key.x, key.y, key.x + key.w - 1, key.y + key.h - 1)
         canvas.fill(box, STOCK_PLACEHOLDER, "stock")
     return canvas
+
+
+def make_menu(
+    lines: Sequence[tuple[str, str, str]], *, cursor: int = 0, edit: bool = False, defaults: int = 0
+) -> bytes:
+    """A frame-0x40 record: (number, name, value) per line, laid out as MAIN builds it."""
+    record = bytearray([cursor | (MENU_EDIT_BIT if edit else 0), defaults])
+    for number, name, value in lines:
+        line = f"{number:<4}{'':<12}{name:<24}{value:<16}".encode("ascii")
+        record += line[:MENU_LINE_BYTES]
+    return bytes(record)
 
 
 # ------------------------------------------------------------------------- samples

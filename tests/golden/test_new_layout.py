@@ -71,14 +71,16 @@ def test_builds_pass_preflight_and_match_their_pins(
         assert next(c for c in report.checks if c.ident == "T6").status is Status.PASS
 
 
-#: The literal-pool words the hooks take over (scope_layouts.md §7.8, §7.5): each holds a
-#: stock routine (meter 0x0C014EBE, VFO-A digits 0x0C0136AC) and becomes its hook's address.
+#: The literal-pool words the hooks take over (scope_layouts.md §7.8, §7.5, §7.14): each holds
+#: a stock routine (meter 0x0C014EBE, VFO-A digits 0x0C0136AC, MENU page 0x0C00B300) and
+#: becomes its hook's address.
 HOOKED = {
     0x0C00A704: (0x0C014EBE, 0x0C0D9200),
     0x0C00AF2C: (0x0C014EBE, 0x0C0D9200),
     0x0C009C24: (0x0C0136AC, 0x0C0D8E00),
     0x0C008BEC: (0x0C00A082, 0x0C0D7C00),
     0x0C009C28: (0x0C013B86, 0x0C0D7C04),
+    0x0C008C10: (0x0C00B300, 0x0C0D0800),
 }
 
 
@@ -123,6 +125,28 @@ def test_the_dgid_literal_is_only_called_through(stock: bytes) -> None:
     for offset in range(0, len(stock) - 1, 2):
         op = int.from_bytes(stock[offset : offset + 2], "big")
         if op >> 12 == 0x9 and BASE + offset + 4 + 2 * (op & 0xFF) in (0x0C009C28, 0x0C009C2A):
+            words.append(BASE + offset)
+    assert words == []
+
+
+def test_the_menu_page_literal_is_only_called_through(stock: bytes) -> None:
+    """0x0C008C10 is the only word holding the stock MENU page routine 0x0C00B300, read by one
+    ``mov.l`` + ``jsr/n`` in the MENU frame routine, and by no ``mova`` or PC-relative
+    ``mov.w``."""
+    target = (0x0C00B300).to_bytes(4, "big")
+    holders = [BASE + i for i in range(0, len(stock) - 3, 2) if stock[i : i + 4] == target]
+    assert holders == [0x0C008C10]
+    sites = _pc_loads(stock, 0x0C008C10)
+    assert sites == [0x0C008BC6]
+    assert MENU < sites[0] < 0x0C008C10
+    at = sites[0] - BASE
+    register = (int.from_bytes(stock[at : at + 2], "big") >> 8) & 0xF
+    following = [int.from_bytes(stock[k : k + 2], "big") for k in range(at + 2, at + 8, 2)]
+    assert 0x404B | register << 8 in following
+    words = []
+    for offset in range(0, len(stock) - 1, 2):
+        op = int.from_bytes(stock[offset : offset + 2], "big")
+        if op >> 12 == 0x9 and BASE + offset + 4 + 2 * (op & 0xFF) in (0x0C008C10, 0x0C008C12):
             words.append(BASE + offset)
     assert words == []
 

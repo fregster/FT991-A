@@ -15,6 +15,10 @@ scaled glyph blend runs on the interpreter's FPU subset):
   interior has its own colour whatever interior colour a stock routine left in the context;
 - with Classic, the screen is stock's, pixel for pixel, scope included.
 
+The MENU page (frame 0x40, §7.14) is composed the same way by the stock MENU routine
+0x0C008B58, with nothing stubbed: with NEW, y 0-205 is the model's (the New top and the
+three menu lines in place of the scope); with Classic it is stock's, pixel for pixel.
+
 The stock bytes come only from the local image, found by hash.
 """
 
@@ -37,6 +41,9 @@ pytestmark = pytest.mark.firmware
 Loader = Callable[[str, str], bytes]
 REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "patches").is_dir())
 MAIN_SCREEN = 0x0C008A04  # draws frame 0x20's page: header, top bar, sub display, meter, scope
+MENU_SCREEN = 0x0C008B58  # draws frame 0x40's page: the same top, the meter strip, the menu
+#: frame 0x40's received bytes and its record: the lookup 0x0C019D02 copies 170 bytes
+MENU_RECEIVED, MENU_RECORD = 0x0C31D13C, 0x0C31D812
 SCOPE = 0x0C01584C  # the stock scope routine (spectrum and waterfall blits)
 COMMON, COMMON_COPY = 0x0C31CF78, 0x0C31D661  # frame 0x20 bytes 1-81, and stock's copy
 RECORD_21, FRAME_ID = 0x0C31CFC9, 0x0C37D30C
@@ -101,9 +108,15 @@ def _record(*, new: bool) -> bytes:
     return record + bytes(19 - len(record))
 
 
-def _main_screen(
-    built: tuple[bytes, dict[int, int]], frame: bytes, *, new: bool, scope: bool
+def _main_screen(  # noqa: PLR0913 - the screen's inputs, all keyword but the first two
+    built: tuple[bytes, dict[int, int]],
+    frame: bytes,
+    *,
+    new: bool,
+    scope: bool,
+    menu: bytes = b"",
 ) -> tuple[Cpu, list[list[int]]]:
+    """Run the main-screen routine, or with ``menu`` the MENU routine on that record."""
     image, ram = built
     cpu = Cpu(image, ram=dict(ram))
     for i, byte in enumerate(frame[1:]):
@@ -111,13 +124,16 @@ def _main_screen(
         cpu.write(COMMON_COPY + i, byte, 1)
     for k, byte in enumerate(_record(new=new)):
         cpu.write(RECORD_21 + k, byte, 1)
-    cpu.write(FRAME_ID, 0x20, 1)
+    cpu.write(FRAME_ID, 0x40 if menu else 0x20, 1)
+    for k, byte in enumerate(menu):  # the lookup copies the received bytes to the record
+        cpu.write(MENU_RECEIVED + k, byte, 1)
+        cpu.write(MENU_RECORD + k, byte, 1)
     for address in range(FRAME_BUFFER, FRAME_BUFFER + 2 * SCREEN_W * SCREEN_H, 4):
         cpu.write(address, BEFORE, 4)
     if not scope:
         cpu.stubs[SCOPE] = lambda _c: None
     cpu.r[15] = STACK
-    cpu.call(MAIN_SCREEN, limit=50_000_000)
+    cpu.call(MENU_SCREEN if menu else MAIN_SCREEN, limit=50_000_000)
     assert cpu.r[15] == STACK
     pixels = [
         [cpu.read(FRAME_BUFFER + 2 * (SCREEN_W * y + x), 2) for x in range(SCREEN_W)]
@@ -166,4 +182,44 @@ def test_classic_is_stock_pixel_for_pixel(booted: Booted, name: str) -> None:
     frame = FRAMES[name]
     _, stock = _main_screen(booted["stock"], frame, new=False, scope=True)
     _, final = _main_screen(booted["final"], frame, new=False, scope=True)
+    assert final == stock
+
+
+MENU_LINES = [
+    ("001", "AGC FAST DELAY", "300msec"),
+    ("002", "AGC MID DELAY", "700msec"),
+    ("003", "AGC SLOW DELAY", "3000msec"),
+]
+MENUS = {
+    "first": nl.make_menu(MENU_LINES),
+    "middle-default": nl.make_menu(MENU_LINES, cursor=1, defaults=0b101),
+    "last-edit": nl.make_menu(MENU_LINES, cursor=2, edit=True, defaults=0b010),
+}
+MENU_BOTTOM = 205  # the soft keys below are the stock page routine's (scope_layouts §7.14)
+
+
+@pytest.mark.parametrize("name", list(MENUS))
+def test_the_new_menu_page_is_the_model(booted: Booted, name: str) -> None:
+    """§7.14 [verified by this test]: y 0-205 of the composed NEW MENU page is the model's,
+    pixel for pixel: the New top, and the three menu lines in place of the scope."""
+    frame = FRAMES["rx-split"]
+    cpu, pixels = _main_screen(booted["final"], frame, new=True, scope=True, menu=MENUS[name])
+    v = cpu.read8(nl.METER_V)
+    table = tuple(cpu.read(nl.METER_T + 4 * k, 4) for k in range(256))
+    model = nl.render(nl.Screen(frame, meter=v, table=table, menu=MENUS[name])).pixels
+    bad = [
+        (x, y)
+        for y in range(MENU_BOTTOM + 1)
+        for x in range(SCREEN_W)
+        if pixels[y][x] != model[y][x]
+    ]
+    assert bad == [], (name, len(bad), bad[:8])
+
+
+@pytest.mark.parametrize("name", ["first", "last-edit"])
+def test_the_classic_menu_page_is_stock_pixel_for_pixel(booted: Booted, name: str) -> None:
+    """With menu 159 = Classic, tft-final draws the MENU page as stock does."""
+    frame = FRAMES["rx-split"]
+    _, stock = _main_screen(booted["stock"], frame, new=False, scope=True, menu=MENUS[name])
+    _, final = _main_screen(booted["final"], frame, new=False, scope=True, menu=MENUS[name])
     assert final == stock

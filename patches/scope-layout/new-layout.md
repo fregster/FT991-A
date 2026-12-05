@@ -157,6 +157,16 @@ From the maintainer's first look at the New layout on the radio:
 - **Rule P0 in the meter and digits hooks.** Both now leave the stock routine alone
   unless the screen frame is 0x20 or 0x21 (`frame_gate`). Before, the MENU page showed the
   New arcs and VFO-A digits on top of the stock header and bar meter.
+- **New MENU page, stage 1** (`scope_layouts.md` §7.14). With 159 = NEW, the MENU page
+  keeps the New top (meter, digits, tiles, status line) and shows the three lines MAIN
+  sends in place of the scope, larger: number and name in `nl-text-11`, the value
+  right-aligned in `nl-tag` (or `nl-text-11` when it would meet the name), the selected
+  line on the tile fill with an accent outline, the value yellow while it is being
+  changed and light blue at its default. The literal 0x0C008C10, read once by the stock
+  MENU routine, now calls the hook at 0x0C0D0800, which runs the stock page routine
+  0x0C00B300 first (its touch table and soft keys stay) and then, on frame 0x40 with
+  NEW, draws y 87–205 through the status hook's menu entry. Rule P0 now admits frame
+  0x40 in the meter, digits and status hooks. Six lines need a MAIN change (stage 2).
 - **Waterfall** (in `tft-waterfall`): new 64-step ramps (`ramps.json` v2), and the
   level-coloured spectrum fill's colour below the window is dark grey, RGB565 (4, 8, 4),
   not the stock floor's bright violet.
@@ -200,8 +210,8 @@ C4FM and C4FM EMERGENCY, each in all seven accent colours. The soft keys show as
 
 | build | SHA-256 |
 |---|---|
-| `new-layout.toml` | `40881bc9b5fda1685067aec83480cd5f71b1142c68a3dd04732ab371bf398da9` |
-| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `25ce203a7405d06774dd20e08c499121f7e144c26da63be51ea52504a351f1ae` |
+| `new-layout.toml` | `c6a7b83bb787af5ebfb64d9a960c9d234962237762f7bd4c9bda2bb9f4dd5477` |
+| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `9806142c2b2e331464ab7ee11634370b5422acebf41862494ce456220e89e3be` |
 
 Preflight T6 warns on about 20 `mov.l`-shaped halfwords inside the generated pixel data
 (T6 skips the pixel data of images in the table, and these images have no table slot).

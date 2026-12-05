@@ -2024,6 +2024,54 @@ main-screen test (§7.11) runs the frame routine inside the real 0x0C008A04 pass
 compares y 0–86 only, so the frame itself stays covered by
 `tests/golden/test_new_scope.py`.
 
+### 7.14 The New MENU page (stage 1, built)
+
+The maintainer found the MENU page in NEW showing the Classic meters under the New top,
+with the DNR text behind the meter, and asked for the New top to stay and the menu list to
+take the scope's place, ideally six rows (2026-12-05). Stage 1 is this TFT-only page with
+the three lines MAIN sends; six rows need MAIN to send six (stage 2, below).
+
+**What stock does.**
+- The MENU frame routine 0x0C008B58 draws the header 0x0C009562, the top bar 0x0C009B50,
+  the sub display 0x0C00A082, the meter strip 0x0C00A4F6 (which calls the meter routine
+  through 0x0C00A704) and, if 0x0C019D02(0x40) is non-null, the page routine 0x0C00B300
+  with r4 = the frame-0x40 record. It loads the page routine from the literal 0x0C008C10,
+  read by one `mov.l` at 0x0C008BC6 and no other instruction [verified, disassembly and
+  the golden literal test].
+- The page routine 0x0C00B300 selects touch table 13 (0x0C01D31E). Table 13 has two entries,
+  the soft keys (3, 209, 98, 28) and (110, 209, 206, 28), so the lines are not tappable
+  [verified, table dump]. It draws the title image 230 at y 133, the lines on 19-row
+  images 268–270 at y 143 + 21 i, and the soft-key images 271–276 from y 206 [verified].
+- The record: byte 0 bits 0–2 are the selected line and bit 3 is "value being changed";
+  byte 1 bit i makes line i's value 0x6464FF, else white; then three 56-byte lines. The page
+  draws the number (3 characters at +0, x 7), the name (18 at +16, x 44) and the value (11
+  at +40, x 215), each without trailing spaces [verified, 0x0C00B804–0x0C00BA5E].
+- MAIN builds the record at 0x2E292 (frame `@`, 252 bytes): the cursor 0xFFB317, then the
+  is-default bits from 0x1817E, then three lines from item 0xFFB316 − cursor, wrapping at
+  153. The cursor is clamped to 0–2 at 0x1698A (`cmp.b #2`) [verified, MAIN disassembly].
+
+**The New page.**
+- Rule P0 is widened to frame 0x40 in every New hook (`s_new`, `frame_gate`): on the MENU
+  page with 159 = NEW the top (y 0–86) is the New main screen's, meter included.
+- The hook at 0x0C0D0800 (`menu_asm`) replaces the literal. It always calls the stock page
+  routine first, so the touch table and the soft keys stay stock. Then, on frame 0x40
+  with 159 = NEW, the status hook's menu entry (`e_menu`, after the helper table) saves the
+  context and calls the drawing routine: y 87–205 black, the accent frame (the scope
+  frame's box) and three rows 37 px apart from y 91. The selected row is a tile-coloured box
+  with the accent outline. The number is grey and the name white in `nl-text-11`; the value
+  is right-aligned at x 309 in `nl-tag`, or in `nl-text-11` when the large value would come
+  within 8 px of the name. The value is yellow while it is being changed, light blue at its
+  default (stock's 0x6464FF cue) and otherwise white.
+- Like the status hook, the page draws over what the stock routine has just drawn in the
+  same pass. Whether that shows as flicker is a bench item.
+- With Classic, or on any other page, only the stock routine runs.
+
+**Stage 2 (not built): six rows.** MAIN must send six lines: the loop counts at 0x2E2EC and
+0x2E2F4 (3 → 6), the cursor clamp at 0x1698A (2 → 5), the frame length 0xFC → 0x1A4 at
+0x2C78A, 0x2C796 and 0x2C7A0, and a flag bit in record byte 0 so the TFT knows six lines
+came. 0x1A4 bytes is longer than any frame stock sends (the largest is 0x16C), so the MAIN
+compare buffer after 0xFF28FB and the TFT receive path must be checked first [unverified].
+
 ## 8. Requests to other workstreams
 
 - **WS7 (menu and frame bits, issue #81):** menu item 158, "SCOPE LAYOUT", values 1–4, default 1. It
