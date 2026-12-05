@@ -31,15 +31,32 @@ is flat, so this separates them far better than an envelope level ratio.
 ``bw_hz``), designed at run time by the bilinear transform with pre-warping (two RBJ
 low-pass sections, Q = 0.5412 and 1.3066; Bristow-Johnson, "Audio EQ cookbook").
 
-**4. Envelope and threshold.** ``|z|``, then a moving average over ``smoothing`` of the
-dot (at most 40 ms; a boxcar shorter than an element keeps its 50 % crossings where they
-were, so durations are not biased). A noise tracker follows the envelope below the
-threshold (0.3 s) and creeps up above it (5 s); a mark-level tracker follows it above
-the threshold or while the key is down (5 ms up, 30 ms down) and relaxes towards the
-noise in gaps (2 s). Key-down is above ``noise + (threshold + hysteresis / 2) (mark -
-noise)``, key-up below the same with ``- hysteresis / 2``, and only while the squelch is
-open and the mark level is ``level_db`` over the noise. A change of key state counts once
-it has lasted ``debounce`` of a dot (5 to 12 ms) and is dated back to where it began.
+**4. Detector (round 2: built for fading).** A coherent one-pole low-pass on the complex
+baseband (time constant ``coherent_tau`` of the dot, about a quarter of the matched
+filter's length, so it narrows the noise before the magnitude without smearing the
+edges), then ``|z|`` and a moving average over ``smoothing`` of the dot (at most 40 ms).
+
+The noise floor and the signal peak are tracked separately, with different time
+constants:
+
+- the **noise** learns only in gaps, and only once a mark's smoothed tail has gone (one
+  average length plus 5 ms), with 0.3 s; a key-down far longer than any mark (a carrier)
+  creeps into it with 5 s. Round 1 let the noise creep during every mark, which at high
+  SNR held it at 2-3 times the true floor;
+- the **mark level** follows the envelope while it is above the threshold or the key is
+  down (5 ms up, 30 ms down) and relaxes towards the noise in gaps (1 s).
+
+Key-up is below ``noise + (threshold - hysteresis / 2) (mark - noise)``, relative to the
+mark being measured. Key-down is above the lower of ``noise + (threshold + hysteresis / 2)
+(mark - noise)`` and ``onset_ratio`` times the noise, so a mark that has faded since the
+previous one is still caught. A mark caught low is then re-dated: if the envelope later
+crosses the usual key-down level, its start moves to that crossing; if it never does (a
+faded mark), its start moves by the ramp of the moving average between the onset height
+and the usual height. The gap before it moves by the same amount, so both are measured
+as they would be at the usual level. Everything needs the squelch open and the mark level
+``level_db`` over the noise. A change of key state counts once it has lasted ``debounce``
+of a dot (5 to 12 ms) and is dated back to where it began; a gap is reported together
+with the mark that ends it.
 
 **5. Timing.** Marks go into a 12-entry history; two-means clustering gives the dot and
 dash when the centres differ by 1.8 times or more, otherwise the single centre updates the
@@ -49,7 +66,8 @@ mean of the two (during warm-up, above two element gaps). A gap shorter than the
 threshold, or than two units, is an element gap; their median (once there are three) is
 the element gap, and the character threshold is twice that. The two-unit escape lets a
 too-short element gap (learnt from one noise dropout) recover, instead of locking every
-real element gap out of the history. Longer gaps go into a second history whose two-means
+real element gap out of the history. Longer gaps go into a second history, in units of
+the current speed (so a hand-sent speed drift does not smear the clusters), whose two-means
 split places the word threshold at the harmonic mean of the centres (with a jitter
 proportional to the gap, as in a hand-sent fist, both sides are then equally likely to be
 misread), so Farnsworth spacing is followed. A mark over 2.5 dashes clears the character
@@ -123,6 +141,8 @@ WARM_MARKS: Final = 8
 """Marks learnt before warm-up; until then a dash is longer than two element gaps."""
 WARM_LONG_GAPS: Final = 3
 MIN_SHORT_GAPS: Final = 3
+NOISE_GUARD_MS: Final = 5
+"""After a mark's smoothed tail (one average length), wait this long before noise learns."""
 """Short gaps before the element gap moves from its initial estimate."""
 MAX_EVENTS: Final = 48
 """Elements and gaps buffered while cold; a full buffer forces the decoder warm."""
@@ -152,19 +172,21 @@ class Config:
     afc: bool = True
     squelch_db: float = 5.0
     level_db: float = 3.0
-    threshold: float = 0.5
+    threshold: float = 0.55
     hysteresis: float = 0.2
     noise_space_s: float = 0.3
     noise_mark_s: float = 5.0
-    smoothing: float = 0.8
+    smoothing: float = 0.6
     mark_ms: float = 30.0
     mark_rise_ms: float = 5.0
-    mark_release_s: float = 2.0
+    mark_release_s: float = 1.0
     debounce: float = 0.25
     afc_span_hz: float = 150.0
     afc_margin_db: float = 6.0
+    onset_ratio: float = 2.0
+    coherent_tau: float = 0.15
     quality_min: float = 0.7
-    quality_tolerance: float = 1.4
+    quality_tolerance: float = 1.5
     quality_rate: float = 0.1
 
 
@@ -274,7 +296,8 @@ class _Timing:
     dot: float = INITIAL_DOT_MS
     dash: float = 3.0 * INITIAL_DOT_MS
     element_gap: float = INITIAL_DOT_MS
-    word_gap: float = 5.0 * INITIAL_DOT_MS
+    word_units: float = 5.0
+    """Word threshold in units of the current speed (:attr:`unit`)."""
     marks: list[float] = field(default_factory=list)
     short_gaps: list[float] = field(default_factory=list)
     long_gaps: list[float] = field(default_factory=list)
@@ -282,6 +305,15 @@ class _Timing:
     @property
     def unit(self) -> float:
         return 0.5 * (self.dot + self.dash / 3.0)
+
+    @property
+    def speed_unit(self) -> float:
+        """The unit free of a threshold bias (marks and gaps biased in opposite ways)."""
+        return (self.dot + 0.5 * self.dash + 1.5 * self.element_gap) / 4.0
+
+    @property
+    def word_gap(self) -> float:
+        return self.word_units * self.unit
 
     @property
     def char_gap(self) -> float:
@@ -318,19 +350,20 @@ class _Timing:
                 lo, hi = DOT_RANGE_MS
                 self.element_gap = min(max(median(self.short_gaps), lo), hi)
         elif gap <= LONG_GAP_CAP_UNITS * self.element_gap:
-            self.long_gaps = [*self.long_gaps[-(HISTORY - 1) :], gap]
+            self.long_gaps = [*self.long_gaps[-(HISTORY - 1) :], gap / self.unit]
         self._update_word_gap()
 
     def _update_word_gap(self) -> None:
-        floor = 5.0 * self.element_gap
+        u = self.unit
+        floor = 5.0 * self.element_gap / u
         if len(self.long_gaps) < 3:  # noqa: PLR2004 (too few gaps to cluster)
-            self.word_gap = floor
+            self.word_units = floor
             return
         low, high = two_means(self.long_gaps)
         if high >= GAP_CLUSTER_RATIO * low:
-            self.word_gap = max(harmonic(low, high), self.char_gap + self.element_gap)
+            self.word_units = max(harmonic(low, high), (self.char_gap + self.element_gap) / u)
         else:
-            self.word_gap = max(floor, 5.0 / 3.0 * low)
+            self.word_units = max(floor, 5.0 / 3.0 * low)
 
 
 class CwDecoder:
@@ -355,6 +388,15 @@ class CwDecoder:
         self._biquad = [[0j, 0j] for _ in self._sections]
         self._recent = [0.0] * AVERAGE_MAX
         self._noise = 0.0
+        self._coherent = 0j
+        self._s = 0.0
+        self._smooth_ms = 1
+        self._onset = 0.0
+        self._usual = 0.0
+        self._since_onset = 0
+        self._crossed = -1
+        self._gap_held = 0.0
+        self._since_above = 0
         self._samples = 0
         self._peak = 0.0
         self._open = False
@@ -381,10 +423,7 @@ class CwDecoder:
     @property
     def wpm(self) -> float:
         """Current speed estimate (PARIS) from the dot and dash clusters."""
-        t = self.timing
-        # A threshold that sits low lengthens every mark and shortens every gap by the
-        # same amount; dot + gap and dash + gap are free of it (2 and 4 units).
-        return 1200.0 / ((t.dot + 0.5 * t.dash + 1.5 * t.element_gap) / 4.0)
+        return 1200.0 / self.timing.speed_unit
 
     def process(self, block: Signal) -> list[Emission]:
         """Decode one block of 12 kHz audio (any length) and return what it emitted."""
@@ -407,7 +446,7 @@ class CwDecoder:
                 2.0 * math.pi
             )
             time_s = (index + 1) / SAMPLE_RATE_HZ
-            emitted += [Emission(tok, time_s) for tok in self._sample(abs(self._channel(z)))]
+            emitted += [Emission(tok, time_s) for tok in self._sample(self._channel(z))]
         return emitted
 
     # ------------------------------------------------------------- front end
@@ -443,22 +482,40 @@ class CwDecoder:
         self.spectral_open = bool(p[here] >= _others(p, here) * 10.0 ** (margin / 10.0))
 
     # ------------------------------------------------------------- detector
-    def _sample(self, e: float) -> list[str]:
+    def _sample(self, z: complex) -> list[str]:
         cfg = self.config
         t = self.timing
-        self._recent = [*self._recent[1:], e]
-        length = min(
-            max(round(cfg.smoothing * min(t.dot, max(t.element_gap, 0.5 * t.dot))), 1), AVERAGE_MAX
-        )
+        reference = min(t.dot, max(t.element_gap, 0.5 * t.dot))
+        # Coherent one-pole low-pass (before the magnitude), then a moving average.
+        self._coherent += _coef(max(cfg.coherent_tau * reference, 1.0)) * (z - self._coherent)
+        self._recent = [*self._recent[1:], abs(self._coherent)]
+        length = min(max(round(cfg.smoothing * reference), 1), AVERAGE_MAX)
         s = sum(self._recent[-length:]) / length
         self._samples += 1
         if self._samples <= SETTLE_MS:
             self._noise = self._peak = s
             return []
-        level = cfg.threshold + (-0.5 if self._key else 0.5) * cfg.hysteresis
-        above = s > self._noise + level * (self._peak - self._noise)
-        rate = self._noise_mark if above else self._noise_space
-        self._noise += rate * (s - self._noise)
+        side = -0.5 if self._key else 0.5
+        level = cfg.threshold + side * cfg.hysteresis
+        threshold = self._noise + level * (self._peak - self._noise)
+        if self._key or self._pending:
+            self._since_onset += 1
+            if self._crossed < 0 and s > self._usual:
+                self._crossed = self._since_onset
+        if not self._key and not self._pending:
+            # The onset threshold: never more than onset_ratio over the noise, so that a
+            # mark that has faded since the last one is still caught.
+            self._usual = threshold
+            threshold = min(threshold, cfg.onset_ratio * self._noise)
+        above = s > threshold
+        self._s, self._smooth_ms = s, length
+        self._since_above = 0 if above else self._since_above + 1
+        if not above and self._since_above > length + NOISE_GUARD_MS:
+            # Noise is learnt only once a mark's smoothed tail has gone.
+            self._noise += self._noise_space * (s - self._noise)
+        elif above and self._run > MAX_MARK_DASHES * t.dash:
+            # A key-down far too long for a mark (a carrier) slowly becomes the noise.
+            self._noise += self._noise_mark * (s - self._noise)
         if above:
             rate = self._peak_rise if s > self._peak else self._peak_mark
             self._peak += rate * (s - self._peak)
@@ -497,16 +554,41 @@ class CwDecoder:
             self._pending = 0
         else:
             self._pending += 1
+            if self._pending == 1 and raw:
+                self._onset = self._s
+                self._since_onset = 0
+                self._crossed = 0 if self._s > self._usual else -1
             hold = min(max(MIN_DEBOUNCE_MS, round(self.config.debounce * t.dot)), MAX_DEBOUNCE_MS)
             if self._pending >= hold:
                 ended = float(self._run - self._pending)
                 self._key = raw
                 self._run = self._pending
                 self._pending = 0
-                return self._gap_ended(ended) if raw else self._mark_ended(ended)
+                if raw:
+                    self._gap_held = ended  # reported with its mark, once that is measured
+                    return []
+                shift = self._onset_shift()
+                return self._gap_ended(self._gap_held + shift) + self._mark_ended(ended - shift)
         if self._key:
             return []
         return self._space(float(self._run - self._pending))
+
+    def _onset_shift(self) -> float:
+        """How much earlier the key went down than a half-height crossing would date it.
+
+        The moving average turns a mark's edge into a ramp as long as the average. A mark
+        caught by the onset threshold (low, near the noise) is dated from low on that ramp;
+        this moves its start, and the end of the gap before it, to the half-height point
+        of the mark as finally measured.
+        """
+        if self._crossed >= 0:
+            return float(self._crossed)
+        span = self._peak - self._noise
+        if span <= 0.0:
+            return 0.0
+        usual = self.config.threshold + 0.5 * self.config.hysteresis
+        height = min(max((self._onset - self._noise) / span, 0.0), usual)
+        return (usual - height) * self._smooth_ms
 
     def _space(self, space: float) -> list[str]:
         """Emit what a gap of ``space`` ms so far completes (warm decoding only)."""

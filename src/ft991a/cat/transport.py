@@ -3,12 +3,16 @@
 A :class:`Channel` moves bytes: the serial adapter (:mod:`ft991a.cat.serial_port`) or the
 simulated radio (:mod:`ft991a.cat.sim`). :class:`CatClient` is the only thing in the
 package that writes to a channel, and it calls :func:`ft991a.cat.denylist.check` first,
-every time. There is no option to relax the check. The one frame that does not pass it is
-the fixed ``TX1;`` of :meth:`CatClient.key`, which only the SWR scan calls (ADR 0014).
+every time. There is no option to relax the check. Two narrow exceptions bypass it:
+
+- the fixed ``TX1;`` of :meth:`CatClient.key`, which only the SWR scan calls (ADR 0014);
+- ``YW`` frames through :meth:`CatClient.send_yw`, which only the bench conformance entry
+  point :func:`ft991a.cat.yw_bench.run_yw_bench` calls (ADR 0015 §4).
 """
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Final, Protocol, final
 
 from ft991a.cat.denylist import check
@@ -25,6 +29,10 @@ if TYPE_CHECKING:
 REJECTED: Final = "?;"
 #: The one transmit frame the client can send, and only through :meth:`CatClient.key`.
 KEY_FRAME: Final = "TX1;"
+#: Any single ``YW`` frame: the code, up to 26 digits (the start form is the longest), ``;``.
+YW_FRAME: Final = re.compile(r"YW\d{0,26};")
+#: The ``YW`` forms that are answered (status, prepare, page); the others are sets.
+YW_READ: Final = re.compile(r"YW(1|3\d{3})?;")
 
 
 class Channel(Protocol):
@@ -102,6 +110,25 @@ class CatClient:
         """
         self.__channel.write(KEY_FRAME.encode("ascii"))
         self.__expect_silence(KEY_FRAME)
+
+    def send_yw(self, text: str) -> str:
+        """Send one ``YW`` frame and return the raw answer: a frame, ``?;``, or ``""`` for none.
+
+        The deny-list refuses ``YW`` through :meth:`read` and :meth:`set`. Only the bench
+        conformance entry point (:func:`ft991a.cat.yw_bench.run_yw_bench`) calls this, and only
+        under a dummy-load bench procedure (ADR 0015 §4); a test checks that nothing else in the
+        package does. A read form waits ``timeout_s`` for its answer, a set ``settle_s``.
+
+        Raises:
+            MalformedFrameError: ``text`` is not one ``YW`` frame; nothing was sent.
+            CatProtocolError: the answer is not ASCII.
+        """
+        if YW_FRAME.fullmatch(text) is None:
+            msg = f"{text!r} is not one YW frame"
+            raise MalformedFrameError(msg)
+        self.__channel.write(text.encode("ascii"))
+        read = YW_READ.fullmatch(text) is not None
+        return self.__receive(self.timeout_s if read else self.settle_s)
 
     def close(self) -> None:
         """Close the channel."""

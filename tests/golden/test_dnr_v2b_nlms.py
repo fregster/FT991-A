@@ -37,7 +37,17 @@ from types import ModuleType
 import pytest
 import test_feat_nlms as feat
 
-from c674x_emu import REGISTERS, Insn, Machine, Packet, Pool, Value, parse_listing
+from c674x_emu import (
+    INTERRUPT_CASES,
+    REGISTERS,
+    Insn,
+    Machine,
+    Packet,
+    Pool,
+    Value,
+    interrupt,
+    parse_listing,
+)
 from ft991a import evidence, known_files
 from ft991a.build import apply_patch_sets
 from ft991a.dsp_fw import DspFirmware
@@ -315,9 +325,12 @@ def test_params_give_the_tables_the_kernel_was_specified_on() -> None:
                 assert entry.replacement == word, level
 
 
-def _lms_entry(select: int, level: int) -> tuple[feat.NlmsMachine, dict[str, Value], int]:
-    """Run lms_entry with ``lms_select = select`` and ``level`` latched; return the machine,
-    the initial registers and the cycles to the target."""
+def _lms_entry(
+    select: int, level: int, interrupts: str = "plain"
+) -> tuple[feat.NlmsMachine, dict[str, Value], int]:
+    """Run lms_entry with ``lms_select = select`` and ``level`` latched (and
+    ``interrupts``, a ``c674x_emu.interrupt`` case); return the machine, the initial
+    registers and the cycles to the target."""
     pool = Pool()
     regs: dict[str, Value] = {name: pool.symbol(name) for name in REGISTERS}
     regs["a11"] = LATCHED
@@ -342,13 +355,14 @@ def _lms_entry(select: int, level: int) -> tuple[feat.NlmsMachine, dict[str, Val
         memory=memory,
         writable=lambda a: a == address_of("wnr"),
     )
-    cycles = machine.call(ENTRY, STOCK_LMS if select == 0 else KERNEL)
+    cycles = interrupt(machine, interrupts).call(ENTRY, STOCK_LMS if select == 0 else KERNEL)
     return machine, initial, cycles
 
 
 @needs_tic6x
-def test_lms_entry_reaches_the_stock_lms_with_every_register_kept() -> None:
-    machine, initial, cycles = _lms_entry(0, 9)
+@pytest.mark.parametrize("interrupts", ["plain", "first"])
+def test_lms_entry_reaches_the_stock_lms_with_every_register_kept(interrupts: str) -> None:
+    machine, initial, cycles = _lms_entry(0, 9, interrupts)
     assert cycles == 13
     changed = {n for n in REGISTERS if machine.regs[n] is not initial[n]}
     assert changed == {"a0"}  # every target writes A0 before reading it (lms_entry.s)
@@ -359,11 +373,13 @@ ARGUMENTS = ("a4", "b4", "a6", "b6", "a8", "b8", "a10", "b10", "a11", "a12", "b3
 
 
 @needs_tic6x
+@pytest.mark.parametrize("interrupts", ["plain", "first"])
 @pytest.mark.parametrize("level", [*range(16), 16, 999, 0x7FFF, 0xFFFF])
-def test_lms_entry_sets_k_for_the_latched_level(level: int) -> None:
+def test_lms_entry_sets_k_for_the_latched_level(level: int, interrupts: str) -> None:
     """The kernel's K input (nlms_scratch+0) is K[min(level, 15)], as process_block clamps;
-    only scratch registers change, and the kernel is entered with every argument kept."""
-    machine, initial, cycles = _lms_entry(1, level)
+    only scratch registers change, and the kernel is entered with every argument kept. The
+    same with an interrupt at every packet boundary (NOTES 9.8)."""
+    machine, initial, cycles = _lms_entry(1, level, interrupts)
     assert cycles == 26
     assert machine.stores == {address_of("wnr"): ktable()[min(level, 15)]}
     assert all(machine.regs[n] is initial[n] for n in ARGUMENTS)
@@ -372,10 +388,12 @@ def test_lms_entry_sets_k_for_the_latched_level(level: int) -> None:
 
 
 @needs_tic6x
+@pytest.mark.parametrize("interrupts", INTERRUPT_CASES)
 @pytest.mark.parametrize(("taps", "samples"), [(128, 48), (4, 1), (4, 0)])
 def test_the_placed_kernel_equals_the_specification(
-    monkeypatch: pytest.MonkeyPatch, taps: int, samples: int
+    monkeypatch: pytest.MonkeyPatch, taps: int, samples: int, interrupts: str
 ) -> None:
+    """The kernel as dsp-final places it, plain and under every interrupt case (NOTES 9.8)."""
     monkeypatch.setattr(feat, "CODE", KERNEL)
     monkeypatch.setattr(feat, "SCRATCH", address_of("wnr"))
     monkeypatch.setattr(feat, "K_ADDR", address_of("wnr"))
@@ -383,7 +401,7 @@ def test_the_placed_kernel_equals_the_specification(
     kernel = entries()[ENTRY].replacement[KERNEL - ENTRY :]
     pool = feat.NlmsPool()
     block = feat.symbolic(pool, taps, samples)
-    outcome = feat.run(listing(kernel, KERNEL), pool, taps, samples, block)
+    outcome = feat.run(listing(kernel, KERNEL), pool, taps, samples, block, interrupts=interrupts)
     result, written = feat.reference(pool, taps, samples, feat.symbolic(pool, taps, samples))
     assert outcome.result is result
     assert outcome.memory.keys() == written.keys()

@@ -63,6 +63,14 @@ EXCLUDED: dict[str, tuple[Why, str]] = {
             "perf-lms)"
         ),
     ),
+    "patches/perf-tft-paint/perf-tft-paint.toml": (
+        Why.SUPERSEDED,
+        (
+            "scope-layout-s2 sends both stock painter entries to WS8's own painter, so "
+            "in tft-final these loops are never reached; it speeds up images without S2 "
+            "(tft-bundle class). Coordinator question: ship it in such a bundle?"
+        ),
+    ),
     "patches/scope-frame/bench-defaults.toml": (Why.BENCH, "bench overlay for scope-frame"),
     "patches/scope-layout/bench-trace.toml": (
         Why.BENCH,

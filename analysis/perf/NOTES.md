@@ -456,6 +456,162 @@ Pointers to 0x0C00262E sit in four literal pools: 0x0C0023CC, 0x0C003238, 0x0C00
 - A different idea is not on the selected list: one 2-D DMA per rectangle instead of one
   waited DMA per row. It is timing-only and was not analysed further.
 
+### 6.4 D10.8 result: the column loops (`patches/perf-tft-paint/`) [verified]
+
+Date: 2026-12-04. Instruction counts are the steps of our SH-2A interpreter
+(`tests/sh2a_emu.py`) running the stock image and the built one [verified]. Cycles are not
+modelled: the TFT clock (144 MHz) and its wait states are unverified, so times below are
+[inferred] at one instruction per cycle, which is optimistic for taken branches and
+memory.
+
+- **What is replaced.** Only each painter's column loops: SPECTRUM 0x0C015B44–0x0C015C49
+  and WATER FALL 0x0C015D88–0x0C015E8D, up to the shared epilogue (0x0C015C4A,
+  0x0C015E8E), which stays stock [verified]. The first loop instruction (`mov #0,r2` at
+  0x0C015B42 / 0x0C015D86) stays as a dead store. The entries, sprite selection, x reset
+  and level clamp are stock bytes, so the loops are entered in the same state in both
+  images. 108 bytes of our code per painter; the remaining 154 stock bytes of each old
+  loop are left in place and are not reached.
+- **Inputs of the loops** [verified, `test_perf_tft_paint.py`]: r1 = one of the painter's
+  seven sprites (the prefix run for every level byte, every sprite selection and indexes
+  −1, 0, 1, 2, 7 reaches exactly the 7 × N pairs), the level variable (0..N−1, already
+  stored by the clamp), the x variable, and r13 = the point index (its bit 0 picks the
+  second column).
+- **x and the level are only written by the painters** [verified for literal-pool
+  references: the words 0x0C31CE68/6C/70/74 appear only in the painters' pools, and no
+  pool word lies near them; computed addresses not modelled, so inferred overall]. So
+  holding them in registers inside the loop is safe, and both keep their stock final
+  values: the level is not written again, x ends at x + 1, or x + 2 when the second
+  column runs. No store of the loops can reach x, the level or a sprite for x in
+  −65,536..298 (the stores go to buffer + 598 r + 2x; the WATER FALL buffer 0x0C318A76
+  is 17,394 bytes below its variables, which needs x ≥ 329, and the prefix resets x ≥ 299
+  to 0) [verified arithmetic]. x below 0 is never produced by the painters [inferred].
+- **Our loop.** Column pointer and buffer pointer advance by the sprite stride (118 or 58
+  bytes) and 598 bytes in registers; the key compare is against the sign-extended key
+  0xFFFFF81F, since `mov.w` sign-extends, and the key is written as 0. On an odd point
+  with x + 1 < 299 the two columns x and x + 1, which stock fills with the same pixels,
+  are written in one pass (`mov.w r0,@r2` and `mov.w r0,@(2,r2)`). Per pixel: 8
+  instructions on one column, 9 per pixel pair, plus one for a key pixel.
+- **Proof** [verified]:
+  - `tests/golden/test_perf_tft_paint.py` (pre-commit): only the two regions differ; every
+    (sprite, level) pair on even and odd points at x = 0, 150, 297, 298; every x 0..298 and
+    −1, −2, −300, 1000 on even, odd and negative points; whole calls (prefix and epilogue)
+    for 5 sprite selections × 6 level bytes × 6 index/x pairs. Same bytes written, same
+    r8–r15, MACH, MACL and FPSCR.
+  - `analysis/perf/scripts/d108_exhaustive.py`: the full product, every (sprite, level)
+    pair × every x from −2 to 298 × even and odd point, both painters: **370,832 cases, 0
+    mismatches** (run 2026-12-04, 10 processes, about 7 minutes; 1,003M stock steps
+    against 154M of ours).
+- **Instructions per call** (level byte 128, sprite 1, x = 10; one column on an even
+  point, two on an odd point) [verified]:
+
+  | painter | stock, even | ours, even | stock, odd | ours, odd |
+  |---|---|---|---|---|
+  | SPECTRUM (59 rows) | 2,275 | 543 | 4,378 | 603 |
+  | WATER FALL (29 rows) | 1,165 | 318 | 2,203 | 348 |
+
+  Per 201-point sweep, both painters on every point, half the points odd: about 1.01M
+  instructions before and 0.18M after, about 0.83M saved [inferred: point count and
+  parity mix from §6.2]. At one instruction per cycle and 144 MHz that is about 5.8 ms
+  of IRQ1 per sweep saved [inferred; clock unverified].
+- **Composition with WS8** [verified]: no byte of `perf-tft-paint` overlaps `tft-waterfall`,
+  `scope-layout`, `scope-layout-s2`, `ext-tx-label` or `new-layout`, and tft-final's sets
+  build with it in either order (pinned in the test). But `scope-layout-s2` turns both
+  stock painter entries into jumps to WS8's own painter (0x0C0B3000), so in tft-final the
+  stock loops, ours included, are never reached: whole calls in tft-final are the same with
+  or without this set. The set speeds up only images without S2, such as tft-bundle
+  (release 1, `tft-waterfall` alone).
+- **WS8's painter in tft-final** (measured the same way, for WS8; not changed here)
+  [verified counts]: state 1 (stock layout) 630 / 1,151 (SPECTRUM, even / odd) and
+  374 / 640 (WATER FALL), about 10 instructions a pixel with the second column run as a
+  second pass. Its general column (S3a: split, row map, fill), used by the 104-row
+  spectrum of states 3–5 and the mapped WATER FALL spectrum of state 2, costs about 34
+  instructions a pixel: 3,625 / 7,127 per SPECTRUM call in state 3 (byte 2), close to
+  stock's per-pixel cost. Two changes in WS8's code would carry D10.8's saving into
+  tft-final: write both columns in one pass on odd points, and hoist the per-row block
+  reads (row count, split, fill, map pointer, `movi20 #598`) of the general column out of
+  its loop. Raised with the coordinator as a WS8 item.
+
+### 6.5 D10.6: where the waterfall buffer is drawn, and why the ring buffer stops here [verified]
+
+Date: 2026-12-04. Static reading of the stock listing and a literal census of the pinned
+TFT V02-00 image (every aligned 32-bit word), plus one measurement in our SH-2A
+interpreter. Tags per item; computed addresses are not modelled by the census.
+
+**Who touches buffer A (0x0C3146B8, 29 rows × 598 bytes) in stock** [verified, census]:
+the word 0x0C3146B8 occurs only at 0x0C016000 and 0x0C01622C (both in the pool of the
+waterfall line painter 0x0C015E98) and at 0x0C2693C4, the buffer field of the .data
+descriptor 0x0C2693B4, which `_INITSCT` copies to RAM 0x0C37D274 (.data ROM 0x0C260920 →
+RAM 0x0C3747E0, `analysis/tft/NOTES.md`).
+
+- **The line painter (writer).** At a sweep start (index ≤ 0) it sets the column variable
+  0x0C37D2C4 and a row variable 0x0C37D2C8 to 0 (0x0C015F38–0x0C015F42), then scrolls
+  with 28 calls of the copy routine 0x0C01DEFC through the pool word 0x0C016004
+  (0x0C015F44–0x0C015F86, §6.1). On every point it writes one or two pixels at
+  A + 598·row + 2·column (0x0C016036–0x0C0160A6). The row variable is only ever 0: it
+  is referenced only by the pool words 0x0C015FFC and 0x0C016230, written only with 0,
+  and its .data image (ROM 0x0C269408) is 0.
+- **The consumer (reader): the scope routine 0x0C01584C, WATER FALL branch.** It calls the
+  blitter 0x0C025A00 at 0x0C015972 (pool 0x0C015AB0) with r4 = the word at 0x0C31CEA0
+  (the target), r5 = the cell 0x0C37D2A8 (pool 0x0C015AB8), x 10 (r6), y 168 (r7), and
+  w 299, h 29 and 0 on the stack. The cell's .data image (ROM 0x0C2693E8) is 0x0C37D274,
+  the descriptor {type 12, w 299, h 29, 16 bpp, size 0x89D2, buffer 0x0C3146B8}. The
+  blitter reads the buffer from descriptor + 16 (0x0C025A9E) and hands the descriptor,
+  the buffer and x, y, w, h to 0x0C052C30, which reads the descriptor's h at + 4
+  (0x0C052D14). Before that it adds w·h to the counter 0x0C37FEF4 (0x0C025A1E–0x0C025A2A).
+- Neither the cell 0x0C37D2A8 nor the descriptor 0x0C37D274 has another reference in the
+  image [verified, census], so in stock **this one call is the only place A is drawn**.
+  How often 0x0C01584C runs per sweep is not established [unverified]; WS8 traces it
+  from the main-screen redraw (`analysis/tft/layout_state2.md` §11).
+
+**Stock cost of the scroll** [verified, interpreter]: one 598-byte copy is 1,165
+instructions (the 16-bit shift-merge path of §6.1), 28 copies 32,508; with the loop
+around them (26 instructions a row) about 33.2k instructions per sweep. That is about
+0.23 ms at 144 MHz and one instruction per cycle [inferred; clock unverified]. After D10.8
+the painters cost about 0.18M per sweep on the same images, so the scroll is about 15 %
+of what remains there, and about 3 % of what D10.8 removed.
+
+**What a ring buffer would change on a stock-layout image** [inferred design, not built]:
+- At the sweep start, row variable = (row − 1) mod 29 instead of 0, and no copies. The
+  line painter's pixel write already uses the row variable, so it needs no change.
+- The blit becomes two calls: rows row..28 at y 168 (h 29 − row, buffer A + 598·row), then
+  rows 0..row − 1 at y 197 − row (h row, buffer A). The descriptor's h and buffer are
+  rewritten around the calls and restored. The counter at 0x0C37FEF4 gets the same total.
+- Proving "rendered frames equal stock" needs the row copy of 0x0C052C30 modelled (or
+  emulated with its DMA helper stubbed). That routine has not been read [unverified].
+- The extra blitter call costs something on every redraw of the scope, and the redraw
+  rate against the sweep rate is unknown, so the net saving is at most about 33k
+  instructions per sweep [inferred].
+
+**Why D10.6 stops here: it cannot compose with tft-final** [verified from the patch sets].
+- `scope-layout-s2` owns both ends:
+  - the copy pool word 0x0C016004 points at WS8's scroll hook (0x0C0B3200). Per state it
+    moves W − 1 rows (W = 29, 50, 52 or 74), one copy-routine call per row [inferred from
+    `tools/display/layouts.py::scroll_asm`]. In state 4 the waterfall runs across A + B
+    and a tail in C;
+  - the pool word 0x0C015AB0 sends every blitter call of 0x0C01584C to WS8's blit hook,
+    which rewrites the waterfall descriptor's h and buffer per state and adds a second blit
+    for the tail (hook kind 3).
+- In states 3–5 SPECTRUM mode, A + B rows 1–45 are the top of the 104-row spectrum, not a
+  waterfall. `new-layout`'s sweep code also clears A. The word 0x0C3146B8 appears 9 times
+  in `scope-layout-s2.toml` alone.
+- A ring patch at the sweep start shares no byte with S2 (S2 changes only the pool word),
+  so the build would accept the pair. But it would skip WS8's scroll hook in every state,
+  and WS8's blit hook would draw the ring unrotated. Every waterfall state would be wrong
+  in a clean build. Making it right means changing WS8's scroll hook and blit hook, which
+  this brief may not do.
+- **Options** (for the coordinator):
+  - (A) A stock-layout-only set (`perf-tft-scroll`) for images without S2, built to refuse
+    S2 by also claiming the pool word 0x0C016004, which the ring no longer uses. It
+    needs 0x0C052C30 read and modelled for the frame proof. Saves at most about 33k
+    instructions per sweep on tft-bundle-class images. Medium effort, small gain.
+  - (B) Do it in WS8's engine. The scroll hook keeps a head per state instead of moving
+    W − 1 rows, and the blit hook draws the parts with its existing extra blit; state 4
+    needs up to three parts across A + B and C. Saves about 1.19k instructions a row:
+    about 33k (W 29) to 87k (W 74) per sweep [inferred]. A WS8 item.
+  - (C) Drop D10.6 until a bench measurement shows IRQ1 time matters (the D10.5
+    procedures, or a pin on the TFT if one is found).
+  - **Recommendation:** (C), with (B) offered to WS8 if the bench asks for it.
+
 ## 7. MAIN (H8SX), optional items
 
 - **0x2A2B0, synthesiser write** [verified code]:
@@ -502,9 +658,8 @@ time matters. Neither is selected.
 - The exact cost of an idle main-loop pass (§4.2): estimated, not counted.
 - Whether IDLE with GIE = 0 returns on an enabled interrupt (§4.2): TI documentation to be
   checked by D10.2.
-- How the waterfall buffer 0x0C3146B8 is drawn to the screen. A ring buffer (D10.6) also
-  needs that consumer changed to a two-part blit, and the consumer is not yet located
-  [unverified].
+- How the waterfall buffer 0x0C3146B8 is drawn to the screen: located in §6.5 (2026-12-04).
+  The row copy of 0x0C052C30 and the scope redraw rate are still unread [unverified].
 
 ## 9. Wiener stage B (`dsp/target/dnr_v2b`): where the cycles go (D10.9 input)
 
@@ -1017,3 +1172,231 @@ FAST; from the (a2) baseline, 216.4k (−86.7 %) and 101.6k (−84.8 %). What re
 worst NORMAL block [measured, per-function profile]: `wnr_bins` 12,190, the butterflies
 11,018 and their driver 2,460, `wnr_wmac` 3,366, `cfft` 1,118, `wnr_bitrev` 1,062,
 `wnr_copy` 655, the split and merge steps 1,097, the rest of `wnr_process` 274.
+
+### 9.8 Interrupt audit of the hand-scheduled kernels [verified: interpreter, the proofs' shapes]
+
+(f) found that the DSP main loop runs with GIE set (§4.1) and that hand-pipelined code
+outside an SPLOOP must be single-assignment (§9.7). This pass runs every hand-scheduled
+kernel we ship, and the code around each loop, through an interrupt model on the shapes of
+its existing proof.
+
+**How SPLOOP takes an interrupt [verified: SPRUFE8B §7.13, §7.9.2, §7.14].**
+
+- §7.13.1: an interrupt is taken only on a stage boundary, outside a branch's delay slots,
+  not while the loop is loading, draining or reloading, not in the first 3 cycles after
+  SPLOOPD/SPLOOPW, and (SPLOOP, SPLOOPD) only while ILC ≥ ⌈dynlen / ii⌉. Interrupts are
+  disabled automatically 2 cycles before an SPLOOP.
+- §7.13.4 (pipe-down): the buffer stops starting iterations and drains the ones already
+  started through the epilog, in their own schedule; then every pending register write
+  completes and the handler runs. IRP holds the SPLOOP packet's address.
+- §7.9.2: after the drain, ILC holds the iterations not yet started. §7.13.2 and §7.13.5
+  (pipe-up): the return re-enters at the SPLOOP and pipes the loop up again with that
+  count; instructions in parallel with the SPLOOP, and SPMASKed instructions from program
+  memory, execute as NOPs; the handler must restore ILC (and RILC, ITSR).
+- So an interrupted SPLOOP of N iterations is the same loop with k iterations, all writes
+  landed, then the loop with N − k [inferred from the clauses above]. **Multiple assignment
+  inside an SPLOOP body is safe** as long as each value stays within its own iteration: the
+  epilog keeps every started iteration's timing. **It is not safe** when a value crosses
+  from one iteration to a later one while a write to the register is in flight: after the
+  pipe-down that write has landed, and the first iteration after the pipe-up reads the
+  newer value. A positive control (below) shows the model catches exactly that case.
+
+**The interpreter.** `tests/c674x_emu.py` gained `Machine.sploop_interrupt`. It interrupts
+every SPLOOP at one stage boundary, as above: started iterations finish through the
+epilog, every write lands, and the loop runs again with the rest. It offers every boundary
+from the first (one iteration started) up to the last with ILC ≥ ⌈dynlen / ii⌉. That is a
+superset of §7.13.1's set, because the model does not exclude the loading stages, so it
+covers either reading of "loading". `c674x_emu.interrupt(machine, case)` turns it on
+together with (f)'s `drain` (every result lands at each packet boundary outside a branch's
+delay slots), which covers the call set-up, the code between the loops, and the code after
+each epilog.
+
+- **(f)'s drain mode under-approximated SPLOOPs [verified, code].** It drained only
+  between packets issued from program memory. The SPLOOP path never drained, so it treated
+  every loop as uninterruptible. It never flagged a loop that was safe on the hardware.
+- **Draining at every cycle inside the buffer would over-approximate [verified, scratch
+  run].** Landing everything at every cycle inside the loop buffer (the non-SPLOOP rule
+  applied naively) breaks all six FFT and sample kernels (`wnr_bfly`, `wnr_wmac`,
+  `wnr_copy`, `wnr_rpost`, `wnr_ipre`, `wnr_bitrev`). Each one relies on SPLOOP's
+  stage-boundary pipe-down for its intra-iteration multiple assignment, which §7.13.4
+  makes safe. The model above is the one the hardware has.
+- **Positive control [verified,
+  `test_model_breaks_a_value_carried_across_iterations_in_flight`].** An ii = 2 SPLOOP
+  stores a6 one cycle after its own MPYSP issues, so it stores the square from two
+  iterations back. Interrupted at the first boundary, the iteration after the pipe-up
+  stores the previous iteration's square instead, and the test sees it.
+
+**Results.** Each kernel's translation validation (stores equal the hash-consed graphs of
+the C or the specification, callee-saved registers kept) runs plain and with interrupts at
+the first, second and last boundary ("first", "second", "last") in every SPLOOP, with
+`drain` on. Cycle pins are checked only plain, because an interrupt adds the drain and the
+pipe-up. Where a shape has at least 24 trips, the tests also check that the interrupt was
+taken. In a scratch run (not committed: about 3 minutes per kernel family) every boundary
+of every SPLOOP was tried for every proof shape of the FFT and sample kernels, and every
+boundary up to taps + 50 (plus the last five) for perf-lms and the NLMS kernel. All passed.
+
+| Kernel | In dsp-final | Interrupt model | Tag |
+|---|---|---|---|
+| D10.1 `lms()` rewrite (`patches/perf-lms/`), SPLOOP | yes | pass: 9 shapes × 4 cases; scratch sweep of every boundary, 6 shapes (≈ 9.4k interrupts) | verified |
+| `perf-lms-dnroff` (alternative, not in the final) | no | pass: while-on shapes, plain and "last" | verified |
+| D10.2 perf-idle pads | yes | pass: 32 cases with `drain`. The only overlap is the LDHU into a1, issued in `b pad2`'s delay slots and still in flight at PAD2's first packet; nothing reads a1 before the `[!b1] mvk` that may overwrite it three packets later, so landing it early changes nothing. No SPLOOP | verified |
+| D10.9 (d) `wnr_bfly`, SPLOOP ii 4 | yes (in `dnr-v2b-nlms`) | pass: 24 shapes × 4 cases; every boundary at count 16 (committed) and every boundary of every shape (scratch) | verified |
+| D10.9 (e) `wnr_wmac`, SPLOOP ii 2 | yes | pass: 7 shapes × 4; every boundary at 24 | verified |
+| D10.9 (e) `wnr_copy`, SPLOOP ii 2 | yes | pass: 5 shapes × 4; every boundary at 24 | verified |
+| D10.9 (e2) `wnr_bitrev`, SPLOOP ii 2 | yes | pass: 5 shapes × 4; every boundary at 32 | verified |
+| D10.9 (e2) `wnr_rpost`, `wnr_ipre`, SPLOOP ii 4 | yes | pass: 5 shapes × 2 × 4; every boundary at 24 | verified |
+| D10.9 (f) `wnr_bins`, branch loop | yes | pass: (f)'s own `drain` test (25 shapes); no SPLOOP | verified |
+| WS11 `feat_nlms` NLMS kernel (owner WS11), 5 SPLOOPs | yes (`dnr-v2b-nlms`) | pass: 9 shapes × 4, built and as placed (3 shapes × 4); scratch sweep, 5 shapes (≈ 10.7k interrupts) | verified |
+| WS11 `lms_entry` dispatcher (owner WS11) | yes | pass: both paths, every level, with `drain`; no SPLOOP | verified |
+
+Also run, not committed [verified, scratch]:
+
+- The whole `wnr_process` stream of each mode (GCC's code with every kernel, concrete
+  data) with `drain` and SPLOOP interrupts at boundaries 0, 3 and −1 keeps its output
+  digests (1,372 and 1,141 SPLOOP interrupts taken).
+- The `dnr_v2b_nlms` chain tests with interrupts all pass; only the cycle pin of
+  `test_an_nlms_block_costs_less_than_a_wiener_frame` moves, as interrupts add cycles.
+
+**Interpreter limits checked against these kernels [verified: sources, SPRUFE8B].** None of
+the following reaches a proof here:
+
+- No kernel uses SPLOOPD or SPLOOPW (the interpreter runs only unconditional SPLOOP).
+- No SPLOOP body holds a protected-load packet, and no kernel starts post-loop code inside
+  its epilog. The interpreter refuses both, and every run above completed.
+- The interpreter adds a stall for a cross-path read of a register written in the previous
+  cycle even when a load wrote it. SPRUFE8B §7.15.2 says no stall is inserted in that
+  case. This is conservative: it can only over-count cycles outside the buffer or refuse
+  code, never accept a wrong result.
+
+**Not covered.**
+
+- Two interrupts in one loop, and different boundaries in different loops of one run, are
+  not enumerated. Each pipe-up is a fresh loop of the remaining count, so they compose,
+  but that is inferred.
+- Stock `lms()` (not ours, and already run with interrupts on every radio) passed under
+  the model in a scratch run at boundaries 0 and −1; the committed stock tests stay plain.
+- The interrupt handlers themselves were not checked against §7.13's rules here: they must
+  save and restore ILC, RILC and ITSR. §2.6 found 194 SPLOOPs in stock `.text`, so stock
+  handlers already meet these rules [inferred].
+- Stalls and memory effects of the handler are outside the model.
+
+## 10. D10.10: stock CW APF FIR loops (stage 0x1180692C): already at the identical floor
+
+Date: 2026-12-04. Brief: a light pass, rewriting the APF FIR loops as SPLOOPs if that
+gives a cheap saving. Result: **stopped before writing code.** The stock FIR inner loops
+are already SPLOOPs at the bit-identical floor, so a loop rewrite has no tap cost to win.
+No patch set was built. The input is `analysis/features/apf_stock.md` (WS11 D11.5a).
+
+### 10.1 The run routine 0x11814970 [verified, listing]
+
+All seven FIRs (A_t and B_t at 291/189/101 taps, C at 91) run through the one routine
+0x11814970, called three times per sample from 0x118062D4 (`callp` at 0x11806470/
+0x11806498, 0x118064F8 and 0x11806514). Per call it:
+
+1. stores x at `line[idx]`, then sets `idx = (idx + 1) mod N` through the signed remainder
+   0x118168E0 (a SUBC loop run in the delay slots of stacked branches);
+2. runs `Σ line[(idx + k) mod N] · table[k]` as **two `sploopd 4` loops** (0x118149C2 and
+   0x118149F6), split at the wrap of the circular line, with the second skipped when it
+   is empty. Each body is `ldw ‖ ldw; (nop 4); mpysp; nop 3; addsp a3,a5,a5`. The
+   accumulator a5 starts at +0.0 and the second loop continues it, so the sum is one
+   chain in tap order.
+
+The first loop sits in a fetch packet with the PROT bit set (header 0xE1700004 at
+0x118149DC), so its load pair costs 4 NOP cycles, the same as the second loop's explicit
+`nop 4`.
+
+**ii = 4 is the floor for this sum [verified, SPRUFE8B].** ADDSP has 3 delay slots, so an
+`addsp` that reads the previous one's result can issue at most every 4 cycles. Keeping
+stock's operations in stock's order (one accumulator, tap order, +0.0 start), as WS10's
+identical class requires, leaves nothing to gain inside the loop. The D11.5a estimate of
+"4 cycles per tap" was right; it was not a sign of a slow loop.
+
+### 10.2 Measured cost [measured in the interpreter; remainder stub inferred]
+
+`analysis/perf/scripts/apf_fir_cost.py` runs stock 0x11814880–0x11814A1F in
+`tests/c674x_emu.py` on concrete random data (seed 1) and checks each result bit for bit
+against a plain float sum in the same order. All runs matched. The script adds four
+model extensions locally (§10.4). The remainder 0x118168E0 is a stub that charges 16
+cycles, counted by hand from the listing [inferred]; the CALLP's own 6 cycles are
+modelled.
+
+| FIR | taps N | cycles per call | of which overhead |
+|---|---|---|---|
+| A_1, B_1 | 291 | 1,243 | 79 |
+| A_2, B_2 | 189 | 835 | 79 |
+| A_3, B_3 | 101 | 483 | 79 |
+| C | 91 | 443 | 79 |
+
+That is 4N + 79 per call (4N + 68 when idx = N − 1 and the second loop is skipped,
+1 call in N). The 79 cycles of overhead are about 22 for the remainder and its CALLP,
+about 12 for the two loop drains, and the rest for setup and return.
+
+Per 48-sample block in CW with APF on, FIRs only (three calls per sample):
+
+| type | menu 111 | taps per sample | FIR cycles per block | of which taps (4 per tap) | of which overhead |
+|---|---|---|---|---|---|
+| 1 | NARROW | 673 | 140,592 | 129,216 | 11,376 |
+| 2 | MEDIUM | 469 | 101,424 | 90,048 | 11,376 |
+| 3 | WIDE | 293 | 67,632 | 56,256 | 11,376 |
+
+These are 9.5 %, 6.9 % and 4.6 % of the 1,474,560-cycle block. The rest of the stage
+(three `sinf` calls, phase updates, mixers, gain) is not measured: about 6–10k cycles
+per block, inferred in `apf_stock.md` §5. The interpreter does not model cache or memory
+stalls; their share on the radio is unverified.
+
+### 10.3 What an identical rewrite could still save [inferred]
+
+1. **Overhead trim, in place (light).** Replace the remainder call with a compare and
+   conditional subtract, and run one SPLOOP with an in-loop wrap of the line pointer
+   (`ldw *p++`, `cmpeq p,end`, `[c] mv start,p`: a 3-cycle recurrence, which fits
+   ii = 4). Estimated 4N + ~25 per call: about **7.8k cycles per block** saved for every
+   type (0.5 % of the block; 5.5 % of the NARROW FIR cost, 11.5 % of WIDE). Doing just
+   the remainder saves about 2.9k. Proving stock by translation validation first needs
+   §10.4's four extensions in `tests/c674x_emu.py` and a model of SUBC/NORM, or a
+   proof that treats the remainder as an uninterpreted function.
+2. **Several independent chains (not light).** The only way under 4 cycles per tap,
+   with every sum kept in stock's order, is to run independent sums side by side.
+   Within one sample, A → B → C are dependent. Across samples they are not: A(n + 1)
+   needs only x(n + 1) and φ1, so one kernel can run A(n + 1), B(n) and C(n − 1) as
+   three accumulators. C (91 taps) fits inside N ≥ 101. Each line keeps its own pointer
+   and wrap, which costs 9 of the 16 .L/.S slots and 6 of the 8 load slots per 4-cycle
+   iteration. That gives about 4N + ~150–250 per sample instead of 2 × 4N + 364 + 237:
+   about **−75k (NARROW), −55k (MEDIUM), −39k (WIDE)** cycles per block (±2.4k). It needs a
+   rewrite of the per-sample routine 0x118062D4 and the stage loop 0x11806AC0 (pipeline
+   fill and drain inside each block). It also moves φ1's `sinf` one sample ahead of φ2
+   and φ3's, which is identical only if 0x11813B20 is a pure function [unverified: it
+   calls 0x11816E60 and 0x118172A0]. The proof would cover the whole per-sample routine,
+   with `sinf` as an uninterpreted function. Several days' work, not a light pass.
+   Interleaving several outputs of one FIR (four chains, about 1 cycle per tap) would
+   need a linear copy of each line, N + 47 floats; there is no verified free RAM for
+   that.
+
+### 10.4 Interpreter gaps found [verified against SPRUFE8B; not fixed in `tests/`]
+
+Running stock needed four things that `tests/c674x_emu.py` refuses. Each is modelled only
+inside the lab script:
+
+- **SPLOOPD** (SPRUFE8B 7.5.1.2, 7.9.3, table 7-4): ILC is written in parallel with the
+  SPLOOPD, and for ii ≥ 4 the loop runs ILC + 1 times. The interpreter handles only
+  SPLOOP.
+- **A protected load inside an SPLOOP body**: the interpreter refuses it as outside the
+  model. Table 3-14 says PROT adds 4 NOP cycles after every load in the fetch packet; the
+  script treats it as a load plus `nop 4`. SPRUFE8B 7.7.3.3 mentions "the NOP cycles
+  associated with … protected LD instructions" in an SPLOOP context, so the form is
+  allowed. How a protected load is held in the loop buffer is not described
+  [inferred].
+- **Post-loop code inside the epilog** (`spkernel 0,3` with dynlen 10, ii 4, followed by
+  `bnop …,5`): the script allows it only when the post-loop code is a lone BNOP whose
+  NOP cycles cover the rest of the epilog.
+- **Cross-path reads of load results.** SPRUFE8B 7.15.2: "No stall is required or
+  inserted when the register being read has data placed by a load instruction." 7.16's
+  assembler rule ("cannot be written in the previous cycle") is about that stall, so
+  a loop-buffer instruction may read a just-loaded register over the cross path, as
+  stock's `mpysp .M1X a0,b0,a3` does in the cycle b0 lands. The interpreter refuses this
+  in the loop buffer, and outside it charges a 1-cycle stall that does not exist. That
+  is conservative for the proofs: it rejects some valid code and over-counts some
+  cycles; it never accepts invalid code. For whoever audits the interpreter.
+
+With `drain=True` (§9.7) the stock routine still gives the same results. The interpreter
+models interrupts only at packet boundaries outside the loop buffer, so this does not
+test interrupts inside the SPLOOPs.
