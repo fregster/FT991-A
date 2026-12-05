@@ -349,11 +349,11 @@ every patch set for the form. The previous pins were:
 | build | SHA-256 |
 |---|---|
 | `scope-layout.toml` | `97ebdca2e353d83a3eac0723397d28d7206a32f1a9473ec9051757545c5c91a8` |
-| `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `c12db07e991b6c937ffa0bcbb82f8b37d863b51d7dc87c7119afb30430d937c3` |
-| `scope-layout-s2.toml` | `eca8c82236607f1b0ee8a2c12b5af65bb4c3991b22b144e64f5d26f5a819ae76` |
-| `scope-layout.toml` + `scope-layout-s2.toml` | `6e72263a7121eb43758e05443948eccea8c782ad058e8c443dfa5e61b34785b6` |
-| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `cfade90733c0091affdb0dd49e1dfaec3c326dae62cf3c0ea346df744264eed3` |
-| `bench-trace.toml` + `../tft-waterfall/tft-waterfall.toml` (bench only) | `ffaa40ac6fea19ec215041c780aaaa74f0ca701f51905e5861cf66d8b7e04617` |
+| `scope-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `999d7d119758558d79a4c3749c5d0a965697a8d9df705d8426af14e9b607de85` |
+| `scope-layout-s2.toml` | `d8bba2e14cf633fb061755a6dc2abd897284fac9b993499f7e4c0e5f99af2ddf` |
+| `scope-layout.toml` + `scope-layout-s2.toml` | `56d9057977e635e42c0ae2883df682cf34809ff19fdef344be6341233dba34af` |
+| `scope-layout.toml` + `scope-layout-s2.toml` + `../tft-waterfall/tft-waterfall.toml` | `9072ab135c3d7d4cd15552aa8241ab830e08e61fbd17d0051c878c5e4d5fc05e` |
+| `bench-trace.toml` + `../tft-waterfall/tft-waterfall.toml` (bench only) | `c035d5754a03d7768ad152c5dd7b8e23373a054517ab8fae87239b97faa687e7` |
 
 The golden test `tests/golden/test_scope_layout.py` checks these pins, and checks the
 table against a model of the stock hit test. It also checks that `bench-trace.toml` differs

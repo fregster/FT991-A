@@ -2660,7 +2660,8 @@ CLEAR_C_BYTES: Final = NEW_ONLY_BOTTOM * ROW_BYTES
 PALETTE_BYTE: Final = SCOPE_RECORD + 15
 PALETTE_LITERALS, PALETTE_DEFAULT = 0x0C015FD8, 0x0C015FF4
 WF_PALETTES, WF_SETTINGS = 0x0C001400, 0x0C001800
-FLOOR_565: Final = (10 << 11) | (20 << 5) | 27
+#: The fill's colour below the window: dark grey (new_layout.FLOOR_565 has the reason).
+FLOOR_565: Final = (4 << 11) | (8 << 5) | 4
 MAGIC_255: Final = 0x80808081
 
 

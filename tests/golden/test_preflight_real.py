@@ -47,8 +47,9 @@ def test_shipped_builds_pass(firmware_file: Loader, case: str) -> None:
     assert warned == ({"T6"} if case.startswith("tft") else set())
     if warned:
         t6 = next(c.detail for c in report.checks if c.ident == "T6")
-        assert t6.startswith("10 new, review each: ")
-        assert t6.count("loads 0x00000000 (literal at") == 10
+        # Ramps v2 (2026-12-05) has 14 palette words that decode to such literals.
+        assert t6.startswith("14 new, review each: ")
+        assert t6.count("loads 0x00000000 (literal at") == 14
 
 
 def test_tampered_tft_images_fail(firmware_file: Loader) -> None:

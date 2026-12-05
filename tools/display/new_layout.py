@@ -121,7 +121,8 @@ BOXES: Final[dict[str, Box]] = {
     "arc-box": (1, 1, 129, 53),
     "arc-art": (2, 2, 127, 51),
     "badge-state": (132, 3, 170, 12),
-    "badge-mode-a": (132, 15, 170, 24),
+    #: 12 rows (y 14-25), for 11 px mode text (maintainer, 2026-12-05: 9 px was unreadable).
+    "badge-mode-a": (132, 14, 170, 25),
     "badge-b-label": (132, 27, 170, 36),
     "badge-mode-b": (132, 38, 170, 47),
     #: C4FM sub-mode text (DN / VW / AN): 27 x 6, the 6 ink rows of nl-text-9's capitals
@@ -190,6 +191,9 @@ STATUS_RULE_Y: Final = 76
 #: The text baselines (screen rows) the strips are drawn on.
 STATUS_BASELINE: Final = 84
 BADGE_BASELINE_OFFSET: Final = 8  # below the badge top
+#: The VFO-A mode badge: nl-text-11 with its 8 cap rows centred in the 12-row box, or, when
+#: the text is wider than MODE_FIT (RTTY-x, DATA-x), nl-text-9 centred the same way.
+MODE_BIG_OFFSET, MODE_SMALL_OFFSET, MODE_FIT = 10, 9, 35
 TILE_BASELINE: Final = 69
 
 # ------------------------------------------------------------------------- colours (§7.12)
@@ -197,7 +201,7 @@ TILE_BASELINE: Final = 69
 BLACK, WHITE = 0x000000, 0xFFFFFF
 TILE_FILL: Final = 0x2D2D34
 VALUE_OFF: Final = 0x96969E
-MODE_A_FILL, MODE_B_FILL, MODE_B_TEXT = 0x4A4A55, 0x3C3C46, 0xDCDCDC
+MODE_A_FILL, MODE_B_FILL, MODE_B_TEXT = 0x24242C, 0x3C3C46, 0xDCDCDC
 GREY_DIGITS: Final = 0x96969E
 TAG_BLUE, CHANNEL_FILL = 0x78C8FF, 0x1E50B4
 TX_RED: Final = 0xFF3030
@@ -205,12 +209,17 @@ HI_SWR_FILL: Final = 0xC81E1E  # white text on it is 5.5:1
 BAR_ON, BAR_OFF, BAR_YELLOW, BAR_RED = 0xDCDCDC, 0x3C3C46, 0xFFD200, 0xFF3030
 TICK: Final = 0x96969E
 SCALE_NAME: Final = 0xC8C8C8
-NEEDLE: Final = 0xFFFFFF
+#: The needle: red and 2 px wide, so it stands out on the white scale (maintainer,
+#: 2026-12-05; the FTDX10 and FTX-1 meters do the same). A red role (:data:`RED_ROLES`).
+NEEDLE: Final = 0xFF2020
+NEEDLE_WIDTH: Final = 2
 DIVIDER: Final = 0x50505A
 STOCK_PLACEHOLDER: Final = 0x30303A
-#: The floor colour of the stock BLUE spectrum gradient, RGB565 components (10, 20, 27)
-#: (§7.6, verified): the level-coloured fill uses it below the waterfall window.
-FLOOR_565: Final = (10 << 11) | (20 << 5) | 27
+#: The level-coloured fill's colour below the waterfall window: a dark grey, RGB565
+#: components (4, 8, 4), so the rows below ``ref`` read as "below range" (maintainer,
+#: 2026-12-05). It was the stock BLUE gradient's floor (10, 20, 27), a bright violet that
+#: showed as a solid band under the noise once menu 155 set a reference level.
+FLOOR_565: Final = (4 << 11) | (8 << 5) | 4
 
 
 @dataclass(frozen=True)
@@ -1009,16 +1018,17 @@ def line_pixels(ends: tuple[tuple[int, int], tuple[int, int]]) -> tuple[tuple[in
 
 
 def needle_spans(
-    ends: tuple[tuple[int, int], tuple[int, int]],
+    ends: tuple[tuple[int, int], tuple[int, int]], width: int = NEEDLE_WIDTH
 ) -> tuple[tuple[int, int, int], ...]:
     """The needle as row spans (y, x first, x last), top row first: what the TFT code fills.
 
-    A line's pixels in one row are contiguous, so each row is one filled rectangle.
+    A line's pixels in one row are contiguous, so each row is one filled rectangle. Each span
+    is widened ``width - 1`` px to the right, so the needle is ``width`` px wide.
     """
     rows: dict[int, list[int]] = {}
     for x, y in line_pixels(ends):
         rows.setdefault(y, []).append(x)
-    return tuple((y, min(xs), max(xs)) for y, xs in sorted(rows.items()))
+    return tuple((y, min(xs), max(xs) + width - 1) for y, xs in sorted(rows.items()))
 
 
 # ------------------------------------------------------------------------- needle routine (§7.8)
@@ -1201,6 +1211,26 @@ def needle_layout(art: Art) -> tuple[tuple[str, int, str], ...]:
 
 # ------------------------------------------------------------------------- meter hook (§7.8)
 
+
+def frame_gate(ctx_literal: str, stock: str) -> tuple[str, ...]:
+    """Rule P0 for a hook: branch to ``stock`` unless the screen frame is 0x20 or 0x21.
+
+    ``ctx_literal`` is the hook's pool label holding :data:`CTX_CELL`; the frame-ID byte is
+    read at a 20-bit offset from it, so the pool gains no 0x0C37Dxxx literal (its 0xD30C
+    halfword would look like a ``mov.l`` to preflight T6). Clobbers r0 and r1. Without it the
+    meter and digits hooks drew the New arcs and digits over Classic pages such as MENU
+    (maintainer, 2026-12-05).
+    """
+    return (
+        f"\tmov.l {ctx_literal},r1",
+        f"\tmovi20 #{FRAME_ID_ADDRESS - CTX_CELL},r0",
+        "\tmov.b @(r0,r1),r0",
+        "\tand #0xFE,r0",
+        f"\tcmp/eq #{FRAME_IDS[0]},r0",
+        f"\tbf {stock}",
+    )
+
+
 #: The stock meter routine and the two literal-pool words its callers load it from (each read
 #: by one ``mov.l`` followed by ``jsr/n``, r4 = the common block). The hook replaces both.
 STOCK_METER: Final = 0x0C014EBE
@@ -1234,7 +1264,8 @@ def meter_asm(art: Art, cells: Mapping[str, int]) -> str:
     """SH-2A source of the New-layout meter hook (our code), linked at :data:`METER_AT`.
 
     Called in place of the stock meter routine with r4 = the common block (frame byte i at
-    r4 + i - 1). Without a frame-0x21 record, or with record byte 0 bit 3 clear (Classic),
+    r4 + i - 1). On a frame other than 0x20 / 0x21 (rule P0, :func:`frame_gate`), without a
+    frame-0x21 record, or with record byte 0 bit 3 clear (Classic),
     it jumps to the stock routine with r4 unchanged. Otherwise, as ``_meter`` in the model:
     it reads v through the ADC routine and stores it where stock does, blits the outer arc
     (S in receive, the selected meter in transmit; an unknown selection shows PO) and draws
@@ -1282,6 +1313,7 @@ def meter_asm(art: Art, cells: Mapping[str, int]) -> str:
         (
             "\tmovmu.l r12,@-r15",
             "\tmov r4,r14",
+            *frame_gate("94f", "8f"),
             f"\tmov #{FRAME_21},r4",
             "\tmov.l 90f,r3",
             "\tjsr/n @r3",
@@ -1464,8 +1496,9 @@ def clear_block() -> bytes:
 def digits_asm(art: Art, cells: Mapping[str, int]) -> str:
     """SH-2A source of the VFO-A digits hook (our code), linked at :data:`DIGITS_AT`.
 
-    Called in place of the stock digit routine with r4 = the common block. Without a
-    frame-0x21 record, or with record byte 0 bit 3 clear (Classic), it jumps to the stock
+    Called in place of the stock digit routine with r4 = the common block. On a frame other
+    than 0x20 / 0x21 (rule P0), without a frame-0x21 record, or with record byte 0 bit 3
+    clear (Classic), it jumps to the stock
     routine with r4 unchanged. Otherwise, as ``_digits`` in the model: it fills the VFO-A box
     black through the needle routine and blits each non-blank slot's glyph (a nibble of 10 or
     more, or a leading MHz zero, is blank; the points always draw). ``cells`` maps image
@@ -1490,6 +1523,7 @@ def digits_asm(art: Art, cells: Mapping[str, int]) -> str:
         (
             "\tmovmu.l r8,@-r15",
             "\tmov r4,r14",
+            *frame_gate("94f", "8f"),
             f"\tmov #{FRAME_21},r4",
             "\tmov.l 90f,r3",
             "\tjsr/n @r3",
@@ -1904,7 +1938,6 @@ def status_labels(art: Art) -> dict[str, tuple[str, int, int]]:
         box = BOXES[box_name]
         return text, (box[0] + box[2] + 1 - strip.width(text)) // 2, box[1] + BADGE_BASELINE_OFFSET
 
-    clock = BOXES["clock"][2]
     return {
         "rf": ("RF", 4, STATUS_BASELINE),
         "mlt": ("MLT", 4, STATUS_BASELINE),
@@ -1913,7 +1946,7 @@ def status_labels(art: Art) -> dict[str, tuple[str, int, int]]:
         "rec": centred("rec-badge", "REC"),
         "play": centred("rec-badge", "PLAY"),
         "vox": centred("vox-badge", "VOX"),
-        "ext-tx": ("EXT TX", clock - strip.width("EXT TX"), STATUS_BASELINE),
+        "ext-tx": ("EXT TX", EXT_TX_RIGHT - strip.width("EXT TX"), METER_INNER_BASELINE),
         # the meter's inner-band name: PO, or PO TX in red while transmitting (§7.8, §7.11)
         "po": ("PO", METER_PEN[0], METER_INNER_BASELINE),
         "tx": ("TX", METER_PEN[0] + strip.width("PO") + 3, METER_INNER_BASELINE),
@@ -1925,6 +1958,10 @@ def status_labels(art: Art) -> dict[str, tuple[str, int, int]]:
 METER_PEN: Final = (4, 10)
 METER_INNER_BASELINE: Final = 50
 METER_NAMES: Final = ("S", *METERS)
+#: Where ``EXT TX`` ends (pen advance), right-aligned on the inner band's baseline: the bottom
+#: right of the arc art, clear of the inner scale and its needle. It was drawn in place of the
+#: clock until 2026-12-05, when the maintainer asked to keep the clock.
+EXT_TX_RIGHT: Final = BOXES["arc-art"][2] - 1
 #: Tile records: (label, value) by tile and choice, in the order the hook indexes them:
 #: tile 1 by ATT (2), tile 2 by the preamp code (4), tile 3 by the tuner code (4), tile 4
 #: by SPLIT OFF, SPLIT, RPT DUP / - / +, VOX, D.VOX (7).
@@ -2339,15 +2376,8 @@ def status_asm(art: Art) -> str:
         *colour("text"),
         "\tmov.l a_gps,r4",
         *call("s_rects"),
-        # EXT TX in place of the clock (safety), else the clock
-        "5:\tmov.b @(36,r14),r0",
-        f"\ttst #{EXT_TX_BIT},r0",
-        "\tbt 6f",
-        *colour("ext"),
-        *label("ext_tx"),
-        "\tbra 7f",
-        "\tnop",
-        "6:\tmov r9,r10",
+        # the clock, always (EXT TX is the meter's, e_mtext; maintainer, 2026-12-05)
+        "5:\tmov r9,r10",
         f"\tadd #{TEXT_BUFFER},r10",
         "\tmov.b @(38,r14),r0",
         "\tbsr s_bcd",
@@ -2572,7 +2602,13 @@ def status_asm(art: Art) -> str:
         "1:",
         *colour("scale"),
         *label("po"),
-        "2:\tmov.l @(8,r9),r1",
+        # EXT TX (safety): magenta, bottom right of the arc art, while extended TX is on
+        "2:\tmov.b @(36,r14),r0",
+        f"\ttst #{EXT_TX_BIT},r0",
+        "\tbt 3f",
+        *colour("ext"),
+        *label("ext_tx"),
+        "3:\tmov.l @(8,r9),r1",
         *call("s_restore"),
         f"\tadd #{SCRATCH},r15",
         "\tmovmu.l @r15+,r8",
@@ -3486,8 +3522,29 @@ def top_asm() -> str:  # noqa: C901 - one routine, written out in order
         *h("s_rects"),
         "2:\tmov.l @(24,r9),r4",
         *h("s_colour"),
+        # the baseline offset goes to (24, r9), free once the ink is set: 8 for every badge
+        # but the VFO-A mode badge, which takes nl-text-11 (10) or, if too wide, 9 px (9)
         *font("p_font9"),
+        f"\tmov #{BADGE_BASELINE_OFFSET},r0",
+        "\tmov.l r0,@(24,r9)",
+        *ld("p_b_modea", "r1"),
+        "\tmov.l @(52,r9),r2",
+        "\tcmp/eq r1,r2",
+        "\tbf 3f",
+        *font("p_font11"),
         "\tmov.l @(56,r9),r4",
+        *h("s_width"),
+        f"\tmov #{MODE_FIT},r1",
+        "\tcmp/hi r1,r0",
+        "\tbt 4f",
+        f"\tmov #{MODE_BIG_OFFSET},r0",
+        "\tbra 3f",
+        "\tmov.l r0,@(24,r9)",
+        "4:",
+        *font("p_font9"),
+        f"\tmov #{MODE_SMALL_OFFSET},r0",
+        "\tmov.l r0,@(24,r9)",
+        "3:\tmov.l @(56,r9),r4",
         *h("s_width"),
         "\tmov r0,r2",
         "\tmov.l @(52,r9),r1",
@@ -3499,7 +3556,8 @@ def top_asm() -> str:  # noqa: C901 - one routine, written out in order
         "\tsub r2,r5",
         "\tshar r5",
         "\tmov.w @(4,r1),r0",
-        f"\tadd #{BADGE_BASELINE_OFFSET},r0",
+        "\tmov.l @(24,r9),r3",
+        "\tadd r3,r0",
         "\tmov r0,r6",
         "\tmov.l @(56,r9),r4",
         *h("s_text"),
@@ -3626,10 +3684,11 @@ def _pool_relative(lines: Sequence[str]) -> str:
 #: Roles whose pixels may be red (§7.12): the TX cues, HI-SWR, the RF-P red zone, and the
 #: accent's 1 px outlines (which are red with the RED accent), and the scope's TX-frequency
 #: marker line, red as stock draws it (image 167, PR 3b), and the C4FM EMERGENCY cue (PR 3d,
-#: §7.11: a safety cue as HI-SWR, red like stock's image 869).
+#: §7.11: a safety cue as HI-SWR, red like stock's image 869), and the meter needle (maintainer,
+#: 2026-12-05).
 #: A role is ``kind`` or ``kind:element``; these rules look at the kind only.
 RED_ROLES: Final = frozenset(
-    {"tx-cue", "hi-swr", "emergency", "rfp-red", "accent-outline", "tx-marker"}
+    {"tx-cue", "hi-swr", "emergency", "rfp-red", "accent-outline", "tx-marker", "needle"}
 )
 #: Roles that never take their colour from the accent (§7.12 "never" list, and the scope).
 NEVER_ACCENT_ROLES: Final = frozenset(
@@ -3730,6 +3789,19 @@ def _badge(
     )
 
 
+def _mode_badge(canvas: Canvas, art: Art, text: str, colours: Accent) -> None:
+    """The VFO-A mode badge: dark fill, the accent's outline, white 11 px text (9 px if wide)."""
+    box = BOXES["badge-mode-a"]
+    canvas.fill(box, MODE_A_FILL, "badge:badge-mode-a")
+    canvas.outline(box, colours.outline, "accent-outline")
+    strip, offset = art.strips["nl-text-11"], MODE_BIG_OFFSET
+    if strip.width(text) > MODE_FIT:
+        strip, offset = art.strips["nl-text-9"], MODE_SMALL_OFFSET
+    canvas.text_centred(
+        strip, text, box, box[1] + offset, rgb=WHITE, role="badge-text:badge-mode-a"
+    )
+
+
 def _meter(canvas: Canvas, art: Art, screen: Screen) -> None:
     frame = screen.frame
     tx = bool(frame[2] & 2)
@@ -3752,6 +3824,10 @@ def _meter(canvas: Canvas, art: Art, screen: Screen) -> None:
         canvas.text(strip, "TX", (4 + strip.width("PO") + 3, 50), TX_RED, "tx-cue:tx")
     else:
         canvas.text(strip, "PO", (4, 50), SCALE_NAME, "scale-name:inner")
+    if frame[37] & EXT_TX_BIT:  # safety: the extended-TX indicator, beside the meter
+        canvas.text_right(
+            strip, "EXT TX", (EXT_TX_RIGHT, METER_INNER_BASELINE), EXT_TX_RGB, "ext-tx"
+        )
 
 
 def _right_column(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> None:
@@ -3763,13 +3839,7 @@ def _right_column(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> No
         state_style = (-1, WHITE, colours.outline)
     _badge(canvas, art, "badge-state", state_badge(frame), state_style)
     mode_a, mode_b = frame[9] >> 4, frame[9] & 0xF
-    _badge(
-        canvas,
-        art,
-        "badge-mode-a",
-        MODES[mode_a % len(MODES)],
-        (MODE_A_FILL, WHITE, colours.outline),
-    )
+    _mode_badge(canvas, art, MODES[mode_a % len(MODES)], colours)
     _c4fm_submode(canvas, art, frame)
     sub = frame[8] & 0xF
     channel = channel_badge(frame)
@@ -3949,11 +4019,6 @@ def _status_line(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> Non
         box = BOXES["gps"]
         canvas.outline(box, MODE_B_TEXT, "gps")
         canvas.fill((box[0] + 4, box[1] + 4, box[0] + 5, box[1] + 5), MODE_B_TEXT, "gps")
-    if frame[37] & EXT_TX_BIT:  # safety: in place of the clock, as Classic does
-        canvas.text_right(
-            strip, "EXT TX", (BOXES["clock"][2], STATUS_BASELINE), EXT_TX_RGB, "ext-tx"
-        )
-        return
     clock = ":".join(
         "".join(" " if n > 9 else str(n) for n in (byte >> 4, byte & 0xF))  # noqa: PLR2004
         for byte in frame[39:41]
@@ -4162,10 +4227,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.command == "sections":
         toolchain = _toolchain()
+        text = args.toml.read_text(encoding="utf-8")
+        cells = {i.name: i.address for i in PatchSet.from_bytes(text.encode()).images}
+        rebuilt: dict[int, tuple[str, str | None]] = {
+            **status_sections(art),
+            **{address: (source, None) for _, address, source in needle_layout(art)},
+            METER_AT: (meter_asm(art, cells), None),
+            DIGITS_AT: (digits_asm(art, cells), None),
+        }
         args.toml.write_text(
             write_sections(
-                args.toml.read_text(encoding="utf-8"),
-                status_sections(art),
+                text,
+                rebuilt,
                 lambda source, address: toolchain.assemble("sh2a", source, address),
                 toolchain.assembler_version("sh2a"),
             ),

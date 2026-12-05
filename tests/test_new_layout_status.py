@@ -121,7 +121,12 @@ def test_status_labels_follow_the_model_boxes() -> None:
     assert text == "HI-SWR"
     assert x == (box[0] + box[2] + 1 - STRIP.width(text)) // 2
     assert baseline == box[1] + nl.BADGE_BASELINE_OFFSET
-    assert labels["ext-tx"][1] + STRIP.width("EXT TX") == nl.BOXES["clock"][2]
+    text, x, baseline = labels["ext-tx"]  # beside the meter since 2026-12-05, not the clock
+    assert (text, x + STRIP.width(text), baseline) == (
+        "EXT TX",
+        nl.EXT_TX_RIGHT,
+        nl.METER_INNER_BASELINE,
+    )
 
 
 def test_status_source_names_the_stock_calls() -> None:

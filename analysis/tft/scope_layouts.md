@@ -627,7 +627,9 @@ inclusive pixel ranges on the 320×240 screen.
     - the VFO-B text in memory states, else the AGC/NB/DNR badges;
     - HI-SWR, or else the tone and REC/PLAY badges;
     - VOX, and the GPS mark;
-    - `EXT TX` (magenta) in place of the clock.
+    - the clock. Until 2026-12-05 `EXT TX` (magenta) replaced it; the maintainer asked to
+      keep the clock, so `EXT TX` is now drawn by the meter labels (entry +12), bottom right
+      of the arc art on the inner band's baseline.
 
     A clock nibble over 9 draws blank, in the model and the hook alike.
   - **Data encoding (PR 3c).** The colour words and the bar tables are plain values, so
@@ -915,7 +917,9 @@ builder above stays the design for the New layout, once writable space is verifi
 Maintainer decision (2026-12-02). In the **New layout only**, each filled spectrum pixel is
 coloured by its own level, the level its row represents:
 
-- **Below the floor:** plain blue, the floor colour of the stock BLUE gradient.
+- **Below the floor:** dark grey, RGB565 (4, 8, 4). It was the floor colour of the stock BLUE
+  gradient until 2026-12-05, when the maintainer found it showed as a bright violet band
+  under the noise once menu 155 set a reference level.
 - **Above the floor:** the same 64-step waterfall palette and mapping as the waterfall. A
   peak's top pixel then has the colour of that signal's waterfall trace.
 
@@ -935,7 +939,7 @@ ref/range window.
   reaches row h. Its colour is
   `palette[clamp(((4·v_h − 4·ref) · (16 + k)) >> 8, 0, 63)]`, the waterfall formula from
   `patches/tft-waterfall/` (`display_options.md` §13–§14), with 4·v_h in place of the 10-bit
-  sample. Index 0, which covers everything below `ref`, uses the plain floor colour.
+  sample. Index 0, which covers everything below `ref`, uses the floor colour (dark grey).
 - **So the feature is just a different H×H sprite.** Column l holds the row colours for rows
   0 … l, and 0xF81F above. The painter itself is unchanged; the New-layout record points it at
   this sprite with H = 40.
@@ -1587,7 +1591,9 @@ rows still to resolve.
 4. VOX badge while split.
 5. Arc peak-hold tick.
 6. Lower pages 1–3 moved under the New header.
-7. The frame-ID gate (rule P0) in every New-layout hook.
+7. The frame-ID gate (rule P0) in every New-layout hook. Done for the meter and VFO-A
+   digits hooks on 2026-12-05 (`frame_gate`): without it they drew the New arcs and digits
+   over the Classic MENU page [verified on the radio by the maintainer, photo].
 
 Signed off by the maintainer: menu 006 is honoured as an accent colour (§7.12), and the stock
 receive-time red PO is dropped.
