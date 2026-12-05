@@ -82,6 +82,7 @@ a round image.
 | P1 | DSP | `flash-dsp`, `smoke-test`, `perf-dsp` | A-D | WS10: the DSP performance sets (L `perf-lms`, I `perf-idle`, IL, D `perf-lms-dnroff`, ID) sound like stock, lose no link bytes, and I/IL lower supply current; then `tx-sanity` once per passing image, in a later DSP sitting | 6 h |
 | P2 | MAIN | `flash-main`, `smoke-test`, `perf-main-pass-time` | none | WS10: the MAIN super-loop pass time on stock, measured passively on the DSP and TFT links; whether MAIN or TFT pass-time work is worth doing | 2.5 h |
 | P3 | TFT | `flash-tft`, `smoke-test`, `perf-tft-paint` | B-T | WS10: the faster scope painters (P `perf-tft-paint`, PW with `tft-waterfall`) draw as stock and as W, and the sweep rate does not drop | 2 h |
+| B0 | MAIN | `flash-main`, `smoke-test`, `swr-scale` | A-M | SWR plan B0: what `RM6` means in true SWR, PO at 5 W and settling, on the stock radio; the scale the SWR scan and SWR PROTECT depend on | 3 h |
 
 - **P1 (DSP).** It needs A-D passed and logged, so the DSP rollback path is proven. MAIN
   and TFT are stock. None of these images adds or grows a `.dat` record: each is the stock
@@ -93,6 +94,10 @@ a round image.
   - It waits for #181 (D and ID) and #182 (I with the IER.NMIE check) to merge.
   - **Gate:** `dsp-final` carries `perf-lms` and `perf-idle`, so P1 must pass (images L, I
     and IL) before C-D flashes DF.
+- **B0 (MAIN, stock).** Not a performance session: it waits here until the SWR plan adds
+  round D (when SWR PROTECT's bench is ready). Nothing is flashed; `flash-main` is A-M's
+  stock drill, which still holds. It transmits at 5 W AM only, into the dummy load and the
+  100, 150 and 300 Ω resistive loads, with the `swr-scan` tool and a serial terminal.
 - **P2 (MAIN).** Nothing is flashed except the drill. `perf-main-pass-time` is passive:
   a logic analyser on the links, no CAT, on the stock radio. It can run in any MAIN
   sitting with stock MAIN, for example straight after A-M's drill.

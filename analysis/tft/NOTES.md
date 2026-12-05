@@ -93,6 +93,10 @@ code or data), **inferred** (strong reasoning from the code), or **unverified** 
 - **RTOS and graphics library:**
   - No RTOS or graphics-library signatures [verified absence of strings and known kernel patterns].
   - It looks like a bare-metal main loop plus ISRs [inferred].
+- **Text fonts:** pre-rendered 8-bit anti-aliased bitmap fonts in .data, one 256-entry glyph
+  table per size, selected by size in the font driver 0x0C05B67E; a byte without a glyph draws
+  the space glyph. Font 4 (12 × 15) lacks `;` and `< > [ \ ] ^ _ { | ~` and the backtick [verified]. Details
+  and the header text field: `cw_text_facts.md`.
 
 ## 3. Scope and waterfall pipeline
 
@@ -245,6 +249,8 @@ and is **dangerous**; none of the above should touch it.
 - `find_palettes.py`, `find_ramps.py`: colour-ramp search. They found nothing; the palettes were found
   through code references instead.
 - `tfw_dotnet_dump.py`: .NET metadata dump of the flasher.
+- `font_cover.py`: glyph coverage of the stock text fonts (`cw_text_facts.md` §2); `--show`
+  prints glyphs as ASCII art to stdout only.
 - `palette_mockup.py`: our own waterfall colour ramps (data, RGB565-quantised) rendered on
   synthetic data to a local PNG; reads no firmware. See `display_options.md` §2.6.
 - Main disassembly: GNU objdump 2.43.1 (sh-elf), with

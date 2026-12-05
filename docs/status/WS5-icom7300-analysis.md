@@ -1,0 +1,4 @@
+- Done: comparison analysis of the Icom IC-7300 and IC-7300MK2 firmware (`analysis/icom7300/NOTES.md`, `analysis/icom7300mk2/NOTES.md`, lab scripts under each `scripts/`). Analysis only; static; nothing from either firmware is committed.
+  - Verified: the IC-7300 DSP is a TI C674x AIS image that our tic6x tools disassemble. Its NR/notch core is a two-stage short leaky LMS whose weights are clamped to ±0.999995 after every update. The MK2's SHARC DSP is a port of it: 20,018 B of non-zero constants are shared verbatim, and 745 of 776 DSP Data blobs are identical.
+  - Ideas for the FT-991A, to be reimplemented and never copied: a hard limit on the DNR weights, and a short fast LMS stage in front of the 128-tap DNR. Their resource and effectiveness studies follow as their own deliverables.
+- Next: the lab report on the clamp and the fast stage (`lab/reports/d5.x-dnr-clamp-prestage.md`).
