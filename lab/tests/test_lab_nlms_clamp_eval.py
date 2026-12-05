@@ -142,7 +142,7 @@ def test_main_writes_report_and_wavs(tmp_path: Path, monkeypatch: pytest.MonkeyP
     for n in range(1, 7):
         assert f"## {n}." in text
     assert "Largest natural |w| overall:" in text
-    assert "For scale: D5.6's stage A" in text
+    assert "For scale: references on the voice burst" in text
     names = sorted(p.name for p in wav.glob("*.wav"))
     assert len(names) == 7  # voice: input, model, Wiener; CW and burst: input, model
     assert all(" " not in n and "/" not in n for n in names)

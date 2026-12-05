@@ -213,8 +213,13 @@ class Config:
     gate_dbfs: tuple[float, ...] = ne.FULL.gate_dbfs
     quality_s: float = 10.0
     burst_models: tuple[Model, ...] = (CENSUS, C1, C05, LEAK2, LEAK2_C1, LEAK4, LEAK4_C1)
-    burst_references: tuple[cp.Model, ...] = (cp.Model(d.STAGE_A), cp.clamped(d.STAGE_A, 1.0))
-    """D5.6's stage A without and with W = 1, for scale (voice class only)."""
+    burst_references: tuple[cp.Model, ...] = (
+        cp.Model(d.STAGE_A),
+        cp.clamped(d.STAGE_A, 1.0),
+        cp.Model(nlms.NLMS_FTDX10),
+    )
+    """For scale (voice class only): D5.6's stage A without and with W = 1, and the D11.1
+    NLMS (``nlms-ftdx10``: no smoothed energy pass), through D5.6's own burst code."""
     burst_levels: tuple[int, ...] = (1, 5, 8, 10, 15)
     burst_s: float = 8.0
     burst_window: tuple[float, float] = cp.BURST_S
@@ -526,7 +531,7 @@ def burst_section(cfg: Config) -> tuple[list[str], dict[tuple[str, str, int, str
             )
         )
         lines += [
-            "### For scale: D5.6's stage A on the voice burst (peak gain dB / recovery s)",
+            "### For scale: references on the voice burst (peak gain dB / recovery s)",
             "",
         ]
         lines += e.table(
