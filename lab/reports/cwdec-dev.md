@@ -302,7 +302,7 @@ for 25, 50, 100 and 250 Hz.
 
 ## B4. Tuning log (development set only)
 
-**Before the gates were set** (model version `3598b63`):
+**Before the gates were set** (the first model version, in PR #250):
 
 - Noise floor taken as the minimum envelope: the squelch opened in noise. Replaced by a
   gated mean.
