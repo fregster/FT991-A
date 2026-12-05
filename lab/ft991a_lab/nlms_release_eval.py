@@ -668,3 +668,10 @@ def main(argv: Sequence[str] | None = None, *, base: Config) -> int:
     if args.wav is not None:
         render_wavs(args.wav, cfg)
     return 0
+
+
+FULL: Final = Config(nr.NLMS_REFINED_CEIL)
+"""The D11.1c report: the variant chosen on the tuning set."""
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main(base=FULL))

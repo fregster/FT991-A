@@ -103,3 +103,10 @@ def test_release_mechanisms_pull_ps_down_after_a_burst() -> None:
     assert ps["u"] <= 4.0 * p_now * 1.01
     assert ps["fr"] < ps["plain"] / 10.0
     assert ps["u"] < ps["plain"] / 10.0
+
+
+def test_chosen_variant() -> None:
+    v = nr.NLMS_REFINED_CEIL
+    assert v.name == "nlms-refined-ceil"
+    assert (v.ceiling, v.release_s) == (8, None)
+    assert nr.ReleaseDnr(v).ceiling == np.float32(8.0)

@@ -156,3 +156,8 @@ def test_wavs(tmp_path: Path, quick: float) -> None:
     assert "impulsive-L08-0-input.wav" in names
     assert "drop-20-L08-3-cand.wav" in names
     assert dnr_eval.REFERENCE_DBFS == rel.EVENT_DBFS
+
+
+def test_full_config_is_the_chosen_variant() -> None:
+    assert rel.FULL.variant is nr.NLMS_REFINED_CEIL
+    assert rel.FULL.candidate.name == "nlms-refined-ceil"

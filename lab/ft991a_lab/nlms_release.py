@@ -41,7 +41,7 @@ usual attack/release envelope follower; the ceiling mirrors D11.1b's own floor `
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import numpy as np
 
@@ -129,3 +129,8 @@ class ReleaseDnr(nlms.NlmsDnr):
             r[n] = np.float32(1.0) / np.float32(pe + self.floor)
         self.power = ps
         return r
+
+
+NLMS_REFINED_CEIL: Final = refined("nlms-refined-ceil", ceiling=8)
+"""D11.1c: ``nlms-refined`` with the ceiling ``ps <= 8·p``, chosen on the tuning set
+(``lab/reports/d11.1c-nlms-burst-recovery-tuning.md``)."""
