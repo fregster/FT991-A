@@ -365,7 +365,11 @@ The full survey is in `RECLAIM.md`, with the tool `scripts/reach.py` (reachabili
   image reaches [verified (static)]. Its purpose is unknown.
 - **Dead stock `.text`**: 11,960 B in 114 spans, 9,760 B of them in whole fetch packets.
   Almost all are whole functions with no caller: unused EDMA3/McASP/UART driver entry
-  points, copies of application functions, and RTS pieces [inferred].
+  points, copies of application functions, and RTS pieces (roles [inferred]).
+  **Second pass (`RECLAIM.md` §9, `scripts/dead_verify.py`):** unreachability is
+  [verified (static)] for the 41 spans of 40 B or more, which hold 9,696 B in whole
+  packets. The largest run is 0x11805620–0x11805C5F (1,600 B). All 76 register branches
+  are classified, and no code address is computed.
 - Under every dnr-v2b set, the DNF family code becomes dead, and nothing else does. The
   DNF RAM (15,480 B) is unused by the NLMS image. Moving `wnr_buf` there frees 1,152 B of
   region A at once.
