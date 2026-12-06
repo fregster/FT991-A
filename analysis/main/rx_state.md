@@ -75,7 +75,17 @@ below: none tests a band]
   0xF8D6: modes 0–4 and 6–9 go to 0xF906 (the toggle path, `bnot #4,@0xFF2070` at
   0xF91E); modes **5, 10 and 11 go to 0xF93E**, the common tail (`bset #0,@0xFF2009; rts`),
   so the key does nothing in FM, DATA-FM or C4FM.
-- **CAT `NR` set** is refused in the same three modes (0x22E22, §2).
+- **What a DNR press does in other modes.** 0xF906 calls 0x14408, which returns the
+  current mode group's MULTI-knob item (0x1435E picks the slot from the table at 0x1443A:
+  FM and DATA-FM use 0xFFB339, C4FM 0xFFB33A). If that item is not 0x10 (DNR level), the
+  press only assigns item 0x10 to the slot (0x1446A, saved through 0x8626) and skips the
+  toggle; a second press toggles bit 4. The MULTI dispatcher (0x14212, table at 0x1421C,
+  item 0x10 → 0x148E8) and the level handler 0x148E8 have no mode test, so with the key
+  table changed the FM path is the same as the SSB one.
+- **CAT `NR`** (handler from 0x22E12): `jsr 0x9746; jsr 0x9A5C; beq 0x203FA` at
+  0x22E1E–0x22E29 refuses both the read (`NR0;`) and the set (`NR00;`/`NR01;`) in FM,
+  DATA-FM and C4FM, before the r3l length test. CAT `RL` (0x23A42, level) has no such
+  test: 0x9A5C has no caller in it.
 - **The DNR sender 0x5E1C has no mode test.** It sends ID 0x45 = (bit 4 of 0xFF2070 ?
   low nibble : 0) whenever that differs from the shadow 0xFF2C34; its only gate is TX
   (bit 6 of 0xFF200B).
@@ -107,7 +117,8 @@ below: none tests a band]
 - **DNR in FM is blocked only by MAIN's user interface.** The DSP runs DNR in FM whenever
   ID 0x45 is non-zero, and the sender will send it. A patch would only need to take modes
   5/10/11 out of the DNR key table at 0xF8D6 (point them at 0xF906) and drop the 0x9A5C
-  refusal from CAT `NR`. [inferred; no patch written]
+  refusal from CAT `NR`. Done in `patches/fm-dnr/` (pinned by `tests/golden/test_fm_dnr.py`;
+  not yet on a radio).
 - **Stock may already do it by accident** [unverified]: DNR on in USB, then change the
   same VFO to FM. Bit 4 should stay set and the level should still be sent. Bench check
   for the maintainer: receive a weak, noisy FM signal on 2 m with the squelch open, switch

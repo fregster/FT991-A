@@ -1,0 +1,57 @@
+# DNR in FM, DATA-FM and C4FM (WS11). Lets the front-panel DNR key and CAT `NR` work in the
+# three FM modes, so DNR can be used on VHF/UHF FM (and 10 m / 6 m FM).
+#
+# Stock MAIN refuses DNR in those modes only in its controls: the DNR key's mode switch sends
+# modes 5, 10 and 11 to its exit, and CAT `NR` rejects them through the FM test 0x9A5C. The
+# DNR level sender 0x5E1C and the DSP's DNR (called in every mode) have no mode test, so
+# nothing else changes (analysis/main/rx_state.md section 4).
+#
+# Three key-table entries point modes 5, 10 and 11 at the stock toggle path 0xF906 used by
+# every other mode; the CAT `NR` reject branch becomes two NOPs. No new code.
+# Details and bench procedure: patches/fm-dnr/README.md.
+
+format = 1
+name = "fm-dnr"
+description = "DNR in FM, DATA-FM and C4FM: the DNR key and CAT NR work in the FM modes as in SSB (stock refuses them there). Table and branch changes only."
+target = "main"
+base = "17e24a1a96403c9e8a2075db0ccd6586a1591404fa62239178c491d7ef4622cd"  # AH067_V0207.SFL V02.07
+
+[[region]]
+name = "dnr-key-mode-table"
+start = 0xF8D4  # inline switch table after jsr 0x2C38E at 0xF8D0: max index word + 12 longs
+size = 0x32
+evidence = "analysis/main/rx_state.md#41-main-verified"
+
+[[region]]
+name = "cat-nr-fm-reject"
+start = 0x22E26  # beq 0x203FA after jsr 0x9A5C in the CAT NR handler
+size = 4
+evidence = "analysis/main/rx_state.md#41-main-verified"
+
+[[patch]]
+address = 0xF8EA
+expected = { u32_be = 0x0000F93E }
+replacement = { u32_be = 0x0000F906 }
+reason = "DNR key, mode 5 (FM): exit 0xF93E -> toggle path 0xF906, as modes 0-4 and 6-9"
+evidence = "analysis/main/rx_state.md#41-main-verified"
+
+[[patch]]
+address = 0xF8FE
+expected = { u32_be = 0x0000F93E }
+replacement = { u32_be = 0x0000F906 }
+reason = "DNR key, mode 10 (DATA-FM): exit 0xF93E -> toggle path 0xF906"
+evidence = "analysis/main/rx_state.md#41-main-verified"
+
+[[patch]]
+address = 0xF902
+expected = { u32_be = 0x0000F93E }
+replacement = { u32_be = 0x0000F906 }
+reason = "DNR key, mode 11 (C4FM): exit 0xF93E -> toggle path 0xF906"
+evidence = "analysis/main/rx_state.md#41-main-verified"
+
+[[patch]]
+address = 0x22E26
+expected = "5870d5d0"
+replacement = "00000000"
+reason = "CAT NR: beq 0x203FA (reject in FM, DATA-FM, C4FM after jsr 0x9A5C) -> nop; nop. The Z flag it tested is dead: the next instruction is cmp.b #1,r3l"
+evidence = "analysis/main/rx_state.md#41-main-verified"
