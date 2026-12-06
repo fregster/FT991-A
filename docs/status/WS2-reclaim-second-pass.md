@@ -1,0 +1,16 @@
+- Done: second pass on the dead stock `.text` of the FT-991A DSP (`analysis/dsp/RECLAIM.md` §7 → new §9), tool `analysis/dsp/scripts/dead_verify.py`. Static only; no bytes change.
+  - Covered: all 41 spans of 40 B or more (EDMA3 API, application copies, McASP API, RTS, UART0, other). All are now **verified (static)** unreachable: **9,696 B in whole fetch packets** (9,440 B in the NLMS image, whose kernel overlays 256 B).
+  - Checks per span: data values at every byte offset of every non-code record; formed addresses (any pairing distance); direct branch targets from outside; and an independent fall-in check (delay slots). Image-wide checks: computed code addresses ruled out (every code-page MVKL/MVKH value is used unmodified, all 29 `addkpc` write `b3`, 202 `b3` returns traced), and the loader is entered only by the reset vector.
+  - Indirect branches: 76 distinct (`reach.py` prints 77, one twice). All are classified. The one §1 left open is two branches: 0x11816464 sits in the `.pinit` loop, which never runs (constant −1 table address); 0x11817264 `b a3` is the save helper's return (52 `callp …,a3`). The four switch tables are bounded by unsigned tests.
+  - Largest runs: 0x11805620–0x11805C5F (1,600 B, EDMA3), 0x11805DE0 (960 B), 0x118052C0 (800 B, EDMA3).
+  - `analysis/dsp/cw_dsp_facts.md` §3.1: placement option for the CW decoder that needs no loader change and no longer record.
+    - Per-block path in the 1,600 B EDMA3 run.
+    - Event and slow paths in the DNF leftover (1,472 B).
+    - AFC and overflow in the 800 B EDMA3 run.
+    - Constants in region A once D11.13 lands, or in the 960 B run.
+    - State in the stock DNF RAM.
+  - Corrected the NLMS region-A spare in `cw_dsp_facts.md` from 192 B to 472 B (`dsp/target/README.md`).
+- Not done: the FTDX10 cross-image check and the pinned per-patch-set list (`RECLAIM.md` §7.1 steps 3 and 4); spans under 40 B (64 B); shared RAM, `.cinit` and blob 1 second passes.
+- Next: WS6 decides the decoder placement in C3, using C2's per-function sizes.
+- Blocked: nothing.
+- Bench: optional trap fill (`RECLAIM.md` §7.2) of the runs a release image uses. The resident loader is the one part not in the image.

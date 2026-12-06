@@ -1,9 +1,15 @@
-# FT-991A DSP V01.12: reclaimable space survey, first pass
+# FT-991A DSP V01.12: reclaimable space survey, first and second pass
 
 Follow-up to WS2 D2.2 (`NOTES.md` §7). The question is **bytes, not cycles**. With the NLMS
-image, region A (0x1181EC00–0x11821FFF) has 24 B left, region B (0x11835FC0–0x11837FFF)
-has about 780 B, and the dead stock-DNF code has 1,472 B left after the NLMS kernel
+image, region A (0x1181EC00–0x11821FFF) had 24 B left when this survey started (472 B
+after WS10 D10.9 (f), `dsp/target/README.md`), region B (0x11835FC0–0x11837FFF) has about
+780 B, and the dead stock-DNF code has 1,472 B left after the NLMS kernel
 (0x118071E0–0x1180779F).
+
+**Second pass (§9):** the dead stock `.text` of §2.1 is now **verified (static)** for every
+span of 40 B or more: 41 spans, **9,696 B in whole fetch packets** (9,440 B in the NLMS
+image). Every indirect branch is classified, no code address is computed, and no data word,
+formed address or live fall-through reaches any span.
 
 This was static analysis only. Nothing from the firmware was executed. Tags follow `NOTES.md`:
 **[verified]** means checked in the bytes or the listing, **[inferred]** means strong
@@ -93,6 +99,10 @@ So every indirect transfer has a known target set [inferred]. The MAIN parameter
 are not followed. None was seen. This is why every reachability result below is tagged
 **[inferred]**, not [verified].
 
+*Second pass (§9.2):* `reach.py` prints 77 because one branch is listed twice (it is
+walked in two delay states); there are **76 distinct** register branches. All 76 are now
+classified, including the one left open here, and computed code addresses are ruled out.
+
 ## 2. Candidates, ranked by size
 
 | # | range | bytes | kind | evidence | tag | risk |
@@ -101,7 +111,7 @@ are not followed. None was seen. This is why every reachability result below is 
 | 2 | 0x11822000–0x11825C77 (stock DNF RAM) | 15,480 | run-time RAM | §7.4, `dnf_ram_scan.py`. Dead under every dnr-v2b set; only `dnr-v2b.toml` (borrow variant) uses it. **The NLMS image does not use it.** | verified (static) | low; the canary bench image already exists (`dnr-v2b-canary`) |
 | 3 | 0x118172E0–0x1181A8EB (`.cinit`, after boot) | 13,836 | run-time RAM after `_auto_init` | `gap_scan.py 118172E0 1181A8EC`: no data value, no branch target, no `.cinit` destination; the only formed address is the base at 0x11816E14 in `c_int00`, passed to `_auto_init` 0x118163C0. No direct branch to `c_int00` exists in the image; reset goes to the loader at 0x11800020 (§7.1). | no refs: verified (static); "nothing re-runs `c_int00` without reloading": inferred | low–medium: contents must stay intact in the `.dat`; state there must be initialised by our code after boot |
 | 4 | 0x1181A8F0–0x1181CF6F (blob 1, its own record) | 9,856 | **loaded space**, in an existing record | `gap_scan.py 1181A8F0 1181CF70`: nothing reaches it (exit 0). Byte entropy 7.99 bits/byte. Byte-identical in the FTDX10 at a different address (0x1182C358). | no refs: verified (static); purpose: unknown | medium: the boot loader or something outside the image may read it |
-| 5 | dead stock `.text` (stock image), 41 spans ≥ 40 B (list below) | 11,960 span, **9,760 in whole packets** | loaded space | `reach.py` (stock): no direct reference, no data word, no code constant, or reached only from other dead code | inferred | low–medium per span; scattered (largest run 1,600 B) |
+| 5 | dead stock `.text` (stock image), 41 spans ≥ 40 B (list below) | 11,960 span, **9,760 in whole packets** | loaded space | `reach.py` (stock): no direct reference, no data word, no code constant, or reached only from other dead code; second pass `dead_verify.py` (§9) | **verified (static) for the 41 spans ≥ 40 B (9,696 B whole packets)**; the 64 B of whole packets in spans under 40 B stay inferred | low per span; scattered (largest run 1,600 B) |
 | 6 | 0x11806AEC–0x1180779F (DNF family; dead under stage B) | 3,252 span (2,976 whole packets more than stock) | loaded space | `reach.py --patched stageb` and `--patched nlms`; §7.4 | verified (static, §7.4) | low. The NLMS image already uses 1,760 B of it; 1,472 B are left (0x118071E0–0x1180779F) |
 | 7 | 0x1181EB14–0x1181EB23 (DNF switch table) and DP+328..343 | 16 + 16 | `.const` and near `.bss` | formed only inside the DNF family (0x118072E0) | verified (static) | low, tiny |
 | 8 | `.cinit` destinations not addressed by reached code | 620 | run-time RAM (initialised) | `reach.py --cinit`: 0x11831C30 (396 B), 0x11833030–0x118330CF (160 B), 0x118327A8 (24 B) and 12 near-DP variables (40 B). A base below each one is formed, so indexed use is not excluded. | inferred, weak | medium; low value |
@@ -114,9 +124,10 @@ are not followed. None was seen. This is why every reachability result below is 
   formed by code.
 - The perf-idle pads PAD1 0x11804CC4 and PAD2 0x1180FC24 are already used.
 
-### 2.1 Dead stock `.text` (row 5), grouped [inferred]
+### 2.1 Dead stock `.text` (row 5), grouped (first pass [inferred]; second pass: unreachability [verified (static)], §9)
 
-The spans below have no reference of any kind. Almost all start right after a return or a
+The spans below have no reference of any kind. The second pass (§9) verified that for every
+span of 40 B or more; the **roles** in the last column stay [inferred]. Almost all start right after a return or a
 restore-tail `callp`, which means they are **whole functions that are never called**: dead
 functions the linker kept, not unreachable blocks inside live functions. Roles come from
 register offsets and constants, never from vendor tools.
@@ -234,7 +245,8 @@ else in the stock image dead [inferred, tool].
 | confidence | items | bytes |
 |---|---|---|
 | verified (static) | blob 1 (loaded, 9,856), DNF RAM under every dnr-v2b set (15,480, already §7.3), `.cinit` after boot (13,836) | **39,172** (of which 9,856 loaded) |
-| inferred (reachability tool) | dead stock `.text`, whole packets (9,760); `.cinit` destinations not addressed (620) | **10,380** (9,760 loaded; 9,504 in the NLMS image, whose kernel overlays 256 B of it) |
+| verified (static), second pass (§9) | dead stock `.text`, whole packets in the 41 spans ≥ 40 B | **9,696** loaded (9,440 in the NLMS image, whose kernel overlays 256 B of it) |
+| inferred (reachability tool) | dead stock `.text` in spans under 40 B (64 B of whole packets); `.cinit` destinations not addressed (620) | **684** (64 loaded) |
 | verified (static) under stage B / NLMS only | DNF family code: 2,976 whole packets beyond row 5. The NLMS image already uses 0x11806B00–0x118071DF (1,760 B, including 256 B of row 5) | **1,472** still free in the NLMS image (0x118071E0–0x1180779F) |
 | unverified | shared RAM 131,072; top of L2 32,768 (already §7.3) | 163,840 |
 
@@ -258,6 +270,11 @@ Worth a full verification: **shared RAM** (128 KB), **`.cinit` after boot** (13.
 **blob 1** (9.9 KB, loaded), and the dead `.text` groups **EDMA3 API** (3.3 KB; runs of
 1,600/800 B) and **application copies** (5.8 KB; runs of 960/512/448 B). The DNF RAM and DNF
 code are already verified (static); their bench step is the canary session.
+
+**Done for the dead `.text` (2026-12-06, §9):** steps 1 and 2 below, done statically for
+all 41 spans of 40 B or more (the switch dispatchers and the RTS pointer calls were checked
+from the bytes rather than run in the emulator). Steps 3 and 4 were not done. Shared RAM,
+`.cinit` and blob 1 are still open.
 
 ### 7.1 Static and emulator steps
 
@@ -422,6 +439,7 @@ python3 -I scripts/reach.py AH067_V0112.dat <objdump> --patched stageb --min 40
 python3 -I scripts/reach.py AH067_V0112.dat <objdump> --patched nlms --min 40
 python3 -I scripts/gap_scan.py AH067_V0112.dat <objdump> 118172E0 1181A8EC   # .cinit
 python3 -I scripts/gap_scan.py AH067_V0112.dat <objdump> 1181A8F0 1181CF70   # blob 1
+python3 -I scripts/dead_verify.py AH067_V0112.dat <objdump>   # second pass, §9
 ```
 
 Results of this pass:
@@ -430,3 +448,144 @@ Results of this pass:
 - Stage B and NLMS: 12,736 B in whole packets unreached.
 - `.cinit` scan: one reference, in `c_int00`.
 - Blob 1: nothing reaches it.
+
+## 9. Second pass: verified loaded space in dead stock `.text` (2026-12-06)
+
+This pass checks what §1 says `reach.py` does not model, for every span of §2.1 of 40 B or
+more. The tool is `scripts/dead_verify.py`. It imports `reach.py`, reads the `.dat` as data
+and runs the GNU tic6x objdump (binutils 2.43.1). Nothing from the firmware was executed.
+The `.dat` is the official V01.12 image, identified by SHA-256 (`known_files.py`). The
+first pass reproduces exactly: 67,920 B reached, 9,760 B unreached in whole packets.
+
+### 9.1 Checks and results
+
+| check | what it does | result | tag |
+|---|---|---|---|
+| A. code-range values formed by code | Every MVKH/MVKLH whose high half is a code page (0x1180, 0x1181 or the alias 0x0080, 0x0081), paired with its low half at any distance. Then every use of the register until it is overwritten | **22 pairs, no MVKH without a low half.** The uses: 16 vector branches; 4 RTS start-up branches (0x11816E08, 0x11816E24, 0x11816E34, 0x11816FF6); two loads from the RTS constant tables 0x118171A0 and 0x118171D8 inside `.text`; and one ISTP write (0x11815C70, ISTP = 0x11802000). **No formed code address is offset, stored or copied.** | verified |
+| A. `addkpc` | every `addkpc` in the listing | 29, all write `b3` | verified |
+| A. data words | aligned words in every non-code record whose value lies in `.text` | only `reach.py`'s 20 roots (4 switch tables, 2 `.cinit` words); **0 others** | verified |
+| B. returns through `b3` | For each `b b3` in reached code, the nearest earlier writer of `b3` inside its function | 202 returns. 134 have no writer since the function entry (`b3` comes from the caller). 31 load it from the stack (`b15`). 35 copy it back from a register that holds a `b3` copy. 2 are at 0x11816620/0x11816638, inside a function entered by a tail branch from 0x11814A80, so `b3` comes from that caller. **None takes an arithmetic result.** | verified (listing; the 2 by reading) |
+| B. control registers | `mvc` reads of IRP/NRP/PCE1, and writes of IRP/NRP/ISTP | one: the ISTP write above. IRP is never written, so all 6 `b irp` return to interrupted code | verified |
+| C. register branches | §9.2 | 76 distinct, all classified | verified |
+| D(i). data → span | every 32-bit value at **every byte offset** of every non-code record (`.const`, `.cinit`, switch tables, EDMA templates, both blobs), as the global and the alias address | **0** for all 41 spans | verified |
+| D(ii). formed → span | every MVKL/MVKH pair, at any distance | **0** for all 41 spans | verified |
+| D(iii). branch → span | every direct `b`/`bnop`/`callp`/`bdec`/`bpos`/`addkpc` target inside a span, from outside it | **0** for all 41 spans (the only references come from inside the span) | verified |
+| D(iv). fall-in | Separate from `reach.py`'s walk. Going back from each span, find an unconditional transfer whose 5 delay slots end before the span. A lone `nop n` counts n cycles, `bnop t,n` n, and a `callp` to the restore tail all 5. Then check that no branch target, `addkpc`, data root or formed start lies between that transfer and the span | **every span** ends a flow: a restore-tail `callp` (12), a `b3` or `b3`-copy return (23), a direct unconditional branch (4), the last vector's branch (before 0x11802200) or the formed RTS branch at 0x11816FF6 (before 0x11817014) | verified |
+| E. resident loader | branches, formed addresses and data words into 0x11800000–0x11801FFF | Only the reset vector forms one (0x11802008 → 0x11800020). Nothing else in the image transfers to the loader. | verified |
+
+Patch sets and our code (checked against `patches/*/*.toml` with `ft991a.patchset`, and
+every 0x118xxxxx constant in `dsp/`):
+
+- `perf-idle` writes 0x11804CC0–0x11804CDF (PAD1). That is the zero pad at the start of the
+  EDMA3 span 0x11804CC4, a partial packet that is outside the whole-packet count.
+- `dnr-v2b-nlms` overlays 0x11806B00–0x118071DF. That covers the whole packets of the spans
+  0x11806AEC (96 B) and 0x11806E44 (160 B).
+- No patch set and none of our code calls into any span.
+
+### 9.2 The 76 register branches
+
+| class | count | why the target set is closed |
+|---|---|---|
+| formed by MVKL/MVKH | 21 | 16 vectors, 4 RTS start-up branches, and 0x118164D0 `[!b0] b b4`. At 0x118164D0, b4 = 0xFFFFFFFF and b0 = (b4 == −1) \| …, so b0 ≠ 0 and the branch is never taken. Every formed value is branched to unmodified (check A) |
+| copy of `b3` | 38 | the copy register's nearest writer is the `mv`/`or 0` from `b3` (back-scan). Example: 0x11808A88 `or 0,b3,b8` sits in the delay slots of 0x11808A7A `ldw …,b3`, so b8 is the return address |
+| `b irp` | 6 | IRP is written only by the hardware (check B) |
+| switch table load | 4 | 0x1180384A: 10 entries at 0x1181EAC4, `cmpltu 9`. 0x118072F4: 4 at 0x1181EB14, `cmpltu 3`. 0x1180AD2C: 5 at 0x1181EAEC, `cmpltu 4`. 0x1180ADE8: 5 at 0x1181EB00, `cmpltu 4`. Each index comes from `ldhu` (zero-extended) and the bound test is unsigned, so the index cannot leave the table. All 24 entries are live instruction starts, and none lies in a span |
+| RTS pointer load | 5 | 0x118164F8 and 0x11816554 branch to *0x11833510 and *0x11833514. Their `.cinit` values are 0x11817220, the `_nop` stub (`_lock`/`_unlock`, inferred role). 0x11816518 and 0x11816538 take *0x11833500 and *0x118334FC, whose `.cinit` values are 0; the branch is predicated on the loaded value, so it is not taken. 0x11816478 is in the `.pinit` loop, which never runs (next row). The only code that forms these four addresses is this function, which only loads them |
+| **left open by the first pass** | 2 | **0x11816464 `bnop b0`** is in the `_auto_init` `.pinit` loop. The table address is the constant 0xFFFFFFFF (0x1181643C/40), and `cmpeq -1,a3,a0` makes a0 = 1, so `[a0] bnop 0x11816484` always skips the loop. **0x11817264 `b a3`** is the return of the register-save helper 0x11817260. All 52 calls to it are `callp …,a3`, so a3 is the return address. (The other 51 `callp …,a3` go to the restore tail 0x11817240, which returns through `b3` from the stack.) |
+
+**Computed code addresses are therefore ruled out [verified, static].** In reached code,
+control leaves a straight line only through one of these:
+
+- a direct transfer, which `reach.py` follows;
+- a register branch of a class above;
+- a return through `b3`, `a3` (check B) or IRP.
+
+In each case the target is one of:
+
+- a formed constant, used unmodified;
+- a return address written by a `callp` or an `addkpc`, whose continuation `reach.py`
+  follows;
+- an entry of a bounded table whose entries are all known;
+- a `.cinit` pointer to 0x11817220;
+- the interrupted instruction.
+
+None of these can be a base plus an offset. The MAIN parameter link (NOTES §12) moves data
+only: field stores and a state machine, with no function table.
+
+### 9.3 Results by group
+
+| group (§2.1) | spans ≥ 40 B | span bytes | whole packets | tag |
+|---|---|---|---|---|
+| EDMA3 driver API | 6 | 3,328 | **3,136** | verified (static) |
+| application copies with no caller | 17 | 5,828 | **5,376** (5,120 in the NLMS image) | verified (static) |
+| McASP driver API | 4 | 784 | **640** | verified (static) |
+| RTS pieces | 5 | 340 | **288** | verified (static) |
+| UART0 API | 2 | 124 | **64** | verified (static) |
+| other 40–104 B | 7 | 388 | **192** | verified (static) |
+| **total, spans ≥ 40 B** | **41** | **10,792** | **9,696** (9,440 in the NLMS image) | verified (static) |
+| spans under 40 B (pads, slivers) | 73 | 1,168 | 64 | inferred (not checked one by one) |
+
+The roles in §2.1 (EDMA3, McASP, "copy of", and so on) are still [inferred]. Only
+unreachability is verified.
+
+**Loaded space the NLMS image can reuse without growing any record:**
+
+- 9,440 B in these spans;
+- 1,472 B of the DNF family left after the NLMS kernel (§4);
+- **10,912 B in total.**
+
+### 9.4 Contiguous whole-packet runs (stock image; 32-byte aligned at both ends)
+
+| run | bytes | group | in the NLMS image |
+|---|---|---|---|
+| 0x11805620–0x11805C5F | **1,600** | EDMA3 | free |
+| 0x11805DE0–0x1180619F | 960 | band-pass init copy | free |
+| 0x118052C0–0x118055DF | 800 | EDMA3 | free |
+| 0x11809BE0–0x11809DFF | 544 | McASP | free |
+| 0x1180DE80–0x1180E07F | 512 | "transmit processing" copy (0x1180DF48) | free |
+| 0x1180C860–0x1180CA1F | 448 | manual-notch designer variant | free |
+| 0x11804640–0x118047DF | 416 | EDMA ping/pong clear | free |
+| 0x11804F60–0x118050DF | 384 | EDMA3 | free |
+| 0x118067A0–0x1180691F | 384 | APF designer copy | free |
+| 0x118078C0–0x11807A3F | 384 | AGC designer variant | free |
+| 0x11808900–0x11808A1F | 288 | 0x11830F28 / 0x1181EA0C user | free |
+| 0x1180A6E0–0x1180A7FF | 288 | NOR sector-table user | free |
+| 0x118122C0–0x118123DF | 288 | `sqrtf`/double user | free |
+| 0x11802200–0x118022FF | 256 | IF set-up variant | free |
+| 23 runs of 32–224 B | 2,144 | all groups | 1,888 (the 96 B and 160 B DNF-family runs are under NLMS) |
+| **total** | **9,696** | | **9,440** |
+
+For comparison, the DNF family left after NLMS is 0x118071E0–0x1180779F (1,472 B, §4). The
+runs are separated by live code: 0x118055E0–0x1180561F (64 B) between the two large
+EDMA3 runs, and 0x11805C60–0x11805DDF (384 B) between the EDMA3 run and the band-pass copy.
+No two runs join. A `callp` reaches ±4 MB, so splitting code across runs costs one call
+per crossing and no reach.
+
+### 9.5 Limits (be candid)
+
+- **The resident loader** (0x11800000–0x11801FFF) is not in the `.dat`. The application
+  transfers to it only through the reset vector (check E). The loader hands over through
+  the container entry `c_int00`, and the application owns ISTP, so the loader cannot run
+  again while the application runs. Whether it calls into the application before
+  `c_int00` is [inferred: no] and not checkable statically. The same limit applies to the
+  DNF family (§4) and to every placement so far.
+- **Data-flow is approximated in listing order.** Checks B and C scan back to the nearest
+  writer in address order. Every case that did not match a standard pattern was read by
+  hand: the 2 tail-branch returns, the delay-slot `or` at 0x11808A88, 0x118164D0, and the
+  2 open branches.
+- **Saved return addresses** on the stack are assumed to be stored and reloaded unchanged,
+  as the TI ABI does. No code stores a formed code address anywhere (check A); only `b3`
+  copies reach the stack.
+- **Not done:** the cross-image check on the FTDX10 IFDSP (§7.1 step 3), the per-patch-set
+  pinned list (step 4), and the 64 B of whole packets in spans under 40 B.
+- **Bench confirmation** (§7.2 trap fill) is still recommended before a release image puts
+  code in a run. It is cheap for the runs actually used: fill those runs only.
+
+### 9.6 Use for the CW decoder
+
+`cw_dsp_facts.md` §3.1 gives the placement option. In short:
+
+- the code goes in the DNF leftover (1,472 B) plus the 1,600 B EDMA3 run, with the 800 B
+  EDMA3 run as overflow;
+- the constants go in the region-A margin;
+- the state goes in the stock DNF RAM.

@@ -75,8 +75,8 @@ is ours.
   constrain reuse [inferred].
 
 **Region A (loaded, 0x1181EC00–0x11821FFF)** [verified (notes): `dsp/target/README.md`]:
-192 B spare in the NLMS image (loaded code and constants end at 0x11821ABB, `wnr_buffers`
-at 0x11821AC0), 768 B in the no-borrow image. WS11 D11.13 (open PR #239) proposes moving
+472 B spare in the NLMS image after WS10 D10.9 (f) (192 B when this note was first
+written), 768 B in the no-borrow image. WS11 D11.13 (PR #239) proposes moving
 `wnr_buffers` (1,152 B) into the DNF RAM to raise that.
 
 **Region B and the stock DNF RAM (NOLOAD)** [verified from the pinned `.layout` files]:
@@ -105,6 +105,59 @@ leaving about 7,000 B [inferred, not built].
   0x11822000, i.e. the no-borrow layouts) or more region-A space (D11.13). Both need the
   loader to accept a longer record and the canary bench run to clear the DNF RAM; both are
   [unverified] and are WS6's placement decision (plan C3).
+- **Update (2026-12-06):** the dead stock `.text` is now verified (static), with 9,696 B in
+  whole packets (`RECLAIM.md` §9). It lies inside records the loader already loads, so
+  §3.1 gives a code placement that needs **no longer record and no loader change**.
+
+### 3.1 Placement option: code in verified dead stock `.text` (WS6 decides, plan C3)
+
+Inputs:
+
+- the WS5 estimate of 2.5–3.5 KB for code and constants (`cw_decode.md` §3.2);
+- the C2 gate of ≤ 3 KB of code;
+- the round-2 model's **480 B of constants** and **1,438 B of state** (`lab/reports/cwdec-dev.md`
+  §A4, `cwdec_cost.py`).
+
+Code size per function is not known until C2. The budgets below are what each run holds.
+
+| run | bytes | status | holds |
+|---|---|---|---|
+| **R1** 0x11805620–0x11805C5F (EDMA3 driver API, never called) | 1,600 | verified (static), `RECLAIM.md` §9; dead in **every** image, stock included | **the per-block path**: the six stages that run in every 48-sample block (history copy, 34-tap decimating band-pass, rotation and AFC rotation, two channel biquads, coherent one-pole with envelope and moving average, then the trackers, onset threshold and dating, squelch and debounce), plus the wrapper that the `callp` at 0x11809258 retargets to. The wrapper runs the decoder on A4 (read only) and then calls the stock 0x1180E560 |
+| **R2** 0x118071E0–0x1180779F (stock DNF, left after NLMS) | 1,472 | verified (static), §3 above; dead only in v2b images (the three DNF calls redirected) | **event and slow paths**: the key transition (onset dating, history update, two-means re-cluster, coherent coefficient); the character stage (tree lookup, split of an undefined run, text-ring push and the 0x74/0x75 handshake); the cold-start replay slice; decoding control ID 0x73; and the filter re-design on a pitch or bandwidth change, which calls the stock `cosf` 0x118136C0, `tanf` 0x11813D40 and IEEE divide 0x11810660 [verified (notes) NOTES §10.3] instead of carrying its own |
+| **R3** 0x118052C0–0x118055DF (EDMA3 driver API) | 800 | verified (static); dead in every image | **AFC**, which runs every 8th block: window, 32-point FFT, power, equaliser, average, peak search and parabola. AFC is optional (control bit 3) and self-contained, so it is the natural piece to move out. Whatever is left is overflow for R1/R2 |
+| constants (480 B) | — | | **Region A** once D11.13 lands: 472 + 1,152 = 1,624 B spare. Until then, they go in the verified 960 B run 0x11805DE0–0x1180619F, which is also dead in every image. Constants inside `.text` bytes are ordinary loaded L2 data |
+| state (1,438 B) | — | NOLOAD | the **stock DNF RAM** 0x11822000–0x11825C77 (15,480 B, which the NLMS image does not use). If D11.13 puts `wnr_buffers` at its start, the state goes after it, from the next 32-byte boundary |
+
+Totals:
+
+- R1 + R2 = **3,072 B**, enough for the C2 gate of 3 KB of code;
+- R1 + R2 + R3 = **3,872 B**, enough for WS5's upper estimate (3.5 KB = 3,584 B,
+  constants included) with 288 B to spare even before the constants move out;
+- with the 960 B run for constants, **4,832 B** of loaded space, none of which needs
+  D11.13, a longer record or a loader change.
+
+How the split works [inferred: design, not built]:
+
+- **Calls between runs are cheap.** A `callp` reaches ±4 MB and costs nothing extra.
+  Splitting the decoder costs one `callp` per crossing: from R1 to R2 on a key transition
+  or a character (event rate), and from R1 to R3 once per AFC frame. The per-block path
+  never leaves R1. L1P (32 KB) holds all three runs anyway.
+- **Each run becomes one MEMORY region** in the WS6 linker script, with the decoder
+  functions assigned by section name (for example `.text.cw_blk`, `.text.cw_evt`,
+  `.text.cw_afc`). A function must not straddle runs. Each run is 32-byte aligned at both
+  ends, and the partial packets at the span edges stay stock.
+- **Pin the stock bytes.** As the NLMS set does for its 1,760 B, each run's stock bytes are
+  pinned by SHA-256 as `expected` in the patch set, and `[[reserve]]` entries keep other
+  sets out.
+- **A decoder-only image** (no v2b) can use R1, R3 and the 960 B run (3,360 B), but not
+  R2. This suits an early bench spike.
+- **Twiddles.** The 32-point twiddles (128 B) could instead be read at stride 16 from the
+  stock N = 512 table at 0x1181DF70 [unverified: the stock table's layout has not been
+  checked for this].
+
+Before a release image puts decoder code in R1/R3: a trap-fill session on those runs
+(`RECLAIM.md` §7.2) gives run-time confirmation. Static unreachability is verified; the
+resident loader is the only part not in the image (`RECLAIM.md` §9.5).
 
 ## 4. DSP parameter IDs for the decoder (proposed allocation)
 
@@ -146,4 +199,5 @@ Checks and reasons:
 | Meaning of the count tested at 0x1180EAC4, hence of the flag 0x11832FF8 | static: model the loop 0x1180E928–0x1180E9D0 (or run the zero-in in WS10's emulator on a synthetic tone) |
 | What MAIN does with the 0xA2 reply (handler 0x59F2) | static, WS3 |
 | What the FTDX10 does with the high byte of its pitch ID | static, low priority |
-| Whether the loader accepts a record grown into the DNF RAM | WS6 build, then bench (no-op/canary pattern) |
+| Whether the loader accepts a record grown into the DNF RAM | WS6 build, then bench (no-op/canary pattern). Not needed if WS6 takes the §3.1 placement |
+| Code size per decoder function (to confirm the R1/R2/R3 split of §3.1) | C2 build (WS5 D5.7), size listing per section |
