@@ -60,7 +60,7 @@ official file of the chip.
 | label | CPU | what | how to get it | expected SHA-256 |
 |---|---|---|---|---|
 | **S-TFT** | TFT | stock `TFT_AH067M_V02-00.bin` | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
-| **TF** | TFT | final: release 1 plus the scope-tap layout engine (S1), the layout engine S2 (tap cycle: state 1 → state 2 Compact → states 3, 4 → state 5 SPECTRUM ONLY) and the EXT TX header label | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/ext-tx-label/ext-tx-label.toml patches/scope-layout/new-layout.toml -o build-TF` | `040aee77b6cf21bf4fcacf333981bbe762bd7e01463fae2a6fdda27ea5fc6cc5` |
+| **TF** | TFT | final: release 1 plus the scope-tap layout engine (S1), the layout engine S2 (tap cycle: state 1 → state 2 Compact → states 3, 4 → state 5 SPECTRUM ONLY) and the EXT TX header label | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/ext-tx-label/ext-tx-label.toml patches/scope-layout/new-layout.toml -o build-TF` | `b368117e379ce6a4fc42deeeddb882cb69c13075158a0c9ce7ee1ae9a62da637` |
 
 Updater, TFT: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a` (needs .NET Framework 3.5), on your own Windows PC.
@@ -70,6 +70,11 @@ Updater, TFT: the official `TFW.exe` V02.00, SHA-256
 land, and this table and `release/products.toml` are updated as each one lands. Checks for
 a part that has not landed are marked *(when … lands)*: skip them and write "not in image"
 in the log.
+
+**Do not flash the earlier TF**
+(`040aee77b6cf21bf4fcacf333981bbe762bd7e01463fae2a6fdda27ea5fc6cc5`): it locked the display
+on a scope tap and under menu 159 = NEW. The pin above is the image with that fixed
+(`analysis/tft/layout_state2.md` §23); its build command is unchanged.
 
 ## 3. Equipment and setup
 

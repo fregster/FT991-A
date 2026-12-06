@@ -76,8 +76,8 @@ blit literal at 0x0C015AB0; `tft-waterfall` writes 0x0C0159E4, 0x0C015F88 and
 | build | SHA-256 |
 |---|---|
 | `perf-tft-paint.toml` | `9b172b4c356cf9d1b9b086afef645b6daf5d3d22940b363a881bc37299972366` |
-| `../tft-waterfall/tft-waterfall.toml` + `perf-tft-paint.toml` | `7d6d5e8b83a31a8f32a59c37197c08511adf9ae4cec3b5465e7a18597c3601dd` |
-| tft-final's five sets + `perf-tft-paint.toml` | `dd4bb799728f175fc1fbb21fe3754ae8d1336a0a365d5735bf3f4dfa69c4bab8` |
+| `../tft-waterfall/tft-waterfall.toml` + `perf-tft-paint.toml` | `2478bf0fe19ae279de537abeb99bc6464ca398f787aa22e8a86bba07a1979a8f` |
+| tft-final's five sets + `perf-tft-paint.toml` | `940135cce614e703294d54f11b16d66b6dca22386be099183df9f7b9d9ec2608` |
 
 ## Bench
 

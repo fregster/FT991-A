@@ -60,7 +60,7 @@ official file of the chip.
 | label | CPU | what | how to get it | expected SHA-256 |
 |---|---|---|---|---|
 | **S-TFT** | TFT | stock `TFT_AH067M_V02-00.bin` | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
-| **TB** | TFT | release 1: 64-step waterfall, window and trace | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml -o build-TB` | `363789e987ddcd6997ac68ff9a61712b1f096a4f726a1b79e4fc7ca5ff734c06` |
+| **TB** | TFT | release 1: 64-step waterfall, window and trace | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml -o build-TB` | `ce9f22e428fc3933f8d4d19f57341c9e33271048e8051c7f90a6fa664417c289` |
 
 Updater, TFT: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a` (needs .NET Framework 3.5), on your own Windows PC.

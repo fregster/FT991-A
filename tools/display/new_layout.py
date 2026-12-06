@@ -89,8 +89,10 @@ def _toolchain() -> ModuleType:  # pragma: no cover - needs the built SH binutil
 
 # ------------------------------------------------------------------------- rule P0 (§7.11)
 
-#: The New layout draws only for these screen-frame IDs; every other page stays Classic.
+#: The New layout's main-screen frames; with the MENU page 0x40 (since 2026-12-05,
+#: :func:`menu_asm`) the frames its hooks draw on. Every other page stays Classic.
 FRAME_IDS: Final = (0x20, 0x21)
+NEW_FRAMES: Final = (*FRAME_IDS, 0x40)
 #: Where the TFT keeps the last screen-frame ID; every New-layout hook tests it first.
 FRAME_ID_ADDRESS: Final = 0x0C37D30C
 
@@ -121,7 +123,8 @@ BOXES: Final[dict[str, Box]] = {
     "arc-box": (1, 1, 129, 53),
     "arc-art": (2, 2, 127, 51),
     "badge-state": (132, 3, 170, 12),
-    "badge-mode-a": (132, 15, 170, 24),
+    #: 12 rows (y 14-25), for 11 px mode text (maintainer, 2026-12-05: 9 px was unreadable).
+    "badge-mode-a": (132, 14, 170, 25),
     "badge-b-label": (132, 27, 170, 36),
     "badge-mode-b": (132, 38, 170, 47),
     #: C4FM sub-mode text (DN / VW / AN): 27 x 6, the 6 ink rows of nl-text-9's capitals
@@ -149,7 +152,10 @@ BOXES: Final[dict[str, Box]] = {
     "vox-badge": (208, 77, 225, 86),
     #: AGC/NB/DNR (#99): right-aligned here outside memory states (maintainer, 2026-12-03).
     "dsp-badges": (128, 77, 205, 86),
-    "hi-swr": (228, 77, 265, 86),
+    #: HI-SWR: the meter box's top right (maintainer, 2026-12-05), not the status line. Clear
+    #: of every needle and of the S, ALC, SWR and ID scales; on PO, COMP and VDD the red badge
+    #: covers the top-right scale numbers while the alarm is lit.
+    "hi-swr": (91, 2, 126, 11),
     "tone-badge": (228, 77, 245, 86),
     "rec-badge": (248, 77, 270, 86),  # widened from 18 px for PLAY (coordinator)
     "gps": (272, 77, 281, 86),
@@ -160,6 +166,30 @@ BOXES: Final[dict[str, Box]] = {
     "spectrum-only": (10, 90, 10 + SCOPE_W - 1, 90 + SPECTRUM_ONLY_ROWS - 1),
     "soft-keys": (0, 206, 319, 239),
 }
+#: The New MENU page (stage 1, maintainer 2026-12-05): on frame 0x40 the New top (y 0-86)
+#: stays and the menu lines take the scope's place. The stock page routine 0x0C00B300 reads
+#: the frame-0x40 record [verified, disassembly 0x0C00B300-0x0C00BA76]: byte 0 bits 0-2 the
+#: selected line, bit 3 the value being changed (MAIN 0xFF201D bit 5); byte 1 bit i the
+#: value colour of line i (0x6464FF when set, else white; MAIN sets it when the value is
+#: the default, ``analysis/main/menu.md`` §4); then three 56-byte lines, of which it draws
+#: the number (3 characters at +0), the name (18 at +16) and the value (11 at +40), each
+#: without its trailing spaces. MAIN sends exactly three lines (0x2E292); six rows are
+#: stage 2, a MAIN patch.
+MENU_FRAME_ID: Final = 0x40
+MENU_LINES: Final = 3
+MENU_LINE_BYTES: Final = 56
+MENU_RECORD_SIZE: Final = 2 + MENU_LINES * MENU_LINE_BYTES
+MENU_CURSOR_MASK, MENU_EDIT_BIT = 0x07, 0x08
+MENU_FIELDS: Final = {"number": (0, 3), "name": (16, 18), "value": (40, 11)}
+#: What the page clears (y 87-205: the stock meter strip, title and lines; the stock soft
+#: keys below stay), the accent frame (the scope frame's box), and the rows: 37 px apart
+#: from y 91, the selected one a 36-row tile-coloured box with the accent outline.
+MENU_CLEAR: Final[Box] = (0, 87, SCREEN_W - 1, 205)
+MENU_TOP, MENU_PITCH, MENU_ROW_H, MENU_BASELINE = 91, 37, 36, 24
+MENU_ROW_X: Final = (4, 315)
+#: Pens: number (grey) and name (white) in nl-text-11, the value right-aligned in nl-tag,
+#: or in nl-text-11 when the large value would come within MENU_GAP of the name.
+MENU_NUMBER_X, MENU_NAME_X, MENU_VALUE_RIGHT, MENU_GAP = 10, 40, 309, 8
 #: The rectangles the status hook clears black above the band (PR 3d), so no stock header,
 #: top-bar or meter-strip pixel shows through: y 0-53, except the arc art (the meter hook
 #: blits it, opaque, later in the same pass) and the VFO-A box (the digits hook drew it
@@ -190,6 +220,9 @@ STATUS_RULE_Y: Final = 76
 #: The text baselines (screen rows) the strips are drawn on.
 STATUS_BASELINE: Final = 84
 BADGE_BASELINE_OFFSET: Final = 8  # below the badge top
+#: The VFO-A mode badge: nl-text-11 with its 8 cap rows centred in the 12-row box, or, when
+#: the text is wider than MODE_FIT (RTTY-x, DATA-x), nl-text-9 centred the same way.
+MODE_BIG_OFFSET, MODE_SMALL_OFFSET, MODE_FIT = 10, 9, 35
 TILE_BASELINE: Final = 69
 
 # ------------------------------------------------------------------------- colours (§7.12)
@@ -197,7 +230,7 @@ TILE_BASELINE: Final = 69
 BLACK, WHITE = 0x000000, 0xFFFFFF
 TILE_FILL: Final = 0x2D2D34
 VALUE_OFF: Final = 0x96969E
-MODE_A_FILL, MODE_B_FILL, MODE_B_TEXT = 0x4A4A55, 0x3C3C46, 0xDCDCDC
+MODE_A_FILL, MODE_B_FILL, MODE_B_TEXT = 0x24242C, 0x3C3C46, 0xDCDCDC
 GREY_DIGITS: Final = 0x96969E
 TAG_BLUE, CHANNEL_FILL = 0x78C8FF, 0x1E50B4
 TX_RED: Final = 0xFF3030
@@ -205,12 +238,17 @@ HI_SWR_FILL: Final = 0xC81E1E  # white text on it is 5.5:1
 BAR_ON, BAR_OFF, BAR_YELLOW, BAR_RED = 0xDCDCDC, 0x3C3C46, 0xFFD200, 0xFF3030
 TICK: Final = 0x96969E
 SCALE_NAME: Final = 0xC8C8C8
-NEEDLE: Final = 0xFFFFFF
+#: The needle: red and 2 px wide, so it stands out on the white scale (maintainer,
+#: 2026-12-05; the FTDX10 and FTX-1 meters do the same). A red role (:data:`RED_ROLES`).
+NEEDLE: Final = 0xFF2020
+NEEDLE_WIDTH: Final = 2
 DIVIDER: Final = 0x50505A
 STOCK_PLACEHOLDER: Final = 0x30303A
-#: The floor colour of the stock BLUE spectrum gradient, RGB565 components (10, 20, 27)
-#: (§7.6, verified): the level-coloured fill uses it below the waterfall window.
-FLOOR_565: Final = (10 << 11) | (20 << 5) | 27
+#: The level-coloured fill's colour below the waterfall window: a dark grey, RGB565
+#: components (4, 8, 4), so the rows below ``ref`` read as "below range" (maintainer,
+#: 2026-12-05). It was the stock BLUE gradient's floor (10, 20, 27), a bright violet that
+#: showed as a solid band under the noise once menu 155 set a reference level.
+FLOOR_565: Final = (4 << 11) | (8 << 5) | 4
 
 
 @dataclass(frozen=True)
@@ -318,11 +356,17 @@ class Screen:
     table: tuple[int, ...] = ()
     #: The frequency marker lines on the scope: (RX or TX, screen x), as :func:`marker_x`.
     markers: tuple[tuple[str, int], ...] = ()
+    #: The frame-0x40 record while the MENU page shows (:data:`MENU_RECORD_SIZE` bytes),
+    #: else empty: the main screen.
+    menu: bytes = b""
 
     def __post_init__(self) -> None:
-        """Refuse a frame of the wrong size or an unknown scope sub-state."""
+        """Refuse a frame or menu record of the wrong size or an unknown scope sub-state."""
         if len(self.frame) != FRAME_SIZE:
             msg = f"frame 0x20 has {FRAME_SIZE} bytes, not {len(self.frame)}"
+            raise ValueError(msg)
+        if self.menu and len(self.menu) != MENU_RECORD_SIZE:
+            msg = f"the menu record has {MENU_RECORD_SIZE} bytes, not {len(self.menu)}"
             raise ValueError(msg)
         if self.scope not in (SPLIT, SPECTRUM_ONLY):
             msg = f"unknown scope sub-state {self.scope!r}"
@@ -1009,16 +1053,17 @@ def line_pixels(ends: tuple[tuple[int, int], tuple[int, int]]) -> tuple[tuple[in
 
 
 def needle_spans(
-    ends: tuple[tuple[int, int], tuple[int, int]],
+    ends: tuple[tuple[int, int], tuple[int, int]], width: int = NEEDLE_WIDTH
 ) -> tuple[tuple[int, int, int], ...]:
     """The needle as row spans (y, x first, x last), top row first: what the TFT code fills.
 
-    A line's pixels in one row are contiguous, so each row is one filled rectangle.
+    A line's pixels in one row are contiguous, so each row is one filled rectangle. Each span
+    is widened ``width - 1`` px to the right, so the needle is ``width`` px wide.
     """
     rows: dict[int, list[int]] = {}
     for x, y in line_pixels(ends):
         rows.setdefault(y, []).append(x)
-    return tuple((y, min(xs), max(xs)) for y, xs in sorted(rows.items()))
+    return tuple((y, min(xs), max(xs) + width - 1) for y, xs in sorted(rows.items()))
 
 
 # ------------------------------------------------------------------------- needle routine (§7.8)
@@ -1201,6 +1246,32 @@ def needle_layout(art: Art) -> tuple[tuple[str, int, str], ...]:
 
 # ------------------------------------------------------------------------- meter hook (§7.8)
 
+
+def frame_gate(ctx_literal: str, stock: str) -> tuple[str, ...]:
+    """Rule P0 for a hook: branch to ``stock`` unless the screen frame is a New-drawn one.
+
+    New-drawn frames are 0x20, 0x21 and the MENU page 0x40 (whose New version keeps the New
+    top, :func:`menu_asm`).
+
+    ``ctx_literal`` is the hook's pool label holding :data:`CTX_CELL`; the frame-ID byte is
+    read at a 20-bit offset from it, so the pool gains no 0x0C37Dxxx literal (its 0xD30C
+    halfword would look like a ``mov.l`` to preflight T6). Clobbers r0 and r1. Without it the
+    meter and digits hooks drew the New arcs and digits over Classic pages such as MENU
+    (maintainer, 2026-12-05).
+    """
+    return (
+        f"\tmov.l {ctx_literal},r1",
+        f"\tmovi20 #{FRAME_ID_ADDRESS - CTX_CELL},r0",
+        "\tmov.b @(r0,r1),r0",
+        f"\tcmp/eq #{MENU_FRAME_ID},r0",
+        "\tbt p0_ok",
+        "\tand #0xFE,r0",
+        f"\tcmp/eq #{FRAME_IDS[0]},r0",
+        f"\tbf {stock}",
+        "p0_ok:",
+    )
+
+
 #: The stock meter routine and the two literal-pool words its callers load it from (each read
 #: by one ``mov.l`` followed by ``jsr/n``, r4 = the common block). The hook replaces both.
 STOCK_METER: Final = 0x0C014EBE
@@ -1234,7 +1305,8 @@ def meter_asm(art: Art, cells: Mapping[str, int]) -> str:
     """SH-2A source of the New-layout meter hook (our code), linked at :data:`METER_AT`.
 
     Called in place of the stock meter routine with r4 = the common block (frame byte i at
-    r4 + i - 1). Without a frame-0x21 record, or with record byte 0 bit 3 clear (Classic),
+    r4 + i - 1). On a frame other than 0x20 / 0x21 (rule P0, :func:`frame_gate`), without a
+    frame-0x21 record, or with record byte 0 bit 3 clear (Classic),
     it jumps to the stock routine with r4 unchanged. Otherwise, as ``_meter`` in the model:
     it reads v through the ADC routine and stores it where stock does, blits the outer arc
     (S in receive, the selected meter in transmit; an unknown selection shows PO) and draws
@@ -1282,6 +1354,7 @@ def meter_asm(art: Art, cells: Mapping[str, int]) -> str:
         (
             "\tmovmu.l r12,@-r15",
             "\tmov r4,r14",
+            *frame_gate("94f", "8f"),
             f"\tmov #{FRAME_21},r4",
             "\tmov.l 90f,r3",
             "\tjsr/n @r3",
@@ -1464,8 +1537,9 @@ def clear_block() -> bytes:
 def digits_asm(art: Art, cells: Mapping[str, int]) -> str:
     """SH-2A source of the VFO-A digits hook (our code), linked at :data:`DIGITS_AT`.
 
-    Called in place of the stock digit routine with r4 = the common block. Without a
-    frame-0x21 record, or with record byte 0 bit 3 clear (Classic), it jumps to the stock
+    Called in place of the stock digit routine with r4 = the common block. On a frame other
+    than 0x20 / 0x21 (rule P0), without a frame-0x21 record, or with record byte 0 bit 3
+    clear (Classic), it jumps to the stock
     routine with r4 unchanged. Otherwise, as ``_digits`` in the model: it fills the VFO-A box
     black through the needle routine and blits each non-blank slot's glyph (a nibble of 10 or
     more, or a leading MHz zero, is blank; the points always draw). ``cells`` maps image
@@ -1490,6 +1564,7 @@ def digits_asm(art: Art, cells: Mapping[str, int]) -> str:
         (
             "\tmovmu.l r8,@-r15",
             "\tmov r4,r14",
+            *frame_gate("94f", "8f"),
             f"\tmov #{FRAME_21},r4",
             "\tmov.l 90f,r3",
             "\tjsr/n @r3",
@@ -1904,7 +1979,6 @@ def status_labels(art: Art) -> dict[str, tuple[str, int, int]]:
         box = BOXES[box_name]
         return text, (box[0] + box[2] + 1 - strip.width(text)) // 2, box[1] + BADGE_BASELINE_OFFSET
 
-    clock = BOXES["clock"][2]
     return {
         "rf": ("RF", 4, STATUS_BASELINE),
         "mlt": ("MLT", 4, STATUS_BASELINE),
@@ -1913,7 +1987,7 @@ def status_labels(art: Art) -> dict[str, tuple[str, int, int]]:
         "rec": centred("rec-badge", "REC"),
         "play": centred("rec-badge", "PLAY"),
         "vox": centred("vox-badge", "VOX"),
-        "ext-tx": ("EXT TX", clock - strip.width("EXT TX"), STATUS_BASELINE),
+        "ext-tx": ("EXT TX", EXT_TX_RIGHT - strip.width("EXT TX"), METER_INNER_BASELINE),
         # the meter's inner-band name: PO, or PO TX in red while transmitting (§7.8, §7.11)
         "po": ("PO", METER_PEN[0], METER_INNER_BASELINE),
         "tx": ("TX", METER_PEN[0] + strip.width("PO") + 3, METER_INNER_BASELINE),
@@ -1925,6 +1999,10 @@ def status_labels(art: Art) -> dict[str, tuple[str, int, int]]:
 METER_PEN: Final = (4, 10)
 METER_INNER_BASELINE: Final = 50
 METER_NAMES: Final = ("S", *METERS)
+#: Where ``EXT TX`` ends (pen advance), right-aligned on the inner band's baseline: the bottom
+#: right of the arc art, clear of the inner scale and its needle. It was drawn in place of the
+#: clock until 2026-12-05, when the maintainer asked to keep the clock.
+EXT_TX_RIGHT: Final = BOXES["arc-art"][2] - 1
 #: Tile records: (label, value) by tile and choice, in the order the hook indexes them:
 #: tile 1 by ATT (2), tile 2 by the preamp code (4), tile 3 by the tuner code (4), tile 4
 #: by SPLIT OFF, SPLIT, RPT DUP / - / +, VOX, D.VOX (7).
@@ -2084,6 +2162,9 @@ def status_asm(art: Art) -> str:
         "\tnop",
         # the helpers the top section (top_asm) calls, one bra each at STATUS_AT + 16 + 4 i
         *(line for name in HELPERS for line in (f"\tbra {name}", "\tnop")),
+        # the MENU page's entry (MENU_ENTRY_AT): context saved around menu_asm's +4
+        "\tbra e_menu",
+        "\tnop",
         "e_status:\tmovmu.l r8,@-r15",
         "\tmov r4,r14",
         *_asm_pool(),
@@ -2286,18 +2367,8 @@ def status_asm(art: Art) -> str:
         "\tmov.l a_agc,r1",
         "\tmov.l @(r0,r1),r4",
         *call("s_step"),
-        # HI-SWR, else the tone and REC / PLAY badges
-        "9:\tmov.b @(35,r14),r0",
-        "\ttst #0x80,r0",
-        "\tbt 1f",
-        *colour("hiswr"),
-        "\tmov.l a_hiswr,r4",
-        *call("s_rects"),
-        *colour("white"),
-        *label("hi_swr"),
-        "\tbra 3f",
-        "\tnop",
-        "1:\tmov.b @(36,r14),r0",
+        # the tone and REC / PLAY badges (HI-SWR is the meter's, e_mtext)
+        "9:\tmov.b @(36,r14),r0",
         "\tshlr2 r0",
         "\tshlr r0",
         "\tand #3,r0",
@@ -2339,15 +2410,8 @@ def status_asm(art: Art) -> str:
         *colour("text"),
         "\tmov.l a_gps,r4",
         *call("s_rects"),
-        # EXT TX in place of the clock (safety), else the clock
-        "5:\tmov.b @(36,r14),r0",
-        f"\ttst #{EXT_TX_BIT},r0",
-        "\tbt 6f",
-        *colour("ext"),
-        *label("ext_tx"),
-        "\tbra 7f",
-        "\tnop",
-        "6:\tmov r9,r10",
+        # the clock, always (EXT TX is the meter's, e_mtext; maintainer, 2026-12-05)
+        "5:\tmov r9,r10",
         f"\tadd #{TEXT_BUFFER},r10",
         "\tmov.b @(38,r14),r0",
         "\tbsr s_bcd",
@@ -2572,20 +2636,53 @@ def status_asm(art: Art) -> str:
         "1:",
         *colour("scale"),
         *label("po"),
-        "2:\tmov.l @(8,r9),r1",
+        # EXT TX (safety): magenta, bottom right of the arc art, while extended TX is on
+        "2:\tmov.b @(36,r14),r0",
+        f"\ttst #{EXT_TX_BIT},r0",
+        "\tbt 3f",
+        *colour("ext"),
+        *label("ext_tx"),
+        # HI-SWR (safety): the red badge, top right of the arc art, over the scale
+        "3:\tmov.b @(35,r14),r0",
+        "\ttst #0x80,r0",
+        "\tbt 4f",
+        *colour("hiswr"),
+        "\tmov.l a_hiswr,r4",
+        *call("s_rects"),
+        *colour("white"),
+        *label("hi_swr"),
+        "4:\tmov.l @(8,r9),r1",
         *call("s_restore"),
         f"\tadd #{SCRATCH},r15",
         "\tmovmu.l @r15+,r8",
         "\trts/n",
-        # ---- s_new: r0 = non-zero on frames 0x20 / 0x21 (rule P0) with 159 = NEW
+        # ---- e_menu: r4 = the frame-0x40 record; the menu page drawn with the context saved
+        "e_menu:\tmovmu.l r8,@-r15",
+        *_asm_pool(),
+        *_asm_frame(),
+        "\tmov.l @(8,r9),r1",
+        *call("s_save"),
+        "\ttst r0,r0",
+        "\tbt 1f",
+        "\tmov.l a_menu,r3",
+        "\tjsr/n @r3",
+        "\tmov.l @(8,r9),r1",
+        *call("s_restore"),
+        f"1:\tadd #{SCRATCH},r15",
+        "\tmovmu.l @r15+,r8",
+        "\trts/n",
+        # ---- s_new: r0 = non-zero on frames 0x20 / 0x21 and the MENU page 0x40 (rule P0)
+        # with 159 = NEW
         "s_new:\tsts.l pr,@-r15",
         "\tmov.l a_frame_id,r1",
         "\tmov.b @r1,r0",
         "\textu.b r0,r0",
+        f"\tcmp/eq #{MENU_FRAME_ID},r0",
+        "\tbt 3f",
         "\tand #0xFE,r0",
         f"\tcmp/eq #{FRAME_IDS[0]},r0",
         "\tbf 1f",
-        f"\tmov #{FRAME_21},r4",
+        f"3:\tmov #{FRAME_21},r4",
         "\tmov.l a_record,r3",
         "\tjsr/n @r3",
         *fix,
@@ -3046,6 +3143,7 @@ def status_asm(art: Art) -> str:
         f"a_fill:\t.long 0x{FILL_RECT:08X}",
         f"a_set_fill:\t.long 0x{SET_FILL:08X}",
         f"a_top:\t.long 0x{TOP_AT:08X}",
+        f"a_menu:\t.long 0x{MENU_DRAW_AT:08X}",
         f"a_stag:\t.long 0x{TOP_STAG_AT:08X}",
         f"a_fpscr:\t.long 0x{FPSCR_MASK:08X}",
         f"a_font9:\t.long 0x{FONT9_AT:08X}",
@@ -3486,8 +3584,29 @@ def top_asm() -> str:  # noqa: C901 - one routine, written out in order
         *h("s_rects"),
         "2:\tmov.l @(24,r9),r4",
         *h("s_colour"),
+        # the baseline offset goes to (24, r9), free once the ink is set: 8 for every badge
+        # but the VFO-A mode badge, which takes nl-text-11 (10) or, if too wide, 9 px (9)
         *font("p_font9"),
+        f"\tmov #{BADGE_BASELINE_OFFSET},r0",
+        "\tmov.l r0,@(24,r9)",
+        *ld("p_b_modea", "r1"),
+        "\tmov.l @(52,r9),r2",
+        "\tcmp/eq r1,r2",
+        "\tbf 3f",
+        *font("p_font11"),
         "\tmov.l @(56,r9),r4",
+        *h("s_width"),
+        f"\tmov #{MODE_FIT},r1",
+        "\tcmp/hi r1,r0",
+        "\tbt 4f",
+        f"\tmov #{MODE_BIG_OFFSET},r0",
+        "\tbra 3f",
+        "\tmov.l r0,@(24,r9)",
+        "4:",
+        *font("p_font9"),
+        f"\tmov #{MODE_SMALL_OFFSET},r0",
+        "\tmov.l r0,@(24,r9)",
+        "3:\tmov.l @(56,r9),r4",
         *h("s_width"),
         "\tmov r0,r2",
         "\tmov.l @(52,r9),r1",
@@ -3499,7 +3618,8 @@ def top_asm() -> str:  # noqa: C901 - one routine, written out in order
         "\tsub r2,r5",
         "\tshar r5",
         "\tmov.w @(4,r1),r0",
-        f"\tadd #{BADGE_BASELINE_OFFSET},r0",
+        "\tmov.l @(24,r9),r3",
+        "\tadd r3,r0",
         "\tmov r0,r6",
         "\tmov.l @(56,r9),r4",
         *h("s_text"),
@@ -3537,6 +3657,308 @@ def top_asm() -> str:  # noqa: C901 - one routine, written out in order
     return "\n".join(lines)
 
 
+#: The MENU page hook (stage 1), in the New layout's free range (layout_state2.md §20): the
+#: one literal-pool word 0x0C008C10, read by the MENU frame routine 0x0C008B58's
+#: ``mov.l`` + ``jsr/n`` at 0x0C008BC6 with r4 = the frame-0x40 record [verified], points
+#: at the hook (+0); the status hook's menu entry calls the drawing routine (+4).
+MENU_AT: Final = 0x0C0D0800
+MENU_DRAW_AT: Final = MENU_AT + 4
+MENU_MAX: Final = 0x800
+MENU_LITERAL: Final = 0x0C008C10
+STOCK_MENU: Final = 0x0C00B300
+#: The clock-frame hook (MENU section entry +8, scope_layouts.md §7.15) in place of the
+#: record lookup 0x0C019D02 behind the literal 0x0C00946C: the frame-0x75 routine
+#: 0x0C009294 calls it at 0x0C00935C (return address CLOCK_SITE) for the frame-0x20 record
+#: of its stock header redraw, and nine other routines call it for their own records.
+CLOCK_AT: Final = MENU_AT + 8
+CLOCK_LITERAL: Final = 0x0C00946C
+CLOCK_SITE: Final = 0x0C00935E
+#: The screen frame dispatched last (written by the frame dispatcher at 0x0C007DD8).
+PREV_FRAME_ADDRESS: Final = 0x0C37D2B4
+#: The status hook's entry that saves the context, calls MENU_DRAW_AT with the status
+#: hook's frame (r9) and pool (r13), and puts the context back: after the helper table.
+MENU_ENTRY_AT: Final = STATUS_AT + HELPER_BASE + 4 * len(HELPERS)
+#: Scratch words the drawing routine keeps (``SCRATCH`` layout): the record, the line, the
+#: line's top row, its text buffer's address, and the name's end x.
+MENU_REC, MENU_LINE_SLOT, MENU_TOP_SLOT, MENU_BUF_SLOT, MENU_END_SLOT = 52, 56, 60, 32, 24
+MENU_BUFFER: Final = 24  # on the stack: the longest field (18) and its terminator
+
+
+def menu_asm() -> str:
+    """SH-2A source of the MENU page hook (our code), linked at :data:`MENU_AT`.
+
+    - +0, in place of the stock page routine 0x0C00B300 (r4 = the frame-0x40 record): it
+      calls the stock routine first, so its side effects (touch table 13, the soft keys)
+      stay, and returns unless the screen frame is 0x40 and menu 159 = NEW (the frame-0x21
+      record's byte 0 bit 3). Then it calls the status hook's menu entry with r4.
+    - +4, from that entry (context saved, r9 / r13 the status hook's): as ``_menu`` in the
+      model, y 87-205 cleared black, the accent frame and the three lines.
+    - +8, in place of the record lookup 0x0C019D02 behind the literal 0x0C00946C: no
+      record for the frame-0x75 routine's header redraw on a New-drawn page with NEW
+      (scope_layouts.md §7.15), else the stock lookup with r4 and pr unchanged.
+    """
+    colour_at = {name: 4 * i for i, name in enumerate(status_colours())}
+    accents_at = STATUS_TABLES_AT + 4 * len(colour_at)
+    used = ("s_clip", "s_colour", "s_fill", "s_rects", "s_text", "s_right", "s_width",
+            "s_copy", "s_acc")  # fmt: skip
+    fix = ("\tsts fpscr,r2", "\tmov.l p_fpscr,r1", "\tand r1,r2", "\tlds r2,fpscr")
+
+    def h(name: str) -> tuple[str, ...]:
+        return (f"\tmov.l p_{name},r3", "\tjsr/n @r3")
+
+    def colour(name: str) -> tuple[str, ...]:
+        return ("\tmov.l p_colours,r4", f"\tmov.l @({colour_at[name]},r4),r4", *h("s_colour"))
+
+    def accent_colour() -> tuple[str, ...]:
+        return (*h("s_acc"), "\tmov.l p_acc_out,r1", "\tmov.l @(r0,r1),r4", *h("s_colour"))
+
+    def font(pointer: str) -> tuple[str, ...]:
+        return (f"\tmov.l {pointer},r0", f"\tmov.l r0,@({FONT_SLOT},r9)")
+
+    def field(name: str) -> tuple[str, ...]:
+        """The field of the current line in the buffer, without trailing spaces; r4 = it."""
+        offset, count = MENU_FIELDS[name]
+        return (f"\tmov.l @({MENU_LINE_SLOT},r9),r4", f"\tmov #{MENU_LINE_BYTES},r0",
+                "\tmulr r0,r4", f"\tmov.l @({MENU_REC},r9),r1", "\tadd r1,r4",
+                f"\tadd #{2 + offset},r4", f"\tmov #{count},r5",
+                "\tbsr m_get", "\tnop")  # fmt: skip
+
+    def baseline() -> tuple[str, ...]:
+        return (f"\tmov.l @({MENU_TOP_SLOT},r9),r6", f"\tadd #{MENU_BASELINE},r6")
+
+    def row_fill(box: Box) -> tuple[str, ...]:
+        """Fill ``box`` (y relative to the line's top row)."""
+        x0, y0, x1, y1 = box
+        return (f"\tmovi20 #{x0},r4", f"\tmov.l @({MENU_TOP_SLOT},r9),r5", "\tmov r5,r7",
+                f"\tadd #{y0},r5", f"\tadd #{y1},r7", f"\tmovi20 #{x1},r6",
+                *h("s_fill"))  # fmt: skip
+
+    row = (MENU_ROW_X[0], 0, MENU_ROW_X[1], MENU_ROW_H - 1)
+    x0, y0, x1, y1 = MENU_CLEAR
+    lines = (
+        "\tbra m_hook",
+        "\tnop",
+        "\tbra m_draw",
+        "\tnop",
+        "\tbra c_record",
+        "\tnop",
+        # ---- m_hook: in place of the stock page routine, r4 = the frame-0x40 record
+        "m_hook:\tsts.l pr,@-r15",
+        "\tmov.l r4,@-r15",
+        "\tmov.l p_stock,r3",
+        "\tjsr/n @r3",
+        *fix,
+        "\tmov.l p_ctx,r1",
+        f"\tmovi20 #{FRAME_ID_ADDRESS - CTX_CELL},r0",
+        "\tmov.b @(r0,r1),r0",
+        f"\tcmp/eq #{MENU_FRAME_ID},r0",
+        "\tbf 9f",
+        f"\tmov #{FRAME_21},r4",
+        "\tmov.l p_record,r3",
+        "\tjsr/n @r3",
+        *fix,
+        "\ttst r0,r0",
+        "\tbt 9f",
+        "\tmov.b @r0,r0",
+        f"\ttst #{STYLE_NEW_BIT},r0",
+        "\tbt 9f",
+        "\tmov.l @r15,r4",
+        "\tmov.l p_entry,r3",
+        "\tjsr/n @r3",
+        "9:\tadd #4,r15",
+        "\tlds.l @r15+,pr",
+        "\trts/n",
+        # ---- m_draw: r4 = the record; r9 / r13 the status hook's frame and pool
+        "m_draw:\tsts.l pr,@-r15",
+        f"\tadd #-{MENU_BUFFER},r15",
+        f"\tmov.l r15,@({MENU_BUF_SLOT},r9)",
+        f"\tmov.l r4,@({MENU_REC},r9)",
+        f"\tmov #{FRAME_IDS[0]},r4",
+        "\tmov.l p_record,r3",
+        "\tjsr/n @r3",
+        *fix,
+        "\ttst r0,r0",
+        "\tbf 1f",
+        "\tbra 99f",
+        "\tnop",
+        "1:\tmov r0,r14",
+        "\tmov.l p_clip,r4",
+        *h("s_clip"),
+        *colour("black"),
+        f"\tmov #{x0},r4",
+        f"\tmovi20 #{y0},r5",
+        f"\tmovi20 #{x1},r6",
+        f"\tmovi20 #{y1},r7",
+        *h("s_fill"),
+        *accent_colour(),
+        "\tmov.l p_frame,r4",
+        *h("s_rects"),
+        "\tmov #0,r0",
+        f"\tmov.l r0,@({MENU_LINE_SLOT},r9)",
+        # one line: its top row, the selected box, number, name and value
+        f"10:\tmov.l @({MENU_LINE_SLOT},r9),r2",
+        f"\tmov #{MENU_PITCH},r0",
+        "\tmulr r0,r2",
+        f"\tadd #{MENU_TOP},r2",
+        f"\tmov.l r2,@({MENU_TOP_SLOT},r9)",
+        f"\tmov.l @({MENU_REC},r9),r1",
+        "\tmov.b @r1,r0",
+        f"\tand #{MENU_CURSOR_MASK},r0",
+        f"\tmov.l @({MENU_LINE_SLOT},r9),r1",
+        "\tcmp/eq r1,r0",
+        "\tbt 11f",
+        "\tbra 20f",
+        "\tnop",
+        "11:",
+        *colour("tile"),
+        *row_fill(row),
+        *accent_colour(),
+        *(line for edge in _edges(row) for line in row_fill(edge)),
+        "20:",
+        *colour("value-off"),
+        *font("p_font11"),
+        *field("number"),
+        f"\tmov #{MENU_NUMBER_X},r5",
+        *baseline(),
+        *h("s_text"),
+        *colour("white"),
+        *field("name"),
+        f"\tmov #{MENU_NAME_X},r5",
+        *baseline(),
+        *h("s_text"),
+        f"\tmov.l r10,@({MENU_END_SLOT},r9)",
+        # the value's colour: yellow while changed, light blue at its default, else white
+        f"\tmov.l @({MENU_REC},r9),r1",
+        "\tmov.b @r1,r0",
+        "\tmov r0,r2",
+        f"\tand #{MENU_CURSOR_MASK},r0",
+        f"\tmov.l @({MENU_LINE_SLOT},r9),r3",
+        "\tcmp/eq r3,r0",
+        "\tbf 4f",
+        "\tmov r2,r0",
+        f"\ttst #{MENU_EDIT_BIT},r0",
+        "\tbt 4f",
+        *colour("yellow"),
+        "\tbra 6f",
+        "\tnop",
+        "4:\tmov.b @(1,r1),r0",
+        "\tmov #1,r2",
+        "\tshld r3,r2",
+        "\ttst r2,r0",
+        "\tbt 5f",
+        *colour("tag"),
+        "\tbra 6f",
+        "\tnop",
+        "5:",
+        *colour("white"),
+        "6:",
+        *field("value"),
+        *font("p_fonttag"),
+        *h("s_width"),
+        f"\tmovi20 #{MENU_VALUE_RIGHT},r1",
+        "\tsub r0,r1",
+        f"\tmov.l @({MENU_END_SLOT},r9),r2",
+        f"\tadd #{MENU_GAP},r2",
+        "\tcmp/ge r2,r1",
+        "\tbt 7f",
+        *font("p_font11"),
+        f"7:\tmov.l @({MENU_BUF_SLOT},r9),r4",
+        f"\tmovi20 #{MENU_VALUE_RIGHT},r5",
+        *baseline(),
+        *h("s_right"),
+        f"\tmov.l @({MENU_LINE_SLOT},r9),r0",
+        "\tadd #1,r0",
+        f"\tmov.l r0,@({MENU_LINE_SLOT},r9)",
+        f"\tcmp/eq #{MENU_LINES},r0",
+        "\tbt 99f",
+        "\tbra 10b",
+        "\tnop",
+        f"99:\tadd #{MENU_BUFFER},r15",
+        "\tlds.l @r15+,pr",
+        "\trts/n",
+        # ---- c_record: in place of the record lookup (r4 = a frame id). For the frame-0x75
+        # routine's header redraw only (pr = CLOCK_SITE, r4 = 0x20), on a New-drawn page
+        # (previous screen 0x20, 0x21 or 0x40) with 159 = NEW, it answers no record, so
+        # the stock Classic header is not painted over the New top. Otherwise the stock
+        # lookup runs as if called directly.
+        # (both addresses built from pool words already there, so the pool gains no
+        # 0x0C00935E or 0x0C37D2B4 word: their low halfwords decode as PC-relative loads)
+        "c_record:\tsts pr,r0",
+        "\tmov.l p_stock,r1",
+        f"\tmovi20 #{CLOCK_SITE - STOCK_MENU},r2",
+        "\tadd r2,r1",
+        "\tcmp/eq r0,r1",
+        "\tbf c_stock",
+        "\tmov r4,r0",
+        f"\tcmp/eq #{FRAME_IDS[0]},r0",
+        "\tbf c_stock",
+        "\tmov.l p_ctx,r1",
+        f"\tmovi20 #{PREV_FRAME_ADDRESS - CTX_CELL},r0",
+        "\tmov.b @(r0,r1),r0",
+        f"\tcmp/eq #{MENU_FRAME_ID},r0",
+        "\tbt 1f",
+        "\tand #0xFE,r0",
+        f"\tcmp/eq #{FRAME_IDS[0]},r0",
+        "\tbf c_stock",
+        "1:\tsts.l pr,@-r15",
+        f"\tmov #{FRAME_21},r4",
+        "\tmov.l p_record,r3",
+        "\tjsr/n @r3",
+        *fix,
+        "\tlds.l @r15+,pr",
+        f"\tmov #{FRAME_IDS[0]},r4",
+        "\ttst r0,r0",
+        "\tbt c_stock",
+        "\tmov.b @r0,r0",
+        f"\ttst #{STYLE_NEW_BIT},r0",
+        "\tbt c_stock",
+        "\trts",
+        "\tmov #0,r0",
+        "c_stock:\tmov.l p_record,r3",
+        "\tjmp @r3",
+        "\tnop",
+        # ---- m_get: r5 bytes from r4 to the buffer (printable), trailing spaces dropped
+        "m_get:\tsts.l pr,@-r15",
+        f"\tmov.l @({MENU_BUF_SLOT},r9),r10",
+        *h("s_copy"),
+        f"\tmov.l @({MENU_BUF_SLOT},r9),r1",
+        "1:\tcmp/hi r1,r10",
+        "\tbf 2f",
+        "\tmov r10,r2",
+        "\tadd #-1,r2",
+        "\tmov.b @r2,r0",
+        "\tcmp/eq #32,r0",
+        "\tbf 2f",
+        "\tbra 1b",
+        "\tadd #-1,r10",
+        "2:\tmov #0,r0",
+        "\tmov.b r0,@r10",
+        "\tmov r1,r4",
+        "\tlds.l @r15+,pr",
+        "\trts/n",
+        "\t.align 2",
+        f"p_stock:\t.long 0x{STOCK_MENU:08X}",
+        f"p_ctx:\t.long 0x{CTX_CELL:08X}",
+        f"p_record:\t.long 0x{RECORD:08X}",
+        f"p_entry:\t.long 0x{MENU_ENTRY_AT:08X}",
+        f"p_fpscr:\t.long 0x{FPSCR_MASK:08X}",
+        f"p_colours:\t.long 0x{STATUS_TABLES_AT:08X}",
+        f"p_acc_out:\t.long 0x{accents_at:08X}",
+        f"p_font11:\t.long 0x{FONT11_AT:08X}",
+        f"p_fonttag:\t.long 0x{FONT_TAG_AT:08X}",
+        "p_frame:\t.long d_frame",
+        "p_clip:\t.long d_clip",
+        *(
+            f"p_{name}:\t.long 0x{STATUS_AT + HELPER_BASE + 4 * HELPERS.index(name):08X}"
+            for name in used
+        ),
+        *_rects_record("d_frame", _edges(BOXES["scope-frame"])),
+        f"d_clip:\t.word {x0}, {y0}, {x1}, {y1}",
+        "",
+    )
+    return "\n".join(lines)
+
+
 def status_sections(art: Art) -> dict[int, tuple[str, str | None]]:
     """The status line's sections in ``new-layout.toml``, by address: (asm source, kind).
 
@@ -3550,6 +3972,7 @@ def status_sections(art: Art) -> dict[int, tuple[str, str | None]]:
         FONT_TAG_AT: (table_words(mask_font(art.strips["nl-tag"])), "bytes"),
         STATUS_AT: (status_asm(art), None),
         TOP_AT: (top_asm(), None),
+        MENU_AT: (menu_asm(), None),
         FONTB_AT: (table_words(mask_font(art.strips["nl-digits-b"], partial=True)), "bytes"),
         STATUS_TABLES_AT: (table_words(status_tables()), "bytes"),
     }
@@ -3626,10 +4049,11 @@ def _pool_relative(lines: Sequence[str]) -> str:
 #: Roles whose pixels may be red (§7.12): the TX cues, HI-SWR, the RF-P red zone, and the
 #: accent's 1 px outlines (which are red with the RED accent), and the scope's TX-frequency
 #: marker line, red as stock draws it (image 167, PR 3b), and the C4FM EMERGENCY cue (PR 3d,
-#: §7.11: a safety cue as HI-SWR, red like stock's image 869).
+#: §7.11: a safety cue as HI-SWR, red like stock's image 869), and the meter needle (maintainer,
+#: 2026-12-05).
 #: A role is ``kind`` or ``kind:element``; these rules look at the kind only.
 RED_ROLES: Final = frozenset(
-    {"tx-cue", "hi-swr", "emergency", "rfp-red", "accent-outline", "tx-marker"}
+    {"tx-cue", "hi-swr", "emergency", "rfp-red", "accent-outline", "tx-marker", "needle"}
 )
 #: Roles that never take their colour from the accent (§7.12 "never" list, and the scope).
 NEVER_ACCENT_ROLES: Final = frozenset(
@@ -3730,6 +4154,19 @@ def _badge(
     )
 
 
+def _mode_badge(canvas: Canvas, art: Art, text: str, colours: Accent) -> None:
+    """The VFO-A mode badge: dark fill, the accent's outline, white 11 px text (9 px if wide)."""
+    box = BOXES["badge-mode-a"]
+    canvas.fill(box, MODE_A_FILL, "badge:badge-mode-a")
+    canvas.outline(box, colours.outline, "accent-outline")
+    strip, offset = art.strips["nl-text-11"], MODE_BIG_OFFSET
+    if strip.width(text) > MODE_FIT:
+        strip, offset = art.strips["nl-text-9"], MODE_SMALL_OFFSET
+    canvas.text_centred(
+        strip, text, box, box[1] + offset, rgb=WHITE, role="badge-text:badge-mode-a"
+    )
+
+
 def _meter(canvas: Canvas, art: Art, screen: Screen) -> None:
     frame = screen.frame
     tx = bool(frame[2] & 2)
@@ -3752,6 +4189,12 @@ def _meter(canvas: Canvas, art: Art, screen: Screen) -> None:
         canvas.text(strip, "TX", (4 + strip.width("PO") + 3, 50), TX_RED, "tx-cue:tx")
     else:
         canvas.text(strip, "PO", (4, 50), SCALE_NAME, "scale-name:inner")
+    if frame[37] & EXT_TX_BIT:  # safety: the extended-TX indicator, beside the meter
+        canvas.text_right(
+            strip, "EXT TX", (EXT_TX_RIGHT, METER_INNER_BASELINE), EXT_TX_RGB, "ext-tx"
+        )
+    if frame[36] & 0x80:  # the HI-SWR cue: a filled red shape, top right of the meter
+        _alarm(canvas, art, "hi-swr", "HI-SWR")
 
 
 def _right_column(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> None:
@@ -3763,13 +4206,7 @@ def _right_column(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> No
         state_style = (-1, WHITE, colours.outline)
     _badge(canvas, art, "badge-state", state_badge(frame), state_style)
     mode_a, mode_b = frame[9] >> 4, frame[9] & 0xF
-    _badge(
-        canvas,
-        art,
-        "badge-mode-a",
-        MODES[mode_a % len(MODES)],
-        (MODE_A_FILL, WHITE, colours.outline),
-    )
+    _mode_badge(canvas, art, MODES[mode_a % len(MODES)], colours)
     _c4fm_submode(canvas, art, frame)
     sub = frame[8] & 0xF
     channel = channel_badge(frame)
@@ -3936,24 +4373,16 @@ def _status_line(canvas: Canvas, art: Art, frame: bytes, colours: Accent) -> Non
             x -= strip.width(text) + 4
     c, d, e = frame[36], frame[37], frame[38]
     secondary = (-1, MODE_B_TEXT, None)
-    if c & 0x80:  # the HI-SWR cue: a filled red shape is allowed here
-        _alarm(canvas, art, "hi-swr", "HI-SWR")
-    else:
-        if (d >> 3) & 3:
-            _badge(canvas, art, "tone-badge", ("", "ENC", "DEC", "DCS")[(d >> 3) & 3], secondary)
-        if e & 0xC0:
-            _badge(canvas, art, "rec-badge", "REC" if e & 0x80 else "PLAY", secondary)
+    if (d >> 3) & 3:  # HI-SWR is the meter's (_meter) since 2026-12-05
+        _badge(canvas, art, "tone-badge", ("", "ENC", "DEC", "DCS")[(d >> 3) & 3], secondary)
+    if e & 0xC0:
+        _badge(canvas, art, "rec-badge", "REC" if e & 0x80 else "PLAY", secondary)
     if (d & 7) and (c & 3):  # VOX while tile 4 shows SPLIT/RPT (gap 4)
         _badge(canvas, art, "vox-badge", "VOX", secondary)
     if e & 0x08:  # placeholder GPS mark until its 10 x 10 glyph is drawn
         box = BOXES["gps"]
         canvas.outline(box, MODE_B_TEXT, "gps")
         canvas.fill((box[0] + 4, box[1] + 4, box[0] + 5, box[1] + 5), MODE_B_TEXT, "gps")
-    if frame[37] & EXT_TX_BIT:  # safety: in place of the clock, as Classic does
-        canvas.text_right(
-            strip, "EXT TX", (BOXES["clock"][2], STATUS_BASELINE), EXT_TX_RGB, "ext-tx"
-        )
-        return
     clock = ":".join(
         "".join(" " if n > 9 else str(n) for n in (byte >> 4, byte & 0xF))  # noqa: PLR2004
         for byte in frame[39:41]
@@ -4043,8 +4472,52 @@ def marker_pixels(which: str, rows: int) -> tuple[int | None, ...]:
     return tuple(marker.colour if on else None for on in pattern)
 
 
+def menu_text(record: bytes, line: int, field: str) -> str:
+    """A field of a menu line as the page draws it: printable ASCII, no trailing spaces."""
+    offset, count = MENU_FIELDS[field]
+    start = 2 + MENU_LINE_BYTES * line + offset
+    raw = record[start : start + count]
+    return "".join(
+        chr(b) if FONT_FIRST <= b < FONT_FIRST + FONT_GLYPHS else " " for b in raw
+    ).rstrip(" ")
+
+
+def menu_value_ink(record: bytes, line: int) -> int:
+    """The value's colour: yellow while it is being changed, light blue at its default."""
+    selected = record[0] & MENU_CURSOR_MASK == line
+    if selected and record[0] & MENU_EDIT_BIT:
+        return BAR_YELLOW
+    return TAG_BLUE if record[1] >> line & 1 else WHITE
+
+
+def _menu(canvas: Canvas, art: Art, record: bytes, colours: Accent) -> None:
+    """The MENU page's lines in the scope's place (stage 1: the three MAIN sends)."""
+    small, large = art.strips["nl-text-11"], art.strips["nl-tag"]
+    canvas.outline(BOXES["scope-frame"], colours.outline, "accent-outline")
+    for line in range(MENU_LINES):
+        top = MENU_TOP + MENU_PITCH * line
+        baseline = top + MENU_BASELINE
+        if record[0] & MENU_CURSOR_MASK == line:
+            box = (MENU_ROW_X[0], top, MENU_ROW_X[1], top + MENU_ROW_H - 1)
+            canvas.fill(box, TILE_FILL, f"menu-row:{line}")
+            canvas.outline(box, colours.outline, "accent-outline")
+        number = menu_text(record, line, "number")
+        canvas.text(small, number, (MENU_NUMBER_X, baseline), VALUE_OFF, f"menu-number:{line}")
+        name = menu_text(record, line, "name")
+        canvas.text(small, name, (MENU_NAME_X, baseline), WHITE, f"menu-name:{line}")
+        value = menu_text(record, line, "value")
+        end = MENU_NAME_X + small.width(name)
+        strip = large if MENU_VALUE_RIGHT - large.width(value) >= end + MENU_GAP else small
+        canvas.text_right(strip, value, (MENU_VALUE_RIGHT, baseline),
+                          menu_value_ink(record, line), f"menu-value:{line}")  # fmt: skip
+
+
 def render(screen: Screen, art: Art | None = None) -> Canvas:
-    """Compose the New-layout main screen for ``screen`` (frame 0x20 and the scope)."""
+    """Compose the New-layout screen for ``screen``.
+
+    That is the main screen (frame 0x20 and the scope), or the MENU page when
+    ``screen.menu`` holds a frame-0x40 record.
+    """
     art = art or load_art()
     frame = screen.frame
     colours = accent(frame[3] & 0xF)
@@ -4055,11 +4528,26 @@ def render(screen: Screen, art: Art | None = None) -> Canvas:
     _digits(canvas, art, frame)
     _tiles(canvas, art, frame, colours)
     _status_line(canvas, art, frame, colours)
+    if screen.menu:
+        _menu(canvas, art, screen.menu, colours)
+        canvas.fill(BOXES["soft-keys"], STOCK_PLACEHOLDER, "stock")  # the stock MENU keys
+        return canvas
     _scope(canvas, screen, colours)
     for key in SOFT_KEYS:  # stock: the stock routine draws them
         box = (key.x, key.y, key.x + key.w - 1, key.y + key.h - 1)
         canvas.fill(box, STOCK_PLACEHOLDER, "stock")
     return canvas
+
+
+def make_menu(
+    lines: Sequence[tuple[str, str, str]], *, cursor: int = 0, edit: bool = False, defaults: int = 0
+) -> bytes:
+    """A frame-0x40 record: (number, name, value) per line, laid out as MAIN builds it."""
+    record = bytearray([cursor | (MENU_EDIT_BIT if edit else 0), defaults])
+    for number, name, value in lines:
+        line = f"{number:<4}{'':<12}{name:<24}{value:<16}".encode("ascii")
+        record += line[:MENU_LINE_BYTES]
+    return bytes(record)
 
 
 # ------------------------------------------------------------------------- samples
@@ -4162,10 +4650,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.command == "sections":
         toolchain = _toolchain()
+        text = args.toml.read_text(encoding="utf-8")
+        cells = {i.name: i.address for i in PatchSet.from_bytes(text.encode()).images}
+        rebuilt: dict[int, tuple[str, str | None]] = {
+            **status_sections(art),
+            **{address: (source, None) for _, address, source in needle_layout(art)},
+            METER_AT: (meter_asm(art, cells), None),
+            DIGITS_AT: (digits_asm(art, cells), None),
+        }
         args.toml.write_text(
             write_sections(
-                args.toml.read_text(encoding="utf-8"),
-                status_sections(art),
+                text,
+                rebuilt,
                 lambda source, address: toolchain.assemble("sh2a", source, address),
                 toolchain.assembler_version("sh2a"),
             ),

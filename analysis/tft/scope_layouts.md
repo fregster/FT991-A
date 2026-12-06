@@ -625,9 +625,15 @@ inclusive pixel ranges on the 320×240 screen.
     - the 32-segment bar, with the §7.9 zones from five 8-byte entries and two lit-segment
       tables;
     - the VFO-B text in memory states, else the AGC/NB/DNR badges;
-    - HI-SWR, or else the tone and REC/PLAY badges;
+    - the tone and REC/PLAY badges (HI-SWR moved to the meter box on 2026-12-05, below);
     - VOX, and the GPS mark;
-    - `EXT TX` (magenta) in place of the clock.
+    - the clock. Until 2026-12-05 `EXT TX` (magenta) replaced it; the maintainer asked to
+      keep the clock, so `EXT TX` is now drawn by the meter labels (entry +12), bottom right
+      of the arc art on the inner band's baseline.
+    - Since 2026-12-05 the meter labels also draw HI-SWR: the red badge at (91,2)–(126,11),
+      top right of the arc art, so the tone and REC/PLAY badges no longer give way to it
+      (maintainer). It is clear of every needle position and of the S, ALC, SWR and ID
+      scales; on PO, COMP and VDD it covers the top-right scale numbers while it is lit.
 
     A clock nibble over 9 draws blank, in the model and the hook alike.
   - **Data encoding (PR 3c).** The colour words and the bar tables are plain values, so
@@ -811,7 +817,7 @@ inferred].
 | C4FM sub-mode icon (260,18) | (136,48) 27×5, below the right column, above the tiles (y 55) | byte 2 bits 7–5 |
 | MULTI-knob label and bar (0,45), (45,53) | status line left: label at (4,77), bar x 28–123; shows RF-P when idle | bytes 6–7 |
 | memory channel and tag (41,0), (102,0) | superseded by §7.10: blue channel badge at x 134–168, y 31–47; tag large, light blue, right-aligned to x 318 in the VFO-B row; VFO-B moves to the status line | bytes 5, 41–55 |
-| HI-SWR (0,33) | status line, red badge (228,77) 38×10, in place of the tone/REC badges while set | byte 36 bit 7 |
+| HI-SWR (0,33) | meter box top right, red badge (91,2) 36×10, while set (status line (228,77) until 2026-12-05) | byte 36 bit 7 |
 | ENC / DEC / DCS, REC / PLAY (64,74), (88,74) | status line, 18×10 badges at (228,77) and (248,77) | byte 37 bits 4–3; byte 38 bits 7–6 |
 | GPS icon (302,10) 18×18 | status line, our own 10×10 glyph at (269,77) | byte 38 bit 3 |
 | clock (270–312, y 1) | status line right, x 282–318, y 77 | bytes 39–40; byte 38 bits 2–0 |
@@ -915,7 +921,9 @@ builder above stays the design for the New layout, once writable space is verifi
 Maintainer decision (2026-12-02). In the **New layout only**, each filled spectrum pixel is
 coloured by its own level, the level its row represents:
 
-- **Below the floor:** plain blue, the floor colour of the stock BLUE gradient.
+- **Below the floor:** dark grey, RGB565 (4, 8, 4). It was the floor colour of the stock BLUE
+  gradient until 2026-12-05, when the maintainer found it showed as a bright violet band
+  under the noise once menu 155 set a reference level.
 - **Above the floor:** the same 64-step waterfall palette and mapping as the waterfall. A
   peak's top pixel then has the colour of that signal's waterfall trace.
 
@@ -935,7 +943,7 @@ ref/range window.
   reaches row h. Its colour is
   `palette[clamp(((4·v_h − 4·ref) · (16 + k)) >> 8, 0, 63)]`, the waterfall formula from
   `patches/tft-waterfall/` (`display_options.md` §13–§14), with 4·v_h in place of the 10-bit
-  sample. Index 0, which covers everything below `ref`, uses the plain floor colour.
+  sample. Index 0, which covers everything below `ref`, uses the floor colour (dark grey).
 - **So the feature is just a different H×H sprite.** Column l holds the row colours for rows
   0 … l, and 0xF81F above. The painter itself is unchanged; the New-layout record points it at
   this sprite with H = 40.
@@ -1528,7 +1536,7 @@ rows still to resolve.
 | MULTI-knob function (18 codes) | fb6 [verified TFT switch] | label (0,45) | status line label (4,77) (§7.5) |
 | MULTI level, three bar styles | fb7 [verified] | level bar (1,2,9,16,19,23,30,32,34,39); centre-style for NOTCH/CONT/APF (0x0C013EC2); SHIFT/WIDTH style (0x0C014038); no bar for CH-D, MCH, GRP | level style: 32-segment bar (§7.5, §7.9). **GAP → proposal:** a centre-marker variant of the segment bar for NOTCH/CONT/APF and SHIFT/WIDTH, using the stock arithmetic, and no bar for CH-D/MCH/GRP |
 | RF-P setting | fb6 = 1, fb7 = watts [verified] | fixed 100 W bar | band/mode zones (§7.9) |
-| HI-SWR (steady) | fb36 b7 [verified] | 39×10 at (0,33) | red badge on the status line (228,77) (§7.5); stays visible in TX |
+| HI-SWR (steady) | fb36 b7 [verified] | 39×10 at (0,33) | red badge at the meter box's top right (91,2) (2026-12-05; was the status line (228,77), §7.5); stays visible in TX |
 | Clock and suffix | fb39–40, fb38 b2–0; clock set by frame 0x75 [inferred] | x 270–318, y 1 | status line right, x 282–318 (§7.5); copy the suffix rule (bench) |
 | GPS fix | fb38 b3 [inferred] | 18×18 at (302,10) | 10×10 glyph (269,77) (§7.5) |
 | Header colour (menu 006) | fb3 b3–0 → image 12/13/14/15/16/17/11 (0x0C009568–0x0C00960E) [verified TFT] | header gradient | **Honoured as an accent colour** (maintainer sign-off): badges and outlines are tinted, §7.12 |
@@ -1587,7 +1595,9 @@ rows still to resolve.
 4. VOX badge while split.
 5. Arc peak-hold tick.
 6. Lower pages 1–3 moved under the New header.
-7. The frame-ID gate (rule P0) in every New-layout hook.
+7. The frame-ID gate (rule P0) in every New-layout hook. Done for the meter and VFO-A
+   digits hooks on 2026-12-05 (`frame_gate`): without it they drew the New arcs and digits
+   over the Classic MENU page [verified on the radio by the maintainer, photo].
 
 Signed off by the maintainer: menu 006 is honoured as an accent colour (§7.12), and the stock
 receive-time red PO is dropped.
@@ -2013,6 +2023,83 @@ still held its boot value when the routine ran (`layout_state2.md` §21.1). The 
 main-screen test (§7.11) runs the frame routine inside the real 0x0C008A04 pass; it
 compares y 0–86 only, so the frame itself stays covered by
 `tests/golden/test_new_scope.py`.
+
+### 7.14 The New MENU page (stage 1, built)
+
+The maintainer found the MENU page in NEW showing the Classic meters under the New top,
+with the DNR text behind the meter, and asked for the New top to stay and the menu list to
+take the scope's place, ideally six rows (2026-12-05). Stage 1 is this TFT-only page with
+the three lines MAIN sends; six rows need MAIN to send six (stage 2, below).
+
+**What stock does.**
+- The MENU frame routine 0x0C008B58 draws the header 0x0C009562, the top bar 0x0C009B50,
+  the sub display 0x0C00A082, the meter strip 0x0C00A4F6 (which calls the meter routine
+  through 0x0C00A704) and, if 0x0C019D02(0x40) is non-null, the page routine 0x0C00B300
+  with r4 = the frame-0x40 record. It loads the page routine from the literal 0x0C008C10,
+  read by one `mov.l` at 0x0C008BC6 and no other instruction [verified, disassembly and
+  the golden literal test].
+- The page routine 0x0C00B300 selects touch table 13 (0x0C01D31E). Table 13 has two entries,
+  the soft keys (3, 209, 98, 28) and (110, 209, 206, 28), so the lines are not tappable
+  [verified, table dump]. It draws the title image 230 at y 133, the lines on 19-row
+  images 268–270 at y 143 + 21 i, and the soft-key images 271–276 from y 206 [verified].
+- The record: byte 0 bits 0–2 are the selected line and bit 3 is "value being changed";
+  byte 1 bit i makes line i's value 0x6464FF, else white; then three 56-byte lines. The page
+  draws the number (3 characters at +0, x 7), the name (18 at +16, x 44) and the value (11
+  at +40, x 215), each without trailing spaces [verified, 0x0C00B804–0x0C00BA5E].
+- MAIN builds the record at 0x2E292 (frame `@`, 252 bytes): the cursor 0xFFB317, then the
+  is-default bits from 0x1817E, then three lines from item 0xFFB316 − cursor, wrapping at
+  153. The cursor is clamped to 0–2 at 0x1698A (`cmp.b #2`) [verified, MAIN disassembly].
+
+**The New page.**
+- Rule P0 is widened to frame 0x40 in every New hook (`s_new`, `frame_gate`): on the MENU
+  page with 159 = NEW the top (y 0–86) is the New main screen's, meter included.
+- The hook at 0x0C0D0800 (`menu_asm`) replaces the literal. It always calls the stock page
+  routine first, so the touch table and the soft keys stay stock. Then, on frame 0x40
+  with 159 = NEW, the status hook's menu entry (`e_menu`, after the helper table) saves the
+  context and calls the drawing routine: y 87–205 black, the accent frame (the scope
+  frame's box) and three rows 37 px apart from y 91. The selected row is a tile-coloured box
+  with the accent outline. The number is grey and the name white in `nl-text-11`; the value
+  is right-aligned at x 309 in `nl-tag`, or in `nl-text-11` when the large value would come
+  within 8 px of the name. The value is yellow while it is being changed, light blue at its
+  default (stock's 0x6464FF cue) and otherwise white.
+- Like the status hook, the page draws over what the stock routine has just drawn in the
+  same pass. Whether that shows as flicker is a bench item.
+- With Classic, or on any other page, only the stock routine runs.
+
+**Stage 2 (not built): six rows.** MAIN must send six lines: the loop counts at 0x2E2EC and
+0x2E2F4 (3 → 6), the cursor clamp at 0x1698A (2 → 5), the frame length 0xFC → 0x1A4 at
+0x2C78A, 0x2C796 and 0x2C7A0, and a flag bit in record byte 0 so the TFT knows six lines
+came. 0x1A4 bytes is longer than any frame stock sends (the largest is 0x16C), so the MAIN
+compare buffer after 0xFF28FB and the TFT receive path must be checked first [unverified].
+
+### 7.15 The clock frame 0x75 and the Classic header flash
+
+Bench report (maintainer, 2026-12-05): with the New layout, roughly once a minute the top
+bar flashes Classic for under half a second.
+
+- **Cause** [verified, static; reproduced in `tests/golden/test_new_layout_screen.py`].
+  - MAIN sends frame 0x75 (the clock). The receive path (0x0C01ACF2) stores its id in the
+    screen frame id 0x0C37D30C. The dispatcher (0x0C0077EA) branches to 0x0C007DB4.
+  - That branch calls 0x0C009294, then restores the screen id to the frame dispatched
+    before (0x0C37D2B4, through 0x0C01A568 at 0x0C007DC4).
+  - 0x0C009294 sets the clock (0x0C018E5E). When the display state 0x0C374874 is 2
+    (0x0C00873C returns 0, as before every page draw), it then looks up the frame-0x20
+    record (0x0C00935A, through the literal 0x0C00946C) and calls the stock header
+    0x0C009562 directly (`bsr` at 0x0C009370).
+  - No New hook is on that path, so the Classic header (gradient, labels, clock) is
+    painted over the New top. It stays until the next frame 0x20 redraws the New top.
+- **Fix** [built]. The literal 0x0C00946C now calls the MENU section's entry +8
+  (`c_record`) in place of the record lookup 0x0C019D02. Its ten readers (0x0C0091FC to
+  0x0C00944C) are all `mov.l` + `jsr/n`, with no `mova` and no `mov.w`.
+  - For every call, `c_record` tail-jumps to the stock lookup with r4 and pr unchanged.
+  - The one exception is the call that returns to 0x0C00935E with r4 = 0x20, made while
+    the previous screen was New-drawn (0x20, 0x21 or 0x40) and menu 159 = NEW. That call
+    gets no record, so 0x0C009294 skips the header redraw.
+  - The clock is still set. The New status-line clock shows it at the next frame 0x20.
+  - Classic, and the pages that stay Classic (the F menu and the others under rule P0),
+    get the stock redraw pixel for pixel.
+- **Bench** [unverified]. With NEW, watch the top bar for two minutes: no flash. Check
+  that the status-line clock still advances each minute.
 
 ## 8. Requests to other workstreams
 

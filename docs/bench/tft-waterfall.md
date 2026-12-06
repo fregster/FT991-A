@@ -67,9 +67,9 @@ official `TFT_AH067M_V02-00.bin`.
 | label | what | how to get it | expected SHA-256 |
 |---|---|---|---|
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
-| **W** | 64-step waterfall; window and trace follow MAIN, so with stock MAIN: full range, raw (stock) trace | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml -o build-W` | `363789e987ddcd6997ac68ff9a61712b1f096a4f726a1b79e4fc7ca5ff734c06` |
-| **A** | W with the averaged-trace overlay (full range, averaged trace, locked) | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/tft-waterfall/bench-averaged.toml -o build-A` | `2d3c1b656bd15353a49abd10ab2a15f617dd2043d4bb8961263c59e301b315b6` |
-| **B** | W with the window overlay (window 32–159, peak-hold trace, locked) | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/tft-waterfall/bench-window.toml -o build-B` | `18531014755de3e0361e88a3c3d478fec0d8b51e25b78ec196f4b04dec438573` |
+| **W** | 64-step waterfall; window and trace follow MAIN, so with stock MAIN: full range, raw (stock) trace | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml -o build-W` | `ce9f22e428fc3933f8d4d19f57341c9e33271048e8051c7f90a6fa664417c289` |
+| **A** | W with the averaged-trace overlay (full range, averaged trace, locked) | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/tft-waterfall/bench-averaged.toml -o build-A` | `d7f085837b59ea838e6455314b90621170d762730b39536ac51c09d688e209d4` |
+| **B** | W with the window overlay (window 32–159, peak-hold trace, locked) | `uv run ft991a build <stock> patches/tft-waterfall/tft-waterfall.toml patches/tft-waterfall/bench-window.toml -o build-B` | `bbeb10b6d40753361959e147f5f801fb83e81fd973aae717ce871f11333c54af` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a`. Run it on your own

@@ -121,7 +121,12 @@ def test_status_labels_follow_the_model_boxes() -> None:
     assert text == "HI-SWR"
     assert x == (box[0] + box[2] + 1 - STRIP.width(text)) // 2
     assert baseline == box[1] + nl.BADGE_BASELINE_OFFSET
-    assert labels["ext-tx"][1] + STRIP.width("EXT TX") == nl.BOXES["clock"][2]
+    text, x, baseline = labels["ext-tx"]  # beside the meter since 2026-12-05, not the clock
+    assert (text, x + STRIP.width(text), baseline) == (
+        "EXT TX",
+        nl.EXT_TX_RIGHT,
+        nl.METER_INNER_BASELINE,
+    )
 
 
 def test_status_source_names_the_stock_calls() -> None:
@@ -175,6 +180,9 @@ def _image() -> bytes:
     assert len(tables) <= nl.STATUS_TABLES_MAX
     image = bytearray(nl.STATUS_TABLES_AT + len(tables) - LOAD)
     image[nl.TOP_AT - LOAD : nl.TOP_AT - LOAD + len(top)] = top
+    menu = asm.assemble("sh2a", nl.menu_asm(), nl.MENU_AT)
+    assert len(menu) <= nl.MENU_MAX
+    image[nl.MENU_AT - LOAD : nl.MENU_AT - LOAD + len(menu)] = menu
     image[nl.FONT9_AT - LOAD : nl.FONT9_AT - LOAD + len(font)] = font
     for at, data in fonts.items():
         assert len(data) <= nl.FONT_MAX
@@ -412,7 +420,7 @@ FRAMES = _frames()
 
 
 @needs_sh2a
-@pytest.mark.parametrize("frame_id", [0x20, 0x21])
+@pytest.mark.parametrize("frame_id", nl.NEW_FRAMES)
 @pytest.mark.parametrize(("name", "frame"), FRAMES, ids=[n for n, _ in FRAMES])
 def test_hook_draws_the_model_status_line(name: str, frame: bytes, frame_id: int) -> None:
     _, screen = _run(frame, frame_id)
@@ -437,13 +445,13 @@ def test_first_fill_covers_every_stock_pixel_of_the_band() -> None:
 
 @needs_sh2a
 @pytest.mark.parametrize(("frame_id", "record"), [
-    (0x20, None), (0x20, 0x00), (0x21, 0xF7), (0x40, 0x08), (0x30, 0x08), (0x00, 0x08),
-    (0x22, 0x08), (0xA0, 0x08),
+    (0x20, None), (0x20, 0x00), (0x21, 0xF7), (0x40, 0x00), (0x41, 0x08), (0x30, 0x08),
+    (0x00, 0x08), (0x22, 0x08), (0xA0, 0x08),
 ])  # fmt: skip
 def test_hook_leaves_other_pages_and_classic_to_stock(frame_id: int, record: int | None) -> None:
     _, screen = _run(nl.RX, frame_id, record)
     tail = [("stock", COMMON)]
-    if frame_id in nl.FRAME_IDS:
+    if frame_id in nl.NEW_FRAMES:
         assert screen.calls == [("record", nl.FRAME_21), *tail]
     else:  # rule P0: not even the record lookup
         assert screen.calls == tail
@@ -662,14 +670,15 @@ def test_dgid_entry_draws_the_model_text(name: str, frame: bytes) -> None:
 
 @needs_sh2a
 @pytest.mark.parametrize(("frame_id", "record"), [
-    (0x20, None), (0x20, 0x00), (0x21, 0xF7), (0x40, 0x08), (0x30, 0x08), (0x22, 0x08),
+    (0x20, None), (0x20, 0x00), (0x21, 0xF7), (0x40, 0x00), (0x41, 0x08), (0x30, 0x08),
+    (0x22, 0x08),
 ])  # fmt: skip
 def test_dgid_entry_leaves_other_pages_and_classic_to_stock(
     frame_id: int, record: int | None
 ) -> None:
     screen = _run_dgid(DGID_FRAMES[0][1], frame_id, record)
     tail = [("stock", COMMON)]
-    if frame_id in nl.FRAME_IDS:
+    if frame_id in nl.NEW_FRAMES:
         assert screen.calls == [("record", nl.FRAME_21), *tail]
     else:
         assert screen.calls == tail
@@ -698,7 +707,8 @@ def test_dgid_entry_falls_back_to_stock_when_the_save_area_does_not_keep_a_word(
 # --------------------------------------------------------------------------- meter entries
 
 
-def _run_meter_text(outer: int, tx: int) -> tuple[Cpu, _Screen]:
+def _run_meter_text(outer: int, tx: int, frame: bytes | None = None) -> tuple[Cpu, _Screen]:
+    """Run e_mtext; ``frame`` (byte i at r14 + i - 1) goes where the meter hook's r14 points."""
     cpu = Cpu(_cached_image())
     cpu.write(nl.CTX_CELL, CTX, 4)
     for k in range(0, nl.CTX_BYTES, 4):
@@ -708,6 +718,8 @@ def _run_meter_text(outer: int, tx: int) -> tuple[Cpu, _Screen]:
                  nl.SET_FILL: screen.set_fill, nl.FILL_RECT: screen.fill}  # fmt: skip
     for n in SAVED:
         cpu.r[n] = 0x1000 + n
+    for i, byte in enumerate(frame[1:] if frame is not None else b""):
+        cpu.write(cpu.r[14] + i, byte, 1)
     cpu.call(nl.METER_BEGIN_AT)
     assert cpu.r[0] == 1
     assert not screen.calls
@@ -739,6 +751,25 @@ def test_meter_text_draws_the_model_labels(mode: str, selector: int) -> None:
         for x, role in enumerate(row)
         if role.startswith(("scale-name", "tx-cue"))
     }
+    assert screen.pixels == want
+
+
+@needs_sh2a
+@pytest.mark.parametrize("selector", [0, 2])
+@pytest.mark.parametrize(("c", "d"), [(0x80, 0x00), (0x80, 0x20), (0x00, 0x20), (0x81, 0x18)])
+def test_meter_text_draws_the_hi_swr_and_ext_tx_cues(c: int, d: int, selector: int) -> None:
+    """HI-SWR (top right) and EXT TX (bottom right) in the meter box, pixel for pixel."""
+    frame = nl.make_frame({2: 2, 3: selector << 4, 36: c, 37: d})
+    _, screen = _run_meter_text(selector + 1, 2, frame)
+    canvas = nl.render(nl.Screen(frame), ART)
+    want = {
+        (x, y): canvas.pixels[y][x]
+        for y, row in enumerate(canvas.roles)
+        for x, role in enumerate(row)
+        if role.startswith(("scale-name", "tx-cue", "hi-swr", "ext-tx"))
+    }
+    hi = nl.BOXES["hi-swr"]
+    assert any(x >= hi[0] and y <= hi[3] for x, y in want) == bool(c & 0x80)
     assert screen.pixels == want
 
 
@@ -776,6 +807,237 @@ def test_patch_set_places_the_fonts_and_the_dgid_entry() -> None:
     assert patch["replacement"] == {"u32_be": nl.DGID_AT}
     tag = nl.TAG_BOX
     assert tag[2] - tag[0] + 1 == nl.TAG_FIT
+
+
+# --------------------------------------------------------------------------- MENU page
+
+
+MENU_RECORD = 0x0C3F3800
+MENU_ROWS = range(nl.MENU_CLEAR[1], nl.MENU_CLEAR[3] + 1)
+MENU_LINES = [
+    ("001", "AGC FAST DELAY", "300msec"),
+    ("002", "AGC MID DELAY", "700msec"),
+    ("003", "AGC SLOW DELAY", "3000msec"),
+]
+MENUS = {
+    "first": nl.make_menu(MENU_LINES),
+    "middle-default": nl.make_menu(MENU_LINES, cursor=1, defaults=0b101),
+    "last-edit": nl.make_menu(MENU_LINES, cursor=2, edit=True, defaults=0b111),
+    "wide": nl.make_menu(
+        [
+            ("116", "SCP SPAN FREQ", "1000kHz"),
+            ("154", "WWWWWWWWWWWWWWWWWW", "WWWWWWWWWWW"),
+            ("031", "CAT RATE", "38400bps"),
+        ],
+        cursor=1,
+        edit=True,
+    ),
+    "odd-bytes": bytes([0x0A, 0xFF])
+    + bytes(range(0x80, 0x80 + 56))
+    + bytes(56)
+    + b"159 DISPLAY     DISPLAY STYLE           NEW             ",
+}
+
+
+class _MenuScreen(_Screen):
+    """The stock calls for the MENU page hook: the lookup answers each record it is asked."""
+
+    def lookup(self, c: Cpu) -> None:
+        which = c.r[4]
+        self.calls.append(("record", which))
+        self._done(c)
+        if which == nl.FRAME_21:
+            c.r[0] = 0 if self.record is None else RECORD_AT
+        else:
+            assert which == nl.FRAME_IDS[0]
+            c.r[0] = COMMON
+
+
+def _run_menu(
+    frame: bytes, menu: bytes, frame_id: int = nl.MENU_FRAME_ID, record: int | None = 0x08
+) -> tuple[Cpu, _MenuScreen]:
+    cpu = Cpu(_cached_image())
+    cpu.write(nl.CTX_CELL, CTX, 4)
+    for k in range(0, nl.CTX_BYTES, 4):  # the context as the stock page routine left it
+        cpu.write(CTX + k, STOCK_CTX + k, 4)
+    cpu.write(nl.FRAME_ID_ADDRESS, frame_id, 1)
+    for i, byte in enumerate(frame[1:]):
+        cpu.write(COMMON + i, byte, 1)
+    for i, byte in enumerate(menu):
+        cpu.write(MENU_RECORD + i, byte, 1)
+    if record is not None:
+        cpu.write(RECORD_AT, record, 1)
+    screen = _MenuScreen(record)
+    cpu.stubs = {
+        nl.RECORD: screen.lookup,
+        nl.STOCK_MENU: screen.stock,
+        nl.SET_CLIP: screen.set_clip,
+        nl.SET_COLOUR: screen.set_colour,
+        nl.SET_FILL: screen.set_fill,
+        nl.FILL_RECT: screen.fill,
+    }
+    for n in SAVED:
+        cpu.r[n] = 0x1000 + n
+    cpu.r[4] = MENU_RECORD
+    cpu.call(nl.MENU_AT)
+    assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
+    assert cpu.r[15] == Cpu(b"").r[15]
+    for k in range(0, nl.CTX_BYTES, 4):  # the context back as the stock routine left it
+        assert cpu.read(CTX + k, 4) == STOCK_CTX + k
+    return cpu, screen
+
+
+@needs_sh2a
+@pytest.mark.parametrize("accent", [0, 5, 6])
+@pytest.mark.parametrize("name", list(MENUS))
+def test_menu_hook_draws_the_model_menu_page(name: str, accent: int) -> None:
+    """Stage 1 of the New MENU page: y 87-205 pixel for pixel as the model's ``_menu``."""
+    frame = nl.make_frame(base=nl.RX, fields={3: accent})
+    _, screen = _run_menu(frame, MENUS[name])
+    assert screen.calls[:3] == [("stock", MENU_RECORD), ("record", nl.FRAME_21),
+                                ("record", nl.FRAME_IDS[0])]  # fmt: skip
+    canvas = nl.render(nl.Screen(frame, menu=MENUS[name]), ART)
+    want = {(x, y): canvas.pixels[y][x] for y in MENU_ROWS for x in range(nl.SCREEN_W)}
+    assert screen.pixels == want, name
+
+
+@needs_sh2a
+@pytest.mark.parametrize(("frame_id", "record"), [
+    (0x40, None), (0x40, 0x00), (0x40, 0xF7), (0x41, 0x08), (0x20, 0x08), (0x21, 0x08),
+    (0x30, 0x08), (0xC0, 0x08),
+])  # fmt: skip
+def test_menu_hook_leaves_other_pages_and_classic_to_stock(
+    frame_id: int, record: int | None
+) -> None:
+    _, screen = _run_menu(nl.RX, MENUS["first"], frame_id, record)
+    tail = [("stock", MENU_RECORD)]
+    if frame_id == nl.MENU_FRAME_ID:
+        assert screen.calls == [*tail, ("record", nl.FRAME_21)]
+    else:  # rule P0: not even the record lookup
+        assert screen.calls == tail
+    assert not screen.pixels
+
+
+def test_menu_model_reads_the_record_as_the_stock_page() -> None:
+    record = MENUS["odd-bytes"]
+    assert nl.menu_text(record, 0, "number") == ""  # bytes 0x80 and up: spaces, then trimmed
+    assert nl.menu_text(record, 2, "number") == "159"
+    assert nl.menu_text(record, 2, "name") == "DISPLAY STYLE"
+    assert nl.menu_text(record, 2, "value") == "NEW"
+    assert nl.menu_text(record, 1, "name") == ""  # zero bytes: spaces, then trimmed
+    assert nl.menu_text(record, 0, "name") == ""
+    last = MENUS["last-edit"]
+    assert nl.menu_value_ink(last, 2) == nl.BAR_YELLOW
+    assert nl.menu_value_ink(last, 0) == nl.TAG_BLUE
+    middle = MENUS["middle-default"]
+    assert [nl.menu_value_ink(middle, i) for i in range(3)] == [nl.TAG_BLUE, nl.WHITE, nl.TAG_BLUE]
+    with pytest.raises(ValueError, match="menu record"):
+        nl.Screen(nl.RX, menu=bytes(10))
+
+
+def test_menu_rows_fit_the_frame_and_their_text_fits_the_row() -> None:
+    small, large = ART.strips["nl-text-11"], ART.strips["nl-tag"]
+    frame = nl.BOXES["scope-frame"]
+    last = nl.MENU_TOP + nl.MENU_PITCH * (nl.MENU_LINES - 1) + nl.MENU_ROW_H - 1
+    assert frame[1] < nl.MENU_TOP
+    assert last < frame[3]
+    assert frame[0] < nl.MENU_ROW_X[0]
+    assert nl.MENU_ROW_X[1] < frame[2]
+    for strip in (small, large):  # glyphs inside the row box on the row's baseline
+        assert nl.MENU_BASELINE - strip.baseline_row >= 1
+        assert nl.MENU_BASELINE - strip.baseline_row + strip.pixmap.height <= nl.MENU_ROW_H - 1
+    # The widest stock names (MAIN V02.07 menu table, measured in nl-text-11) leave room
+    # for any 11-character small value; the model falls back to the small font there.
+    widest = max(small.width(n) for n in ("430M TX MAX POWER", "P-PRMTRC EQ3 LEVEL"))
+    assert nl.MENU_NAME_X + widest + nl.MENU_GAP + small.width("W" * 11) <= nl.MENU_VALUE_RIGHT
+    assert small.width("999") + nl.MENU_NUMBER_X < nl.MENU_NAME_X
+
+
+def test_patch_set_places_the_menu_hook() -> None:
+    raw = tomllib.loads(NEW_LAYOUT_TOML.read_text(encoding="utf-8"))
+    (section,) = [s for s in raw["section"] if s["address"] == nl.MENU_AT]
+    assert section["data"]["asm"] == nl.menu_asm()
+    assert len(bytes.fromhex(section["data"]["bytes"])) <= nl.MENU_MAX
+    assert nl.FONTB_AT + nl.FONTB_MAX <= nl.MENU_AT
+    assert nl.MENU_AT + nl.MENU_MAX <= nl.CTX_SAVE_AT
+    (patch,) = [p for p in raw["patch"] if p["address"] == nl.MENU_LITERAL]
+    assert patch["expected"] == f"{nl.STOCK_MENU:08x}"
+    assert patch["replacement"] == {"u32_be": nl.MENU_AT}
+    source = nl.status_asm(ART)
+    assert source.count("bra e_menu") == 1
+    assert nl.STATUS_AT + nl.HELPER_BASE + 4 * len(nl.HELPERS) == nl.MENU_ENTRY_AT
+
+
+# --------------------------------------------------------------------------- clock frame
+
+
+def _clock_lookup(
+    *, site: int, frame: int, previous: int, style: int | None
+) -> tuple[int, list[tuple[int, int]]]:
+    """Call the clock-frame hook as the record lookup, from return address ``site``."""
+    cpu = Cpu(_cached_image())
+    cpu.write(nl.PREV_FRAME_ADDRESS, previous, 1)
+    if style is not None:
+        cpu.write(RECORD_AT, style, 1)
+    calls: list[tuple[int, int]] = []
+
+    def lookup(c: Cpu) -> None:
+        calls.append((c.r[4], c.pr))
+        which = c.r[4]
+        for n in range(8):
+            c.r[n] = JUNK
+        c.fpscr |= 0x00180000
+        c.r[0] = RECORD_AT if which == nl.FRAME_21 and style is not None else COMMON
+
+    cpu.stubs = {nl.RECORD: lookup}
+    for n in SAVED:
+        cpu.r[n] = 0x1000 + n
+    cpu.r[4] = frame
+    cpu.pc, cpu.pr = nl.CLOCK_AT, site
+    while cpu.pc != site:
+        cpu.step()
+        assert cpu.steps < 10_000
+    assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
+    assert cpu.r[15] == Cpu(b"").r[15]
+    return cpu.r[0], calls
+
+
+@needs_sh2a
+@pytest.mark.parametrize("previous", [0x20, 0x21, 0x40])
+def test_clock_hook_answers_no_header_record_on_new_pages(previous: int) -> None:
+    """§7.15: the frame-0x75 routine's header lookup gets no record with 159 = NEW."""
+    r0, calls = _clock_lookup(
+        site=nl.CLOCK_SITE, frame=nl.FRAME_IDS[0], previous=previous, style=0x08
+    )
+    assert r0 == 0
+    assert [c[0] for c in calls] == [nl.FRAME_21]
+
+
+@needs_sh2a
+@pytest.mark.parametrize(("site", "frame", "previous", "style"), [
+    (nl.CLOCK_SITE, 0x20, 0x20, 0x00),  # Classic
+    (nl.CLOCK_SITE, 0x20, 0x20, None),  # no style record
+    (nl.CLOCK_SITE, 0x20, 0x20, 0xF7),  # every bit but NEW
+    (nl.CLOCK_SITE, 0x20, 0x30, 0x08),  # the F menu stays Classic
+    (nl.CLOCK_SITE, 0x20, 0x41, 0x08),
+    (nl.CLOCK_SITE, 0x75, 0x20, 0x08),  # the routine's own clock record
+    (nl.CLOCK_SITE + 2, 0x20, 0x20, 0x08),  # any other caller
+    (0x0C009220, 0x20, 0x20, 0x08),
+])  # fmt: skip
+def test_clock_hook_is_the_stock_lookup_everywhere_else(
+    site: int, frame: int, previous: int, style: int | None
+) -> None:
+    r0, calls = _clock_lookup(site=site, frame=frame, previous=previous, style=style)
+    assert calls[-1] == (frame, site)  # the stock lookup, as called directly
+    assert r0 in (COMMON, RECORD_AT)
+
+
+def test_patch_set_places_the_clock_hook() -> None:
+    raw = tomllib.loads(NEW_LAYOUT_TOML.read_text(encoding="utf-8"))
+    (patch,) = [p for p in raw["patch"] if p["address"] == nl.CLOCK_LITERAL]
+    assert patch["expected"] == f"{nl.RECORD:08x}"
+    assert patch["replacement"] == {"u32_be": nl.CLOCK_AT}
+    assert nl.menu_asm().split("\n")[4] == "\tbra c_record"
 
 
 # --------------------------------------------------------------------------- PR 3d

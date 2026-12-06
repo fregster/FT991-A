@@ -1532,7 +1532,8 @@ engine and its art, `scope-layout-s2.toml`) grows **up** from the bottom; the Ne
 | 0x0C0CE000-0x0C0CEFFF | tag and DG-ID mask font (`mask_font` of `nl-tag`, 3433 bytes, kind "bytes"; 0x1000 reserved) | New layout PR 3c |
 | 0x0C0CF000-0x0C0CFFFF | top section (`top_asm`, 1804 bytes; 0x1000 reserved): y 0-53 cleared, the arc box outline, the right-column badges, the VFO-B row and the status-line tag | New layout PR 3d |
 | 0x0C0D0000-0x0C0D07FF | VFO-B digit mask font (`mask_font` of `nl-digits-b`, partial, 917 bytes, kind "bytes"; 0x800 reserved) | New layout PR 3d |
-| 0x0C0D0800-0x0C0D59FF | free, reserved for the New layout | New layout |
+| 0x0C0D0800-0x0C0D0FFF | MENU page and clock-frame hooks (`menu_asm`, 768 bytes; 0x800 reserved): +0 in place of the stock page routine 0x0C00B300 (literal 0x0C008C10), +4 the page drawn from the status hook's menu entry (scope_layouts §7.14), +8 in place of the record lookup behind 0x0C00946C, which keeps frame 0x75 from redrawing the Classic header (§7.15) | New layout, MENU stage 1 |
+| 0x0C0D1000-0x0C0D59FF | free, reserved for the New layout | New layout |
 | 0x0C0D5A00-0x0C0D5CAB | frame routine's drawing-context save area (684 zero bytes, written at run time, §21) | engine PR 3b |
 | 0x0C0D5D00-0x0C0D5FAB | drawing-context save area (`ctx_save_asm`, 684 zero bytes, written at run time, §21) | New layout PR 3a |
 | 0x0C0D6000-0x0C0D7BFF | status-line mask font (`mask_font`, 1994 bytes; 0x1C00 reserved) | New layout PR 3a |
@@ -1676,3 +1677,72 @@ is applied at once; a frame with the same value leaves a tap's state; with item 
 NEW the state byte is never written. Bit 3 is one of the compared bits, so switching
 back from NEW to CLASSIC counts as a change and applies the current item-158 value. Proven by differential emulation in
 `tests/golden/test_scope_start_state.py`.
+
+## 23. No PC-relative load in a delay slot (round-C lock-up)
+
+The round-C TFT image TF (`040aee77…`) locked the display on the radio: at once on any scope
+tap (Classic), at once when menu 159 was set to NEW, and at power-on with 159 = NEW (the
+`YAESU` start screen stayed up). Release 1's image W, under the same MAIN and DSP, did not.
+
+**What TF held [verified, by reading the patch sets and their tests].** The Classic tap
+cycle 1 → 2 → 3 → 4 → 5 with every state drawn by the engine (S2, S3a, S3b), and the whole
+New layout: meter, digits, status line, tiles, top rows, scope frame, sweep and tap toggle.
+`docs/user/WHATS-NEW.md` still said "drawing still to land" for both; it is corrected.
+
+**Under our interpreter, nothing hangs [verified].** On TF booted from reset
+(`test_new_layout_screen.py`'s harness), the stock main-screen routine 0x0C008A04 with the
+real scope routine returned, stack balanced, for every state byte 0-4 with frame-0x21
+byte 0 = 0x00, 0x40 (Classic, both scope modes), 0x08 and 0x48 (NEW): 3.7-6.6 million
+instructions each. The tap through the stock hit test also returned.
+
+**Our code had a PC-relative load in a delay slot [verified, from the patch sets' sources
+and a scan of TF against stock].** Exactly three generators did, and nothing else in any
+patch set (the scan `tests/test_sh2a_delay_slots.py` runs):
+
+| where | when it runs | instruction pair |
+|---|---|---|
+| S1 filter 0x0C001C28 (`filter_asm`) | every scope touch-down, both styles | `bra` tap step; `mov.l` state-byte address → r1 |
+| New frame routine 0x0C0C9A2C… (`frame_asm`) | every scope draw under NEW | five `bsr 50f`; `mov.l` routine address → r11 |
+| New sweep 0x0C0C9BC0 (`sweep_asm`) | under NEW, menu 118 outside 1-7 | `bra 5f`; `mov.l` default palette literal → r1 |
+
+The T2 bench images (S1 alone, before PR 3b) and W have none [verified, same scan].
+
+**Why that locks the radio [inferred].** Our interpreter computed such a load from the
+slot's own address. The real CPU does not:
+
+- the SH-1/SH-2 and SH-2E manuals compute a PC-relative load in a delay slot from the
+  *branch target* + 2 (the MOVA note; binutils bug 20714 cites the SH-2E text);
+- the SH-3 and SH-4 manuals forbid it: on SH-4 it raises the slot illegal instruction
+  exception;
+- the stock compiler does not emit it: a scan of 0x0C000800-0x0C060000 finds only 16 byte
+  pairs that look like a delayed branch with a PC-relative load after it; the four read
+  (0x0C006274-0x0C00628E, 0x0C006EE6, 0x0C02D3C4) are literal-pool words, and the rest are
+  repeated data patterns such as 0xAAAA and 0xB4B4 [inferred];
+- the SH-2A manual's own text was not to hand [unverified which of the two the SH-2A does].
+
+Either way TF ran something else on the radio. With target + 2, the filter's r1 becomes the
+word at 0x0C001BA0 (0x7001001C, tap-step code) instead of 0x0C001B80, and the tap step
+reads its jump cell from 0x70010058; the frame routine calls through a word read from its
+own code. With a slot illegal instruction exception, the stock handlers are a bare
+`rte; nop` (slot illegal, vector 6, at 0x0C000884; CPU address error, vector 9, at
+0x0C00088C; VBR = 0x0C000010 set at reset 0x0C000806 [verified]): the
+`rte` returns to the branch, which faults again for ever. Interrupts still run, so the radio
+keeps working behind a frozen display, and nothing resets it. That matches all three
+symptoms [inferred; the bench confirms].
+
+**MAIN's part.** The tap lock-up needs no MAIN change: the filter runs on any scope tap.
+The NEW lock-ups need the final MAIN: only `menu-display` sets byte 0x52 bit 3. At power-on
+MAIN's first frame 0x21 carries it, so the first scope draw runs the frame routine, before
+the main screen replaces the start screen. No other MF byte (tx-status-bit, rx-state-bits,
+scope-frame, po-in-tx, menu-waterfall, tile-keys) reaches the three sites [inferred from
+the table above: none of them gates the filter, and the frame routine runs under NEW
+whatever they hold].
+
+**The fix [verified by emulation].** Each load moves before its branch (the filter's slot
+becomes a `nop`, its pool stays at 0x0C001C30; the frame routine's slot sets r4 = the
+context, which its helper did before; the sweep takes a `bt` past the indexed load).
+`tests/sh2a_emu.py` now raises `ModelError` for a PC-relative load in a delay slot, so the
+old images fail every emulated tap and NEW draw (filter at 0x0C001C2A, frame routine at
+0x0C0C9A2E) and the fixed ones pass; `tests/test_sh2a_delay_slots.py` reads every `sh2a`
+source in every patch set. **Rule for all SH-2A code we write: never a `mov.w`/`mov.l
+@(disp,PC)` or `mova` in a delay slot.**

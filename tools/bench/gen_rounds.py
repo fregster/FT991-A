@@ -331,6 +331,12 @@ land, and this table and `release/products.toml` are updated as each one lands. 
 a part that has not landed are marked *(when … lands)*: skip them and write "not in image"
 in the log."""
 
+#: The TF image the preview bench flashed, retired after it locked the display (WS8).
+RETIRED_TF = """**Do not flash the earlier TF**
+(`040aee77b6cf21bf4fcacf333981bbe762bd7e01463fae2a6fdda27ea5fc6cc5`): it locked the display
+on a scope tap and under menu 159 = NEW. The pin above is the image with that fixed
+(`analysis/tft/layout_state2.md` §23); its build command is unchanged."""
+
 SESSIONS = (
     Session(
         "round-b-main",
@@ -546,7 +552,7 @@ MB has no menu 159, so the display style is CLASSIC throughout this session.
             "5.6 30 min",
         ],
         "MAIN holds MB and DSP holds DV.",
-        PENDING_C,
+        PENDING_C + "\n\n" + RETIRED_TF,
     ),
     Session(
         "round-c-dsp",

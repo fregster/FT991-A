@@ -107,8 +107,12 @@ our code is written from scratch ([scope-layout](../../patches/scope-layout/READ
 
 **The New layout** (menu 159 DISPLAY STYLE = NEW). A redesigned main screen:
 
-- an **arc meter with needles**: S-meter in receive; in transmit, PO on its own inner
+- an **arc meter with red needles**: S-meter in receive; in transmit, PO on its own inner
   needle alongside the meter you have selected (ALC, SWR, COMP, ID or VDD);
+- a red **HI-SWR** warning at the top right of the meter, leaving the status line free;
+- a **MENU page** in the same style: the meter, digits and tiles stay, and the menu lines
+  are shown larger in place of the scope;
+- the operating mode in larger text beside the digits;
 - larger, clearer VFO digits in an open font (Saira, SIL Open Font Licence);
 - four **tiles** under the digits: ATT, IPO, TUNER, and SPLIT or VOX. They show state at a
   glance and **toggle with a tap**. A tap on TUNER switches the tuner on or off; holding
@@ -121,9 +125,9 @@ our code is written from scratch ([scope-layout](../../patches/scope-layout/READ
 | feature | status |
 |---|---|
 | Classic state 1 and the tap catcher | Final: built (draws exactly as stock) |
-| Classic state 5 SPECTRUM ONLY by tap, menu 158 value 5 | Final: built (menu merged; display side in review) |
-| Classic states 2, 3 and 4 | Final: in development (engine built; drawing still to land) |
-| New layout | Final: in development (artwork and its model are built; the drawing code is still to land) |
+| Classic state 5 SPECTRUM ONLY by tap, menu 158 value 5 | Final: built, not yet bench-confirmed |
+| Classic states 2, 3 and 4 | Final: built (drawn by the layout engine), not yet bench-confirmed |
+| New layout | Final: built (meter, digits, status line, tiles, top rows, scope), not yet bench-confirmed |
 | New-layout tiles (MAIN side) | Final: built |
 | AGC, NB and DNR status sent to the display (MAIN side) | Final: built |
 | PO sent to the display during transmit (MAIN side) | Final: built |
@@ -143,7 +147,8 @@ in its firmware for some regions. It is not an always-on "unlock":
 - **Deliberate to turn on.** One step clockwise shows `SURE? TURN -`; one step
   anticlockwise from there turns it on. The armed state never persists.
 - **Always visible.** While it is on, a magenta **`EXT TX`** label replaces the clock at
-  the top right of every page. The MAIN and display images ship together or not at all.
+  the top right of every Classic page. On the New main screen it sits at the bottom right
+  of the meter, and the clock stays. The MAIN and display images ship together or not at all.
 - **Readable by software.** CAT `EX154;` and `YX;` report it, so logging software can
   record it. CAT cannot turn it on.
 - **Your legal responsibility.** It changes what the radio permits, not what the law

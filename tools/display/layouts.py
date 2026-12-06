@@ -2186,6 +2186,10 @@ def filter_asm() -> str:
     Any code but 0xF0: the stock hit result (*r11 = code, *r10 = index, r2 = 0). 0xF0: the
     stock miss result (*r11 = 0, r2 = -1), and on touch-down (touch record +16 is 0) it
     branches to :data:`ADVANCE` with r1 = :data:`STATE_BYTE`.
+
+    No PC-relative load sits in a delay slot (``layout_state2.md`` §23: the real CPU does not
+    run one as the interpreter used to): r1 is loaded before the ``bra``, whose slot is a
+    ``nop``. The literal pool stays at +0x30.
     """
     return "\n".join(
         (
@@ -2209,8 +2213,9 @@ def filter_asm() -> str:
             "\tmov.l @(16,r1),r0",
             "\ttst r0,r0",
             "\tbf 2f",
-            f"\tbra .-{FILTER + 0x28 - ADVANCE:#x}",
             "\tmov.l 9f+8,r1",
+            f"\tbra .-{FILTER + 0x2A - ADVANCE:#x}",
+            "\tnop",
             "2:\trts/n",
             "\t.align 2",
             f"9:\t.long 0x{HIT_INDEX:08X}, 0x{TOUCH_RECORD:08X}, 0x{STATE_BYTE:08X}",
@@ -2525,16 +2530,19 @@ def frame_asm() -> str:
             "\tbf/s 2b",
             "\tadd #4,r2",
             "\tmov.l 91f,r5",
-            "\tbsr 50f",
             "\tmov.l 82f,r11",
-            "\tmov #0,r5",
             "\tbsr 50f",
+            "\tmov r10,r4",
+            "\tmov #0,r5",
             "\tmov.l 83f,r11",
+            "\tbsr 50f",
+            "\tmov r10,r4",
             # the interior colour too: the fill paints a rect's inside in ctx + 60, which
             # SET_FILL sets (layout_state2.md §21); stock may have left it white
             "\tmov #0,r5",
-            "\tbsr 50f",
             "\tmov.l 93f,r11",
+            "\tbsr 50f",
+            "\tmov r10,r4",
             "\tmov.l 86f,r8",
             "\tbsr 60f",
             "\tnop",
@@ -2548,8 +2556,9 @@ def frame_asm() -> str:
             "3:\tshll2 r0",
             "\tmov.l 88f,r1",
             "\tmov.l @(r0,r1),r5",
-            "\tbsr 50f",
             "\tmov.l 83f,r11",
+            "\tbsr 50f",
+            "\tmov r10,r4",
             f"\tmov #{len(rects) - 1},r12",
             "4:\tadd #8,r8",
             "\tbsr 60f",
@@ -2559,8 +2568,9 @@ def frame_asm() -> str:
             "\ttst r13,r13",
             "\tbt 5f",
             "\tmov.l 89f,r5",
-            "\tbsr 50f",
             "\tmov.l 83f,r11",
+            "\tbsr 50f",
+            "\tmov r10,r4",
             "\tmov.l 85f,r8",
             "\tbsr 60f",
             "\tnop",
@@ -2582,9 +2592,9 @@ def frame_asm() -> str:
             "\tmov.l 92f,r1",
             "\tjmp @r1",
             "\tnop",
-            # 50: call the routine in r11 with r4 = ctx, r5 as set (the delay slot sets r11).
+            # 50: call the routine in r11 with r4 = ctx (set in the bsr's delay slot) and r5
+            # as set. No PC-relative load sits in a delay slot (layout_state2.md §23).
             "50:\tsts.l pr,@-r15",
-            "\tmov r10,r4",
             "\tjsr/n @r11",
             "\tbra 70f",
             "\tnop",
@@ -2650,7 +2660,8 @@ CLEAR_C_BYTES: Final = NEW_ONLY_BOTTOM * ROW_BYTES
 PALETTE_BYTE: Final = SCOPE_RECORD + 15
 PALETTE_LITERALS, PALETTE_DEFAULT = 0x0C015FD8, 0x0C015FF4
 WF_PALETTES, WF_SETTINGS = 0x0C001400, 0x0C001800
-FLOOR_565: Final = (10 << 11) | (20 << 5) | 27
+#: The fill's colour below the window: dark grey (new_layout.FLOOR_565 has the reason).
+FLOOR_565: Final = (4 << 11) | (8 << 5) | 4
 MAGIC_255: Final = 0x80808081
 
 
@@ -2695,11 +2706,11 @@ def sweep_asm() -> str:
             "\tadd #-1,r0",
             "\tmov #7,r1",
             "\tcmp/hs r1,r0",
-            "\tbf/s 4f",
-            "\tshll2 r0",
-            "\tbra 5f",
+            # no PC-relative load in a delay slot (layout_state2.md §23)
             "\tmov.l 84f,r1",
-            "4:\tmov.l 85f,r1",
+            "\tbt 5f",
+            "\tshll2 r0",
+            "\tmov.l 85f,r1",
             "\tadd r0,r1",
             "5:\tmov.l @r1,r10",
             "\tmov.l 86f,r1",

@@ -260,11 +260,15 @@ class _Stubs:
 
 
 def _run_meter(
-    frame: bytes, meter: int, record: int | None, *, saved: bool = True
+    frame: bytes, meter: int, record: int | None, *, saved: bool = True, frame_id: int = 0x20
 ) -> tuple[Cpu, list[Call]]:
-    """Run the hook on frame 0x20 ``frame`` with ADC value ``meter`` (T = the host stand-in)."""
+    """Run the hook on frame 0x20 ``frame`` with ADC value ``meter`` (T = the host stand-in).
+
+    ``frame_id`` is the screen frame the TFT shows (rule P0).
+    """
     cpu = Cpu(_meter_image())
     cpu.write(nl.CTX_CELL, CTX, 4)
+    cpu.write(nl.FRAME_ID_ADDRESS, frame_id, 1)
     for v, segments in enumerate(nl.STAND_IN_TABLE):
         cpu.write(nl.METER_T + 4 * v, segments, 4)
     for i, byte in enumerate(frame[1:]):
@@ -356,6 +360,28 @@ def test_meter_hook_leaves_classic_to_stock(record: int | None) -> None:
     assert cpu.r[15] == Cpu(b"").r[15]
 
 
+#: Screen frames other than the main screen's (rule P0): no frame yet, MENU, the F menu,
+#: the memory list, GM; and 0x22, which the 0xFE mask must not take for 0x20.
+OTHER_FRAMES = [0x00, 0x22, 0x30, 0x41, 0x42, 0x72, 0x32, 0xFF]
+
+
+@needs_sh2a
+@pytest.mark.parametrize("frame_id", OTHER_FRAMES)
+def test_meter_hook_leaves_other_pages_to_stock(frame_id: int) -> None:
+    """Rule P0: on any page but frames 0x20 / 0x21 / 0x40, the stock meter, before any lookup."""
+    cpu, calls = _run_meter(_frame("tx", 0, 5), 7, nl.STYLE_NEW_BIT, frame_id=frame_id)
+    assert calls == [("stock", COMMON)]
+    assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
+    assert cpu.r[15] == Cpu(b"").r[15]
+
+
+@needs_sh2a
+@pytest.mark.parametrize("frame_id", [0x21, 0x40])
+def test_meter_hook_draws_on_frame_0x21_and_the_menu_page(frame_id: int) -> None:
+    _, calls = _run_meter(_frame("rx", 0, None), 150, nl.STYLE_NEW_BIT, frame_id=frame_id)
+    assert calls[:2] == [("record", nl.FRAME_21), ("begin",)]
+
+
 @needs_sh2a
 def test_meter_hook_falls_back_to_stock_when_the_context_is_not_saved() -> None:
     """If the save area does not keep a word, the stock meter, and nothing of ours."""
@@ -383,7 +409,7 @@ def test_patch_set_places_the_model_meter_hook() -> None:
     assert len(bytes.fromhex(section["data"]["bytes"])) <= nl.METER_CODE_MAX
     assert nl.NEW_TAIL_FLOOR <= nl.METER_AT
     assert nl.METER_AT + nl.METER_CODE_MAX <= nl.NEEDLE_AT
-    others = (nl.DIGITS_LITERAL, nl.SUB_LITERAL, nl.DGID_LITERAL)
+    others = (nl.DIGITS_LITERAL, nl.SUB_LITERAL, nl.DGID_LITERAL, nl.MENU_LITERAL, nl.CLOCK_LITERAL)
     patches = {p["address"]: p for p in raw["patch"] if p["address"] not in others}
     assert sorted(patches) == list(nl.METER_LITERALS)
     for patch in patches.values():
@@ -406,9 +432,10 @@ def _digits_image() -> bytes:
     return bytes(image)
 
 
-def _run_digits(frame: bytes, record: int | None) -> tuple[Cpu, list[Call]]:
+def _run_digits(frame: bytes, record: int | None, frame_id: int = 0x20) -> tuple[Cpu, list[Call]]:
     cpu = Cpu(_digits_image())
     cpu.write(nl.CTX_CELL, CTX, 4)
+    cpu.write(nl.FRAME_ID_ADDRESS, frame_id, 1)
     for i, byte in enumerate(frame[1:]):
         cpu.write(COMMON + i, byte, 1)
     if record is not None:
@@ -496,6 +523,25 @@ def test_digits_hook_leaves_classic_to_stock(record: int | None) -> None:
     assert calls == [("record", nl.FRAME_21), ("stock", COMMON)]
     assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
     assert cpu.r[15] == Cpu(b"").r[15]
+
+
+@needs_sh2a
+@pytest.mark.parametrize("frame_id", OTHER_FRAMES)
+def test_digits_hook_leaves_other_pages_to_stock(frame_id: int) -> None:
+    """Rule P0: other pages keep the stock digits (maintainer, 2026-12-05)."""
+    frame = nl.make_frame({10: DIGIT_FRAMES[0]})
+    cpu, calls = _run_digits(frame, nl.STYLE_NEW_BIT, frame_id=frame_id)
+    assert calls == [("stock", COMMON)]
+    assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
+    assert cpu.r[15] == Cpu(b"").r[15]
+
+
+@needs_sh2a
+@pytest.mark.parametrize("frame_id", [0x21, 0x40])
+def test_digits_hook_draws_on_frame_0x21_and_the_menu_page(frame_id: int) -> None:
+    frame = nl.make_frame({10: DIGIT_FRAMES[0]})
+    _, calls = _run_digits(frame, nl.STYLE_NEW_BIT, frame_id=frame_id)
+    assert calls[:2] == [("record", nl.FRAME_21), ("clip", nl.rect(*nl.BOXES["vfo-a"]))]
 
 
 def test_digits_source_names_the_stock_calls_and_glyphs() -> None:
