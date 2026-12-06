@@ -157,6 +157,22 @@ From the maintainer's first look at the New layout on the radio:
 - **Rule P0 in the meter and digits hooks.** Both now leave the stock routine alone
   unless the screen frame is 0x20 or 0x21 (`frame_gate`). Before, the MENU page showed the
   New arcs and VFO-A digits on top of the stock header and bar meter.
+- **New MENU page, stage 1** (`scope_layouts.md` §7.14). With 159 = NEW, the MENU page
+  keeps the New top (meter, digits, tiles, status line) and shows the three lines MAIN
+  sends in place of the scope, larger: number and name in `nl-text-11`, the value
+  right-aligned in `nl-tag` (or `nl-text-11` when it would meet the name), the selected
+  line on the tile fill with an accent outline, the value yellow while it is being
+  changed and light blue at its default. The literal 0x0C008C10, read once by the stock
+  MENU routine, now calls the hook at 0x0C0D0800, which runs the stock page routine
+  0x0C00B300 first (its touch table and soft keys stay) and then, on frame 0x40 with
+  NEW, draws y 87–205 through the status hook's menu entry. Rule P0 now admits frame
+  0x40 in the meter, digits and status hooks. Six lines need a MAIN change (stage 2).
+- **No Classic header flash on the clock frame** (`scope_layouts.md` §7.15). Frame 0x75,
+  which MAIN sends about once a minute to set the clock, made the stock code redraw the
+  Classic header over the New top until the next frame 0x20. The literal 0x0C00946C (the
+  record lookup for ten page routines) now calls entry +8 of the MENU hook section. That
+  entry answers no record only to the frame-0x75 routine's header lookup on a New-drawn
+  page with 159 = NEW, and leaves every other call to the stock lookup.
 - **Waterfall** (in `tft-waterfall`): new 64-step ramps (`ramps.json` v2), and the
   level-coloured spectrum fill's colour below the window is dark grey, RGB565 (4, 8, 4),
   not the stock floor's bright violet.
@@ -200,8 +216,8 @@ C4FM and C4FM EMERGENCY, each in all seven accent colours. The soft keys show as
 
 | build | SHA-256 |
 |---|---|
-| `new-layout.toml` | `40881bc9b5fda1685067aec83480cd5f71b1142c68a3dd04732ab371bf398da9` |
-| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `25ce203a7405d06774dd20e08c499121f7e144c26da63be51ea52504a351f1ae` |
+| `new-layout.toml` | `96d2046f0a0d9c1883ab90923efd8b48a2825f24fc3e6cacc413b1ca82a7dc67` |
+| `new-layout.toml` + `../tft-waterfall/tft-waterfall.toml` | `9eef9979cfcaf46ad4dd2c4b8b10fadb489b6ea2670bc50fb04eb58adc1f5678` |
 
 Preflight T6 warns on about 20 `mov.l`-shaped halfwords inside the generated pixel data
 (T6 skips the pixel data of images in the table, and these images have no table slot).

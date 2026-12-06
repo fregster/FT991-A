@@ -78,9 +78,9 @@ TFT only. Build locally and check the SHA-256 before flashing. Never commit imag
 |---|---|---|---|
 | **S** | stock TFT V02-00 | official download | `7df2119ce0d9b9074b1a0720bc20bf6f0189696884b2a8cc069fdf5104582fd4` |
 | **L** | S1 scope layout alone | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml -o build-L` | `97ebdca2e353d83a3eac0723397d28d7206a32f1a9473ec9051757545c5c91a8` |
-| **LW** | S1 with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/tft-waterfall/tft-waterfall.toml -o build-LW` | `999d7d119758558d79a4c3749c5d0a965697a8d9df705d8426af14e9b607de85` |
-| **L2W** | S1, S2 (engine: states 1 to 5 by tap) and `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/tft-waterfall/tft-waterfall.toml -o build-L2W` | `9072ab135c3d7d4cd15552aa8241ab830e08e61fbd17d0051c878c5e4d5fc05e` |
-| **LT** | bench only, never released: S1 counter on the trace mode, with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/bench-trace.toml patches/tft-waterfall/tft-waterfall.toml -o build-LT` | `c035d5754a03d7768ad152c5dd7b8e23373a054517ab8fae87239b97faa687e7` |
+| **LW** | S1 with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/tft-waterfall/tft-waterfall.toml -o build-LW` | `d2c5e2657bae481d8ee75c1514d43278ff18a7a7d356d5865a9b1dd3e0c761c2` |
+| **L2W** | S1, S2 (engine: states 1 to 5 by tap) and `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/scope-layout.toml patches/scope-layout/scope-layout-s2.toml patches/tft-waterfall/tft-waterfall.toml -o build-L2W` | `f34cdf7d5a71586198e93be7eeb21b8553cd91ff064d192148668b591b8a42df` |
+| **LT** | bench only, never released: S1 counter on the trace mode, with `tft-waterfall` | `uv run ft991a build <stock> patches/scope-layout/bench-trace.toml patches/tft-waterfall/tft-waterfall.toml -o build-LT` | `e645633d2abda20158cc1cb1e6bddf73f165454da874427e5be0aa0bfdb9e87b` |
 
 Updater: the official `TFW.exe` V02.00, SHA-256
 `56c762cf26ff4521f66b7328d985c8e1494e04a9d48d1f2abd2f0d12ae432c7a`.

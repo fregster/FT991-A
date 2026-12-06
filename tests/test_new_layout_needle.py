@@ -362,13 +362,13 @@ def test_meter_hook_leaves_classic_to_stock(record: int | None) -> None:
 
 #: Screen frames other than the main screen's (rule P0): no frame yet, MENU, the F menu,
 #: the memory list, GM; and 0x22, which the 0xFE mask must not take for 0x20.
-OTHER_FRAMES = [0x00, 0x22, 0x30, 0x40, 0x41, 0x72, 0x32, 0xFF]
+OTHER_FRAMES = [0x00, 0x22, 0x30, 0x41, 0x42, 0x72, 0x32, 0xFF]
 
 
 @needs_sh2a
 @pytest.mark.parametrize("frame_id", OTHER_FRAMES)
 def test_meter_hook_leaves_other_pages_to_stock(frame_id: int) -> None:
-    """Rule P0: on any page but frames 0x20 / 0x21, the stock meter, before any lookup."""
+    """Rule P0: on any page but frames 0x20 / 0x21 / 0x40, the stock meter, before any lookup."""
     cpu, calls = _run_meter(_frame("tx", 0, 5), 7, nl.STYLE_NEW_BIT, frame_id=frame_id)
     assert calls == [("stock", COMMON)]
     assert [cpu.r[n] for n in SAVED] == [0x1000 + n for n in SAVED]
@@ -376,8 +376,9 @@ def test_meter_hook_leaves_other_pages_to_stock(frame_id: int) -> None:
 
 
 @needs_sh2a
-def test_meter_hook_draws_on_frame_0x21() -> None:
-    _, calls = _run_meter(_frame("rx", 0, None), 150, nl.STYLE_NEW_BIT, frame_id=0x21)
+@pytest.mark.parametrize("frame_id", [0x21, 0x40])
+def test_meter_hook_draws_on_frame_0x21_and_the_menu_page(frame_id: int) -> None:
+    _, calls = _run_meter(_frame("rx", 0, None), 150, nl.STYLE_NEW_BIT, frame_id=frame_id)
     assert calls[:2] == [("record", nl.FRAME_21), ("begin",)]
 
 
@@ -408,7 +409,7 @@ def test_patch_set_places_the_model_meter_hook() -> None:
     assert len(bytes.fromhex(section["data"]["bytes"])) <= nl.METER_CODE_MAX
     assert nl.NEW_TAIL_FLOOR <= nl.METER_AT
     assert nl.METER_AT + nl.METER_CODE_MAX <= nl.NEEDLE_AT
-    others = (nl.DIGITS_LITERAL, nl.SUB_LITERAL, nl.DGID_LITERAL)
+    others = (nl.DIGITS_LITERAL, nl.SUB_LITERAL, nl.DGID_LITERAL, nl.MENU_LITERAL, nl.CLOCK_LITERAL)
     patches = {p["address"]: p for p in raw["patch"] if p["address"] not in others}
     assert sorted(patches) == list(nl.METER_LITERALS)
     for patch in patches.values():
@@ -527,7 +528,7 @@ def test_digits_hook_leaves_classic_to_stock(record: int | None) -> None:
 @needs_sh2a
 @pytest.mark.parametrize("frame_id", OTHER_FRAMES)
 def test_digits_hook_leaves_other_pages_to_stock(frame_id: int) -> None:
-    """Rule P0: the MENU page and the rest keep the stock digits (maintainer, 2026-12-05)."""
+    """Rule P0: other pages keep the stock digits (maintainer, 2026-12-05)."""
     frame = nl.make_frame({10: DIGIT_FRAMES[0]})
     cpu, calls = _run_digits(frame, nl.STYLE_NEW_BIT, frame_id=frame_id)
     assert calls == [("stock", COMMON)]
@@ -536,9 +537,10 @@ def test_digits_hook_leaves_other_pages_to_stock(frame_id: int) -> None:
 
 
 @needs_sh2a
-def test_digits_hook_draws_on_frame_0x21() -> None:
+@pytest.mark.parametrize("frame_id", [0x21, 0x40])
+def test_digits_hook_draws_on_frame_0x21_and_the_menu_page(frame_id: int) -> None:
     frame = nl.make_frame({10: DIGIT_FRAMES[0]})
-    _, calls = _run_digits(frame, nl.STYLE_NEW_BIT, frame_id=0x21)
+    _, calls = _run_digits(frame, nl.STYLE_NEW_BIT, frame_id=frame_id)
     assert calls[:2] == [("record", nl.FRAME_21), ("clip", nl.rect(*nl.BOXES["vfo-a"]))]
 
 
