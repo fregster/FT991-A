@@ -57,3 +57,76 @@ side (which bits of the common block the TFT never reads) is WS8's census,
   bits 2–0, byte 37 bit 5 or byte 38 bits 5–4 (this agrees with WS8's census). Some callers
   reuse a buffer without clearing it (WS8, `status_block.md` §4), so the patch writes every
   bit both ways.
+
+## 4. DNR and AGC in FM (VHF/UHF question, 2026-12-05)
+
+The question was whether DNR or selectable AGC can be had "on VHF/UHF". Nothing in MAIN
+gates these by band; the gates are by **mode**: FM (mode nibble 5), DATA-FM (10) and C4FM
+(11). SSB, CW and AM on 2 m / 70 cm get DNR and AGC like HF. [verified for the senders
+below: none tests a band]
+
+### 4.1 MAIN [verified]
+
+- **FM test 0x9A5C.** Gets the mode (`jsr 0x28168`, r6l) and returns Z = 1 for 11, 5 or 10.
+  Called from 14 sites, including the AGC sender (0x6776), the IF-notch sender (0x6892),
+  CAT `NR` (0x22E22) and the main-loop update (0x27D94).
+- **DNR key 0xF86C–0xF946.** After the usual busy checks it switches on the mode nibble
+  (`jsr 0x281A4`, `and #0xf`) through the inline table helper 0x2C38E. Table at
+  0xF8D6: modes 0–4 and 6–9 go to 0xF906 (the toggle path, `bnot #4,@0xFF2070` at
+  0xF91E); modes **5, 10 and 11 go to 0xF93E**, the common tail (`bset #0,@0xFF2009; rts`),
+  so the key does nothing in FM, DATA-FM or C4FM.
+- **What a DNR press does in other modes.** 0xF906 calls 0x14408, which returns the
+  current mode group's MULTI-knob item (0x1435E picks the slot from the table at 0x1443A:
+  FM and DATA-FM use 0xFFB339, C4FM 0xFFB33A). If that item is not 0x10 (DNR level), the
+  press only assigns item 0x10 to the slot (0x1446A, saved through 0x8626) and skips the
+  toggle; a second press toggles bit 4. The MULTI dispatcher (0x14212, table at 0x1421C,
+  item 0x10 → 0x148E8) and the level handler 0x148E8 have no mode test, so with the key
+  table changed the FM path is the same as the SSB one.
+- **CAT `NR`** (handler from 0x22E12): `jsr 0x9746; jsr 0x9A5C; beq 0x203FA` at
+  0x22E1E–0x22E29 refuses both the read (`NR0;`) and the set (`NR00;`/`NR01;`) in FM,
+  DATA-FM and C4FM, before the r3l length test. CAT `RL` (0x23A42, level) has no such
+  test: 0x9A5C has no caller in it.
+- **The DNR sender 0x5E1C has no mode test.** It sends ID 0x45 = (bit 4 of 0xFF2070 ?
+  low nibble : 0) whenever that differs from the shadow 0xFF2C34; its only gate is TX
+  (bit 6 of 0xFF200B).
+- **No code clears bit 4 of 0xFF2070 on entering FM.** All 22 references to 0xFF2070 are
+  the sender, the key, CAT `NR`/`RL`, the MULTI-knob level (0x148E8), the display and
+  status builders, and the record copy 0x9232–0x9296 (a default-record load from the ROM
+  tables at 0x783C / 0x79D6). None is on a mode-change path.
+- **AGC is forced in FM.** 0xF0B2 returns 0x50 (FAST) with C = 0 for modes 5, 10 and 11
+  (§1), so the AGC sender 0x66D6 takes its FAST branch 0x6776. There 0x9A5C overrides the
+  menu FAST time (0xFFB3B0) with a fixed **20 (0x14)**: ID 0x40 is sent with 20 in FM and
+  with the FAST/MID/SLOW menu word (0xFFB3B0 / 0xFFB3B4 / 0xFFB3B8) otherwise, then ID
+  0x3F = 1 and ID 0x3C = 1. (The second word, r2, is pushed and popped into r1 but then
+  overwritten with 1, so it never reaches the DSP.) That ID 0x40 is the AGC decay time
+  is [inferred] from `analysis/dsp/NOTES.md` §12 (+0x08C, default 3000).
+
+### 4.2 DSP [verified]
+
+- The 48-sample chain at 0x11809250 tests the mode register a10 only for stages 1–3
+  (`cmpeq 6,a10` at 0x11809264, `cmpeq 5,a10` at 0x11809274; stage 1 on b0). The DNF
+  (`callp 0x118072C0` at 0x1180928C) and **DNR (`callp 0x1180DA0C` at 0x11809294) are
+  called unconditionally**, so they run in DSP mode 6 (FM) too.
+- The DNR body 0x1180DA0C–0x1180DE6F loads only one parameter-block field, 8342 =
+  +0x08A (the level at 0x11832096), and never the mode field (+0x06E, 0x1183207A); nor do
+  its helpers 0x11811AA8 and 0x1180D900. A read of the mode field through a base pointer
+  is not excluded by this scan, but nothing in the code suggests one.
+
+### 4.3 What follows
+
+- **DNR in FM is blocked only by MAIN's user interface.** The DSP runs DNR in FM whenever
+  ID 0x45 is non-zero, and the sender will send it. A patch would only need to take modes
+  5/10/11 out of the DNR key table at 0xF8D6 (point them at 0xF906) and drop the 0x9A5C
+  refusal from CAT `NR`. Done in `patches/fm-dnr/` (pinned by `tests/golden/test_fm_dnr.py`;
+  not yet on a radio).
+- **Stock may already do it by accident** [unverified]: DNR on in USB, then change the
+  same VFO to FM. Bit 4 should stay set and the level should still be sent. Bench check
+  for the maintainer: receive a weak, noisy FM signal on 2 m with the squelch open, switch
+  DNR on in USB first, change to FM, and listen for the DNR effect (compare with the same
+  procedure with DNR off). Not yet done.
+- **Selectable AGC in FM** needs two MAIN changes: the 0xF0B2 switch for modes 5/10/11
+  (return the per-mode byte with C = 1 instead of the fixed 0x50) and the 0x9A5C override
+  at 0x6776. Where the FM per-mode AGC byte would live is open. [inferred]
+- Whether either helps: an FM receiver's limiter already removes most of what DNR and AGC
+  act on, so the likely gain is only on weak signals near the squelch threshold.
+  [inferred; a bench listening test decides]
