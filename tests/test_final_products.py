@@ -51,6 +51,10 @@ EXCLUDED: dict[str, tuple[Why, str]] = {
         Why.PENDING,
         "ADR 0013: into main-final once docs/bench/swr-protect.md passes (session SP)",
     ),
+    "patches/fm-dnr/fm-dnr.toml": (
+        Why.PENDING,
+        "DNR in the FM modes; the stock-radio check and patched-image session come first",
+    ),
     "patches/dsp-noop-hook/dsp-noop-hook.toml": (
         Why.BENCH,
         "diagnostic for the DNR call site; adds nothing for users",
