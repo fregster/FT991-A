@@ -19,9 +19,14 @@ before anything else.
    Third-party firmware is never emulated, and vendor `.exe` tools are never run.
 3. **Never flash a radio, and never send CAT commands to a real radio.** Hardware steps
    are written as procedures for the human maintainer to perform.
-4. **Never push to `main`.** Work on a branch named `ws<N>-<slug>` and open a pull
-   request. Directors never merge: the maintainer, or the coordinating agent acting with the
-   maintainer's authorisation, reviews and merges.
+4. **Develop → `integration` → `main`.** Branch every piece of work from
+   `origin/integration` (never from `main`), name it `ws<N>-<slug>`, and open its pull
+   request **into `integration`**. `main` is the release branch: it changes only through the
+   coordinator's batch pull request from `integration`, so never push to it, never base a
+   branch on it and never open a feature pull request into it. A GitHub "new pull request"
+   link defaults to `main`, so set the base to `integration` when you hand one over. No
+   stacked pull requests (see `CONTRIBUTING.md`). Directors never merge: the maintainer, or
+   the coordinating agent acting with the maintainer's authorisation, reviews and merges.
 5. **Ported features are reimplemented, never transplanted.** We take algorithms, ideas
    and parameter values from other Yaesu radios and write our own code. No Yaesu code
    goes into this repository.
