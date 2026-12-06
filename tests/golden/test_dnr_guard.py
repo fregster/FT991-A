@@ -59,9 +59,9 @@ BLOCK = 48
 LIMIT_BITS = 0x40800000  # 4.0f
 
 #: The four DF sets without the guard (no product since WS10 kept the guard).
-DF_IMAGE = "c7812beede1156f5db2d5dd75047331bf431704105754d7a0a881d9ab0f3ffd2"
+DF_IMAGE = "a38280d7aa317f489e09f189257f081805c3eb9ff993588af09d8c638ec44f19"
 #: dsp-final: stock V01.12 + the four DF sets + dnr-guard.
-GUARD_IMAGE = ("6f85894c66360f26e9d32bc4d89489aa114b6998da8f0d1edcd326291222d636", 135_876)
+GUARD_IMAGE = ("acdbe8d9e94fd1cd94139ebc8bc267c3bbab1fbd2c8bf936e6580988df5a5319", 135_876)
 
 
 def patch_set(path: Path = SET) -> PatchSet:

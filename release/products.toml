@@ -90,7 +90,7 @@ patch_sets = [
   "patches/perf-lms/perf-lms.toml",
   "patches/dnr-guard/dnr-guard.toml",
 ]
-output_sha256 = "6f85894c66360f26e9d32bc4d89489aa114b6998da8f0d1edcd326291222d636"
+output_sha256 = "acdbe8d9e94fd1cd94139ebc8bc267c3bbab1fbd2c8bf936e6580988df5a5319"
 bench = ["round-a-stock", "round-c-dsp"]
 requires = ["main-final"]
 

@@ -65,7 +65,7 @@ official file of the chip.
 | label | CPU | what | how to get it | expected SHA-256 |
 |---|---|---|---|---|
 | **S-DSP** | DSP | stock `AH067_V0112.dat` | official download | `56e9440031339a0d05711ce19a93df6eacc479592734be6da40e925d503dc2c5` |
-| **DF** | DSP | final: DNR v2 stage B (under AUTO, Wiener for voice and NLMS for CW and data) with the v2a parameter rows, the bit-identical LMS kernel and the idle wait | `uv run ft991a build <stock> patches/dnr-v2b/dnr-v2b-nlms.toml patches/dnr-v2a/dnr-v2a-params.toml patches/perf-idle/perf-idle.toml patches/perf-lms/perf-lms.toml patches/dnr-guard/dnr-guard.toml -o build-DF` | `6f85894c66360f26e9d32bc4d89489aa114b6998da8f0d1edcd326291222d636` |
+| **DF** | DSP | final: DNR v2 stage B (under AUTO, Wiener for voice and NLMS for CW and data) with the v2a parameter rows, the bit-identical LMS kernel and the idle wait | `uv run ft991a build <stock> patches/dnr-v2b/dnr-v2b-nlms.toml patches/dnr-v2a/dnr-v2a-params.toml patches/perf-idle/perf-idle.toml patches/perf-lms/perf-lms.toml patches/dnr-guard/dnr-guard.toml -o build-DF` | `acdbe8d9e94fd1cd94139ebc8bc267c3bbab1fbd2c8bf936e6580988df5a5319` |
 
 Updater, DSP: the official `FW-DSP.exe` 2.1.0.3, SHA-256
 `07ca8d4d1627548dab2d66aa7f0e1f138a8dacdaac030fad42d8856a330c6a95`, on your own Windows PC.

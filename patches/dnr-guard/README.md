@@ -96,8 +96,9 @@ words.
 Stock DSP V01.12 + `dnr-v2b/dnr-v2b-nlms.toml` + `dnr-v2a/dnr-v2a-params.toml` +
 `perf-idle/perf-idle.toml` + `perf-lms/perf-lms.toml` + `dnr-guard/dnr-guard.toml` gives:
 
-`AH067_V0112.dat` SHA-256 `6f85894c66360f26e9d32bc4d89489aa114b6998da8f0d1edcd326291222d636`
-(`release/products.toml`, `dsp-final`).
+`AH067_V0112.dat` SHA-256 `acdbe8d9e94fd1cd94139ebc8bc267c3bbab1fbd2c8bf936e6580988df5a5319`
+(`release/products.toml`, `dsp-final`). The first dsp-final with the guard, `6f85894c…`,
+still had three write hazards in `wnr_bins` (`patches/dnr-v2b/README.md`, WS10 DF fix).
 
 It differs from the same four sets without the guard only in the four call-site bytes and
 the 256 guard bytes (and the container checksums those change). The diagnostic image the

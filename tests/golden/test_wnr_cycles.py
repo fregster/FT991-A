@@ -65,14 +65,6 @@ SIGN_BIT = 0x80000000
 WMAC_CYCLES, COPY_CYCLES, EMPTY_CALL = 28, 18, 7  # kernel cycles: 2 n + these, or none to do
 RPOST_CYCLES, IPRE_CYCLES, BITREV_CYCLES = 42, 39, 19  # 4 n + these (rpost, ipre), 2 n + this
 MIN_INTERRUPTED = 24  # trips from which every SPLOOP kernel here can be interrupted
-#: WS10 DF: three single-cycle instructions in wnr_bins (offsets from its entry) that still
-#: write the register file through a unit in the same cycle as a 4-cycle instruction issued
-#: 3 cycles earlier (SPRUFE8B 3.8.12, undefined results on the DSP): .L2 at +0x268 (ADD
-#: after ADDSP), .S1 at +0x370 (CMPLTSP after ADDSP), .L1 at +0x38C ([A2] MV after ADDSP).
-#: No unit swap removes them; the loop needs a new schedule. Known open: the model records
-#: them instead of failing, and test_per_bin_kernel_matches_a_concrete_reference pins the
-#: set, so a fix must empty it and no new hazard can hide behind it.
-OPEN_BINS_HAZARDS = (0x268, 0x370, 0x38C)
 IMAGES = ("dnr_v2b", "dnr_v2b_canary", "dnr_v2b_nlms", "dnr_v2b_noborrow", "placement")
 
 
@@ -107,8 +99,8 @@ class Pin:
 
 
 PINS = (
-    Pin(0, 512, 64, 33_327, 303, 8_413, 9_481, "9fdd1e248dbd77a9"),
-    Pin(1, 256, 40, 18_143, 303, 4_661, 5_217, "60131da9814102bf"),
+    Pin(0, 512, 64, 33_591, 303, 8_413, 9_481, "9fdd1e248dbd77a9"),
+    Pin(1, 256, 40, 18_279, 303, 4_661, 5_217, "60131da9814102bf"),
 )
 
 
@@ -141,7 +133,6 @@ class Dsp:
         self.packets = parse_listing(text)
         self.symbols = symbols()
         self.written: dict[int, int] = {}
-        self.tolerated = frozenset(self.symbols["wnr_bins"] + o for o in OPEN_BINS_HAZARDS)
 
     def word(self, address: int) -> int:
         """The word at ``address``: written by an earlier call, the image, or zero."""
@@ -164,7 +155,6 @@ class Dsp:
             self.word,
             lambda a: SCRATCH[0] <= a < SCRATCH[1],
         )
-        machine.tolerated = self.tolerated
         cycles = machine.call(self.symbols[name], RETURN)
         self.written.update({a: concrete(v) for a, v in machine.stores.items()})
         return cycles, concrete(machine.regs["a4"])
@@ -785,7 +775,7 @@ def wiener_bins(pool: Pool, memory: dict[int, Value], run: Bins) -> dict[int, Va
     return out
 
 
-BINS_II, BINS_STAGES, BINS_CYCLES = 46, 8, 46  # wnr_bins: 46 (bins + 7) + 46 cycles
+BINS_II, BINS_STAGES, BINS_CYCLES = 47, 8, 46  # wnr_bins: 47 (bins + 7) + 46 cycles
 POW2_INVERSE = (1.0, 0.5, 0.0, 0.25, 0.0, 0.0, 0.0, 0.125)  # wnr.c, by frames seen
 # (bins, startup, frames seen): the steady state and start-up frames (inverse 0 divides by
 # seen + 1) for one bin, a few, FAST (129) and NORMAL (257)
@@ -852,7 +842,6 @@ def test_per_bin_kernel_is_the_c_definition(run: tuple[int, int, int], *, interr
     frame = range(STACK - 64, STACK)
     writable = range(work, prev + 4 * WNR_BINS_MAX)
     machine = Machine(dsp.packets, pool, dict(regs), word, lambda a: a in writable or a in frame)
-    machine.tolerated = dsp.tolerated
     machine.drain = interrupts
     cycles = machine.call(dsp.symbols["wnr_bins"], RETURN)
     stores = {a: v for a, v in machine.stores.items() if a not in frame}
@@ -890,8 +879,6 @@ def test_per_bin_kernel_matches_a_concrete_reference() -> None:
         lambda a: memory.get(a, dsp.word(a)),
         lambda a: a in frame or work <= a < noise + 12 * WNR_BINS_MAX,
     )
-    machine.tolerated = dsp.tolerated
     machine.call(dsp.symbols["wnr_bins"], RETURN)
-    assert machine.tolerated_seen == dsp.tolerated  # the known-open hazards, and only those
     stores = {a: v for a, v in machine.stores.items() if a not in frame}
     assert stores == wiener_bins(pool, memory, call)

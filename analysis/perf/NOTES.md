@@ -941,6 +941,7 @@ the DSP's arithmetic therefore agree on the whole kernel, and the static study's
 | (e) | 137,638 | 70,048 | 20,227 | 25,233 | 303 | 11,564 B |
 | (e2) | 110,072 | 56,488 | 8,413 | 9,481 | 303 | 11,388 B |
 | (f) | 33,327 | 18,143 | 8,413 | 9,481 | 303 | 11,108 B |
+| (f), WS10 DF fix (ii 47) | 33,591 | 18,279 | 8,413 | 9,481 | 303 | 11,108 B |
 
 **(c) [verified: host bit identity, interpreter digest].** `cfft` is restructured with the same
 float operations in the same order:
@@ -1158,6 +1159,13 @@ the C674x; the host keeps a C function with the same definition), now does both 
   branch loop with predicated stores, not an SPLOOP (an iteration is far longer than the
   loop buffer allows). The schedule was found by a list scheduler and a modulo register
   allocator (scratch tooling, not committed).
+- **WS10 DF fix [verified: interpreter].** That schedule broke SPRUFE8B 3.8.12 in 8 places
+  (a single-cycle instruction on a unit 3 cycles after an ADDSP there: two register-file
+  writes in one cycle, undefined). 6 were fixed by moving units or moving an instruction
+  earlier; the last 2 needed ii = 47 (one cycle added after the old branch packet; no
+  assignment of units works at ii = 46, and a local search of up to two time and unit
+  moves found nothing). Now 47 (bins + 7) + 46 cycles a call: 12,455 for 257 bins
+  (`patches/dnr-v2b/README.md`).
 - `per_bin` makes one call in every frame (outside start-up `wnr_bins` ignores `seen` and
   `inverse`), so GCC keeps a single call path. Constants come from a 26-word table
   (`wnr_bin_k`) or are built with SET and MVK.

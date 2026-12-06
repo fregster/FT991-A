@@ -41,7 +41,6 @@ from types import ModuleType
 import pytest
 import test_feat_nlms as feat
 from test_perf_lms import CALLER_LIVE
-from test_wnr_cycles import OPEN_BINS_HAZARDS
 
 from c674x_emu import (
     CALLEE_SAVED,
@@ -94,12 +93,12 @@ CALLS = {
     LMS_CALL: (STOCK_LMS, "lms_entry"),
 }
 #: Built on stock V01.12: (SHA-256, size) alone, with dnr-v2a-params, with each perf-lms set.
-IMAGE = ("2d2fbb5bb166ab34e9d41a0061a265679745d33171a54601c4a9c7ec16da5a9a", 135_876)
-WITH_PARAMS = ("702b56e59e8ec9d9bdf4e33fda4264b9aeecd76b24119f833cac6fb9440e91ce", 135_876)
+IMAGE = ("568a8e48f06183642f47a8e78f4e4de5b27bb803ca7fe1b17db194254d8a1115", 135_876)
+WITH_PARAMS = ("955c235674d7362490f3d89df37b091923a128e2293962c81c6594dd7a962a19", 135_876)
 WITH_PERF = {
-    "perf-lms.toml": ("d1bf30f1082a07dbca6a282a4e04756625121e42f0582c315ebb0c6fe7b3c573", 135_876),
+    "perf-lms.toml": ("cbabe9e324ceafce872491e5570cbc0e9e37b27fbd3951443749100343f7b6e0", 135_876),
     "perf-lms-dnroff.toml": (
-        "088ad6f3f36ca1d6ea83a3551dba63ee996a37c958d20035a5c62c93bbb44e04",
+        "c38acd1777e68a9e55384aedffd6c9c3de5abbcfe9a17dac793c40758923cdf2",
         135_876,
     ),
 }
@@ -628,8 +627,6 @@ class Chain:
             self.word,
             lambda a: a not in code,  # code is read-only; data, constants and RAM are not
         )
-        bins = address_of("wnr_bins")  # WS10 DF: its three known-open write hazards
-        machine.tolerated = frozenset(bins + offset for offset in OPEN_BINS_HAZARDS)
         self.cycles = machine.call(CODE_ADDRESS, RETURN, limit=20_000_000)
         self.written.update({a: concrete(v) for a, v in machine.stores.items()})
         return [self.written[BUF + 4 * i] for i in range(BLOCK)]

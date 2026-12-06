@@ -398,26 +398,36 @@ LMS (stock code) was fine. Two rules of SPRUFE8B that the interpreter did not ch
 | NLMS kernel (`feat_nlms.s`) | 3.8.5: `LDNDW` and `STNDW` in pairs (M pass, tap loop); 3.8.12: the E pass after its epilog, R1, and 11 places in the T tail | aligned `LDDW`/`STDW` where the address is 8-aligned, one `LDNDW` per cycle; units moved, E waits 3 cycles (`dsp/target/feat_nlms/README.md`) |
 | `wnr_rpost` (`wnr_fft.c`) | 3.8.12: the XOR that negates `ei - ti` on `.L2`, 3 cycles after an ADDSP there | XOR on `.D2` one cycle after `ei - ti` lands; the `c` store moves to `.D1` |
 | `wnr_ipre` (`wnr_fft.c`) | 3.8.12: the XOR that negates `ci` on `.L2`, against an earlier iteration's ADDSP | `ai - ci` in place of `ai + (-ci)`: the same bits (IEEE 754 defines x - y as x + (-y)) |
-| `wnr_bins` (`wnr.c`) | 3.8.12: 8 places | 5 fixed by moving units; **3 still open** (below) |
+| `wnr_bins` (`wnr.c`) | 3.8.12: 8 places | 5 fixed by moving units; of the last 3, one by moving two instructions earlier, two by one more cycle (ii = 47; below) |
 
 That these hazards are the bench faults is [inferred]: they are the only rule breaks the
 interpreter finds in our DSP code, the stock LMS path has none and was fine, and undefined
 register writes in the per-bin gain loop and the real-FFT split fit short, data-dependent
 dropouts, as corrupted NLMS energy lanes fit the step size running away.
 
-**Still open [verified, interpreter]:** three single-cycle instructions in `wnr_bins` collide
-with an ADDSP 3 cycles earlier: `.L2` at wnr_bins+0x268 (ADD b8,b23,b23), `.S1` at +0x370
-(CMPLTSP a17,a6,a2) and `.L1` at +0x38C ([A2] MV a21,a19). No unit swap removes them; the
-loop needs a new schedule from the constraint search with this rule added.
-`tests/golden/test_wnr_cycles.py` (`OPEN_BINS_HAZARDS`) pins exactly these three. Until then
-Wiener can still drop out briefly; the guard keeps any bad sample to a dropout.
+**The last three in `wnr_bins` [verified, interpreter].** Three single-cycle instructions
+collided with an ADDSP 3 cycles earlier: `.L2` (ADD b8,b23,b23), `.S1` (CMPLTSP a17,a6,a2)
+and `.L1` ([A2] MV a21,a19). No assignment of units removes them at ii = 46 (an exhaustive
+search over every instruction's legal units, the assembler's own list). The fix:
 
-The C images were not rebuilt with GCC (the pinned GCC 16.2.0 is not installed here). The
-asm blocks kept their sizes, so the new bytes were spliced in at the layout's addresses:
-the old asm text assembles to exactly the committed bytes there, and the new text replaces
-them. `tools/toolchain/rebuild-check.sh` (CI `rebuild`) re-derives every image from source
-and will confirm this; `dsp/target/placement/placement.sha256` could not be updated (no
-committed bytes to splice) and needs `dsp/target/build.sh --update placement`.
+- the `.L2` one: `MVK 191,b23` moves 8 cycles earlier and the ADD to `.D2`, 3 cycles earlier
+  (`.D` writes are not in the rule), so no cost;
+- the other two: ii 46 to 47, one cycle added after the old branch packet. The branch and
+  the count decrement move into it (still 5 packets before the loop end), CMPLT moves into
+  it too, and the ADDSP of `exp` series (b17 + b16) moves from `.L2` to `.S2`. Every other
+  instruction keeps its order, so every register's lifetime keeps its order and the loop
+  stays single-assignment (interrupt-safe).
+
+`test_wnr_cycles.py` proves the new loop as before (25 shapes, plain and drained, equal to
+the C definition's operation graphs; a concrete cross-check; output digests unchanged), and
+the interpreter now raises on any write hazard anywhere in it. Cost: 47 (bins + 7) + 46
+cycles a call, +264 cycles in the worst NORMAL block (33,327 to 33,591) and +136 in FAST
+(18,143 to 18,279). A zero-cost schedule for the last two was not found: a local search over
+time and unit moves (up to two moves of up to 8 cycles each, constant loads included, every register lifetime
+kept) found none.
+
+The images are rebuilt with GCC 16.2.0 (`dsp/target/build.sh --update`), and
+`tools/toolchain/rebuild-check.sh` passes.
 
 ## Image pins
 
@@ -425,11 +435,11 @@ Built on stock DSP V01.12 (`tests/golden/test_dnr_v2b.py` pins all six):
 
 | Set | Alone | With `dnr-v2a-params.toml` | Bytes |
 |---|---|---|---:|
-| `dnr-v2b-noborrow` | `ebf1670473b7abb506bb49a58c72216f3a7b58cdc9c219763ebbf15c5c6c9f73` | `be39775da0a5ea9d6cc1514d12be2a197ec6c3db34dd5f4d18a1684a9fd49110` | 135,300 |
-| `dnr-v2b` | `b7182e4977ecd0f048f4b6597a4d765b294d753d9a192a9e09b43b7720723929` | `806bce9da64bccc9a96f97f5157f013f1f7ad2331e25092dec4572c3d9871c92` | 135,300 |
-| `dnr-v2b-canary` | `64e734a7656af20643819d2bed6e14e24bf324a4a3b2eecbf7de84e7f7a9943a` | `0ca9237acce5b92f0e09431be51e20d37afd35f20da0d37845d4c2eade03859a` | 135,844 |
-| `dnr-v2b-nlms` | `2d2fbb5bb166ab34e9d41a0061a265679745d33171a54601c4a9c7ec16da5a9a` | `702b56e59e8ec9d9bdf4e33fda4264b9aeecd76b24119f833cac6fb9440e91ce` | 135,876 |
+| `dnr-v2b-noborrow` | `ae2dfec6dfbcb28f8baa6ac3f15258ddf000bd0df335cff25e87eb6bd5c9c817` | `b070f279cdcd9857f9e66dc9a17a2c0c44b3970db6899c114d36be3cb9a9e2b9` | 135,300 |
+| `dnr-v2b` | `79f6cf862d427173232f17f03e150dce10f8174a5354d8012396b9703d72221d` | `75dd4bb3fa93109f331eea06ac3ccfd2c034ddc278da16a4dad549f662be7a33` | 135,300 |
+| `dnr-v2b-canary` | `df6b857240dc75fa379bf75a876851539d0635f84ec0937706b17defb3d11355` | `64222d544e79582e0cd61e4dbdb2b1630a56d815258dd9530511e4a3bbb79ddd` | 135,844 |
+| `dnr-v2b-nlms` | `568a8e48f06183642f47a8e78f4e4de5b27bb803ca7fe1b17db194254d8a1115` | `955c235674d7362490f3d89df37b091923a128e2293962c81c6594dd7a962a19` | 135,876 |
 
-`dnr-v2b-nlms` with `perf-lms.toml`: `d1bf30f1082a07dbca6a282a4e04756625121e42f0582c315ebb0c6fe7b3c573`;
-with `perf-lms-dnroff.toml`: `088ad6f3f36ca1d6ea83a3551dba63ee996a37c958d20035a5c62c93bbb44e04`
+`dnr-v2b-nlms` with `perf-lms.toml`: `cbabe9e324ceafce872491e5570cbc0e9e37b27fbd3951443749100343f7b6e0`;
+with `perf-lms-dnroff.toml`: `c38acd1777e68a9e55384aedffd6c9c3de5abbcfe9a17dac793c40758923cdf2`
 (`tests/golden/test_dnr_v2b_nlms.py`).
