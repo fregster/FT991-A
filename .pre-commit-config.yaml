@@ -61,7 +61,7 @@ repos:
 
   # ------------------------------------------------------------------ project rules
   - repo: https://github.com/semgrep/pre-commit
-    rev: v1.187.0
+    rev: v1.188.0
     hooks:
       - id: semgrep
         name: semgrep rule self-tests
